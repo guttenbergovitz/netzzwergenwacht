@@ -29,6 +29,9 @@ pub const RULE_SITE_ROBOTS_AI_POLICY: &str = "site.robots.ai_crawler_policy";
 pub const RULE_SITE_SITEMAP_HYGIENE: &str = "site.sitemap.hygiene";
 /// Rule ID for origin probe findings (exposed files, `security.txt`).
 pub const RULE_SITE_ORIGIN_PROBES: &str = "site.origin.well_known_probes";
+
+/// Rule identifier for `llms.txt` well-formedness validation.
+pub const RULE_SITE_LLMS_TXT: &str = "site.origin.llms_txt";
 /// Rule ID for template-level metadata consistency within a chrome cluster.
 pub const RULE_SITE_TEMPLATE_CONSISTENCY: &str = "site.seo.template_metadata_consistency";
 
@@ -478,6 +481,7 @@ impl SiteRuleRegistry {
         registry.register(Box::new(SiteRobotsAiPolicyRule));
         registry.register(Box::new(SiteSitemapHygieneRule));
         registry.register(Box::new(SiteOriginProbesRule));
+        registry.register(Box::new(SiteLlmsTxtRule));
         registry
     }
 
@@ -769,6 +773,346 @@ impl SiteRule for SiteOriginProbesRule {
             }
         });
     }
+}
+
+/// Validates the structure of a captured `/llms.txt` against the llmstxt.org proposal.
+///
+/// The proposal defines a precise Markdown outline (H1 name, optional blockquote,
+/// free sections, then H2 "file list" sections whose list items carry a required
+/// markdown hyperlink), so the checks are deterministic over the observed preview.
+/// A truncated preview is reported explicitly; validation never claims to cover
+/// bytes that were not observed.
+pub struct SiteLlmsTxtRule;
+
+impl SiteRule for SiteLlmsTxtRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_LLMS_TXT
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Such
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        use crate::domain::CollectorOutcome;
+
+        let Some(probes) = ctx.origin_probes else {
+            return;
+        };
+        let Some(probe) = probes.well_known.iter().find(|p| p.path == "/llms.txt") else {
+            return;
+        };
+        let rule_id = RuleId(self.id().to_owned());
+        let push_unavailable = |checks: &mut Vec<CheckStatus>, reason: String| {
+            checks.push(CheckStatus::Unavailable {
+                rule_id: RuleId(RULE_SITE_LLMS_TXT.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason,
+            });
+        };
+
+        let data = match &probe.outcome {
+            CollectorOutcome::Captured { data } => data,
+            CollectorOutcome::Partial { data, warnings } => {
+                // Partial captures carry the same bounded preview; the truncation
+                // itself is surfaced by the validator when body_bytes exceed it.
+                let _ = warnings;
+                data
+            }
+            CollectorOutcome::Failed { error } => {
+                push_unavailable(checks, format!("llms.txt probe failed: {error}"));
+                return;
+            }
+            CollectorOutcome::Skipped { reason } => {
+                push_unavailable(checks, format!("llms.txt probe skipped: {reason}"));
+                return;
+            }
+        };
+
+        let is_html = data
+            .content_type
+            .as_deref()
+            .is_some_and(|c| c.to_ascii_lowercase().contains("html"));
+        let ok = (200..300).contains(&data.status_code);
+
+        if ok && is_html {
+            findings.push(origin_finding(
+                self.id(),
+                FindingCategory::Seo,
+                Severity::Info,
+                "llms.txt endpoint serves HTML; presence unverifiable".to_owned(),
+                format!(
+                    "GET /llms.txt returned HTTP {} with an HTML content type, which is typical of \
+                     SPA catch-all routes. The body was not validated as llms.txt.",
+                    data.status_code
+                ),
+                EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    format!(
+                        "/llms.txt={} content-type={:?}",
+                        data.status_code, data.content_type
+                    ),
+                ),
+                "Serve llms.txt as text/markdown, or configure the router to return 404 for it.",
+            ));
+        } else if ok {
+            for issue in validate_llms_txt(&data.body_preview, data.body_bytes) {
+                findings.push(llms_txt_issue_finding(&issue, data.status_code));
+            }
+        } else if data.status_code == 404 {
+            findings.push(origin_finding(
+                self.id(),
+                FindingCategory::Seo,
+                Severity::Info,
+                "llms.txt not published".to_owned(),
+                "GET /llms.txt returned HTTP 404. The file is optional; when present it gives \
+                 agents a curated, LLM-readable entry point to the site."
+                    .to_owned(),
+                EvidenceRef::new(EvidenceSource::HttpBody, "/llms.txt=404".to_owned()),
+                "Consider publishing an llms.txt with an H1 name and H2 file-list sections.",
+            ));
+        } else {
+            push_unavailable(
+                checks,
+                format!(
+                    "llms.txt probe returned unexpected status {}",
+                    data.status_code
+                ),
+            );
+            return;
+        }
+
+        checks.push(
+            if findings.iter().any(|f| f.rule_id.0 == RULE_SITE_LLMS_TXT) {
+                CheckStatus::Failed {
+                    rule_id,
+                    evidence_level: EvidenceLevel::Source,
+                }
+            } else {
+                CheckStatus::Passed {
+                    rule_id,
+                    evidence_level: EvidenceLevel::Source,
+                }
+            },
+        );
+    }
+}
+
+/// Maps one [`LlmsTxtIssue`] to its finding, keeping `evaluate` focused on outcomes.
+fn llms_txt_issue_finding(issue: &LlmsTxtIssue, status_code: u16) -> Finding {
+    let (severity, title, summary, remediation): (Severity, String, String, &str) = match issue.kind
+    {
+        "missing_h1" => (
+            Severity::Medium,
+            "llms.txt lacks the required H1 project name".to_owned(),
+            format!(
+                "The llms.txt proposal makes the H1 name the only required section; \
+                     the observed file starts with: {}",
+                issue.detail
+            ),
+            "Open llms.txt with a single `# Project name` heading.",
+        ),
+        "heading_outside_outline" => (
+            Severity::Low,
+            "llms.txt heading outside the specified outline".to_owned(),
+            format!(
+                "The specified outline is one H1 plus H2 file-list sections; observed: {}",
+                issue.detail
+            ),
+            "Restructure headings to a single H1 followed by `##` sections.",
+        ),
+        "list_item_without_link" => (
+            Severity::Low,
+            "llms.txt file-list item without the required markdown link".to_owned(),
+            format!(
+                "Each list item under an H2 section must carry a `[name](url)` hyperlink; \
+                     observed: {}",
+                issue.detail
+            ),
+            "Add markdown hyperlinks to every file-list entry.",
+        ),
+        "invalid_link_target" => (
+            Severity::Low,
+            "llms.txt hyperlink target is not a usable URL".to_owned(),
+            format!(
+                "Hyperlink targets should start with `https://`, `http://`, or `/`; observed: {}",
+                issue.detail
+            ),
+            "Point file-list links at fetchable absolute or root-relative URLs.",
+        ),
+        "oversized" => (
+            Severity::Low,
+            "llms.txt is larger than 100 KiB".to_owned(),
+            format!(
+                "The file should stay small enough to fit in an agent's context; observed {} bytes.",
+                issue.detail
+            ),
+            "Move detail behind linked files and keep llms.txt as a curated index.",
+        ),
+        "truncated_preview" => (
+            Severity::Info,
+            "llms.txt validation covered a bounded prefix".to_owned(),
+            format!(
+                "The body is {} bytes but only the bounded preview was observed; \
+                     structural checks cover the observed prefix only.",
+                issue.detail
+            ),
+            "No action required; re-run with a larger preview budget for full coverage.",
+        ),
+        other => (
+            Severity::Info,
+            format!("llms.txt observation: {other}"),
+            issue.detail.clone(),
+            "Review the file against the llms.txt proposal.",
+        ),
+    };
+    origin_finding(
+        RULE_SITE_LLMS_TXT,
+        FindingCategory::Seo,
+        severity,
+        title,
+        summary,
+        EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("/llms.txt={status_code} {}", issue.detail),
+        ),
+        remediation,
+    )
+}
+
+/// Maximum number of invalid-link issues retained per file.
+const LLMS_TXT_MAX_INVALID_LINKS: usize = 16;
+
+/// Body size beyond which an llms.txt is flagged as too large for agent context.
+const LLMS_TXT_MAX_BODY_BYTES: usize = 100 * 1024;
+
+/// A single structural issue observed in a captured llms.txt preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LlmsTxtIssue {
+    /// Stable machine-readable issue kind.
+    kind: &'static str,
+    /// Bounded observed detail (offending line, size, or state).
+    detail: String,
+}
+
+/// Validates a captured llms.txt preview against the llmstxt.org outline.
+///
+/// Checks run over the observed `preview` only. When `body_bytes` exceeds the
+/// preview length, a `truncated_preview` issue records that the tail was not
+/// observed; absence findings are never extended beyond observed bytes.
+fn validate_llms_txt(preview: &str, body_bytes: usize) -> Vec<LlmsTxtIssue> {
+    let mut issues = Vec::new();
+    let mut invalid_links = 0usize;
+    let mut seen_h1 = false;
+    let mut h2_seen = false;
+
+    for line in preview.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("# ") || trimmed.starts_with("#\t") {
+            if seen_h1 {
+                issues.push(LlmsTxtIssue {
+                    kind: "heading_outside_outline",
+                    detail: "multiple H1 headings".to_owned(),
+                });
+            } else if h2_seen {
+                issues.push(LlmsTxtIssue {
+                    kind: "heading_outside_outline",
+                    detail: "H1 appears after an H2 section".to_owned(),
+                });
+            }
+            seen_h1 = true;
+        } else if let Some(rest) = trimmed.strip_prefix("##") {
+            if rest.starts_with('#') {
+                issues.push(LlmsTxtIssue {
+                    kind: "heading_outside_outline",
+                    detail: format!("heading deeper than H2: {trimmed}"),
+                });
+            }
+            if !seen_h1 {
+                issues.push(LlmsTxtIssue {
+                    kind: "heading_outside_outline",
+                    detail: "H2 section appears before the H1".to_owned(),
+                });
+            }
+            h2_seen = true;
+        } else if (trimmed.starts_with("- ") || trimmed.starts_with("* "))
+            && h2_seen
+            && !trimmed.contains("](")
+        {
+            issues.push(LlmsTxtIssue {
+                kind: "list_item_without_link",
+                detail: truncate_detail(trimmed),
+            });
+        }
+
+        // Extract markdown hyperlink targets `[name](url)` on any line.
+        let mut rest = trimmed;
+        while let Some(open) = rest.find("](") {
+            let after_open = &rest[open + 2..];
+            let Some(close) = after_open.find(')') else {
+                break;
+            };
+            let target = after_open[..close].trim();
+            if !target.starts_with("http://")
+                && !target.starts_with("https://")
+                && !target.starts_with('/')
+                && invalid_links < LLMS_TXT_MAX_INVALID_LINKS
+            {
+                invalid_links += 1;
+                issues.push(LlmsTxtIssue {
+                    kind: "invalid_link_target",
+                    detail: format!("target `{target}`"),
+                });
+            }
+            rest = &after_open[close..];
+        }
+    }
+
+    if !seen_h1 {
+        let first: String = preview
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(80)
+            .collect();
+        issues.push(LlmsTxtIssue {
+            kind: "missing_h1",
+            detail: if first.is_empty() {
+                "file is empty".to_owned()
+            } else {
+                format!("first line: {first}")
+            },
+        });
+    }
+    if body_bytes > LLMS_TXT_MAX_BODY_BYTES {
+        issues.push(LlmsTxtIssue {
+            kind: "oversized",
+            detail: format!("{body_bytes} bytes"),
+        });
+    }
+    if body_bytes > preview.len() {
+        issues.push(LlmsTxtIssue {
+            kind: "truncated_preview",
+            detail: format!("{body_bytes} bytes"),
+        });
+    }
+    issues
+}
+
+/// Trims an observed line to a bounded detail string.
+fn truncate_detail(line: &str) -> String {
+    let mut detail: String = line.chars().take(80).collect();
+    if line.chars().count() > 80 {
+        detail.push('…');
+    }
+    detail
 }
 
 /// Flags inconsistent or missing `<html lang>` declarations across indexable pages
@@ -1189,6 +1533,7 @@ impl SiteRule for SiteTemplateConsistencyRule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::CollectorOutcome;
 
     fn feature_row(url: &str) -> PageFeatures {
         PageFeatures {
@@ -1434,5 +1779,184 @@ mod tests {
             ids.iter().filter(|i| *i == RULE_SITE_ORIGIN_PROBES).count(),
             1
         );
+    }
+
+    #[test]
+    fn llms_txt_rule_flags_missing_file_on_observed_404() {
+        let table = PageFeaturesTable::from_pages([]);
+        let probes = llms_probes(CollectorOutcome::Captured {
+            data: llms_observation(404, Some("text/plain"), 9, "not found"),
+        });
+        let (findings, checks) = eval_llms_rule(&table, Some(&probes));
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].severity, Severity::Info);
+        assert!(findings[0].title.contains("not published"));
+        assert!(
+            matches!(checks.first(), Some(CheckStatus::Failed { rule_id, .. }) if rule_id.0 == RULE_SITE_LLMS_TXT)
+        );
+    }
+
+    #[test]
+    fn llms_txt_rule_passes_for_spec_conformant_file() {
+        let table = PageFeaturesTable::from_pages([]);
+        let body = "# Example\n\n> A summary.\n\nDetails paragraph.\n\n## Docs\n\n- [Guide](https://example.com/docs.md): notes\n";
+        let probes = llms_probes(CollectorOutcome::Captured {
+            data: llms_observation(200, Some("text/markdown"), body.len(), body),
+        });
+        let (findings, checks) = eval_llms_rule(&table, Some(&probes));
+        assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+        assert!(
+            matches!(checks.first(), Some(CheckStatus::Passed { rule_id, .. }) if rule_id.0 == RULE_SITE_LLMS_TXT)
+        );
+    }
+
+    #[test]
+    fn llms_txt_rule_flags_missing_h1_and_headings_outside_outline() {
+        let table = PageFeaturesTable::from_pages([]);
+        let body = "## Section\n\n- [Guide](https://example.com/docs.md)\n\n### Too deep\n";
+        let probes = llms_probes(CollectorOutcome::Captured {
+            data: llms_observation(200, Some("text/markdown"), body.len(), body),
+        });
+        let (findings, _) = eval_llms_rule(&table, Some(&probes));
+        let kinds: Vec<&str> = findings.iter().map(|f| f.title.as_str()).collect();
+        assert!(
+            kinds.iter().any(|t| t.contains("required H1")),
+            "headings: {kinds:?}"
+        );
+        assert!(
+            kinds
+                .iter()
+                .any(|t| t.contains("outside the specified outline")),
+            "headings: {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn llms_txt_rule_flags_list_items_without_links_and_invalid_targets() {
+        let table = PageFeaturesTable::from_pages([]);
+        let body = "# Example\n\n## Docs\n\n- just plain text\n- [Ok](https://example.com/a.md)\n- [Bad](javascript:alert(1))\n";
+        let probes = llms_probes(CollectorOutcome::Captured {
+            data: llms_observation(200, Some("text/markdown"), body.len(), body),
+        });
+        let (findings, _) = eval_llms_rule(&table, Some(&probes));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title.contains("without the required markdown link"))
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title.contains("hyperlink target is not a usable URL"))
+        );
+    }
+
+    #[test]
+    fn llms_txt_rule_marks_unavailable_for_failed_probe() {
+        let table = PageFeaturesTable::from_pages([]);
+        let probes = llms_probes(CollectorOutcome::Failed {
+            error: "timeout".to_owned(),
+        });
+        let (findings, checks) = eval_llms_rule(&table, Some(&probes));
+        assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+        match checks.first() {
+            Some(CheckStatus::Unavailable {
+                rule_id, reason, ..
+            }) => {
+                assert_eq!(rule_id.0, RULE_SITE_LLMS_TXT);
+                assert!(reason.contains("timeout"));
+            }
+            other => panic!("expected unavailable check, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn llms_txt_rule_flags_html_catch_all_without_validating() {
+        let table = PageFeaturesTable::from_pages([]);
+        let probes = llms_probes(CollectorOutcome::Captured {
+            data: llms_observation(200, Some("text/html; charset=utf-8"), 100, "<html></html>"),
+        });
+        let (findings, _) = eval_llms_rule(&table, Some(&probes));
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].title.contains("serves HTML"));
+        assert_eq!(findings[0].severity, Severity::Info);
+    }
+
+    #[test]
+    fn llms_txt_rule_flags_oversized_file_and_truncated_preview() {
+        let table = PageFeaturesTable::from_pages([]);
+        // 200 KiB body, only the prefix observed.
+        let probes = llms_probes(CollectorOutcome::Partial {
+            data: llms_observation(200, Some("text/plain"), 200 * 1024, "# Example\n"),
+            warnings: vec!["preview truncated".to_owned()],
+        });
+        let (findings, _) = eval_llms_rule(&table, Some(&probes));
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.title.contains("larger than 100 KiB")),
+            "findings: {findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| f.title.contains("bounded prefix")),
+            "findings: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn llms_txt_rule_emits_nothing_without_probes() {
+        let table = PageFeaturesTable::from_pages([]);
+        let (findings, checks) = eval_llms_rule(&table, None);
+        assert!(
+            findings.is_empty(),
+            "unexpected findings without probes: {findings:?}"
+        );
+        assert!(
+            checks.is_empty(),
+            "unexpected checks without probes: {checks:?}"
+        );
+    }
+
+    fn llms_observation(
+        status_code: u16,
+        content_type: Option<&str>,
+        body_bytes: usize,
+        preview: &str,
+    ) -> crate::collection::WellKnownProbeObservation {
+        crate::collection::WellKnownProbeObservation {
+            final_url: "https://example.com/llms.txt".to_owned(),
+            status_code,
+            content_type: content_type.map(str::to_owned),
+            body_bytes,
+            body_preview: preview.to_owned(),
+        }
+    }
+
+    fn llms_probes(
+        outcome: crate::domain::CollectorOutcome<crate::collection::WellKnownProbeObservation>,
+    ) -> crate::collection::OriginProbes {
+        crate::collection::OriginProbes {
+            origin: "https://example.com".to_owned(),
+            soft_404_baseline: None,
+            well_known: vec![crate::collection::WellKnownPathProbe {
+                path: "/llms.txt".to_owned(),
+                outcome,
+            }],
+        }
+    }
+
+    fn eval_llms_rule(
+        table: &PageFeaturesTable,
+        probes: Option<&crate::collection::OriginProbes>,
+    ) -> (Vec<Finding>, Vec<CheckStatus>) {
+        let mut findings = Vec::new();
+        let mut checks = Vec::new();
+        SiteRule::evaluate(
+            &SiteLlmsTxtRule,
+            &ctx_for(table, None, &[], probes),
+            &mut findings,
+            &mut checks,
+        );
+        (findings, checks)
     }
 }

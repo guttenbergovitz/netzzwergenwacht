@@ -740,12 +740,27 @@ pub(super) async fn crawl_concurrently(
         &page_resources,
         &pages,
     ));
+    // Origin-level well-known probes (security.txt, llms.txt, …) feed the site rules.
+    // A dedicated small budget keeps the probes bounded independently of the crawl spend.
+    let probe_budget = ExecutionBudget {
+        audit_timeout: exec_budget
+            .audit_timeout
+            .min(std::time::Duration::from_secs(20)),
+        http_timeout: exec_budget
+            .http_timeout
+            .min(std::time::Duration::from_secs(10)),
+        ..exec_budget
+    };
+    let origin_probes = crate::collection::ProbeCollector::default()
+        .collect_origin_probes(&seed, policy, &probe_budget, &[])
+        .await;
+
     let graph = ApplicationGraph::from_pages(&graph_inputs, complete);
     let graph_results = crate::analysis::graph::analyse_with_site_evidence(
         &graph,
         Some(&robots_evidence),
         &sitemap_evidences,
-        None,
+        Some(&origin_probes),
     );
     let analysis_totals = aggregate_analysis_totals_with_graph(&page_reports, &graph_results);
 
