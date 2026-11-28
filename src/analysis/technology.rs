@@ -45,6 +45,8 @@ pub enum TechnologyCategory {
     Hosting,
     /// Server-side implementation language runtime.
     Language,
+    /// Consent management platform.
+    Consent,
 }
 
 /// Where a detection signal was observed.
@@ -411,6 +413,70 @@ const SIGNATURES: &[TechnologySignature] = &[
         matcher: "",
         confidence: Confidence::Medium,
     },
+    TechnologySignature {
+        technology: "Plausible",
+        category: TechnologyCategory::Analytics,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "plausible.io/js/",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Microsoft Clarity",
+        category: TechnologyCategory::Analytics,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "clarity.ms/tag/",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Cookiebot",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "consent.cookiebot.com",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "OneTrust",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "cdn.cookielaw.org",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Didomi",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "sdk.didomi.io",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Usercentrics",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "app.usercentrics.eu",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Osano",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "cmp.osano.com",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Sourcepoint",
+        category: TechnologyCategory::Consent,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "cdn.privacy-mgmt.com",
+        confidence: Confidence::High,
+    },
 ];
 
 /// Detects technologies from `http` headers/cookies and, when available, document signals.
@@ -577,6 +643,7 @@ const fn category_label(category: TechnologyCategory) -> &'static str {
         TechnologyCategory::Cdn => "CDN",
         TechnologyCategory::Hosting => "hosting",
         TechnologyCategory::Language => "language runtime",
+        TechnologyCategory::Consent => "consent platform",
     }
 }
 
@@ -740,6 +807,29 @@ mod tests {
         let drupal = find(&matches, "Drupal");
         assert_eq!(drupal.confidence, Confidence::High);
         assert_eq!(drupal.signals.len(), 2);
+    }
+
+    #[test]
+    fn detects_analytics_and_consent_platform_signatures() {
+        let obs = DocumentObservations::from_html(
+            r#"<html><head>
+                <script src="https://plausible.io/js/script.js"></script>
+                <script src="https://www.clarity.ms/tag/abcdef"></script>
+                <script src="https://cdn.cookielaw.org/consent/ot.js"></script>
+                <script src="https://sdk.didomi.io/sdk.js"></script>
+                </head><body></body></html>"#,
+        );
+        let matches = detect(None, Some(&obs));
+        assert_eq!(find(&matches, "Plausible").confidence, Confidence::Medium);
+        assert_eq!(
+            find(&matches, "Microsoft Clarity").confidence,
+            Confidence::Medium
+        );
+        let onetrust = find(&matches, "OneTrust");
+        assert_eq!(onetrust.category, TechnologyCategory::Consent);
+        assert_eq!(onetrust.confidence, Confidence::High);
+        let didomi = find(&matches, "Didomi");
+        assert_eq!(didomi.category, TechnologyCategory::Consent);
     }
 
     #[test]

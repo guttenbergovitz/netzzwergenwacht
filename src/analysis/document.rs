@@ -208,6 +208,35 @@ pub struct AriaRefObs {
     pub referenced_ids: Vec<String>,
 }
 
+/// Consent-API marker counts observed in executable inline scripts.
+///
+/// Counts are observations of source text, never behaviour claims: they show
+/// that consent wiring code exists in the document, not that consent is
+/// actually gated. Declarative script blocks (JSON-LD, import maps) never
+/// contribute.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ConsentWiringCounts {
+    /// IAB TCF `__tcfapi` API references.
+    pub tcf_api: u16,
+    /// `gtag('consent', ...)` Consent Mode calls (either quote style).
+    pub gtag_consent: u16,
+    /// `dataLayer` references (Google Tag Manager wiring).
+    pub data_layer: u16,
+    /// `consentMode` data-layer keys.
+    pub consent_mode: u16,
+}
+
+impl ConsentWiringCounts {
+    /// Total observed marker count across all signal kinds.
+    #[must_use]
+    pub fn total(&self) -> u16 {
+        self.tcf_api
+            .saturating_add(self.gtag_consent)
+            .saturating_add(self.data_layer)
+            .saturating_add(self.consent_mode)
+    }
+}
+
 /// Shared observations extracted from a single HTML5 parse pass.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DocumentObservations {
@@ -286,6 +315,8 @@ pub struct DocumentObservations {
     pub social_meta: SocialMetaObs,
     /// Observed `<script>` elements.
     pub scripts: Vec<ScriptObs>,
+    /// Consent-API marker counts observed in executable inline scripts.
+    pub consent_wiring: ConsentWiringCounts,
     /// Observed `<link rel="stylesheet">` elements.
     pub stylesheets: Vec<StylesheetObs>,
     /// Observed `<form>` elements.
@@ -612,11 +643,35 @@ fn extract_scripts_and_styles(doc: &Html, obs: &mut DocumentObservations) {
             } else {
                 el.text().map(str::len).sum()
             };
+            let script_type = non_empty_attr(&el, "type");
+            let executable = script_type.as_deref().is_none_or(|raw| {
+                let essence = raw
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                essence.is_empty()
+                    || matches!(
+                        essence.as_str(),
+                        "module"
+                            | "text/javascript"
+                            | "application/javascript"
+                            | "text/ecmascript"
+                            | "application/ecmascript"
+                            | "application/x-javascript"
+                            | "text/jscript"
+                    )
+            });
+            if executable && src.is_none() {
+                let text: String = el.text().collect();
+                count_consent_markers(&text, &mut obs.consent_wiring);
+            }
             obs.scripts.push(ScriptObs {
                 src,
                 is_async: el.value().attr("async").is_some(),
                 is_defer: el.value().attr("defer").is_some(),
-                script_type: non_empty_attr(&el, "type"),
+                script_type,
                 integrity: non_empty_attr(&el, "integrity"),
                 inline_bytes,
             });
@@ -634,6 +689,26 @@ fn extract_scripts_and_styles(doc: &Html, obs: &mut DocumentObservations) {
             }
         }
     }
+}
+
+/// Counts consent-API markers in one inline script's text, saturating per kind.
+fn count_consent_markers(text: &str, counts: &mut ConsentWiringCounts) {
+    counts.tcf_api = counts
+        .tcf_api
+        .saturating_add(saturating_count(text.matches("__tcfapi").count()));
+    let gtag = text.matches("gtag('consent'").count() + text.matches("gtag(\"consent\"").count();
+    counts.gtag_consent = counts.gtag_consent.saturating_add(saturating_count(gtag));
+    counts.data_layer = counts
+        .data_layer
+        .saturating_add(saturating_count(text.matches("dataLayer").count()));
+    counts.consent_mode = counts
+        .consent_mode
+        .saturating_add(saturating_count(text.matches("consentMode").count()));
+}
+
+/// Converts a `usize` count to `u16` without truncation (saturates at the maximum).
+fn saturating_count(count: usize) -> u16 {
+    u16::try_from(count).unwrap_or(u16::MAX)
 }
 
 fn count_selector(doc: &Html, selector: &str) -> usize {
@@ -1115,6 +1190,40 @@ fn has_descendant_interactive(el: &ElementRef<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_consent_markers_in_executable_inline_scripts_only() {
+        let html = r#"<!doctype html><html><head>
+            <script>
+                window.dataLayer = window.dataLayer || [];
+                function gtag(){dataLayer.push(arguments);}
+                gtag('consent', 'default', {'analytics_storage': 'denied'});
+                gtag("consent", "update", {'ad_storage': 'granted'});
+                window.__tcfapi('addEventListener', 2, function(){});
+                dataLayer.push({'consentMode': {'region': 'EEA'}});
+            </script>
+            <script type="application/ld+json">{"name": "dataLayer __tcfapi gtag('consent' decoy"}</script>
+            <script src="https://www.googletagmanager.com/gtm.js?id=GTM-1"></script>
+            </head><body></body></html>"#;
+        let obs = DocumentObservations::from_html(html);
+        assert_eq!(obs.consent_wiring.tcf_api, 1);
+        assert_eq!(obs.consent_wiring.gtag_consent, 2);
+        assert!(
+            obs.consent_wiring.data_layer >= 3,
+            "{:?}",
+            obs.consent_wiring
+        );
+        assert_eq!(obs.consent_wiring.consent_mode, 1);
+        assert!(obs.consent_wiring.total() >= 7);
+    }
+
+    #[test]
+    fn consent_wiring_counts_zero_for_plain_documents() {
+        let obs = DocumentObservations::from_html(
+            "<html><head><script src=\"/app.js\"></script></head><body><p>hi</p></body></html>",
+        );
+        assert_eq!(obs.consent_wiring, ConsentWiringCounts::default());
+    }
 
     #[test]
     fn extracts_shared_observations_in_single_parse() {

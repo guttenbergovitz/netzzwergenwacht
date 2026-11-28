@@ -56,6 +56,8 @@ const RULE_PERSISTENT_IDENTIFIERS: &str = "sec.privacy.persistent_identifiers";
 const RULE_LOCALHOST_LEAK: &str = "sec.deploy.localhost_leak";
 const RULE_DEBUG_HEADERS: &str = "sec.headers.debug_headers";
 const RULE_SOURCE_MAP_EXPOSURE: &str = "sec.deploy.source_map_exposure";
+const RULE_CONSENT_WIRING: &str = "sec.privacy.consent_wiring";
+const RULE_ANALYTICS_WITHOUT_CONSENT: &str = "sec.privacy.analytics_without_consent_wiring";
 
 const ALL_RULES: &[&str] = &[
     RULE_HTTPS,
@@ -103,6 +105,8 @@ const ALL_RULES: &[&str] = &[
     RULE_LOCALHOST_LEAK,
     RULE_DEBUG_HEADERS,
     RULE_SOURCE_MAP_EXPOSURE,
+    RULE_CONSENT_WIRING,
+    RULE_ANALYTICS_WITHOUT_CONSENT,
 ];
 
 const VALID_REFERRER_POLICIES: &[&str] = &[
@@ -201,6 +205,7 @@ pub fn analyse_with_document(
         check_sensitive_get_forms(doc, &mut findings, &mut checks);
         check_csp_form_action(http, doc, &mut findings, &mut checks);
         check_localhost_leaks(http, doc, &mut findings, &mut checks);
+        check_analytics_consent_wiring(http, doc, &mut findings, &mut checks);
     } else {
         for rule in [
             RULE_MIXED_CONTENT,
@@ -212,6 +217,8 @@ pub fn analyse_with_document(
             RULE_SENSITIVE_GET_FORM,
             RULE_CSP_FORM_ACTION,
             RULE_LOCALHOST_LEAK,
+            RULE_CONSENT_WIRING,
+            RULE_ANALYTICS_WITHOUT_CONSENT,
         ] {
             checks.push(CheckStatus::Skipped {
                 rule_id: RuleId((*rule).to_owned()),
@@ -2581,6 +2588,118 @@ fn check_debug_headers(
     }
 }
 
+/// Reports observed consent-API wiring and analytics platforms without observed
+/// consent wiring, both from Source-level evidence only.
+///
+/// Marker counts and script signatures are observations of source text. The
+/// "without consent wiring" finding is explicitly scoped to what the source
+/// reveals: server-side or rendered-only consent gating cannot be ruled out.
+fn check_analytics_consent_wiring(
+    http: &HttpEvidence,
+    doc: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    use crate::analysis::technology::{TechnologyCategory, detect};
+
+    let detected = detect(Some(http), Some(doc));
+    let analytics: Vec<&str> = detected
+        .iter()
+        .filter(|m| m.category == TechnologyCategory::Analytics)
+        .map(|m| m.technology)
+        .collect();
+    let consent_platforms: Vec<&str> = detected
+        .iter()
+        .filter(|m| m.category == TechnologyCategory::Consent)
+        .map(|m| m.technology)
+        .collect();
+    let wiring = &doc.consent_wiring;
+
+    if wiring.total() > 0 {
+        let mut signals: Vec<String> = Vec::new();
+        if wiring.tcf_api > 0 {
+            signals.push(format!("`__tcfapi` ({} refs)", wiring.tcf_api));
+        }
+        if wiring.gtag_consent > 0 {
+            signals.push(format!("gtag consent calls ({})", wiring.gtag_consent));
+        }
+        if wiring.data_layer > 0 {
+            signals.push(format!("`dataLayer` refs ({})", wiring.data_layer));
+        }
+        if wiring.consent_mode > 0 {
+            signals.push(format!("`consentMode` keys ({})", wiring.consent_mode));
+        }
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId(RULE_CONSENT_WIRING.to_owned()),
+            category: FindingCategory::Security,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Info,
+            confidence: Confidence::High,
+            title: "Consent wiring observed in inline scripts".to_owned(),
+            summary: format!(
+                "Executable inline scripts reference consent APIs ({}). This observes wiring \
+                 code only; it does not verify that consent is actually gated.",
+                signals.join(", ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("consent_wiring={}", signals.join("; ")),
+            )],
+            remediation: None,
+        });
+    }
+    checks.push(CheckStatus::Passed {
+        rule_id: RuleId(RULE_CONSENT_WIRING.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
+
+    if !analytics.is_empty() && consent_platforms.is_empty() && wiring.total() == 0 {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            category: FindingCategory::Security,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Low,
+            confidence: Confidence::Low,
+            title: "Analytics detected without observed consent wiring".to_owned(),
+            summary: format!(
+                "Source-level signals indicate {} in use, but no consent-platform script \
+                 signature and no inline consent-API markers were observed. This is a \
+                 source-level absence only: server-side or rendered-only consent gating \
+                 cannot be ruled out, and this finding is not a legal compliance verdict.",
+                analytics.join(", ")
+            ),
+            evidence_refs: vec![
+                EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    format!("analytics_detected={}", analytics.join(",")),
+                ),
+                EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    "consent_platform=unobserved; consent_wiring=unobserved (source level)".to_owned(),
+                ),
+            ],
+            remediation: Some(
+                "If the site serves consent-regulated audiences, verify consent gating with a \
+                 rendered audit (`--browser`); rendered privacy checks are the deeper source of truth."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
 fn check_source_map_exposure(
     http: &HttpEvidence,
     findings: &mut Vec<Finding>,
@@ -3553,5 +3672,100 @@ mod tests {
             "expected high sec.tls.certificate_verification finding, got: {:?}",
             res.findings
         );
+    }
+
+    #[test]
+    fn consent_wiring_observed_in_inline_scripts() {
+        let mut snap = snapshot_with_headers("https://example.com/", vec![]);
+        let html = r"<html><head>
+            <script>
+                window.dataLayer = window.dataLayer || [];
+                function gtag(){dataLayer.push(arguments);}
+                gtag('consent', 'default', {'analytics_storage': 'denied'});
+            </script>
+        </head><body></body></html>";
+        let obs = DocumentObservations::from_html(html);
+        if let CollectorOutcome::Captured { data } = &mut snap.http {
+            data.body_text = html.to_owned();
+            data.body_bytes = html.len();
+        }
+        let result = analyse_with_document(&snap, Some(&obs));
+        let wiring: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.rule_id.0 == RULE_CONSENT_WIRING)
+            .collect();
+        assert_eq!(wiring.len(), 1, "findings: {:?}", result.findings);
+        assert_eq!(wiring[0].severity, Severity::Info);
+        assert!(
+            !result
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+        );
+    }
+
+    #[test]
+    fn analytics_without_consent_wiring_flagged_at_source_level() {
+        let mut snap = snapshot_with_headers("https://example.com/", vec![]);
+        let html = r#"<html><head>
+            <script src="https://www.googletagmanager.com/gtm.js?id=GTM-1"></script>
+        </head><body></body></html>"#;
+        let obs = DocumentObservations::from_html(html);
+        if let CollectorOutcome::Captured { data } = &mut snap.http {
+            data.body_text = html.to_owned();
+            data.body_bytes = html.len();
+        }
+        let result = analyse_with_document(&snap, Some(&obs));
+        let flagged: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+            .collect();
+        assert_eq!(flagged.len(), 1, "findings: {:?}", result.findings);
+        assert_eq!(flagged[0].severity, Severity::Low);
+        assert_eq!(flagged[0].confidence, Confidence::Low);
+        assert!(flagged[0].summary.contains("source-level absence"));
+    }
+
+    #[test]
+    fn analytics_with_cmp_signature_passes() {
+        let mut snap = snapshot_with_headers("https://example.com/", vec![]);
+        let html = r#"<html><head>
+            <script src="https://www.googletagmanager.com/gtm.js?id=GTM-1"></script>
+            <script src="https://consent.cookiebot.com/uc.js"></script>
+        </head><body></body></html>"#;
+        let obs = DocumentObservations::from_html(html);
+        if let CollectorOutcome::Captured { data } = &mut snap.http {
+            data.body_text = html.to_owned();
+            data.body_bytes = html.len();
+        }
+        let result = analyse_with_document(&snap, Some(&obs));
+        assert!(
+            !result
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+        );
+        let passed = result
+            .checks
+            .iter()
+            .filter(|c| matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT))
+            .count();
+        assert_eq!(passed, 1);
+    }
+
+    #[test]
+    fn consent_rules_skipped_without_document() {
+        let snap = snapshot_with_headers("https://example.com/", vec![]);
+        let result = analyse_with_document(&snap, None);
+        for rule in [RULE_CONSENT_WIRING, RULE_ANALYTICS_WITHOUT_CONSENT] {
+            assert!(
+                result.checks.iter().any(
+                    |c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == rule)
+                ),
+                "expected skipped check for {rule}"
+            );
+        }
     }
 }
