@@ -41,7 +41,7 @@ use crate::domain::{Confidence, EvidenceRef, EvidenceSource, Severity};
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -1504,6 +1504,13 @@ async fn initialise(database: &Database) -> Result<(), StoreError> {
             .map_err(StoreError::from)?;
         version = 4;
     }
+    if version < 5 {
+        connection
+            .execute_batch(MIGRATION_V5)
+            .await
+            .map_err(StoreError::from)?;
+        version = 5;
+    }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
         .await
@@ -1668,6 +1675,16 @@ CREATE TABLE IF NOT EXISTS dwarf_totals (
     findings_count INTEGER NOT NULL,
     FOREIGN KEY (run_id) REFERENCES runs(run_id) ON DELETE CASCADE,
     PRIMARY KEY (run_id, dwarf)
+);
+";
+
+/// Schema v5 ensures `graph_results` exists on stores created before graph persistence landed.
+const MIGRATION_V5: &str = "
+CREATE TABLE IF NOT EXISTS graph_results (
+    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+    dwarf_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (run_id, dwarf_id)
 );
 ";
 
@@ -1923,8 +1940,8 @@ fn resource_status_from_label(label: &str) -> Option<ResourceStatus> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CrawlRecord, EvidenceStore, MIGRATION_V2, MIGRATION_V3, SCHEMA_V1, SCHEMA_VERSION,
-        StoreError,
+        CrawlRecord, EvidenceStore, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1,
+        SCHEMA_VERSION, StoreError,
     };
     use crate::brigade::DwarfId;
     use crate::discovery::{
@@ -2702,6 +2719,59 @@ mod tests {
             "a legacy run has no stored findings, which is not an error"
         );
         assert_eq!(store.dwarf_totals("legacy").await.expect("totals").len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_version_four_store_without_graph_results_is_migrated_to_v5() {
+        let path = store_path("migrate-v4");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("dir");
+        }
+        let database = turso::Builder::new_local(path.to_str().expect("utf8"))
+            .build()
+            .await
+            .expect("open legacy");
+        let connection = database.connect().expect("connect");
+        connection
+            .execute_batch(SCHEMA_V1)
+            .await
+            .expect("schema v1");
+        connection
+            .execute_batch(MIGRATION_V2)
+            .await
+            .expect("migration v2");
+        connection
+            .execute_batch(MIGRATION_V3)
+            .await
+            .expect("migration v3");
+        connection
+            .execute_batch(MIGRATION_V4)
+            .await
+            .expect("migration v4");
+        connection
+            .execute("DROP TABLE IF EXISTS graph_results", ())
+            .await
+            .expect("drop graph_results to simulate pre-graph v4 db");
+        connection
+            .execute("PRAGMA user_version = 4", ())
+            .await
+            .expect("version 4");
+        drop(connection);
+        drop(database);
+
+        let store = EvidenceStore::open(&path).await.expect("migrate v4 -> v5");
+        assert_eq!(
+            store.schema_version().await.expect("version"),
+            SCHEMA_VERSION
+        );
+        assert_eq!(
+            store
+                .graph_results("missing-run")
+                .await
+                .expect("graph_results")
+                .len(),
+            0
+        );
     }
 
     #[tokio::test]
