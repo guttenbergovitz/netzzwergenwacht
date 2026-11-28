@@ -28,6 +28,7 @@ pub mod semantics;
 pub mod seo;
 pub mod site_rules;
 pub mod stats;
+pub mod technology;
 pub mod visual;
 pub mod visual_diff;
 
@@ -212,7 +213,7 @@ pub fn run_all_with_events_and_probes(
                 performance::analyse_with_document(snapshot, Some(&obs))
             });
             run_analyser(DwarfId::Struktur, &mut || {
-                semantics::analyse_with_http(&obs, Some(http))
+                analyse_struktur(Some(http), Some(&obs), None)
             });
             run_analyser(DwarfId::Zugaenglichkeits, &mut || {
                 accessibility::analyse_with_browser(&obs, &snapshot.axe, &snapshot.browser)
@@ -231,12 +232,7 @@ pub fn run_all_with_events_and_probes(
             run_analyser(DwarfId::Sicherheits, &mut || security::analyse(snapshot));
             run_analyser(DwarfId::Leistungs, &mut || performance::analyse(snapshot));
             run_analyser(DwarfId::Struktur, &mut || {
-                skip_all(
-                    DwarfId::Struktur,
-                    semantics::ALL_RULES,
-                    EvidenceLevel::Source,
-                    &reason,
-                )
+                analyse_struktur(require_http(snapshot).ok(), None, Some(&reason))
             });
             run_analyser(DwarfId::Zugaenglichkeits, &mut || {
                 accessibility::skipped_source_result(&reason)
@@ -298,6 +294,29 @@ pub fn run_all_with_events_and_probes(
     }
 }
 
+/// Runs `StrukturZwerg` analysis: semantic document checks (skipped without a
+/// complete HTML document) merged with deterministic technology detection, which
+/// still evaluates headers and cookie names when only partial evidence exists.
+fn analyse_struktur(
+    http: Option<&HttpEvidence>,
+    obs: Option<&DocumentObservations>,
+    skip_reason: Option<&str>,
+) -> AnalyserResult {
+    let mut res = match obs {
+        Some(doc) => semantics::analyse_with_http(doc, http),
+        None => skip_all(
+            DwarfId::Struktur,
+            semantics::ALL_RULES,
+            EvidenceLevel::Source,
+            skip_reason.unwrap_or("no complete HTML document available"),
+        ),
+    };
+    let technology = technology::analyse(http, obs);
+    res.findings.extend(technology.findings);
+    res.checks.extend(technology.checks);
+    res
+}
+
 fn analyse_browser_and_functional(
     snapshot: &EvidenceSnapshot,
     obs: Option<&DocumentObservations>,
@@ -314,10 +333,36 @@ fn analyse_browser_and_functional(
 
 fn populate_fingerprints(page_scope: &str, analysers: &mut [AnalyserResult]) {
     for analyser in analysers {
-        for finding in &mut analyser.findings {
-            // Fingerprint uses stable page scope + rule ID rather than volatile
-            // timing or count prose so latency drift does not churn history.
-            finding.fingerprint = FindingFingerprint::compute(page_scope, &finding.rule_id, "");
+        // Rules emitting at most one finding per page keep the historical
+        // (page, rule) fingerprint. A rule emitting several findings (for example
+        // `str.tech.inventory`, one per detected technology) would collide on that
+        // key, so the stable finding title disambiguates the observations.
+        let multi_instance: Vec<bool> = {
+            let mut rule_counts: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            for finding in &analyser.findings {
+                *rule_counts.entry(finding.rule_id.0.as_str()).or_default() += 1;
+            }
+            analyser
+                .findings
+                .iter()
+                .map(|f| {
+                    rule_counts
+                        .get(f.rule_id.0.as_str())
+                        .copied()
+                        .unwrap_or_default()
+                        > 1
+                })
+                .collect()
+        };
+        for (finding, multi) in analyser.findings.iter_mut().zip(multi_instance) {
+            let subject = if multi {
+                finding.title.clone()
+            } else {
+                String::new()
+            };
+            finding.fingerprint =
+                FindingFingerprint::compute(page_scope, &finding.rule_id, &subject);
         }
     }
 }
@@ -494,6 +539,129 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn technology_detection_runs_from_headers_when_document_checks_skip() {
+        let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+        let snap = EvidenceSnapshot {
+            target,
+            captured_at_unix_secs: 0,
+            http: CollectorOutcome::Partial {
+                data: HttpEvidence {
+                    final_url: "https://example.com/".to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: vec![
+                        HttpHeader {
+                            name: "content-type".to_owned(),
+                            value: "text/html".to_owned(),
+                        },
+                        HttpHeader {
+                            name: "cf-ray".to_owned(),
+                            value: "8abc123WAW".to_owned(),
+                        },
+                    ],
+                    elapsed_ms: Measurement::Measured {
+                        value: 10,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 5,
+                    body_truncated: true,
+                    body_text: "<html".to_owned(),
+                },
+                warnings: vec!["truncated".to_owned()],
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+        };
+
+        let report = run_all(&snap);
+        let struktur = report
+            .analysers
+            .iter()
+            .find(|a| a.dwarf_id == DwarfId::Struktur)
+            .unwrap();
+        // Document-dependent rules skip, but header-based detection still observes.
+        assert!(struktur
+            .checks
+            .iter()
+            .any(|c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == semantics::ALL_RULES[0])));
+        assert!(
+            struktur
+                .findings
+                .iter()
+                .any(|f| f.title.contains("Cloudflare"))
+        );
+        // Every finding traces to observed evidence.
+        for finding in &struktur.findings {
+            assert!(
+                !finding.evidence_refs.is_empty(),
+                "finding {} missing evidence refs",
+                finding.rule_id.0
+            );
+        }
+    }
+
+    #[test]
+    fn technology_findings_carry_distinct_fingerprints() {
+        let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+        let snap = EvidenceSnapshot {
+            target,
+            captured_at_unix_secs: 0,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: "https://example.com/".to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: vec![
+                        HttpHeader {
+                            name: "content-type".to_owned(),
+                            value: "text/html".to_owned(),
+                        },
+                        HttpHeader {
+                            name: "cf-ray".to_owned(),
+                            value: "8abc123WAW".to_owned(),
+                        },
+                    ],
+                    elapsed_ms: Measurement::Measured {
+                        value: 10,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 100,
+                    body_truncated: false,
+                    body_text: r#"<html><head>
+                        <meta name="generator" content="WordPress 6.5">
+                        <script src="/wp-content/themes/x/main.js"></script>
+                        </head><body></body></html>"#
+                        .to_owned(),
+                },
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+        };
+
+        let report = run_all(&snap);
+        let struktur = report
+            .analysers
+            .iter()
+            .find(|a| a.dwarf_id == DwarfId::Struktur)
+            .unwrap();
+        let tech: Vec<_> = struktur
+            .findings
+            .iter()
+            .filter(|f| f.rule_id.0 == technology::RULE_INVENTORY)
+            .collect();
+        assert_eq!(tech.len(), 2);
+        assert_ne!(tech[0].fingerprint, tech[1].fingerprint);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # NetzZwergenWacht Roadmap
 
-Current state on `develop`: **235 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **21 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`.
+Current state on `develop`: **236 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **21 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`.
 
 No capability in this repository has been empirically validated against real applications yet. Empirical evaluation, comparative benchmarking, and product effectiveness studies belong to a separate operation and are explicitly out of scope here.
 
