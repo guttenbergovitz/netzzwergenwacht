@@ -311,6 +311,8 @@ mod tests {
             axe: CollectorOutcome::Skipped {
                 reason: "not requested".to_owned(),
             },
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let mut report = analysis::run_all(&snapshot);
         report.analysers[0].findings.push(Finding {
@@ -440,6 +442,8 @@ mod tests {
             axe: CollectorOutcome::Skipped {
                 reason: "offline".to_owned(),
             },
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let mut report = analysis::run_all(&snapshot);
         report.analysers[0].findings.push(Finding {

@@ -319,6 +319,8 @@ fn operational_performance_handles_thousand_findings_and_rapid_events_under_budg
         axe: CollectorOutcome::Skipped {
             reason: "not collected".to_owned(),
         },
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     };
 
     let mut state = AppState::new(ThemeMode::StandardDark, GlyphSet::Unicode);
@@ -540,7 +542,7 @@ async fn cancelled_run_stops_before_acquisition() {
         max_pages: 10,
         max_depth: 1,
     };
-    let outcome = execute_diagnostic_run_cancellable(
+    let outcome = Box::pin(execute_diagnostic_run_cancellable(
         spec,
         TargetPolicy::PublicOnly,
         ExecutionBudget::default(),
@@ -549,7 +551,7 @@ async fn cancelled_run_stops_before_acquisition() {
         cancel_rx,
         std::path::Path::new(".nzw/memory"),
         std::sync::Arc::new(netzzwergenwacht::intelligence::EmptyProviderRouter),
-    )
+    ))
     .await;
 
     let error = outcome.expect_err("a pre-cancelled run must not complete");
@@ -628,7 +630,7 @@ async fn agentic_investigation_without_a_kommandant_model_fails_explicitly() {
         max_depth: 1,
     };
 
-    let outcome = execute_diagnostic_run_cancellable(
+    let outcome = Box::pin(execute_diagnostic_run_cancellable(
         spec,
         TargetPolicy::PublicOnly,
         ExecutionBudget::default(),
@@ -637,7 +639,7 @@ async fn agentic_investigation_without_a_kommandant_model_fails_explicitly() {
         cancel_rx,
         std::path::Path::new(".nzw/memory"),
         std::sync::Arc::new(netzzwergenwacht::intelligence::EmptyProviderRouter),
-    )
+    ))
     .await;
 
     let error = outcome.expect_err("an unconfigured agentic run must not start");
@@ -714,7 +716,7 @@ async fn reconnaissance_crawl_mode_retains_evidence_and_populates_surface() {
     };
 
     let (sink, _rx) = diagnostic_event_channel(RunId::new("run-scan"));
-    let artefacts = execute_diagnostic_run_cancellable(
+    let artefacts = Box::pin(execute_diagnostic_run_cancellable(
         spec,
         policy,
         ExecutionBudget::default(),
@@ -723,7 +725,7 @@ async fn reconnaissance_crawl_mode_retains_evidence_and_populates_surface() {
         tokio::sync::watch::channel(false).1,
         std::path::Path::new(netzzwergenwacht::patrol::memory::DEFAULT_MEMORY_DIR),
         std::sync::Arc::new(netzzwergenwacht::intelligence::EmptyProviderRouter),
-    )
+    ))
     .await
     .expect("execute reconnaissance crawl");
 

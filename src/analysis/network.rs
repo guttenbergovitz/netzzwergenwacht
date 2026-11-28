@@ -29,6 +29,7 @@ const RULE_RANGE_REQUEST_SUPPORT: &str = "netz.http.range_request_support";
 const RULE_CHARSET_MISMATCH: &str = "netz.http.character_encoding_mismatch";
 const RULE_INVALID_CONTENT_ENCODING: &str = "netz.http.invalid_content_encoding";
 const RULE_INTERMEDIARY_ERROR: &str = "netz.http.intermediary_error_response";
+const RULE_EXTERNAL_REACHABILITY: &str = "netz.links.external_reachability";
 
 const ALL_RULES: &[&str] = &[
     RULE_HTTP_STATUS,
@@ -49,6 +50,7 @@ const ALL_RULES: &[&str] = &[
     RULE_CHARSET_MISMATCH,
     RULE_INVALID_CONTENT_ENCODING,
     RULE_INTERMEDIARY_ERROR,
+    RULE_EXTERNAL_REACHABILITY,
 ];
 
 /// Random-URL baseline and confirmation re-fetch outcome used to detect soft-404 responses
@@ -149,6 +151,7 @@ pub fn analyse_with_baseline(
     check_http_integrity_headers(http, obs.is_some(), &mut findings, &mut checks);
     check_content_encoding_integrity(http, &mut findings, &mut checks);
     check_intermediary_error_response(http, &mut findings, &mut checks);
+    check_external_link_reachability(snapshot, &mut findings, &mut checks);
 
     if let Some(doc) = obs {
         check_soft_error(http, doc, soft_404_baseline, &mut findings, &mut checks);
@@ -1210,6 +1213,109 @@ fn check_intermediary_error_response(
     });
 }
 
+/// Reports external links that failed the opt-in reachability checks.
+///
+/// Third-party state is transient: a failure is "failed when observed by the
+/// auditor", never "this link is broken". Evidence that was not collected
+/// (policy-disabled) renders as skipped, never as an absence claim.
+fn check_external_link_reachability(
+    snapshot: &EvidenceSnapshot,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    use crate::domain::{CollectorOutcome, ExternalLinkStatus, ExternalLinksEvidence};
+
+    let rule_id = RuleId(RULE_EXTERNAL_REACHABILITY.to_owned());
+    let data: &ExternalLinksEvidence = match &snapshot.external_links {
+        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+        CollectorOutcome::Failed { error } => {
+            checks.push(CheckStatus::Unavailable {
+                rule_id,
+                evidence_level: EvidenceLevel::Source,
+                reason: format!("external link reachability collection failed: {error}"),
+            });
+            return;
+        }
+        CollectorOutcome::Skipped { reason } => {
+            checks.push(CheckStatus::Skipped {
+                rule_id,
+                evidence_level: EvidenceLevel::Source,
+                reason: reason.clone(),
+            });
+            return;
+        }
+    };
+
+    let failing: Vec<&crate::domain::ExternalLinkCheck> = data
+        .checks
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.status,
+                ExternalLinkStatus::ClientError
+                    | ExternalLinkStatus::ServerError
+                    | ExternalLinkStatus::Timeout
+                    | ExternalLinkStatus::Error
+            )
+        })
+        .collect();
+
+    if failing.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let sample: Vec<String> = failing
+        .iter()
+        .take(5)
+        .map(|c| match c.status_code {
+            Some(code) => format!("{} (HTTP {code})", c.url),
+            None => format!("{} ({:?})", c.url, c.status),
+        })
+        .collect();
+    let mut summary = format!(
+        "{} of {} checked external links failed when observed by the auditor: {}. \
+         Third-party state is transient; re-check before treating any link as broken.",
+        failing.len(),
+        data.checks.len(),
+        sample.join("; ")
+    );
+    if data.checks_truncated {
+        summary.push_str(" Additional external links were not checked (budget cap).");
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId(RULE_EXTERNAL_REACHABILITY.to_owned()),
+        category: FindingCategory::Reliability,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!(
+            "External links failed reachability checks ({} of {})",
+            failing.len(),
+            data.checks.len()
+        ),
+        summary,
+        evidence_refs: sample
+            .iter()
+            .map(|s| EvidenceRef::new(EvidenceSource::HttpBody, format!("external_link={s}")))
+            .collect(),
+        remediation: Some(
+            "Verify the failing destinations manually; remove or update links that remain dead."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId(RULE_EXTERNAL_REACHABILITY.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1217,6 +1323,116 @@ mod tests {
         AuditTarget, CollectorOutcome, HttpEvidence, Measurement, MeasurementUnit, RedirectHop,
         TargetPolicy,
     };
+
+    fn external_links_outcome(
+        checks: Vec<crate::domain::ExternalLinkCheck>,
+    ) -> CollectorOutcome<crate::domain::ExternalLinksEvidence> {
+        CollectorOutcome::Captured {
+            data: crate::domain::ExternalLinksEvidence {
+                origin_host: "example.com".to_owned(),
+                offered: checks.len(),
+                checks,
+                refused_untrusted: 0,
+                checks_truncated: false,
+            },
+        }
+    }
+
+    fn external_check(
+        url: &str,
+        status: crate::domain::ExternalLinkStatus,
+    ) -> crate::domain::ExternalLinkCheck {
+        crate::domain::ExternalLinkCheck {
+            url: url.to_owned(),
+            status,
+            status_code: None,
+            detail: None,
+        }
+    }
+
+    #[test]
+    fn external_reachability_skipped_when_not_collected() {
+        let snap = make_snapshot(200, 0);
+        let result = analyse(&snap);
+        let check = result
+            .checks
+            .iter()
+            .find(|c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == RULE_EXTERNAL_REACHABILITY));
+        assert!(
+            check.is_some(),
+            "expected skipped reachability check, got: {:?}",
+            result.checks
+        );
+        assert!(
+            !result
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_EXTERNAL_REACHABILITY)
+        );
+    }
+
+    #[test]
+    fn external_reachability_groups_failing_links_into_one_finding() {
+        let mut snap = make_snapshot(200, 0);
+        snap.external_links = external_links_outcome(vec![
+            external_check(
+                "https://a.example/x",
+                crate::domain::ExternalLinkStatus::Success,
+            ),
+            external_check(
+                "https://b.example/y",
+                crate::domain::ExternalLinkStatus::ClientError,
+            ),
+            external_check(
+                "https://c.example/z",
+                crate::domain::ExternalLinkStatus::Timeout,
+            ),
+        ]);
+        let result = analyse(&snap);
+        let findings: Vec<_> = result
+            .findings
+            .iter()
+            .filter(|f| f.rule_id.0 == RULE_EXTERNAL_REACHABILITY)
+            .collect();
+        assert_eq!(findings.len(), 1, "findings: {:?}", result.findings);
+        assert_eq!(findings[0].severity, Severity::Low);
+        assert!(findings[0].summary.contains("failed when observed"));
+        assert!(findings[0].summary.contains("2 of 3"));
+        assert!(
+            result
+                .checks
+                .iter()
+                .any(|c| matches!(c, CheckStatus::Failed { rule_id, .. } if rule_id.0 == RULE_EXTERNAL_REACHABILITY))
+        );
+    }
+
+    #[test]
+    fn external_reachability_passes_when_all_links_succeed() {
+        let mut snap = make_snapshot(200, 0);
+        snap.external_links = external_links_outcome(vec![
+            external_check(
+                "https://a.example/x",
+                crate::domain::ExternalLinkStatus::Success,
+            ),
+            external_check(
+                "https://b.example/y",
+                crate::domain::ExternalLinkStatus::Redirect,
+            ),
+        ]);
+        let result = analyse(&snap);
+        assert!(
+            !result
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_EXTERNAL_REACHABILITY)
+        );
+        assert!(
+            result
+                .checks
+                .iter()
+                .any(|c| matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_EXTERNAL_REACHABILITY))
+        );
+    }
 
     fn make_snapshot(status_code: u16, hops: usize) -> EvidenceSnapshot {
         let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
@@ -1252,6 +1468,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         }
     }
 
@@ -1278,6 +1496,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse(&snapshot);
         assert_eq!(result.findings.len(), 0);

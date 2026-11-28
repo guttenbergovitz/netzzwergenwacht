@@ -38,6 +38,8 @@ fn snapshot_with_browser(browser: CollectorOutcome<BrowserEvidence>) -> Evidence
         axe: CollectorOutcome::Skipped {
             reason: "axe not exercised by this test".to_owned(),
         },
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     }
 }
 

@@ -953,6 +953,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         }
     }
 

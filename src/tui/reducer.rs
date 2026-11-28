@@ -1520,6 +1520,8 @@ mod tests {
             axe: crate::domain::CollectorOutcome::Skipped {
                 reason: "offline".to_owned(),
             },
+            external_links: crate::domain::CollectorOutcome::default(),
+            user_agent_comparisons: crate::domain::CollectorOutcome::default(),
         };
         let mut state = AppState {
             audit_report: Some(crate::analysis::run_all(&snap)),

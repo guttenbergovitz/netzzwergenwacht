@@ -114,6 +114,8 @@ failed subresource requests, horizontal overflow, and broken rendered images."
             browser: outcome.clone(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let browser_result = analysis::browser::analyse(&snap);
         let visual_result = analysis::visual::analyse(&snap);
@@ -357,6 +359,8 @@ impl PortableTool for InspectPagePerformanceTool {
             browser: CollectorOutcome::default(),
             lighthouse: outcome.clone(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let performance_result = analysis::performance::analyse(&snap);
         Ok(PerformanceToolOutput {

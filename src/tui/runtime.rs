@@ -851,7 +851,7 @@ pub async fn execute_diagnostic_run_cancellable(
             }
             let backend = Arc::new(LiveDiagnosticBackend);
             let inv_budget = InvestigationBudget::default();
-            let inv_report = investigation::run_investigation_with_events_and_router(
+            let inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
                 target,
                 objective,
                 policy,
@@ -860,7 +860,7 @@ pub async fn execute_diagnostic_run_cancellable(
                 router.as_ref(),
                 Vec::new(),
                 &sink,
-            )
+            ))
             .await;
 
             let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);

@@ -802,7 +802,7 @@ pub async fn run_patrol_with_router(
                 ..default_inv_budget
             };
             investigation = Some(
-                crate::investigation::run_investigation_with_specialists(
+                Box::pin(crate::investigation::run_investigation_with_specialists(
                     investigation_target,
                     objective,
                     policy,
@@ -810,7 +810,7 @@ pub async fn run_patrol_with_router(
                     Arc::clone(&backend),
                     provider,
                     prior_specialists,
-                )
+                ))
                 .await,
             );
         }

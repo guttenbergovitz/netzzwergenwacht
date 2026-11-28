@@ -173,11 +173,13 @@ fn snapshot() -> EvidenceSnapshot {
         axe: CollectorOutcome::Skipped {
             reason: NO_BROWSER.to_owned(),
         },
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     }
 }
 
 async fn investigate(router: &dyn ProviderRouter) -> InvestigationReport {
-    run_investigation_with_events_and_router(
+    Box::pin(run_investigation_with_events_and_router(
         target(),
         "Verify routing".to_owned(),
         TargetPolicy::PublicOnly,
@@ -188,7 +190,7 @@ async fn investigate(router: &dyn ProviderRouter) -> InvestigationReport {
         router,
         Vec::new(),
         &netzzwergenwacht::events::DiagnosticEventSink::noop(),
-    )
+    ))
     .await
 }
 
@@ -215,7 +217,7 @@ async fn consultation_is_answered_by_the_routed_specialist_model() {
         (DwarfId::Sicherheits, specialist),
     ]);
 
-    let report = investigate(&router).await;
+    let report = Box::pin(investigate(&router)).await;
 
     let recorded = calls.lock().expect("recorded calls").clone();
     assert!(
@@ -247,7 +249,7 @@ async fn a_missing_kommandant_model_stops_the_run_instead_of_substituting() {
         )),
     )]);
 
-    let report = investigate(&router).await;
+    let report = Box::pin(investigate(&router)).await;
 
     assert_eq!(report.state, InvestigationState::PartiallyCompleted);
     assert_eq!(

@@ -1149,7 +1149,8 @@ pub struct AccessibilityTreeSummary {
     pub truncated: bool,
 }
 
-/// Level 2 navigation timing, LCP, CLS, and Long Task telemetry from the browser runtime.
+/// Level 2 navigation timing, LCP, CLS, INP, and Long Task telemetry from the browser runtime.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct PerformanceRuntimeObs {
@@ -1227,6 +1228,28 @@ pub struct PerformanceRuntimeObs {
     /// Maximum single long task duration in milliseconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_long_task_ms: Option<u64>,
+    /// Whether the `event` (Event Timing) observer was installed successfully.
+    #[serde(default)]
+    pub event_timing_observer_installed: bool,
+    /// Interaction to Next Paint (INP) in milliseconds: the largest observed
+    /// interaction latency within the capture window, when at least one
+    /// interaction occurred and the Event Timing observer was installed.
+    ///
+    /// `None` when no interaction occurred or when the observer was not
+    /// installed — never coerced to `0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inp_ms: Option<u64>,
+    /// Number of distinct interactions observed during the capture window,
+    /// when the Event Timing observer was installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_count: Option<usize>,
+    /// Event type of the worst observed interaction (for example `"click"` or
+    /// `"keydown"`), if an interaction occurred.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inp_event_type: Option<String>,
+    /// Tag/selector summary of the worst interaction target, if resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inp_target: Option<String>,
 }
 
 /// Level 2 client-side storage and cookie count summary (counts only, never values).
@@ -1586,6 +1609,90 @@ pub struct AxeEvidence {
     pub incomplete_count: usize,
 }
 
+/// Classification of a single third-party link reachability outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalLinkStatus {
+    /// Final response was 2xx.
+    Success,
+    /// Final response was 3xx after the redirect limit was honoured.
+    Redirect,
+    /// Final response was 4xx.
+    ClientError,
+    /// Final response was 5xx.
+    ServerError,
+    /// The request exceeded the per-request timeout.
+    Timeout,
+    /// DNS, TLS, connection, or other transport failure.
+    Error,
+}
+
+/// One observed third-party link reachability check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExternalLinkCheck {
+    /// Checked absolute URL (fragment stripped).
+    pub url: String,
+    /// Classified outcome.
+    pub status: ExternalLinkStatus,
+    /// Final HTTP status code, when a response was received.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_code: Option<u16>,
+    /// Bounded failure detail (never includes request payload content).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Bounded reachability evidence for external links found on the audited page.
+///
+/// This is third-party evidence: it records what the auditor observed when
+/// contacting other hosts, never a property of the target origin itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct ExternalLinksEvidence {
+    /// Origin host the checked links were considered external to.
+    pub origin_host: String,
+    /// External links offered by the page (before per-host and global caps).
+    pub offered: usize,
+    /// Reachability checks retained (bounded by the collector cap).
+    pub checks: Vec<ExternalLinkCheck>,
+    /// Links refused because their scheme was not `http(s)`.
+    pub refused_untrusted: usize,
+    /// Whether candidate links remained after the global check cap was reached.
+    pub checks_truncated: bool,
+}
+
+/// User-agent profile used for bounded same-origin response comparison (ADR 0035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UserAgentProfile {
+    /// Default `NetzZwergenWacht` auditor user-agent.
+    Default,
+    /// Desktop Chromium browser user-agent.
+    DesktopBrowser,
+    /// Mobile Safari browser user-agent.
+    MobileBrowser,
+    /// Search engine crawler user-agent.
+    SearchCrawler,
+    /// AI agent / LLM crawler user-agent.
+    AiAgent,
+}
+
+/// Comparison result for one [`UserAgentProfile`] fetch against a baseline profile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UserAgentComparison {
+    /// Profile tested.
+    pub profile: UserAgentProfile,
+    /// Observed HTTP status code (`None` if request failed).
+    pub status_code: Option<u16>,
+    /// Captured body byte count.
+    pub body_bytes: usize,
+    /// Primary-content `SimHash`, if sufficient text was captured.
+    pub main_simhash: Option<u64>,
+    /// Whether this profile received a 401/403/406/429 refusal.
+    pub blocked_or_refused: bool,
+    /// Whether this profile diverged materially from the baseline response.
+    pub cloaking_suspected: bool,
+}
+
 /// Immutable snapshot of all collected evidence for a single target audit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceSnapshot {
@@ -1606,6 +1713,12 @@ pub struct EvidenceSnapshot {
     /// Level 2 axe-core accessibility outcome.
     #[serde(default)]
     pub axe: CollectorOutcome<AxeEvidence>,
+    /// Optional, policy-gated third-party external link reachability checks.
+    #[serde(default)]
+    pub external_links: CollectorOutcome<ExternalLinksEvidence>,
+    /// Optional, bounded same-origin user-agent comparison captures (ADR 0035).
+    #[serde(default)]
+    pub user_agent_comparisons: CollectorOutcome<Vec<UserAgentComparison>>,
 }
 
 #[cfg(test)]

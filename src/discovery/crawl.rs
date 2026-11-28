@@ -822,6 +822,8 @@ pub async fn sample_browser_on_crawl(
             axe: CollectorOutcome::Skipped {
                 reason: "not collected in browser sample pass".to_owned(),
             },
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let browser_res = crate::analysis::browser::analyse(&snapshot);
         let func_res = crate::analysis::journeys::analyse_functional_behaviour(&snapshot);

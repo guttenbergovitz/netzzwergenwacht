@@ -14,7 +14,8 @@ use netzzwergenwacht::collection;
 use netzzwergenwacht::config::{self, AppConfig, PolicyConfig, PolicyEvaluation};
 use netzzwergenwacht::doctor;
 use netzzwergenwacht::domain::{
-    AnalyserResult, AuditTarget, CheckStatus, CollectorOutcome, Measurement, Severity, TargetPolicy,
+    AnalyserResult, AuditTarget, CheckStatus, CollectorOutcome, ExecutionBudget, Measurement,
+    Severity, TargetPolicy,
 };
 use netzzwergenwacht::events::DiagnosticRunMode;
 use netzzwergenwacht::persistence::{self, RegressionReport, RenderedTextDiff};
@@ -1746,6 +1747,70 @@ fn remaining_audit_budget(started: std::time::Instant, total: Duration) -> Optio
     if rem.is_zero() { None } else { Some(rem) }
 }
 
+/// Extracts raw link hrefs from a complete, non-truncated HTML body in `snapshot`.
+fn external_link_hrefs(
+    snapshot: &netzzwergenwacht::domain::EvidenceSnapshot,
+) -> Option<Vec<String>> {
+    use netzzwergenwacht::analysis::document::DocumentObservations;
+    use netzzwergenwacht::domain::CollectorOutcome;
+
+    let (CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. }) =
+        &snapshot.http
+    else {
+        return None;
+    };
+    if data.body_truncated {
+        return None;
+    }
+    let is_html = data
+        .headers
+        .iter()
+        .any(|h| h.name.eq_ignore_ascii_case("content-type") && h.value.contains("text/html"));
+    if !is_html {
+        return None;
+    }
+    Some(
+        DocumentObservations::from_html(&data.body_text)
+            .link_hrefs
+            .clone(),
+    )
+}
+
+/// Runs opt-in third-party external link reachability checks when enabled by policy.
+async fn collect_external_links(
+    target: &AuditTarget,
+    snapshot: &netzzwergenwacht::domain::EvidenceSnapshot,
+    policy_cfg: &PolicyConfig,
+    budget: &ExecutionBudget,
+) -> CollectorOutcome<netzzwergenwacht::domain::ExternalLinksEvidence> {
+    if !policy_cfg.external_link_checks {
+        return CollectorOutcome::Skipped {
+            reason:
+                "external link checks disabled by policy ([policy] external_link_checks = false)"
+                    .to_owned(),
+        };
+    }
+    let Some(hrefs) = external_link_hrefs(snapshot) else {
+        return CollectorOutcome::Skipped {
+            reason: "no complete HTML document available for external link extraction".to_owned(),
+        };
+    };
+    let links_budget = ExecutionBudget {
+        audit_timeout: budget.audit_timeout.min(Duration::from_secs(30)),
+        http_timeout: budget.http_timeout.min(Duration::from_secs(10)),
+        max_redirects: 3,
+        max_response_bytes: 8 * 1024,
+        max_concurrency: budget.max_concurrency.clamp(1, 8),
+    };
+    let origin_host = url::Url::parse(target.as_str())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    collection::external_links::ExternalLinkCollector::default()
+        .check_links(&origin_host, hrefs, &links_budget)
+        .await
+}
+
 /// Applies CLI budget overrides to the configured execution budget.
 fn budget_with_overrides(
     app_cfg: &AppConfig,
@@ -1867,6 +1932,8 @@ async fn run_check(
     let origin_probes = collection::ProbeCollector::default()
         .collect_origin_probes(&target, target_pol, &budget, &[])
         .await;
+    snapshot.external_links =
+        collect_external_links(&target, &snapshot, &policy_cfg, &budget).await;
     let mut report = analysis::run_all_with_origin_probes(&snapshot, Some(&origin_probes));
 
     if let Some(history_path) = history
@@ -2519,6 +2586,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = analysis::run_all(&snap);
         let eval = config::evaluate_policy(&report, &PolicyConfig::default());
@@ -2555,6 +2624,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = analysis::run_all(&snap);
         let eval = config::evaluate_policy(&report, &PolicyConfig::default());

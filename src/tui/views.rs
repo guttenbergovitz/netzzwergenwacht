@@ -2173,6 +2173,18 @@ fn build_performance_evidence_lines(
             perf.max_long_task_ms
                 .map_or("unobserved".to_owned(), |v| v.to_string())
         )));
+        let inp_summary = if !perf.event_timing_observer_installed {
+            "INP: observer not installed".to_owned()
+        } else if let Some(inp) = perf.inp_ms {
+            format!(
+                "INP: {} ms ({} interaction(s))",
+                inp,
+                perf.interaction_count.unwrap_or(0)
+            )
+        } else {
+            "INP: no interaction observed".to_owned()
+        };
+        lines.push(Line::from(format!(" {inp_summary}")));
     }
     if let Some(ref cpu) = browser.cpu_profile {
         lines.push(Line::from(""));

@@ -283,6 +283,10 @@ pub struct PolicyConfig {
     pub max_high: Option<usize>,
     /// Permit private/loopback targets (for local testing only).
     pub allow_private: bool,
+    /// Verify external (third-party) link reachability during `check` (ADR 0033).
+    /// Off by default: enabling contacts third-party hosts from the auditor.
+    #[serde(default)]
+    pub external_link_checks: bool,
     /// Optional Level 2 collectors (`"browser"`, `"lighthouse"`, `"axe"`) that must
     /// produce `"captured"` evidence for the quality gate to pass.
     pub require_collectors: Vec<String>,
@@ -580,6 +584,8 @@ pub struct EffectiveConfiguration {
     pub dns_caa_endpoint: Option<String>,
     /// Resolved model route per agent.
     pub routes: Vec<EffectiveRoute>,
+    /// Whether opt-in third-party external link reachability checks are enabled.
+    pub external_link_checks: bool,
 }
 
 impl EffectiveConfiguration {
@@ -609,6 +615,14 @@ impl EffectiveConfiguration {
             format!(
                 "DNS CAA endpoint     : {}",
                 self.dns_caa_endpoint.as_deref().unwrap_or("not configured")
+            ),
+            format!(
+                "External link checks : {}",
+                if self.external_link_checks {
+                    "enabled (third-party hosts will be contacted)"
+                } else {
+                    "disabled (default)"
+                }
             ),
             "Model routing        :".to_owned(),
         ];
@@ -854,6 +868,7 @@ impl AppConfig {
             require_collectors: self.policy.require_collectors.clone(),
             dns_caa_endpoint: self.dns.caa_doh_endpoint.clone(),
             routes: self.effective_routes(),
+            external_link_checks: self.policy.external_link_checks,
         }
     }
 }
@@ -877,6 +892,7 @@ max_concurrency = 2
 fail_on_severity = "high"
 max_critical = 0
 allow_private = true
+external_link_checks = true
 "#;
         let cfg: AppConfig = toml::from_str(raw).unwrap();
         let budget = cfg.execution_budget();
@@ -884,6 +900,7 @@ allow_private = true
         assert_eq!(budget.max_concurrency, 2);
         assert_eq!(cfg.policy.fail_on_severity, Some(Severity::High));
         assert_eq!(cfg.target_policy(), TargetPolicy::AllowPrivate);
+        assert!(cfg.policy.external_link_checks);
     }
 
     #[test]
@@ -913,6 +930,8 @@ allow_private = true
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = analysis::run_all(&snap);
 
@@ -959,6 +978,8 @@ allow_private = true
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = analysis::run_all(&snap);
         let gate = PolicyConfig {

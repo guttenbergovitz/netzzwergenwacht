@@ -2741,6 +2741,8 @@ mod tests {
             axe: CollectorOutcome::Skipped {
                 reason: "unit test".to_owned(),
             },
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = crate::analysis::run_all(&snapshot);
         store

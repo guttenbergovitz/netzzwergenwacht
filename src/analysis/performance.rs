@@ -39,6 +39,7 @@ const RULE_WATERFALL_REDIRECTS: &str = "perf.waterfall.redirect_overhead";
 const RULE_CACHE_ZERO_MAX_AGE: &str = "perf.cache.zero_max_age";
 const RULE_RUNTIME_CLS: &str = "perf.cls.layout_shift_observed";
 const RULE_RUNTIME_LCP: &str = "perf.lcp.slow_element_render";
+const RULE_RUNTIME_INP: &str = "perf.inp.slow_interaction";
 const RULE_FONT_LEGACY_FORMAT: &str = "perf.font.legacy_format";
 const RULE_EXCESSIVE_WEBFONTS: &str = "perf.font.excessive_webfonts";
 const RULE_UNBOUNDED_IMAGE_WEIGHT: &str = "perf.images.unbounded_image_weight";
@@ -1624,7 +1625,86 @@ fn check_runtime_cls_lcp_and_fonts(
         }
     }
 
+    check_runtime_inp(data, findings, checks);
     check_runtime_legacy_fonts(data, findings, checks);
+}
+
+/// Evaluates Event Timing / INP observations under ADR 0034 honesty rules.
+///
+/// INP is undefined without an installed Event Timing observer and at least
+/// one observed interaction; absence of interaction is recorded as `Skipped`,
+/// never as `0` or a passing check.
+fn check_runtime_inp(
+    data: &crate::domain::BrowserEvidence,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let Some(perf) = &data.performance else {
+        return;
+    };
+    let rule_id = RuleId(RULE_RUNTIME_INP.to_owned());
+    if !perf.event_timing_observer_installed {
+        checks.push(CheckStatus::Unavailable {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+            reason: "Event Timing observer was not installed or is unsupported".to_owned(),
+        });
+        return;
+    }
+    let interactions = perf.interaction_count.unwrap_or(0);
+    let Some(inp_ms) = perf.inp_ms.filter(|_| interactions > 0) else {
+        checks.push(CheckStatus::Skipped {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+            reason:
+                "no user interaction observed during the capture window (INP is undefined without interaction)"
+                    .to_owned(),
+        });
+        return;
+    };
+
+    if inp_ms > 200 {
+        let detail = match (perf.inp_event_type.as_deref(), perf.inp_target.as_deref()) {
+            (Some(ev), Some(target)) => format!("{ev} on {target}"),
+            (Some(ev), None) => ev.to_owned(),
+            (None, Some(target)) => target.to_owned(),
+            (None, None) => "observed interaction".to_owned(),
+        };
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Performance,
+            evidence_level: EvidenceLevel::Rendered,
+            kind: FindingKind::Deterministic,
+            severity: if inp_ms > 500 {
+                Severity::High
+            } else {
+                Severity::Medium
+            },
+            confidence: Confidence::High,
+            title: format!("Slow browser INP ({inp_ms} ms)"),
+            summary: format!(
+                "Event Timing observed a worst interaction latency (INP) of {inp_ms} ms across {interactions} laboratory interaction(s) ({detail})."
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::BrowserRuntime,
+                format!("inp_ms={inp_ms};interactions={interactions}"),
+            )],
+            remediation: Some(
+                "Break up long main-thread tasks, defer non-critical event handler work, and yield to the browser between input handling and rendering."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    } else {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    }
 }
 
 fn check_runtime_legacy_fonts(
@@ -2195,6 +2275,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
 
         let result = analyse(&snap);
@@ -2259,6 +2341,8 @@ mod tests {
                 },
             },
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
 
         let result = analyse(&snap);
@@ -2304,6 +2388,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse_with_document(&snap, Some(&obs));
         assert!(
@@ -2358,6 +2444,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse_with_document(&snap, Some(&obs));
         let ids: Vec<&str> = result
@@ -2413,6 +2501,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse(&snap);
         let ids: Vec<&str> = result
@@ -2481,6 +2571,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse_with_document(&snap, Some(&obs));
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2537,6 +2629,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2592,6 +2686,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2656,6 +2752,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2716,6 +2814,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2786,6 +2886,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
@@ -2827,6 +2929,8 @@ mod tests {
             },
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         }
     }
 
@@ -2875,5 +2979,99 @@ mod tests {
         assert!(!finding_ids.contains(&RULE_RUNTIME_CLS));
         assert!(!finding_ids.contains(&RULE_JS_LONG_TASKS));
         assert!(checked_rule_ids(&res.checks).contains(&RULE_RUNTIME_CLS));
+    }
+
+    #[test]
+    fn inp_is_unavailable_when_event_timing_observer_not_installed() {
+        let snap = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            event_timing_observer_installed: false,
+            inp_ms: Some(120),
+            interaction_count: Some(1),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let res = analyse(&snap);
+        assert!(
+            res.checks.iter().any(|c| matches!(
+                c,
+                CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_INP
+            )),
+            "expected Unavailable for uninstalled Event Timing observer, got {:?}",
+            res.checks
+        );
+        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_RUNTIME_INP));
+    }
+
+    #[test]
+    fn inp_is_skipped_when_no_interaction_observed() {
+        let snap = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            event_timing_observer_installed: true,
+            inp_ms: None,
+            interaction_count: Some(0),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let res = analyse(&snap);
+        assert!(
+            res.checks.iter().any(|c| matches!(
+                c,
+                CheckStatus::Skipped { rule_id, reason, .. }
+                    if rule_id.0 == RULE_RUNTIME_INP && reason.contains("no user interaction")
+            )),
+            "expected Skipped without interaction, got {:?}",
+            res.checks
+        );
+        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_RUNTIME_INP));
+    }
+
+    #[test]
+    fn inp_passes_when_within_200ms_and_emits_findings_above_thresholds() {
+        let fast = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            event_timing_observer_installed: true,
+            inp_ms: Some(140),
+            interaction_count: Some(2),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let fast_res = analyse(&fast);
+        assert!(fast_res.checks.iter().any(|c| matches!(
+            c,
+            CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_RUNTIME_INP
+        )));
+        assert!(
+            !fast_res
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+        );
+
+        let medium = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            event_timing_observer_installed: true,
+            inp_ms: Some(320),
+            interaction_count: Some(3),
+            inp_event_type: Some("click".to_owned()),
+            inp_target: Some("button#submit".to_owned()),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let medium_res = analyse(&medium);
+        let med_finding = medium_res
+            .findings
+            .iter()
+            .find(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+            .expect("expected medium INP finding");
+        assert_eq!(med_finding.severity, Severity::Medium);
+        assert!(med_finding.summary.contains("320 ms"));
+        assert!(med_finding.summary.contains("click on button#submit"));
+
+        let slow = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            event_timing_observer_installed: true,
+            inp_ms: Some(640),
+            interaction_count: Some(1),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let slow_res = analyse(&slow);
+        let slow_finding = slow_res
+            .findings
+            .iter()
+            .find(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+            .expect("expected high INP finding");
+        assert_eq!(slow_finding.severity, Severity::High);
     }
 }

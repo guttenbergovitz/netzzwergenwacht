@@ -11,6 +11,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use reqwest::StatusCode;
 use reqwest::redirect::Policy;
 use reqwest::tls::TlsInfo;
+
+pub mod external_links;
 use tokio::net::lookup_host;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -445,20 +447,7 @@ enum ClientSource<'a> {
 }
 
 /// Predefined `User-Agent` profiles for agent-access and cloaking comparisons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UserAgentProfile {
-    /// Default `NetzZwergenWacht` auditor user-agent.
-    Default,
-    /// Desktop Chromium browser user-agent.
-    DesktopBrowser,
-    /// Mobile Safari browser user-agent.
-    MobileBrowser,
-    /// Search engine crawler user-agent.
-    SearchCrawler,
-    /// AI agent / LLM crawler user-agent.
-    AiAgent,
-}
+pub use crate::domain::{UserAgentComparison, UserAgentProfile};
 
 impl UserAgentProfile {
     /// HTTP `User-Agent` string sent for this profile.
@@ -478,23 +467,6 @@ impl UserAgentProfile {
             Self::AiAgent => "GPTBot/1.0 (+https://openai.com/gptbot)",
         }
     }
-}
-
-/// Comparison result for one [`UserAgentProfile`] fetch against a baseline profile.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct UserAgentComparison {
-    /// Profile tested.
-    pub profile: UserAgentProfile,
-    /// Observed HTTP status code (`None` if request failed).
-    pub status_code: Option<u16>,
-    /// Captured body byte count.
-    pub body_bytes: usize,
-    /// Primary-content `SimHash`, if sufficient text was captured.
-    pub main_simhash: Option<u64>,
-    /// Whether this profile received a 401/403/406/429 refusal.
-    pub blocked_or_refused: bool,
-    /// Whether this profile diverged materially from the baseline response (cloaking signal).
-    pub cloaking_suspected: bool,
 }
 
 /// Evaluates whether `candidate` response exhibits access refusal or cloaking relative to `baseline`.
@@ -905,6 +877,8 @@ async fn collect_http_with_source(
         browser: CollectorOutcome::default(),
         lighthouse: CollectorOutcome::default(),
         axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     }
 }
 

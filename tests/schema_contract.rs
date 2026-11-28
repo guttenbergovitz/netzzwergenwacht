@@ -88,6 +88,8 @@ fn audit_report_generates_valid_json_schema_and_roundtrips() {
         browser: CollectorOutcome::default(),
         lighthouse: CollectorOutcome::default(),
         axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     };
 
     let report = analysis::run_all(&snapshot);

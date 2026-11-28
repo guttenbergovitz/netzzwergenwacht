@@ -561,8 +561,16 @@ pub async fn run_investigation(
     backend: Arc<dyn DiagnosticBackend>,
     llm: &dyn LlmProvider,
 ) -> InvestigationReport {
-    run_investigation_with_specialists(target, objective, policy, budget, backend, llm, Vec::new())
-        .await
+    Box::pin(run_investigation_with_specialists(
+        target,
+        objective,
+        policy,
+        budget,
+        backend,
+        llm,
+        Vec::new(),
+    ))
+    .await
 }
 
 /// Executes the multi-turn `KommandantZwerg` investigation loop seeded with
@@ -576,7 +584,7 @@ pub async fn run_investigation_with_specialists(
     llm: &dyn LlmProvider,
     prior_specialists: Vec<SpecialistContribution>,
 ) -> InvestigationReport {
-    run_investigation_with_events(
+    Box::pin(run_investigation_with_events(
         target,
         objective,
         policy,
@@ -585,7 +593,7 @@ pub async fn run_investigation_with_specialists(
         llm,
         prior_specialists,
         &crate::events::DiagnosticEventSink::noop(),
-    )
+    ))
     .await
 }
 
@@ -602,7 +610,7 @@ pub async fn run_investigation_with_events(
     prior_specialists: Vec<SpecialistContribution>,
     sink: &crate::events::DiagnosticEventSink,
 ) -> InvestigationReport {
-    run_investigation_with_events_and_router(
+    Box::pin(run_investigation_with_events_and_router(
         target,
         objective,
         policy,
@@ -611,7 +619,7 @@ pub async fn run_investigation_with_events(
         &SingleProviderRouter(llm),
         prior_specialists,
         sink,
-    )
+    ))
     .await
 }
 
@@ -2141,6 +2149,8 @@ mod tests {
                 browser: CollectorOutcome::default(),
                 lighthouse: CollectorOutcome::default(),
                 axe: CollectorOutcome::default(),
+                external_links: CollectorOutcome::default(),
+                user_agent_comparisons: CollectorOutcome::default(),
             };
             Box::pin(async move { snap })
         }
@@ -2604,6 +2614,8 @@ mod tests {
                 browser: CollectorOutcome::default(),
                 lighthouse: CollectorOutcome::default(),
                 axe: CollectorOutcome::default(),
+                external_links: CollectorOutcome::default(),
+                user_agent_comparisons: CollectorOutcome::default(),
             };
             Box::pin(async move { snap })
         }

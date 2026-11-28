@@ -544,6 +544,8 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
         browser: outcome,
         lighthouse: CollectorOutcome::default(),
         axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     };
     assert_eq!(
         query_interactive_elements(&snapshot, &InteractiveElementFilter::default(), 0).status,

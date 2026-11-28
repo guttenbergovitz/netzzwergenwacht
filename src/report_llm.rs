@@ -215,6 +215,8 @@ mod tests {
             browser: CollectorOutcome::default(),
             lighthouse: CollectorOutcome::default(),
             axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
         };
         let report = crate::analysis::run_all(&snap);
         let assessment = assess_from_analysers(&report.analysers, true, Vec::new());

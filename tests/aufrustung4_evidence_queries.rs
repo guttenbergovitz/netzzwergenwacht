@@ -787,6 +787,8 @@ fn captured_snapshot() -> EvidenceSnapshot {
         axe: CollectorOutcome::Skipped {
             reason: "not collected".to_owned(),
         },
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
     }
 }
 

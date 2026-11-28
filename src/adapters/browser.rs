@@ -375,7 +375,7 @@ function findBrowser() {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: `window.__nzwCspViolations = [];
       window.addEventListener('securitypolicyviolation', (e) => { if (window.__nzwCspViolations.length < 50) window.__nzwCspViolations.push({ directive: e.violatedDirective || '', blocked_uri: e.blockedURI || '', source_file: e.sourceFile || null, line_number: e.lineNumber || null }); });
-      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, shiftCount: 0, shifts: [], errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false };
+      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, shiftCount: 0, shifts: [], errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, inpMs: null, interactionCount: 0, inpEventType: null, inpTarget: null, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false, eventTimingObserverInstalled: false };
       window.addEventListener('error', () => { window.__nzwPerf.errors += 1; }, true);
       window.addEventListener('unhandledrejection', () => { window.__nzwPerf.errors += 1; });
       const nzwNodePath = (node) => {
@@ -444,6 +444,25 @@ function findBrowser() {
           }
         }).observe({ type: 'longtask', buffered: true });
         window.__nzwPerf.longTaskObserverInstalled = true;
+      } catch {}
+      try {
+        const seenInteractions = new Set();
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) {
+            if (typeof e.interactionId !== 'number' || e.interactionId <= 0) continue;
+            seenInteractions.add(e.interactionId);
+            window.__nzwPerf.interactionCount = seenInteractions.size;
+            const d = Math.round(e.duration || 0);
+            if (window.__nzwPerf.inpMs === null || d > window.__nzwPerf.inpMs) {
+              window.__nzwPerf.inpMs = d;
+              window.__nzwPerf.inpEventType = e.name || null;
+              window.__nzwPerf.inpTarget = e.target && e.target.tagName
+                ? (e.target.tagName.toLowerCase() + (e.target.id ? '#' + e.target.id : ''))
+                : null;
+            }
+          }
+        }).observe({ type: 'event', buffered: true, durationThreshold: 16 });
+        window.__nzwPerf.eventTimingObserverInstalled = true;
       } catch {}`,
     });
     if (sessionPolicy === 'public_only') {
@@ -778,6 +797,11 @@ function findBrowser() {
           long_task_count: p.longTaskObserverInstalled ? p.longTaskCount : null,
           long_task_total_ms: p.longTaskObserverInstalled ? p.longTaskTotalMs : null,
           max_long_task_ms: p.longTaskObserverInstalled ? p.maxLongTaskMs : null,
+          event_timing_observer_installed: Boolean(p.eventTimingObserverInstalled),
+          inp_ms: p.eventTimingObserverInstalled && p.interactionCount > 0 ? p.inpMs : null,
+          interaction_count: p.eventTimingObserverInstalled ? p.interactionCount : null,
+          inp_event_type: p.eventTimingObserverInstalled && p.interactionCount > 0 ? (p.inpEventType || null) : null,
+          inp_target: p.eventTimingObserverInstalled && p.interactionCount > 0 ? (p.inpTarget || null) : null,
         } : null;
         let safeCount = (fn) => { try { return fn(); } catch { return 0; } };
         const storageSummary = {
@@ -1534,10 +1558,19 @@ pub fn parse_browser_outcome(raw: &str) -> CollectorOutcome<BrowserEvidence> {
 /// Returns an error string if the payload is not valid [`BrowserEvidence`] JSON
 /// or has an empty `final_url`.
 pub fn parse_browser_json(raw: &str) -> Result<BrowserEvidence, String> {
-    let evidence: BrowserEvidence =
+    let mut evidence: BrowserEvidence =
         serde_json::from_str(raw).map_err(|e| format!("invalid browser evidence JSON: {e}"))?;
     if evidence.final_url.trim().is_empty() {
         return Err("browser evidence JSON has empty `final_url`".to_owned());
+    }
+    if let Some(perf) = &mut evidence.performance
+        && (!perf.event_timing_observer_installed || perf.interaction_count.unwrap_or(0) == 0)
+    {
+        // ADR 0034: INP is undefined without an installed observer and at least
+        // one observed interaction; never coerce absence to 0.
+        perf.inp_ms = None;
+        perf.inp_event_type = None;
+        perf.inp_target = None;
     }
     Ok(evidence)
 }
@@ -1649,5 +1682,46 @@ mod tests {
             }
             other => panic!("expected Partial outcome, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_browser_json_gates_inp_on_observer_and_interaction_count() {
+        let no_interaction = r#"{
+            "final_url": "https://example.org/",
+            "console_errors": [],
+            "failed_requests": [],
+            "viewports": [],
+            "performance": {
+                "event_timing_observer_installed": true,
+                "inp_ms": 0,
+                "interaction_count": 0,
+                "inp_event_type": "click"
+            }
+        }"#;
+        let parsed = parse_browser_json(no_interaction).expect("valid JSON");
+        let perf = parsed.performance.expect("performance");
+        assert!(perf.event_timing_observer_installed);
+        assert_eq!(perf.inp_ms, None);
+        assert_eq!(perf.inp_event_type, None);
+
+        let with_interaction = r#"{
+            "final_url": "https://example.org/",
+            "console_errors": [],
+            "failed_requests": [],
+            "viewports": [],
+            "performance": {
+                "event_timing_observer_installed": true,
+                "inp_ms": 245,
+                "interaction_count": 2,
+                "inp_event_type": "click",
+                "inp_target": "button#go"
+            }
+        }"#;
+        let parsed = parse_browser_json(with_interaction).expect("valid JSON");
+        let perf = parsed.performance.expect("performance");
+        assert_eq!(perf.inp_ms, Some(245));
+        assert_eq!(perf.interaction_count, Some(2));
+        assert_eq!(perf.inp_event_type.as_deref(), Some("click"));
+        assert_eq!(perf.inp_target.as_deref(), Some("button#go"));
     }
 }
