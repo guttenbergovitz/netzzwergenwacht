@@ -404,6 +404,105 @@ pub enum CrawlStrategy {
 /// Callback receiving [`CrawlProgressEvent`]s while a crawl is in flight.
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
+/// Persisted HTTP validators (`ETag`, `Last-Modified`) keyed by page URL.
+pub type KnownValidators = std::collections::BTreeMap<String, (Option<String>, Option<String>)>;
+
+/// Prior page evidence keyed by page URL, used to rehydrate `304 Not Modified` responses.
+pub type PriorPageCache = std::collections::BTreeMap<String, CachedPageEvidence>;
+
+static NO_VALIDATORS: KnownValidators = KnownValidators::new();
+static NO_PRIOR_CACHE: PriorPageCache = PriorPageCache::new();
+
+fn ignore_progress(_event: CrawlProgressEvent) {}
+
+/// Everything one crawl needs, with safe defaults for everything optional.
+///
+/// A request replaces a ladder of near-identical entry points that each added one more
+/// positional argument. Start from [`CrawlRequest::new`] and add only what the caller has:
+/// persisted validators and cache, a strategy, checkpoint persistence, or a progress observer.
+pub struct CrawlRequest<'a> {
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    strategy: CrawlStrategy,
+    known_validators: &'a KnownValidators,
+    prior_cache: &'a PriorPageCache,
+    checkpoint: Option<(&'a crate::evidence_store::EvidenceStore, Option<&'a str>)>,
+    observer: CrawlObserver<'a>,
+}
+
+impl<'a> CrawlRequest<'a> {
+    /// Creates a request for a plain HTTP crawl with no cache, checkpoint or observer.
+    #[must_use]
+    pub fn new(
+        seed: AuditTarget,
+        crawl_budget: CrawlBudget,
+        exec_budget: ExecutionBudget,
+        policy: TargetPolicy,
+    ) -> Self {
+        Self {
+            seed,
+            crawl_budget,
+            exec_budget,
+            policy,
+            strategy: CrawlStrategy::Http,
+            known_validators: &NO_VALIDATORS,
+            prior_cache: &NO_PRIOR_CACHE,
+            checkpoint: None,
+            observer: &ignore_progress,
+        }
+    }
+
+    /// Reuses persisted validators and prior page evidence for conditional revalidation.
+    #[must_use]
+    pub fn with_cache(
+        mut self,
+        known_validators: &'a KnownValidators,
+        prior_cache: &'a PriorPageCache,
+    ) -> Self {
+        self.known_validators = known_validators;
+        self.prior_cache = prior_cache;
+        self
+    }
+
+    /// Selects how page discovery acquires DOM links and routes.
+    #[must_use]
+    pub fn with_strategy(mut self, strategy: CrawlStrategy) -> Self {
+        self.strategy = strategy;
+        self
+    }
+
+    /// Persists crawl checkpoints in `store` so an interrupted scan can resume.
+    #[must_use]
+    pub fn with_checkpoint(
+        mut self,
+        store: &'a crate::evidence_store::EvidenceStore,
+        run_id: Option<&'a str>,
+    ) -> Self {
+        self.checkpoint = Some((store, run_id));
+        self
+    }
+
+    /// Reports acquisition progress to `observer` while the crawl runs.
+    ///
+    /// The observer is called from the scheduler as pages are admitted and completed, so work
+    /// done inside it must be cheap: it runs between acquisitions, not concurrently with them.
+    #[must_use]
+    pub fn with_observer(mut self, observer: CrawlObserver<'a>) -> Self {
+        self.observer = observer;
+        self
+    }
+}
+
+/// Performs a bounded, concurrent, same-origin crawl described by `request`.
+///
+/// Scheduling, deduplication and queue bounds live in the private crawl scheduler and in
+/// [`frontier`]; this entry point exists so callers do not depend on the implementation.
+pub async fn crawl(request: CrawlRequest<'_>) -> CrawlSummary {
+    crawl::run_crawl(request).await
+}
+
 /// Version of the deterministic analysis rule set baked into [`CachedPageEvidence`].
 ///
 /// Bumping this invalidates persisted `304 Not Modified` snapshots after rule changes.
@@ -1115,15 +1214,14 @@ pub fn aggregate_analysis_totals_with_graph(
 
 /// Performs a bounded, concurrent, same-origin crawl starting from `seed`.
 ///
-/// Scheduling, deduplication and queue bounds live in the private crawl scheduler and in
-/// [`frontier`]; this entry point exists so callers do not depend on the implementation.
+/// Shorthand for [`crawl`] with a default [`CrawlRequest`].
 pub async fn crawl_and_cluster(
     seed: AuditTarget,
     crawl_budget: CrawlBudget,
     exec_budget: ExecutionBudget,
     policy: TargetPolicy,
 ) -> CrawlSummary {
-    crawl_and_cluster_with_progress(seed, crawl_budget, exec_budget, policy, &|_event| {}).await
+    crawl(CrawlRequest::new(seed, crawl_budget, exec_budget, policy)).await
 }
 
 /// Extracts deduplicated external `http(s)` `<a href>` targets discovered on `base`.
@@ -1162,116 +1260,6 @@ pub fn discover_external_links(base: &AuditTarget, obs: &DocumentObservations) -
         }
     }
     out
-}
-
-/// Performs a bounded, concurrent, same-origin crawl reusing persisted HTTP validators
-/// (`ETag` / `Last-Modified`) for conditional revalidation when available.
-pub async fn crawl_and_cluster_with_validators(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-) -> CrawlSummary {
-    crawl::crawl_concurrently_with_validators(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        &|_event| {},
-        known_validators,
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl reusing persisted HTTP validators
-/// (`ETag` / `Last-Modified`) and prior page evidence to rehydrate `304 Not Modified` responses.
-pub async fn crawl_and_cluster_with_cache(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
-) -> CrawlSummary {
-    crawl_and_cluster_with_strategy(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        known_validators,
-        prior_cache,
-        CrawlStrategy::Http,
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl with an explicit [`CrawlStrategy`]
-/// (`Http`, `Adaptive`, or `Rendered`), persisted HTTP validators, and prior page cache.
-pub async fn crawl_and_cluster_with_strategy(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
-    strategy: CrawlStrategy,
-) -> CrawlSummary {
-    crawl::crawl_concurrently_with_strategy(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        &|_event| {},
-        known_validators,
-        prior_cache,
-        strategy,
-    )
-    .await
-}
-
-/// Crawls a same-origin application with optional [`crate::evidence_store::EvidenceStore`]
-/// checkpoint persistence for streaming progress and interrupted-scan recovery.
-#[allow(clippy::too_many_arguments)]
-pub async fn crawl_and_cluster_with_persistence(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
-    strategy: CrawlStrategy,
-    store: Option<&crate::evidence_store::EvidenceStore>,
-    run_id: Option<&str>,
-) -> CrawlSummary {
-    crawl::crawl_concurrently_with_persistence(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        &|_event| {},
-        known_validators,
-        prior_cache,
-        strategy,
-        store,
-        run_id,
-    )
-    .await
-}
-
-/// Performs a bounded crawl while reporting acquisition progress to `observer`.
-///
-/// The observer is called from the scheduler as pages are admitted and completed, so a caller
-/// can surface live progress instead of waiting for the final [`CrawlSummary`]. Observer work
-/// must be cheap: it runs between acquisitions, not concurrently with them.
-pub async fn crawl_and_cluster_with_progress(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: CrawlObserver<'_>,
-) -> CrawlSummary {
-    crawl::crawl_concurrently(seed, crawl_budget, exec_budget, policy, observer).await
 }
 
 pub(crate) fn build_captured_graph_input(

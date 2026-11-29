@@ -15,7 +15,7 @@ use super::frontier::{CrawlFrontier, DiscoverySource, EnqueueOutcome};
 use super::resources::{self, ResourceCoverage, ResourceObservation, ResourceRef, ResourceStatus};
 use super::robots;
 use super::{
-    CrawlBudget, CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType,
+    CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType,
     aggregate_analysis_totals_with_graph, build_captured_graph_input, classify_page,
     cluster_systemic_issues, discover_same_origin_links, prioritise_representative_urls,
     unreachable_graph_input,
@@ -612,113 +612,27 @@ fn extract_page_validator(
     })
 }
 
-/// Performs a bounded, concurrent, same-origin crawl starting from `seed`.
-pub(super) async fn crawl_concurrently(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: super::CrawlObserver<'_>,
-) -> CrawlSummary {
-    crawl_concurrently_with_validators(
+/// Runs the bounded, concurrent, same-origin crawl described by `request`.
+///
+/// Optional [`crate::evidence_store::EvidenceStore`] checkpoint persistence provides streaming
+/// progress and interrupted-scan recovery.
+#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
+pub(super) async fn run_crawl(request: super::CrawlRequest<'_>) -> CrawlSummary {
+    let super::CrawlRequest {
         seed,
         crawl_budget,
         exec_budget,
         policy,
-        observer,
-        &std::collections::BTreeMap::new(),
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators.
-pub(super) async fn crawl_concurrently_with_validators(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: super::CrawlObserver<'_>,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-) -> CrawlSummary {
-    crawl_concurrently_with_cache(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        observer,
-        known_validators,
-        &std::collections::BTreeMap::new(),
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators
-/// and cached page evidence for `304 Not Modified` rehydration.
-pub(super) async fn crawl_concurrently_with_cache(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: super::CrawlObserver<'_>,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
-) -> CrawlSummary {
-    crawl_concurrently_with_strategy(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        observer,
-        known_validators,
-        prior_cache,
-        super::CrawlStrategy::Http,
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl with an explicit [`super::CrawlStrategy`]
-/// (`Http`, `Adaptive`, or `Rendered`), persisted HTTP validators, and prior page cache.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The scheduler loop is one state machine; splitting it hides invariants.
-pub(super) async fn crawl_concurrently_with_strategy(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: super::CrawlObserver<'_>,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
-    strategy: super::CrawlStrategy,
-) -> CrawlSummary {
-    crawl_concurrently_with_persistence(
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        observer,
-        known_validators,
-        prior_cache,
         strategy,
-        None,
-        None,
-    )
-    .await
-}
-
-/// Performs a bounded, concurrent, same-origin crawl with optional [`crate::evidence_store::EvidenceStore`]
-/// checkpoint persistence for streaming progress and interrupted-scan recovery.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The scheduler loop is one state machine; splitting it hides invariants.
-pub(super) async fn crawl_concurrently_with_persistence(
-    seed: AuditTarget,
-    crawl_budget: CrawlBudget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-    observer: super::CrawlObserver<'_>,
-    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
-    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
-    strategy: super::CrawlStrategy,
-    store: Option<&crate::evidence_store::EvidenceStore>,
-    run_id: Option<&str>,
-) -> CrawlSummary {
+        known_validators,
+        prior_cache,
+        checkpoint,
+        observer,
+    } = request;
+    let (store, run_id) = match checkpoint {
+        Some((evidence_store, run_id)) => (Some(evidence_store), run_id),
+        None => (None, None),
+    };
     let started = Instant::now();
     let crawl_deadline = tokio::time::Instant::from_std(started) + crawl_budget.max_duration;
     let global_limit = exec_budget.max_concurrency.max(1);
@@ -1643,8 +1557,24 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::discovery::CrawlBudget;
     use crate::discovery::RobotsOutcome;
     use crate::domain::TargetPolicy;
+
+    /// Crawls with only an observer, the common shape for scheduler tests.
+    async fn crawl_concurrently(
+        seed: AuditTarget,
+        crawl_budget: CrawlBudget,
+        exec_budget: ExecutionBudget,
+        policy: TargetPolicy,
+        observer: super::super::CrawlObserver<'_>,
+    ) -> CrawlSummary {
+        run_crawl(
+            super::super::CrawlRequest::new(seed, crawl_budget, exec_budget, policy)
+                .with_observer(observer),
+        )
+        .await
+    }
 
     struct Fixture {
         addr: std::net::SocketAddr,
@@ -1834,25 +1764,24 @@ mod tests {
             .unwrap();
 
         let events = Mutex::new(Vec::new());
-        let _ = crawl_concurrently_with_persistence(
-            seed,
-            CrawlBudget {
-                max_pages: 1,
-                max_depth: 0,
-                max_duration: Duration::from_secs(20),
-            },
-            ExecutionBudget::default(),
-            TargetPolicy::AllowPrivate,
-            &|event| {
-                if let Ok(mut seen) = events.lock() {
-                    seen.push(event);
-                }
-            },
-            &std::collections::BTreeMap::new(),
-            &std::collections::BTreeMap::new(),
-            crate::discovery::CrawlStrategy::default(),
-            Some(&store),
-            None,
+        let record = |event| {
+            if let Ok(mut seen) = events.lock() {
+                seen.push(event);
+            }
+        };
+        let _ = run_crawl(
+            super::super::CrawlRequest::new(
+                seed,
+                CrawlBudget {
+                    max_pages: 1,
+                    max_depth: 0,
+                    max_duration: Duration::from_secs(20),
+                },
+                ExecutionBudget::default(),
+                TargetPolicy::AllowPrivate,
+            )
+            .with_checkpoint(&store, None)
+            .with_observer(&record),
         )
         .await;
 
@@ -2412,14 +2341,14 @@ mod tests {
             }
         }
 
-        let warm = crawl_concurrently_with_cache(
-            seed,
-            crawl_budget,
-            ExecutionBudget::default(),
-            TargetPolicy::AllowPrivate,
-            &|_event| {},
-            &known_validators,
-            &prior_cache,
+        let warm = run_crawl(
+            super::super::CrawlRequest::new(
+                seed,
+                crawl_budget,
+                ExecutionBudget::default(),
+                TargetPolicy::AllowPrivate,
+            )
+            .with_cache(&known_validators, &prior_cache),
         )
         .await;
 

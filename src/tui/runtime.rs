@@ -1058,12 +1058,9 @@ async fn crawl_with_progress(
             );
         }
     };
-    crate::discovery::crawl_and_cluster_with_progress(
-        target,
-        crawl_budget,
-        budget,
-        policy,
-        &observer,
+    crate::discovery::crawl(
+        crate::discovery::CrawlRequest::new(target, crawl_budget, budget, policy)
+            .with_observer(&observer),
     )
     .await
 }

@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Replaced the `crawl_and_cluster_with_*` entry-point ladder with `discovery::CrawlRequest` and `discovery::crawl`. `crawl_and_cluster` remains as shorthand; the unused `_with_validators`, `_with_cache`, `_with_strategy`, `_with_persistence` and `_with_progress` variants are removed.
+
 - Corrected the documented rule count to 296 and added `tests/rule_catalogue.rs`, which fails when rule identifiers are duplicated, malformed or undeclared, or when the published count drifts from the code.
 
 - Raised the minimum supported Rust version to 1.100 and pinned the toolchain in `rust-toolchain.toml`. CI builds on the pinned toolchain and runs a non-blocking `stable` canary job.

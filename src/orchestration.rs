@@ -18,8 +18,7 @@ use crate::analysis::{self, AuditReport, RuleSelection};
 use crate::brigade::DwarfId;
 use crate::collection::{self, ExternalLinkCheck};
 use crate::discovery::{
-    CrawlBudget, CrawlStrategy, CrawlSummary, crawl_and_cluster_with_persistence,
-    sample_browser_on_crawl,
+    CrawlBudget, CrawlRequest, CrawlStrategy, CrawlSummary, crawl, sample_browser_on_crawl,
 };
 use crate::domain::{
     AnalyserResult, AuditTarget, CollectorOutcome, EvidenceSnapshot, ExecutionBudget, TargetPolicy,
@@ -127,17 +126,20 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     };
     let mut summary = if let Ok(summary) = timeout_at(
         deadline,
-        crawl_and_cluster_with_persistence(
-            req.target.clone(),
-            bounded_crawl_budget,
-            bounded_exec_budget,
-            req.policy,
-            &known_validators,
-            &prior_cache,
-            req.strategy,
-            checkpoint_store.as_ref(),
-            None,
-        ),
+        crawl({
+            let request = CrawlRequest::new(
+                req.target.clone(),
+                bounded_crawl_budget,
+                bounded_exec_budget,
+                req.policy,
+            )
+            .with_cache(&known_validators, &prior_cache)
+            .with_strategy(req.strategy);
+            match checkpoint_store.as_ref() {
+                Some(store) => request.with_checkpoint(store, None),
+                None => request,
+            }
+        }),
     )
     .await
     {
