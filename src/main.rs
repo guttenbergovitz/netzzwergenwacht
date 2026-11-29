@@ -600,6 +600,10 @@ impl ScanReport {
                 ));
             }
         }
+        if !self.quality_assessment.fix_first.is_empty() {
+            lines.push(String::new());
+            lines.extend(format_fix_first_table(&self.quality_assessment.fix_first));
+        }
         lines.push(String::new());
         match (&self.stored_at, &self.store_error) {
             (Some(path), _) => lines.push(format!("  Evidence retained:   {path}")),
@@ -2524,6 +2528,12 @@ fn print_text_report(
             );
         }
     }
+    if !assessment.fix_first.is_empty() {
+        println!();
+        for line in format_fix_first_table(&assessment.fix_first) {
+            println!("{line}");
+        }
+    }
 
     for analyser in &report.analysers {
         if analyser.findings.is_empty() {
@@ -2546,6 +2556,29 @@ fn print_text_report(
 
     println!("\nThe dwarfs have spoken. Evidence attached.\n");
     println!("{MOTTO}");
+}
+
+fn format_fix_first_table(
+    items: &[netzzwergenwacht::analysis::assessment::RemediationPriorityItem],
+) -> Vec<String> {
+    let mut lines = vec![
+        "## Fix First".to_owned(),
+        "| # | Severity | Rule | Issue | Pages | Verification |".to_owned(),
+        "| --- | --- | --- | --- | --- | --- |".to_owned(),
+    ];
+    for item in items {
+        lines.push(format!(
+            "| {} | {:?} | `{}` | {} | {} ({}%) | {} |",
+            item.rank,
+            item.severity,
+            item.rule_id,
+            item.title.replace('|', "\\|"),
+            item.affected_pages,
+            item.affected_page_pct,
+            item.verification_hint.replace('|', "\\|"),
+        ));
+    }
+    lines
 }
 
 fn summarise_analyser(report: &AuditReport, analyser: &AnalyserResult) -> (&'static str, String) {

@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use crate::analysis::AuditReport;
-use crate::analysis::assessment::{DomainVerdict, QualityAssessment};
+use crate::analysis::assessment::{DomainVerdict, QualityAssessment, RemediationPriorityItem};
 use crate::brigade::{MOTTO, profile};
 use crate::discovery::{
     CrawlCoverage, ResourceKind, ResourceObservation, ResourceStatus, SystemicIssue,
@@ -167,6 +167,7 @@ pub fn render_audit_html(report: &AuditReport, assessment: &QualityAssessment) -
 
     render_summary_cards(&mut body, report);
     render_blockers_section(&mut body, assessment, Some(report));
+    render_fix_first_section(&mut body, &assessment.fix_first);
     render_domains_section(&mut body, assessment);
     render_collectors_section(&mut body, report);
     render_findings_section(&mut body, report);
@@ -227,6 +228,7 @@ pub fn render_scan_html(input: &ScanHtmlInput<'_>) -> String {
     );
 
     render_blockers_section(&mut body, input.quality_assessment, None);
+    render_fix_first_section(&mut body, &input.quality_assessment.fix_first);
     render_systemic_issues_section(&mut body, input.systemic_issues);
     render_graph_results_section(&mut body, input.graph_results);
     render_domains_section(&mut body, input.quality_assessment);
@@ -535,6 +537,32 @@ fn render_blockers_section(
         }
     }
     let _ = writeln!(out, "</ul></section>");
+}
+
+fn render_fix_first_section(out: &mut String, items: &[RemediationPriorityItem]) {
+    if items.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "<section class=\"panel\"><h2>Fix First</h2>\
+         <table><thead><tr><th>#</th><th>Severity</th><th>Rule</th><th>Issue</th><th>Pages</th><th>Verification</th></tr></thead><tbody>"
+    );
+    for item in items {
+        let _ = writeln!(
+            out,
+            "<tr><td>{}</td><td><span class=\"sev {}\">{:?}</span></td><td><code>{}</code></td><td>{}</td><td>{} ({}%)</td><td>{}</td></tr>",
+            item.rank,
+            severity_class(item.severity),
+            item.severity,
+            escape_html(&item.rule_id),
+            escape_html(&item.title),
+            item.affected_pages,
+            item.affected_page_pct,
+            escape_html(&item.verification_hint),
+        );
+    }
+    let _ = writeln!(out, "</tbody></table></section>");
 }
 
 fn find_remediation_for_blocker<'a>(report: &'a AuditReport, blocker: &str) -> Option<&'a str> {
@@ -873,6 +901,15 @@ fn render_limitations_section(out: &mut String, limitations: &[String]) {
         let _ = writeln!(out, "<li>{}</li>", escape_html(lim));
     }
     let _ = writeln!(out, "</ul></section>");
+}
+
+const fn severity_class(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical => "sev-crit",
+        Severity::High => "sev-high",
+        Severity::Medium => "sev-med",
+        Severity::Low | Severity::Info => "sev-low",
+    }
 }
 
 const fn verdict_class(verdict: DomainVerdict) -> &'static str {
@@ -1257,5 +1294,51 @@ mod tests {
         assert!(html.contains("https://example.com/"));
         assert!(!html.contains("http://<bad>"));
         assert!(html.contains("http://&lt;bad&gt;"));
+    }
+
+    #[test]
+    fn render_audit_html_includes_fix_first_table() {
+        let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+        let snapshot = EvidenceSnapshot {
+            target,
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Failed {
+                error: "offline".to_owned(),
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "offline".to_owned(),
+            },
+            browser: CollectorOutcome::Skipped {
+                reason: "offline".to_owned(),
+            },
+            lighthouse: CollectorOutcome::Skipped {
+                reason: "offline".to_owned(),
+            },
+            axe: CollectorOutcome::Skipped {
+                reason: "offline".to_owned(),
+            },
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        };
+        let report = analysis::run_all(&snapshot);
+        let mut assessment = crate::analysis::assessment::assess_audit_report(&report);
+        assessment.fix_first.push(RemediationPriorityItem {
+            rank: 1,
+            rule_id: "sec.headers.hsts".to_owned(),
+            title: "Missing HSTS header".to_owned(),
+            scope: crate::analysis::assessment::DefectScope::ConfirmedSharedCause,
+            severity: Severity::High,
+            confidence: crate::domain::Confidence::High,
+            release_blocker: true,
+            affected_pages: 1,
+            affected_page_pct: 100,
+            verification_hint: "Add Strict-Transport-Security".to_owned(),
+            sample_locations: vec![],
+            priority_score: 100,
+        });
+        let html = render_audit_html(&report, &assessment);
+        assert!(html.contains("<h2>Fix First</h2>"));
+        assert!(html.contains("sec.headers.hsts"));
+        assert!(html.contains("Missing HSTS header"));
     }
 }
