@@ -2,19 +2,23 @@
 //!
 //! Invoked only when the operator enables `external_link_checks` in policy.
 //! External links are verified with HEAD (bounded GET fallback), classified as
-//! third-party reachability evidence, and never recursed into. Without the
-//! flag the CLI does not call this module at all: no third-party request is
-//! made and the analysis rule renders the check as skipped.
+//! third-party reachability evidence, and never recursed into. Every target and
+//! redirect hop is validated against [`TargetPolicy`] and DNS-pinned to prevent
+//! SSRF and DNS rebinding. Without the flag the CLI does not call this module
+//! at all: no third-party request is made and the analysis rule renders the
+//! check as skipped.
 
 use std::collections::BTreeSet;
 
+use reqwest::StatusCode;
 use url::Url;
 
 use crate::domain::{
-    CollectorOutcome, ExecutionBudget, ExternalLinkCheck, ExternalLinkStatus, ExternalLinksEvidence,
+    AuditTarget, CollectorOutcome, ExecutionBudget, ExternalLinkCheck, ExternalLinkStatus,
+    ExternalLinksEvidence, TargetPolicy,
 };
 
-use super::USER_AGENT;
+use super::{build_pinned_client, resolve_and_validate, resolve_redirect_url};
 
 /// Maximum retained failure detail and URL strings.
 const MAX_DETAIL_CHARS: usize = 200;
@@ -40,12 +44,7 @@ impl Default for ExternalLinkCollector {
 }
 
 impl ExternalLinkCollector {
-    /// Checks external `http(s)` links from `hrefs`, bounded by `budget`.
-    ///
-    /// Links are external when their host differs from `origin_host` (compared
-    /// case-insensitively). Candidates are deduplicated, fragment-stripped,
-    /// per-host capped, and globally capped; unmet unique candidates are
-    /// reported via `checks_truncated`, never silently dropped.
+    /// Checks external `http(s)` links from `hrefs` under [`TargetPolicy::PublicOnly`].
     pub async fn check_links<I>(
         &self,
         origin_host: &str,
@@ -55,11 +54,33 @@ impl ExternalLinkCollector {
     where
         I: IntoIterator<Item = String>,
     {
+        self.check_links_with_policy(origin_host, hrefs, budget, TargetPolicy::PublicOnly)
+            .await
+    }
+
+    /// Checks external `http(s)` links from `hrefs`, bounded by `budget` and `policy`.
+    ///
+    /// Links are external when their host differs from `origin_host` (compared
+    /// case-insensitively). Every candidate is validated with [`AuditTarget::parse`]
+    /// against `policy` (refusing private/loopback/link-local literals under
+    /// [`TargetPolicy::PublicOnly`]), deduplicated, fragment-stripped, per-host
+    /// capped, and globally capped; unmet unique candidates are reported via
+    /// `checks_truncated`, never silently dropped.
+    pub async fn check_links_with_policy<I>(
+        &self,
+        origin_host: &str,
+        hrefs: I,
+        budget: &ExecutionBudget,
+        policy: TargetPolicy,
+    ) -> CollectorOutcome<ExternalLinksEvidence>
+    where
+        I: IntoIterator<Item = String>,
+    {
         let mut refused_untrusted = 0usize;
         let mut seen: BTreeSet<String> = BTreeSet::new();
         let mut per_host: std::collections::BTreeMap<String, usize> =
             std::collections::BTreeMap::new();
-        let mut candidates: Vec<String> = Vec::new();
+        let mut candidates: Vec<AuditTarget> = Vec::new();
         let mut offered = 0usize;
 
         for href in hrefs {
@@ -68,81 +89,65 @@ impl ExternalLinkCollector {
                 // internal by construction, simply not external.
                 continue;
             };
-            if !matches!(url.scheme(), "http" | "https") {
+            url.set_fragment(None);
+            let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+            if host.eq_ignore_ascii_case(origin_host) {
+                continue;
+            }
+            if policy == TargetPolicy::PublicOnly && is_untrusted_local_host(&host) {
                 refused_untrusted += 1;
                 continue;
             }
-            url.set_fragment(None);
-            let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-            if host.is_empty() || host.eq_ignore_ascii_case(origin_host) {
+            let Ok(target) = AuditTarget::parse(url.as_str(), policy) else {
+                refused_untrusted += 1;
                 continue;
-            }
-            if !seen.insert(url.as_str().to_owned()) {
+            };
+            if !seen.insert(target.as_str().to_owned()) {
                 continue;
             }
             offered += 1;
-            let key = String::from(url);
             let host_count = per_host.entry(host).or_default();
             if *host_count >= self.max_per_host || candidates.len() >= self.max_links {
                 continue;
             }
             *host_count += 1;
-            candidates.push(key);
+            candidates.push(target);
         }
 
         let checks_truncated = offered > candidates.len();
-
-        let client = match reqwest::Client::builder()
-            .no_proxy()
-            .timeout(budget.http_timeout)
-            .user_agent(USER_AGENT)
-            .redirect(reqwest::redirect::Policy::limited(self.max_redirects))
-            .build()
-        {
-            Ok(client) => client,
-            Err(error) => {
-                return CollectorOutcome::Failed {
-                    error: format!("failed to build external link client: {error}"),
-                };
-            }
-        };
-
         let concurrency = budget.max_concurrency.clamp(1, 8);
-        let (mut checks, aborted) = match tokio::time::timeout(
-            budget.audit_timeout,
-            run_checks(&client, candidates, concurrency, budget.http_timeout),
+        let redirect_cap = self.max_redirects.min(budget.max_redirects);
+        let deadline = tokio::time::Instant::now() + budget.audit_timeout;
+
+        let (checks, aborted, timed_out) = run_checks(
+            candidates,
+            concurrency,
+            budget.http_timeout,
+            redirect_cap,
+            policy,
+            deadline,
         )
-        .await
-        {
-            Ok((checks, aborted)) => (checks, aborted),
-            Err(_elapsed) => {
-                return CollectorOutcome::Partial {
-                    data: ExternalLinksEvidence {
-                        origin_host: origin_host.to_ascii_lowercase(),
-                        offered,
-                        checks: Vec::new(),
-                        refused_untrusted,
-                        checks_truncated,
-                    },
-                    warnings: vec![format!(
-                        "external link checks exceeded the audit timeout of {:?}",
-                        budget.audit_timeout
-                    )],
-                };
-            }
-        };
+        .await;
 
         let mut warnings = Vec::new();
         if checks_truncated {
             warnings.push("external link checks truncated at the configured cap".to_owned());
         }
+        if timed_out {
+            warnings.push(format!(
+                "external link checks exceeded the audit timeout of {:?}; retaining {} completed check(s)",
+                budget.audit_timeout,
+                checks.len()
+            ));
+        }
         if aborted > 0 {
             warnings.push(format!("{aborted} external link checks aborted"));
         }
+
         let evidence = ExternalLinksEvidence {
             origin_host: origin_host.to_ascii_lowercase(),
             offered,
-            checks: std::mem::take(&mut checks),
+            checks,
             refused_untrusted,
             checks_truncated,
         };
@@ -157,53 +162,100 @@ impl ExternalLinkCollector {
     }
 }
 
-/// Runs the bounded check set, returning completed checks and an abort count.
+/// Runs the bounded check set until `deadline`, retaining completed checks if
+/// the audit-level deadline expires.
 async fn run_checks(
-    client: &reqwest::Client,
-    candidates: Vec<String>,
+    candidates: Vec<AuditTarget>,
     concurrency: usize,
     per_link_timeout: std::time::Duration,
-) -> (Vec<ExternalLinkCheck>, usize) {
+    max_redirects: usize,
+    policy: TargetPolicy,
+    deadline: tokio::time::Instant,
+) -> (Vec<ExternalLinkCheck>, usize, bool) {
     let mut join: tokio::task::JoinSet<ExternalLinkCheck> = tokio::task::JoinSet::new();
     let mut candidate_iter = candidates.into_iter();
     let mut checks = Vec::new();
     let mut aborted = 0usize;
+    let mut timed_out = false;
 
     for _ in 0..concurrency.max(1) {
-        launch_next(&mut join, &mut candidate_iter, client, per_link_timeout);
+        launch_next(
+            &mut join,
+            &mut candidate_iter,
+            per_link_timeout,
+            max_redirects,
+            policy,
+        );
     }
-    while let Some(result) = join.join_next().await {
-        match result {
-            Ok(check) => checks.push(check),
-            Err(_join_error) => aborted += 1,
+
+    loop {
+        match tokio::time::timeout_at(deadline, join.join_next()).await {
+            Ok(Some(Ok(check))) => {
+                checks.push(check);
+                launch_next(
+                    &mut join,
+                    &mut candidate_iter,
+                    per_link_timeout,
+                    max_redirects,
+                    policy,
+                );
+            }
+            Ok(Some(Err(_join_error))) => {
+                aborted += 1;
+                launch_next(
+                    &mut join,
+                    &mut candidate_iter,
+                    per_link_timeout,
+                    max_redirects,
+                    policy,
+                );
+            }
+            Ok(None) => break,
+            Err(_elapsed) => {
+                timed_out = true;
+                join.abort_all();
+                while let Some(res) = join.join_next().await {
+                    if let Ok(check) = res {
+                        checks.push(check);
+                    }
+                }
+                break;
+            }
         }
-        launch_next(&mut join, &mut candidate_iter, client, per_link_timeout);
     }
-    (checks, aborted)
+
+    (checks, aborted, timed_out)
 }
 
 /// Spawns the next check task when candidates remain.
 fn launch_next(
     join: &mut tokio::task::JoinSet<ExternalLinkCheck>,
-    candidate_iter: &mut impl Iterator<Item = String>,
-    client: &reqwest::Client,
+    candidate_iter: &mut impl Iterator<Item = AuditTarget>,
     per_link_timeout: std::time::Duration,
+    max_redirects: usize,
+    policy: TargetPolicy,
 ) {
-    if let Some(url) = candidate_iter.next() {
-        let client = client.clone();
-        join.spawn(async move { check_one(&client, url, per_link_timeout).await });
+    if let Some(target) = candidate_iter.next() {
+        join.spawn(async move { check_one(target, per_link_timeout, max_redirects, policy).await });
     }
 }
 
 /// Performs one bounded reachability check and classifies the outcome.
 async fn check_one(
-    client: &reqwest::Client,
-    url: String,
+    target: AuditTarget,
     per_link_timeout: std::time::Duration,
+    max_redirects: usize,
+    policy: TargetPolicy,
 ) -> ExternalLinkCheck {
-    match tokio::time::timeout(per_link_timeout, head_or_get(client, &url)).await {
+    let original_url = target.as_str().to_owned();
+    match tokio::time::timeout(
+        per_link_timeout,
+        follow_and_check(target, per_link_timeout, max_redirects, policy),
+    )
+    .await
+    {
         Err(_elapsed) => ExternalLinkCheck {
-            url: truncate(&url),
+            url: truncate(&original_url),
             status: ExternalLinkStatus::Timeout,
             status_code: None,
             detail: Some(format!("exceeded per-link timeout of {per_link_timeout:?}")),
@@ -212,59 +264,199 @@ async fn check_one(
     }
 }
 
+/// Resolves DNS with SSRF validation, pins the client, and follows redirects
+/// hop-by-hop with [`TargetPolicy`] re-validation on every `Location`.
+async fn follow_and_check(
+    initial: AuditTarget,
+    per_link_timeout: std::time::Duration,
+    max_redirects: usize,
+    policy: TargetPolicy,
+) -> ExternalLinkCheck {
+    let initial_url = initial.as_str().to_owned();
+    let mut current = initial;
+
+    for hop in 0..=max_redirects {
+        let pinned_addrs = match resolve_and_validate(&current, policy).await {
+            Ok(addrs) => addrs,
+            Err(reason) => {
+                return ExternalLinkCheck {
+                    url: truncate(&initial_url),
+                    status: ExternalLinkStatus::Error,
+                    status_code: None,
+                    detail: Some(truncate(&format!("refused untrusted target: {reason}"))),
+                };
+            }
+        };
+        let Some(host_for_pin) = Url::parse(current.as_str())
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_owned))
+        else {
+            return ExternalLinkCheck {
+                url: truncate(&initial_url),
+                status: ExternalLinkStatus::Error,
+                status_code: None,
+                detail: Some("missing target host".to_owned()),
+            };
+        };
+        let client = match build_pinned_client(&host_for_pin, &pinned_addrs, per_link_timeout) {
+            Ok(client) => client,
+            Err(reason) => {
+                return ExternalLinkCheck {
+                    url: truncate(&initial_url),
+                    status: ExternalLinkStatus::Error,
+                    status_code: None,
+                    detail: Some(truncate(&reason)),
+                };
+            }
+        };
+
+        let (status, location, note) = match send_head_or_get(&client, current.as_str()).await {
+            Ok(outcome) => outcome,
+            Err(check) => return check_with_url(check, &initial_url),
+        };
+
+        if is_redirect_status(status) {
+            if hop >= max_redirects {
+                return classify(
+                    &initial_url,
+                    status.as_u16(),
+                    Some("redirect hop cap reached"),
+                );
+            }
+            let Some(loc) = location else {
+                return classify(&initial_url, status.as_u16(), None);
+            };
+            let next_url = match resolve_redirect_url(current.as_str(), &loc) {
+                Ok(url) => url,
+                Err(reason) => {
+                    return ExternalLinkCheck {
+                        url: truncate(&initial_url),
+                        status: ExternalLinkStatus::Error,
+                        status_code: Some(status.as_u16()),
+                        detail: Some(truncate(&format!("invalid redirect: {reason}"))),
+                    };
+                }
+            };
+            current = match validate_redirect_hop(next_url.as_str(), policy) {
+                Ok(next) => next,
+                Err(reason) => {
+                    return ExternalLinkCheck {
+                        url: truncate(&initial_url),
+                        status: ExternalLinkStatus::Error,
+                        status_code: Some(status.as_u16()),
+                        detail: Some(truncate(&format!(
+                            "refused untrusted redirect target: {reason}"
+                        ))),
+                    };
+                }
+            };
+            continue;
+        }
+
+        return classify(&initial_url, status.as_u16(), note);
+    }
+
+    ExternalLinkCheck {
+        url: truncate(&initial_url),
+        status: ExternalLinkStatus::Redirect,
+        status_code: None,
+        detail: Some("redirect hop cap reached".to_owned()),
+    }
+}
+
+fn is_untrusted_local_host(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    lower == "localhost"
+        || matches!(
+            lower.rsplit('.').next(),
+            Some("localhost" | "local" | "internal")
+        )
+}
+
+fn validate_redirect_hop(next_url: &str, policy: TargetPolicy) -> Result<AuditTarget, String> {
+    let mut parsed = Url::parse(next_url).map_err(|e| e.to_string())?;
+    parsed.set_fragment(None);
+    if policy == TargetPolicy::PublicOnly && parsed.host_str().is_some_and(is_untrusted_local_host)
+    {
+        return Err("redirect target uses a local/internal hostname".to_owned());
+    }
+    AuditTarget::parse(parsed.as_str(), policy).map_err(|e| e.to_string())
+}
+
+fn is_redirect_status(status: StatusCode) -> bool {
+    matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
+}
+
+fn check_with_url(mut check: ExternalLinkCheck, url: &str) -> ExternalLinkCheck {
+    check.url = truncate(url);
+    check
+}
+
 /// Sends HEAD and falls back to a bounded GET when HEAD is not supported.
 ///
 /// The GET fallback never retains the body: the response is dropped after the
-/// status is read, which cancels the download.
-async fn head_or_get(client: &reqwest::Client, url: &str) -> ExternalLinkCheck {
+/// status and `Location` header are read, cancelling any remaining download.
+async fn send_head_or_get(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<(StatusCode, Option<String>, Option<&'static str>), ExternalLinkCheck> {
     match client.head(url).send().await {
         Ok(response) => {
             let status = response.status();
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             drop(response);
             if matches!(status.as_u16(), 405 | 501) {
-                return get_status_only(client, url).await;
+                return send_get_status_only(client, url).await;
             }
-            classify(url, status.as_u16(), None)
+            Ok((status, location, None))
         }
-        Err(error) if error.is_timeout() => ExternalLinkCheck {
+        Err(error) if error.is_timeout() => Err(ExternalLinkCheck {
             url: truncate(url),
             status: ExternalLinkStatus::Timeout,
             status_code: None,
             detail: Some("request timed out".to_owned()),
-        },
-        Err(error) => ExternalLinkCheck {
+        }),
+        Err(error) => Err(ExternalLinkCheck {
             url: truncate(url),
             status: ExternalLinkStatus::Error,
             status_code: None,
             detail: Some(bounded_error_detail(&error)),
-        },
+        }),
     }
 }
 
-/// GET variant that reads only the status, dropping the body unread.
-async fn get_status_only(client: &reqwest::Client, url: &str) -> ExternalLinkCheck {
+/// GET variant that reads only the status and `Location`, dropping the body unread.
+async fn send_get_status_only(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<(StatusCode, Option<String>, Option<&'static str>), ExternalLinkCheck> {
     match client.get(url).send().await {
         Ok(response) => {
             let status = response.status();
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             drop(response);
-            classify(
-                url,
-                status.as_u16(),
-                Some("HEAD unsupported; GET status used"),
-            )
+            Ok((status, location, Some("HEAD unsupported; GET status used")))
         }
-        Err(error) if error.is_timeout() => ExternalLinkCheck {
+        Err(error) if error.is_timeout() => Err(ExternalLinkCheck {
             url: truncate(url),
             status: ExternalLinkStatus::Timeout,
             status_code: None,
             detail: Some("GET fallback timed out".to_owned()),
-        },
-        Err(error) => ExternalLinkCheck {
+        }),
+        Err(error) => Err(ExternalLinkCheck {
             url: truncate(url),
             status: ExternalLinkStatus::Error,
             status_code: None,
             detail: Some(bounded_error_detail(&error)),
-        },
+        }),
     }
 }
 
@@ -307,6 +499,8 @@ fn truncate(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     #[test]
@@ -335,6 +529,103 @@ mod tests {
         let out = truncate(&long);
         assert!(out.chars().count() <= MAX_DETAIL_CHARS + 1);
         assert!(out.ends_with('…'));
+    }
+
+    #[test]
+    fn refuses_private_and_loopback_redirect_hops_under_public_only() {
+        assert!(validate_redirect_hop("http://127.0.0.1/admin", TargetPolicy::PublicOnly).is_err());
+        assert!(
+            validate_redirect_hop(
+                "http://169.254.169.254/latest/meta-data/",
+                TargetPolicy::PublicOnly
+            )
+            .is_err()
+        );
+        assert!(
+            validate_redirect_hop("http://localhost/secret", TargetPolicy::PublicOnly).is_err()
+        );
+        assert!(
+            validate_redirect_hop("https://other.example/ok", TargetPolicy::PublicOnly).is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_ssrf_targets_under_public_only_before_connecting() {
+        let collector = ExternalLinkCollector::default();
+        let budget = ExecutionBudget::default();
+        let hrefs = vec![
+            "http://127.0.0.1:8080/admin".to_owned(),
+            "http://169.254.169.254/latest/meta-data/".to_owned(),
+            "http://[::1]/internal".to_owned(),
+            "http://localhost/local".to_owned(),
+            "file:///etc/passwd".to_owned(),
+        ];
+        let outcome = collector
+            .check_links_with_policy("origin.example", hrefs, &budget, TargetPolicy::PublicOnly)
+            .await;
+        let CollectorOutcome::Captured { data } = outcome else {
+            panic!("expected Captured outcome, got {outcome:?}");
+        };
+        assert_eq!(data.refused_untrusted, 5);
+        assert_eq!(data.offered, 0);
+        assert_eq!(data.checks.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn retains_completed_checks_when_audit_budget_expires() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    if path == "/slow" {
+                        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    }
+                    let _ = sock
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        )
+                        .await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let collector = ExternalLinkCollector::default();
+        let budget = ExecutionBudget {
+            audit_timeout: std::time::Duration::from_millis(250),
+            http_timeout: std::time::Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 1024,
+            max_concurrency: 2,
+        };
+        let hrefs = vec![format!("http://{addr}/fast"), format!("http://{addr}/slow")];
+        let outcome = collector
+            .check_links_with_policy("origin.example", hrefs, &budget, TargetPolicy::AllowPrivate)
+            .await;
+        let CollectorOutcome::Partial { data, warnings } = outcome else {
+            panic!("expected Partial outcome on audit timeout, got {outcome:?}");
+        };
+        assert_ne!(warnings.len(), 0);
+        assert!(
+            data.checks
+                .iter()
+                .any(|c| c.url.ends_with("/fast") && c.status == ExternalLinkStatus::Success),
+            "expected completed /fast check to be retained, got {:?}",
+            data.checks
+        );
     }
 
     #[tokio::test]

@@ -1917,7 +1917,12 @@ async fn collect_external_links(
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default();
     collection::external_links::ExternalLinkCollector::default()
-        .check_links(&origin_host, hrefs, &links_budget)
+        .check_links_with_policy(
+            &origin_host,
+            hrefs,
+            &links_budget,
+            target_policy(policy_cfg.allow_private),
+        )
         .await
 }
 
