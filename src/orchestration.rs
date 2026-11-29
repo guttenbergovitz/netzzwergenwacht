@@ -948,14 +948,23 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::too_many_lines)]
     async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let conditional_requests = Arc::new(AtomicUsize::new(0));
+        let responses_304 = Arc::new(AtomicUsize::new(0));
+        let cond_srv = Arc::clone(&conditional_requests);
+        let r304_srv = Arc::clone(&responses_304);
 
         tokio::spawn(async move {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     break;
                 };
+                let cond_req = Arc::clone(&cond_srv);
+                let r304 = Arc::clone(&r304_srv);
                 tokio::spawn(async move {
                     let mut buf = [0u8; 2048];
                     let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
@@ -965,6 +974,9 @@ mod tests {
                     let has_inm = req_head
                         .lines()
                         .any(|l| l.to_ascii_lowercase().starts_with("if-none-match:"));
+                    if has_inm {
+                        cond_req.fetch_add(1, Ordering::Relaxed);
+                    }
                     let resp = if req_head.starts_with("GET /robots.txt") {
                         "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 26\r\n\r\nUser-agent: *\nAllow: /\n"
                             .to_owned()
@@ -975,6 +987,7 @@ mod tests {
                             css.len()
                         )
                     } else if has_inm {
+                        r304.fetch_add(1, Ordering::Relaxed);
                         "HTTP/1.1 304 Not Modified\r\nETag: \"page-v1\"\r\n\r\n".to_owned()
                     } else if req_head.starts_with("GET /about") {
                         let html = "<!doctype html><html lang=\"en\"><head><title>About Us</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><h1>About</h1></body></html>";
@@ -1030,17 +1043,34 @@ mod tests {
 
         let cold = execute_scan(&req).await;
         assert_eq!(cold.summary.pages.len(), 2);
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         persist_crawl_run(
             &default_evidence_db_path(Some(&dir)),
             "cold-1",
             target.as_str(),
             &cold.summary,
-            1_700_000_000,
+            now_secs,
         )
         .await
         .unwrap();
 
         let warm = execute_scan(&req).await;
+        assert!(
+            conditional_requests.load(Ordering::Relaxed) >= 1,
+            "warm scan must send conditional requests"
+        );
+        assert!(
+            responses_304.load(Ordering::Relaxed) >= 1,
+            "warm scan must receive 304 Not Modified responses"
+        );
+        assert!(
+            warm.summary.coverage.reused_evidence_urls >= 1,
+            "warm scan must reuse persisted evidence: {:?}",
+            warm.summary.coverage
+        );
         let cold_urls: Vec<&str> = cold.summary.pages.iter().map(|p| p.url.as_str()).collect();
         let warm_urls: Vec<&str> = warm.summary.pages.iter().map(|p| p.url.as_str()).collect();
         assert_eq!(cold_urls, warm_urls);

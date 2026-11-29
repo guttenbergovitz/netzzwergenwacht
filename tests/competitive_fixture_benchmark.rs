@@ -208,12 +208,16 @@ async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
     assert_eq!(png.image_dimensions, Some((1, 1)));
 
     let db_path = default_evidence_db_path(Some(&dir));
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     persist_crawl_run(
         &db_path,
         "bench-cold",
         target.as_str(),
         &cold.summary,
-        1_700_000_000,
+        now_secs,
     )
     .await
     .unwrap();
@@ -221,6 +225,11 @@ async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
     // 2. Warm scan (304 revalidation)
     let warm = execute_scan(&req).await;
     assert_eq!(warm.summary.pages.len(), cold.summary.pages.len());
+    assert!(
+        warm.summary.coverage.reused_evidence_urls > 0,
+        "warm scan must reuse cached page evidence: {:?}",
+        warm.summary.coverage
+    );
     assert_eq!(
         warm.summary.page_diagnostics.len(),
         cold.summary.page_diagnostics.len()

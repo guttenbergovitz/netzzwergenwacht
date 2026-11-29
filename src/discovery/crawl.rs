@@ -174,7 +174,9 @@ async fn acquire_page(
         && (etag.is_some() || last_modified.is_some())
         && cached.rules_version == super::CACHE_RULES_VERSION
         && cached.config_fingerprint == expected_fp
-        && (schedule.strategy != super::CrawlStrategy::Rendered
+        && ((schedule.strategy != super::CrawlStrategy::Rendered
+            && !(schedule.strategy == super::CrawlStrategy::Adaptive
+                && cached.browser_captured_at_unix_secs.is_some()))
             || super::has_fresh_browser_evidence(
                 &cached,
                 super::DEFAULT_BROWSER_FRESHNESS_SECS,
