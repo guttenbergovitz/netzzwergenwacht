@@ -18,7 +18,7 @@ use crate::analysis::{self, AuditReport, RuleSelection};
 use crate::brigade::DwarfId;
 use crate::collection::{self, ExternalLinkCheck};
 use crate::discovery::{
-    CrawlBudget, CrawlStrategy, CrawlSummary, crawl_and_cluster_with_strategy,
+    CrawlBudget, CrawlStrategy, CrawlSummary, crawl_and_cluster_with_persistence,
     sample_browser_on_crawl,
 };
 use crate::domain::{
@@ -103,6 +103,16 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
 
     let (known_validators, prior_cache) = load_scan_cache(req, deadline).await;
 
+    let checkpoint_store = if req.use_cache {
+        let db_path = default_evidence_db_path(Some(&req.evidence_dir));
+        timeout_at(deadline, EvidenceStore::open(&db_path))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    } else {
+        None
+    };
+
     let crawl_rem = remaining_until(deadline).unwrap_or(Duration::from_millis(1));
     let bounded_crawl_budget = CrawlBudget {
         max_duration: req.crawl_budget.max_duration.min(crawl_rem),
@@ -115,7 +125,7 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     };
     let mut summary = if let Ok(summary) = timeout_at(
         deadline,
-        crawl_and_cluster_with_strategy(
+        crawl_and_cluster_with_persistence(
             req.target.clone(),
             bounded_crawl_budget,
             bounded_exec_budget,
@@ -123,6 +133,8 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
             &known_validators,
             &prior_cache,
             req.strategy,
+            checkpoint_store.as_ref(),
+            None,
         ),
     )
     .await
@@ -835,5 +847,101 @@ mod tests {
         let run_ids: Vec<&str> = runs.iter().map(|r| r.run_id.as_str()).collect();
         assert!(run_ids.contains(&"check-1700000000"), "{run_ids:?}");
         assert!(run_ids.contains(&"scan-1700000001"), "{run_ids:?}");
+    }
+
+    #[tokio::test]
+    async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                        .await
+                        .unwrap_or(0);
+                    let req_head = String::from_utf8_lossy(&buf[..n]);
+                    let body = if req_head.starts_with("GET /about") {
+                        "<html><head><title>About</title></head><body><h1>About</h1></body></html>"
+                    } else if req_head.starts_with("GET /robots.txt") {
+                        "User-agent: *\nAllow: /\n"
+                    } else {
+                        "<html><head><title>Home</title></head><body><a href=\"/about\">About</a></body></html>"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-resume-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let target =
+            AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+        let mut req = ScanExecutionRequest {
+            target: target.clone(),
+            crawl_budget: CrawlBudget {
+                max_pages: 1,
+                max_depth: 2,
+                max_duration: Duration::from_secs(5),
+            },
+            exec_budget: ExecutionBudget {
+                audit_timeout: Duration::from_secs(5),
+                http_timeout: Duration::from_secs(2),
+                max_redirects: 2,
+                max_response_bytes: 64 * 1024,
+                max_concurrency: 2,
+            },
+            policy: TargetPolicy::AllowPrivate,
+            strategy: CrawlStrategy::Http,
+            rule_selection: RuleSelection::default(),
+            use_cache: true,
+            auto_instruments: false,
+            browser_sample: 0,
+            check_external: false,
+            evidence_dir: dir.clone(),
+        };
+
+        let first = execute_scan(&req).await;
+        assert!(first.summary.budget_exhausted);
+
+        let store = EvidenceStore::open(&default_evidence_db_path(Some(&dir)))
+            .await
+            .unwrap();
+        let cp = store
+            .load_checkpoint(target.as_str())
+            .await
+            .unwrap()
+            .expect("interrupted scan should persist checkpoint");
+        assert!(
+            cp.frontier_urls.iter().any(|u| u.ends_with("/about")),
+            "{:?}",
+            cp.frontier_urls
+        );
+
+        req.crawl_budget.max_pages = 5;
+        let resumed = execute_scan(&req).await;
+        assert!(!resumed.summary.budget_exhausted);
+        assert!(
+            store
+                .load_checkpoint(target.as_str())
+                .await
+                .unwrap()
+                .is_none(),
+            "completed scan should clear checkpoint"
+        );
     }
 }

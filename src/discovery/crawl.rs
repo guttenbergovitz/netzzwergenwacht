@@ -691,13 +691,57 @@ pub(super) async fn crawl_concurrently_with_strategy(
     prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
     strategy: super::CrawlStrategy,
 ) -> CrawlSummary {
+    crawl_concurrently_with_persistence(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        observer,
+        known_validators,
+        prior_cache,
+        strategy,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl with optional [`crate::evidence_store::EvidenceStore`]
+/// checkpoint persistence for streaming progress and interrupted-scan recovery.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The scheduler loop is one state machine; splitting it hides invariants.
+pub(super) async fn crawl_concurrently_with_persistence(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    observer: super::CrawlObserver<'_>,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
+    strategy: super::CrawlStrategy,
+    store: Option<&crate::evidence_store::EvidenceStore>,
+    run_id: Option<&str>,
+) -> CrawlSummary {
     let started = Instant::now();
     let global_limit = exec_budget.max_concurrency.max(1);
+    let mut effective_limit = global_limit;
+    let mut backoff_ms: u64 = 0;
+    let mut backoff_until: Option<Instant> = None;
     let per_origin_limit = global_limit.clamp(1, MAX_PER_ORIGIN);
     let queue_bound = crawl_budget.max_pages.saturating_mul(4).clamp(32, 4096);
 
     let mut frontier = CrawlFrontier::new(queue_bound);
     let mut sitemap_urls: HashSet<String> = HashSet::new();
+
+    if let Some(evidence_store) = store
+        && let Ok(Some(checkpoint)) = evidence_store.load_checkpoint(seed.as_str()).await
+    {
+        frontier.restore_seen(&checkpoint.visited_urls);
+        for raw_url in checkpoint.frontier_urls {
+            if let Ok(target) = AuditTarget::parse(&raw_url, policy) {
+                let _ = frontier.enqueue(target, 1, DiscoverySource::PreviousRun);
+            }
+        }
+    }
 
     // The exclusion file is consulted once per crawl, before any page is fetched. A failure to
     // retrieve it is recorded rather than assumed to mean "everything is allowed".
@@ -763,11 +807,22 @@ pub(super) async fn crawl_concurrently_with_strategy(
             deadline_reached = true;
         }
 
-        // Fill the worker pool while budget and origin capacity allow.
+        // Fill the worker pool while budget, backpressure, and origin capacity allow.
         while !deadline_reached
-            && in_flight.len() < global_limit
+            && in_flight.len() < effective_limit
             && fetched < crawl_budget.max_pages
         {
+            if let Some(until) = backoff_until.take() {
+                let now = Instant::now();
+                if until > now {
+                    let remaining = crawl_budget.max_duration.saturating_sub(started.elapsed());
+                    if remaining.is_zero() {
+                        deadline_reached = true;
+                        break;
+                    }
+                    tokio::time::sleep((until - now).min(remaining)).await;
+                }
+            }
             let Some(entry) = take_spawnable(
                 &mut frontier,
                 &mut pending,
@@ -991,6 +1046,19 @@ pub(super) async fn crawl_concurrently_with_strategy(
         }
         let completed_url = outcome.target.as_str().to_owned();
         let completed_status = outcome.status;
+        if matches!(outcome.http_status, Some(429 | 503)) {
+            effective_limit = (effective_limit / 2).max(1);
+            backoff_ms = if backoff_ms == 0 {
+                200
+            } else {
+                (backoff_ms * 2).min(5_000)
+            };
+            backoff_until = Some(Instant::now() + std::time::Duration::from_millis(backoff_ms));
+        } else if matches!(outcome.http_status, Some(200..=399)) {
+            backoff_ms = 0;
+            backoff_until = None;
+            effective_limit = (effective_limit + 1).min(global_limit);
+        }
         if matches!(
             completed_status,
             PageCrawlStatus::Investigated
@@ -1014,6 +1082,41 @@ pub(super) async fn crawl_concurrently_with_strategy(
             analysed_pages,
             failed_pages,
         });
+        if let Some(evidence_store) = store
+            && pages.len().is_multiple_of(10)
+        {
+            let cp = crate::evidence_store::CrawlCheckpoint {
+                application: seed.as_str().to_owned(),
+                run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
+                frontier_urls: frontier.queued_urls(),
+                visited_urls: frontier.seen_urls(),
+                updated_at_unix_secs: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+            };
+            let _ = evidence_store.save_checkpoint(&cp).await;
+        }
+    }
+
+    if let Some(evidence_store) = store {
+        let mut remaining_frontier = frontier.queued_urls();
+        for entry in &pending {
+            remaining_frontier.push(entry.target.as_str().to_owned());
+        }
+        if !remaining_frontier.is_empty() || budget_exhausted || deadline_reached {
+            let cp = crate::evidence_store::CrawlCheckpoint {
+                application: seed.as_str().to_owned(),
+                run_id: run_id.unwrap_or("scan-interrupted").to_owned(),
+                frontier_urls: remaining_frontier,
+                visited_urls: frontier.seen_urls(),
+                updated_at_unix_secs: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+            };
+            let _ = evidence_store.save_checkpoint(&cp).await;
+        } else {
+            let _ = evidence_store.clear_checkpoint(seed.as_str()).await;
+        }
     }
 
     // Anything still queued was not acquired. Record it explicitly instead of dropping it.

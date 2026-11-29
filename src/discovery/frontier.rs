@@ -253,6 +253,38 @@ impl CrawlFrontier {
         None
     }
 
+    /// Returns all currently queued (unpopped) URLs for checkpoint persistence.
+    #[must_use]
+    pub fn queued_urls(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut urls = Vec::new();
+        for queued in &self.heap {
+            let key = queued.entry.target.as_str();
+            if !self.popped.contains(key) && seen.insert(key.to_owned()) {
+                urls.push(key.to_owned());
+            }
+        }
+        urls.sort();
+        urls
+    }
+
+    /// Returns all already-visited/popped URLs for checkpoint persistence.
+    #[must_use]
+    pub fn seen_urls(&self) -> Vec<String> {
+        let mut urls: Vec<String> = self.popped.iter().cloned().collect();
+        urls.sort();
+        urls
+    }
+
+    /// Marks previously visited URLs from an interrupted scan checkpoint as seen
+    /// so a resumed crawl skips re-fetching them.
+    pub fn restore_seen(&mut self, urls: &[String]) {
+        for url in urls {
+            self.best_depth.entry(url.clone()).or_insert(0);
+            self.popped.insert(url.clone());
+        }
+    }
+
     /// Number of URLs waiting to be acquired.
     #[must_use]
     pub fn len(&self) -> usize {

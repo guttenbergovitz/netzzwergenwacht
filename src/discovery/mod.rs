@@ -1227,6 +1227,35 @@ pub async fn crawl_and_cluster_with_strategy(
     .await
 }
 
+/// Crawls a same-origin application with optional [`crate::evidence_store::EvidenceStore`]
+/// checkpoint persistence for streaming progress and interrupted-scan recovery.
+#[allow(clippy::too_many_arguments)]
+pub async fn crawl_and_cluster_with_persistence(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
+    strategy: CrawlStrategy,
+    store: Option<&crate::evidence_store::EvidenceStore>,
+    run_id: Option<&str>,
+) -> CrawlSummary {
+    crawl::crawl_concurrently_with_persistence(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        &|_event| {},
+        known_validators,
+        prior_cache,
+        strategy,
+        store,
+        run_id,
+    )
+    .await
+}
+
 /// Performs a bounded crawl while reporting acquisition progress to `observer`.
 ///
 /// The observer is called from the scheduler as pages are admitted and completed, so a caller
