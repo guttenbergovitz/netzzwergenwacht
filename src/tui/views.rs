@@ -2185,6 +2185,26 @@ fn build_performance_evidence_lines(
             "INP: no interaction observed".to_owned()
         };
         lines.push(Line::from(format!(" {inp_summary}")));
+        let loaf_summary = if perf.loaf_observer_installed {
+            format!(
+                "LoAF: {} frame(s) (blocking {} ms, max {} ms)",
+                perf.loaf_count.unwrap_or(0),
+                perf.loaf_total_blocking_ms.unwrap_or(0),
+                perf.max_loaf_ms.unwrap_or(0),
+            )
+        } else {
+            "LoAF: observer not installed".to_owned()
+        };
+        lines.push(Line::from(format!(
+            " {loaf_summary} | JS heap: {} | DOM delta: {}",
+            perf.js_heap_used_bytes
+                .map_or("unobserved".to_owned(), |b| format!(
+                    "{} MiB",
+                    b / (1024 * 1024)
+                )),
+            perf.dom_node_delta
+                .map_or("unobserved".to_owned(), |d| format!("{d:+}")),
+        )));
     }
     if let Some(ref cpu) = browser.cpu_profile {
         lines.push(Line::from(""));

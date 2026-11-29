@@ -1250,6 +1250,24 @@ pub struct PerformanceRuntimeObs {
     /// Tag/selector summary of the worst interaction target, if resolved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inp_target: Option<String>,
+    /// Whether the `long-animation-frame` observer was installed successfully.
+    #[serde(default)]
+    pub loaf_observer_installed: bool,
+    /// Number of observed Long Animation Frames (`> 50ms`), when observer was installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaf_count: Option<usize>,
+    /// Sum of `blockingDuration` across observed Long Animation Frames in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaf_total_blocking_ms: Option<u64>,
+    /// Maximum single Long Animation Frame duration in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_loaf_ms: Option<u64>,
+    /// JS heap bytes used at capture end (`performance.memory.usedJSHeapSize`), when exposed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub js_heap_used_bytes: Option<u64>,
+    /// Change in DOM element count between `DOMContentLoaded` and capture end, when observed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dom_node_delta: Option<i64>,
 }
 
 /// Level 2 client-side storage and cookie count summary (counts only, never values).

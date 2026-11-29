@@ -375,7 +375,8 @@ function findBrowser() {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: `window.__nzwCspViolations = [];
       window.addEventListener('securitypolicyviolation', (e) => { if (window.__nzwCspViolations.length < 50) window.__nzwCspViolations.push({ directive: e.violatedDirective || '', blocked_uri: e.blockedURI || '', source_file: e.sourceFile || null, line_number: e.lineNumber || null }); });
-      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, shiftCount: 0, shifts: [], errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, inpMs: null, interactionCount: 0, inpEventType: null, inpTarget: null, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false, eventTimingObserverInstalled: false };
+      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, shiftCount: 0, shifts: [], errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, inpMs: null, interactionCount: 0, inpEventType: null, inpTarget: null, loafCount: 0, loafTotalBlockingMs: 0, maxLoafMs: 0, domNodesAtDcl: null, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false, eventTimingObserverInstalled: false, loafObserverInstalled: false };
+      window.addEventListener('DOMContentLoaded', () => { try { window.__nzwPerf.domNodesAtDcl = document.getElementsByTagName('*').length; } catch {} }, { once: true });
       window.addEventListener('error', () => { window.__nzwPerf.errors += 1; }, true);
       window.addEventListener('unhandledrejection', () => { window.__nzwPerf.errors += 1; });
       const nzwNodePath = (node) => {
@@ -463,6 +464,21 @@ function findBrowser() {
           }
         }).observe({ type: 'event', buffered: true, durationThreshold: 16 });
         window.__nzwPerf.eventTimingObserverInstalled = true;
+      } catch {}
+      try {
+        const supported = Array.isArray(PerformanceObserver.supportedEntryTypes) && PerformanceObserver.supportedEntryTypes.includes('long-animation-frame');
+        if (supported) {
+          new PerformanceObserver((list) => {
+            for (const e of list.getEntries()) {
+              const d = Math.round(e.duration || 0);
+              const blk = Math.round(e.blockingDuration || 0);
+              window.__nzwPerf.loafCount++;
+              window.__nzwPerf.loafTotalBlockingMs += blk;
+              if (d > window.__nzwPerf.maxLoafMs) window.__nzwPerf.maxLoafMs = d;
+            }
+          }).observe({ type: 'long-animation-frame', buffered: true });
+          window.__nzwPerf.loafObserverInstalled = true;
+        }
       } catch {}`,
     });
     if (sessionPolicy === 'public_only') {
@@ -802,6 +818,12 @@ function findBrowser() {
           interaction_count: p.eventTimingObserverInstalled ? p.interactionCount : null,
           inp_event_type: p.eventTimingObserverInstalled && p.interactionCount > 0 ? (p.inpEventType || null) : null,
           inp_target: p.eventTimingObserverInstalled && p.interactionCount > 0 ? (p.inpTarget || null) : null,
+          loaf_observer_installed: Boolean(p.loafObserverInstalled),
+          loaf_count: p.loafObserverInstalled ? p.loafCount : null,
+          loaf_total_blocking_ms: p.loafObserverInstalled ? p.loafTotalBlockingMs : null,
+          max_loaf_ms: p.loafObserverInstalled ? p.maxLoafMs : null,
+          js_heap_used_bytes: (performance.memory && typeof performance.memory.usedJSHeapSize === 'number') ? Math.round(performance.memory.usedJSHeapSize) : null,
+          dom_node_delta: typeof p.domNodesAtDcl === 'number' ? (document.getElementsByTagName('*').length - p.domNodesAtDcl) : null,
         } : null;
         let safeCount = (fn) => { try { return fn(); } catch { return 0; } };
         const storageSummary = {
@@ -1563,14 +1585,19 @@ pub fn parse_browser_json(raw: &str) -> Result<BrowserEvidence, String> {
     if evidence.final_url.trim().is_empty() {
         return Err("browser evidence JSON has empty `final_url`".to_owned());
     }
-    if let Some(perf) = &mut evidence.performance
-        && (!perf.event_timing_observer_installed || perf.interaction_count.unwrap_or(0) == 0)
-    {
-        // ADR 0034: INP is undefined without an installed observer and at least
-        // one observed interaction; never coerce absence to 0.
-        perf.inp_ms = None;
-        perf.inp_event_type = None;
-        perf.inp_target = None;
+    if let Some(perf) = &mut evidence.performance {
+        if !perf.event_timing_observer_installed || perf.interaction_count.unwrap_or(0) == 0 {
+            // ADR 0034: INP is undefined without an installed observer and at least
+            // one observed interaction; never coerce absence to 0.
+            perf.inp_ms = None;
+            perf.inp_event_type = None;
+            perf.inp_target = None;
+        }
+        if !perf.loaf_observer_installed {
+            perf.loaf_count = None;
+            perf.loaf_total_blocking_ms = None;
+            perf.max_loaf_ms = None;
+        }
     }
     Ok(evidence)
 }

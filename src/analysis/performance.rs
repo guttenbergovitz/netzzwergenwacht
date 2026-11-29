@@ -41,6 +41,8 @@ const RULE_CACHE_ZERO_MAX_AGE: &str = "perf.cache.zero_max_age";
 const RULE_RUNTIME_CLS: &str = "perf.cls.layout_shift_observed";
 const RULE_RUNTIME_LCP: &str = "perf.lcp.slow_element_render";
 const RULE_RUNTIME_INP: &str = "perf.inp.slow_interaction";
+const RULE_RUNTIME_LOAF: &str = "perf.runtime.long_animation_frames";
+const RULE_RUNTIME_HEAP_AND_DOM: &str = "perf.runtime.heap_and_dom_growth";
 const RULE_FONT_LEGACY_FORMAT: &str = "perf.font.legacy_format";
 const RULE_EXCESSIVE_WEBFONTS: &str = "perf.font.excessive_webfonts";
 const RULE_UNBOUNDED_IMAGE_WEIGHT: &str = "perf.images.unbounded_image_weight";
@@ -1676,6 +1678,8 @@ fn check_runtime_cls_lcp_and_fonts(
     }
 
     check_runtime_inp(data, findings, checks);
+    check_runtime_loaf(data, findings, checks);
+    check_runtime_heap_and_dom(data, findings, checks);
     check_runtime_legacy_fonts(data, findings, checks);
 }
 
@@ -1742,6 +1746,121 @@ fn check_runtime_inp(
             )],
             remediation: Some(
                 "Break up long main-thread tasks, defer non-critical event handler work, and yield to the browser between input handling and rendering."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    } else {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    }
+}
+
+/// Evaluates `long-animation-frame` observations gated by observer installation.
+fn check_runtime_loaf(
+    data: &crate::domain::BrowserEvidence,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let Some(perf) = &data.performance else {
+        return;
+    };
+    let rule_id = RuleId(RULE_RUNTIME_LOAF.to_owned());
+    if !perf.loaf_observer_installed {
+        checks.push(CheckStatus::Unavailable {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+            reason: "Long Animation Frames observer was not installed or is unsupported".to_owned(),
+        });
+        return;
+    }
+    let count = perf.loaf_count.unwrap_or(0);
+    let blocking_ms = perf.loaf_total_blocking_ms.unwrap_or(0);
+    let max_ms = perf.max_loaf_ms.unwrap_or(0);
+    if blocking_ms > 200 || max_ms > 150 {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Performance,
+            evidence_level: EvidenceLevel::Rendered,
+            kind: FindingKind::Deterministic,
+            severity: if max_ms > 300 {
+                Severity::High
+            } else {
+                Severity::Medium
+            },
+            confidence: Confidence::High,
+            title: format!("Long Animation Frames observed (max {max_ms} ms)"),
+            summary: format!(
+                "Observed {count} Long Animation Frame(s) with {blocking_ms} ms total blocking duration and {max_ms} ms peak frame duration."
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::BrowserRuntime,
+                format!("loaf_count={count};blocking_ms={blocking_ms};max_ms={max_ms}"),
+            )],
+            remediation: Some(
+                "Split long-running scripts and style/layout recalculations so animation frames complete within 50 ms."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    } else {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+        });
+    }
+}
+
+/// Evaluates JS heap size and DOM node growth between `DOMContentLoaded` and capture end.
+fn check_runtime_heap_and_dom(
+    data: &crate::domain::BrowserEvidence,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let Some(perf) = &data.performance else {
+        return;
+    };
+    let rule_id = RuleId(RULE_RUNTIME_HEAP_AND_DOM.to_owned());
+    if perf.js_heap_used_bytes.is_none() && perf.dom_node_delta.is_none() {
+        checks.push(CheckStatus::Unavailable {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+            reason: "JS heap and DOM growth telemetry unavailable".to_owned(),
+        });
+        return;
+    }
+    let heap_bytes = perf.js_heap_used_bytes.unwrap_or(0);
+    let dom_delta = perf.dom_node_delta.unwrap_or(0);
+    if heap_bytes > 100 * 1024 * 1024 || dom_delta > 1_500 {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Performance,
+            evidence_level: EvidenceLevel::Rendered,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Medium,
+            confidence: Confidence::Medium,
+            title: "Elevated runtime JS heap or post-DCL DOM growth".to_owned(),
+            summary: format!(
+                "Observed JS heap {} bytes and DOM node delta {dom_delta:+} after DOMContentLoaded.",
+                perf.js_heap_used_bytes
+                    .map_or("unobserved".to_owned(), |b| b.to_string())
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::BrowserRuntime,
+                format!("js_heap_used_bytes={heap_bytes};dom_node_delta={dom_delta}"),
+            )],
+            remediation: Some(
+                "Virtualise large client-rendered lists and release detached DOM/closure references."
                     .to_owned(),
             ),
         });
@@ -3123,5 +3242,42 @@ mod tests {
             .find(|f| f.rule_id.0 == RULE_RUNTIME_INP)
             .expect("expected high INP finding");
         assert_eq!(slow_finding.severity, Severity::High);
+    }
+
+    #[test]
+    fn loaf_and_heap_dom_growth_respect_observer_gating_and_thresholds() {
+        let unobs = runtime_snapshot(crate::domain::PerformanceRuntimeObs::default());
+        let unobs_res = analyse(&unobs);
+        assert!(unobs_res.checks.iter().any(|c| matches!(
+            c,
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+        )));
+        assert!(unobs_res.checks.iter().any(|c| matches!(
+            c,
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_HEAP_AND_DOM
+        )));
+
+        let heavy = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            loaf_observer_installed: true,
+            loaf_count: Some(3),
+            loaf_total_blocking_ms: Some(320),
+            max_loaf_ms: Some(350),
+            js_heap_used_bytes: Some(120 * 1024 * 1024),
+            dom_node_delta: Some(2_000),
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let heavy_res = analyse(&heavy);
+        assert!(
+            heavy_res
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_RUNTIME_LOAF && f.severity == Severity::High)
+        );
+        assert!(
+            heavy_res
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_RUNTIME_HEAP_AND_DOM)
+        );
     }
 }
