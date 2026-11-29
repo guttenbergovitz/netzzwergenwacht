@@ -158,3 +158,43 @@ A gap moves to `closed` only when all of the following hold:
 5. The workbench renders the unavailable, partial and failed states distinctly.
 
 Anything less is recorded as `partial`, with the missing step named.
+
+## Updated position (2026-11-29)
+
+Since the initial baseline above (`235` rules, sequential crawl), the five Priority 1
+architectural gaps have been addressed on `develop`:
+
+- Concurrent crawl engine and bounded resource acquisition (`src/discovery/crawl.rs`,
+  `ResourceGraph`).
+- Persistent local `EvidenceStore` in Turso/SQLite (`src/evidence_store.rs`, schema v5).
+- `ApplicationGraph` with 21 cross-page rules (`src/analysis/graph.rs`).
+- **272** `RULE_*` constants across `src/analysis/`, including technology detection, `llms.txt`
+  validation, analytics/consent-mode wiring, opt-in external link reachability (ADR `0033`),
+  Event Timing / INP observations (ADR `0034`), and site-integrity indicators (ADR `0035`).
+
+### Remaining gaps vs SquirrelScan and SiteOne Crawler
+
+See [unified-scanner-gap-inventory.md](unified-scanner-gap-inventory.md) for the consolidated table across both tools with external weights/severities and NZW status.
+
+Tracked in `bd` (`netzzwergenwacht-00o`, `netzzwergenwacht-o3w`, `netzzwergenwacht-2mx`,
+`netzzwergenwacht-0yl`, `netzzwergenwacht-j6k`, `netzzwergenwacht-3ca`, `netzzwergenwacht-uki`,
+`netzzwergenwacht-yvt`):
+
+1. **Canonical host redirect handling (`apex <-> www`)**: a seed URL that redirects from apex to
+   `www` currently keeps the pre-redirect host as same-origin, starving crawl discovery (`P1`).
+2. **Deterministic rule depth over existing observations**: JSON-LD entity validation profiles
+   (`schema`, 3 vs 26), `hreflang` reciprocity in `ApplicationGraph` (`i18n`), URL hygiene and
+   Open Graph `og:url` vs `canonical` (`P2`).
+3. **Pure-HTTP ARIA & HTML accessibility rules (`a11y`, 29 vs 63)**: ARIA allowed attributes per
+   role, required parent/child relationships, valid attribute values, and label-in-name without
+   requiring headless Chromium (`P2`).
+4. **Core, mobile & agent-experience (`ax`) deterministic HTML checks**: `doctype`/charset/favicon
+   hygiene, viewport meta correctness, and `AGENTS.md` / `/.well-known` agent surfaces (`P3`).
+5. **External coding-agent integration**: MCP server and compact `--format llm` over the 21
+   offline Evidence Query tools (`P2`, SquirrelScan parity).
+6. **CI/CD and utility exports**: JUnit XML, GitHub Actions annotations, `sitemap.xml` and
+   Markdown exports (`P3`, SiteOne Crawler parity).
+7. **Conditional re-crawl caching (`ETag`/`If-Modified-Since`) and scan depth presets** (`P3`).
+8. **SiteOne Best-Practices & protocol checks (`netzzwergenwacht-j6k`, `P3`)**: oversized/duplicate/invalid
+   inline SVGs, excessive DOM nesting depth (`> 30`), missing `tel:` phone links, and HTTP/2 / HTTP/3
+   protocol adoption.
