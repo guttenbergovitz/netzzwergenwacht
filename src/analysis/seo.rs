@@ -548,9 +548,33 @@ fn check_url_hygiene(
         return;
     };
     let path = parsed.path();
-    let has_uppercase = path.chars().any(|c| c.is_ascii_uppercase());
-    let has_underscores = path.contains('_');
-    if !has_uppercase && !has_underscores {
+    let lower_full = http.final_url.to_ascii_lowercase();
+    let mut issues = Vec::new();
+    if path.chars().any(|c| c.is_ascii_uppercase()) {
+        issues.push("uppercase path characters");
+    }
+    if path.contains('_') {
+        issues.push("underscores in path");
+    }
+    if path.contains("//") || path.contains("%20") || path.contains(' ') {
+        issues.push("spaces or double slashes in path");
+    }
+    if [
+        "jsessionid=",
+        "phpsessid=",
+        "aspsessionid",
+        "sessionid=",
+        ";jsessionid",
+    ]
+    .iter()
+    .any(|marker| lower_full.contains(marker))
+    {
+        issues.push("session identifier in URL");
+    }
+    if http.final_url.len() > 115 {
+        issues.push("URL exceeds 115 characters");
+    }
+    if issues.is_empty() {
         checks.push(CheckStatus::Passed {
             rule_id: RuleId(RULE_URL_HYGIENE.to_owned()),
             evidence_level: EvidenceLevel::Source,
@@ -564,14 +588,14 @@ fn check_url_hygiene(
             kind: FindingKind::Heuristic,
             severity: Severity::Info,
             confidence: Confidence::High,
-            title: "Non-canonical URL path formatting".to_owned(),
-            summary: format!("URL path `{path}` contains uppercase characters or underscores."),
+            title: "Non-canonical or unhygienic URL formatting".to_owned(),
+            summary: format!("URL `{}` exhibits: {}.", http.final_url, issues.join(", ")),
             evidence_refs: vec![EvidenceRef::new(
                 EvidenceSource::HttpHeaders,
                 format!("path={path}"),
             )],
             remediation: Some(
-                "Prefer lowercase, hyphen-separated URL paths for consistent canonicalisation."
+                "Prefer short, lowercase, hyphen-separated URLs without session identifiers."
                     .to_owned(),
             ),
         });
@@ -1287,6 +1311,24 @@ mod tests {
             !ids.contains(&RULE_AX_RENDERING_DEP),
             "non-executable data/template scripts must not trigger {RULE_AX_RENDERING_DEP}"
         );
+    }
+
+    #[test]
+    fn flags_url_hygiene_session_ids_and_excessive_length() {
+        let html = "<html><head><title>Page</title></head><body></body></html>";
+        let (mut http, obs) = http_with_html(html);
+        http.final_url = format!(
+            "https://example.com/shop/{}?PHPSESSID=abc123",
+            "segment-".repeat(15)
+        );
+        let res = analyse(&http, &obs);
+        let finding = res
+            .findings
+            .iter()
+            .find(|f| f.rule_id.0 == RULE_URL_HYGIENE)
+            .expect("expected URL hygiene finding");
+        assert!(finding.summary.contains("session identifier in URL"));
+        assert!(finding.summary.contains("URL exceeds 115 characters"));
     }
 
     #[test]

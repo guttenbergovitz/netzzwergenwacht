@@ -23,6 +23,7 @@ const RULE_BROKEN_ANCHORS: &str = "graph.links.broken_anchors";
 const RULE_ORPHAN_CANDIDATES: &str = "graph.crawl.orphan_candidates";
 const RULE_CANONICAL_GRAPH: &str = "graph.seo.canonical_chain_or_loop";
 const RULE_HREFLANG_RECIPROCITY: &str = "graph.i18n.hreflang_reciprocity";
+const RULE_HREFLANG_TARGETS: &str = "graph.i18n.hreflang_targets";
 const RULE_DUPLICATE_METADATA: &str = "graph.content.duplicate_metadata";
 const RULE_ENTITY_CONFLICTS: &str = "graph.schema.entity_conflicts";
 const RULE_DANGLING_ENTITIES: &str = "graph.schema.dangling_entities";
@@ -47,6 +48,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_ORPHAN_CANDIDATES,
     RULE_CANONICAL_GRAPH,
     RULE_HREFLANG_RECIPROCITY,
+    RULE_HREFLANG_TARGETS,
     RULE_DUPLICATE_METADATA,
     RULE_ENTITY_CONFLICTS,
     RULE_DANGLING_ENTITIES,
@@ -264,6 +266,7 @@ pub fn analyse_with_site_evidence(
     check_links_to_non_indexable(graph, &mut such_findings, &mut such_checks);
     check_canonical_graph(graph, &mut such_findings, &mut such_checks);
     check_hreflang_reciprocity(graph, &mut such_findings, &mut such_checks);
+    check_hreflang_targets(graph, &mut such_findings, &mut such_checks);
     check_entity_graph(graph, &mut such_findings, &mut such_checks);
     check_sitemap_non_indexable(graph, &mut such_findings, &mut such_checks);
     check_trailing_slash_and_scheme_consistency(graph, &mut such_findings, &mut such_checks);
@@ -710,6 +713,86 @@ fn check_hreflang_reciprocity(
     }
 }
 
+/// Verifies that crawled `hreflang` targets return HTTP 200, are indexable, and
+/// canonicalise to themselves (`SquirrelScan` `i18n/hreflang-targets` parity).
+fn check_hreflang_targets(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut evaluated = 0usize;
+    let mut issues = Vec::new();
+    for page in graph.pages.values() {
+        for alt in &page.hreflangs {
+            let Some(target) = graph.pages.get(&alt.href) else {
+                continue;
+            };
+            evaluated += 1;
+            if target.status_code != Some(200) {
+                issues.push(format!(
+                    "{} -> {} returned status {:?}",
+                    page.url, alt.href, target.status_code
+                ));
+            } else if !target.indexable {
+                issues.push(format!("{} -> {} is non-indexable", page.url, alt.href));
+            } else if let Some(ref canon) = target.canonical_url
+                && canon != &target.url
+            {
+                issues.push(format!(
+                    "{} -> {} canonicalises to {}",
+                    page.url, alt.href, canon
+                ));
+            }
+        }
+    }
+
+    let rule_id = RuleId(RULE_HREFLANG_TARGETS.to_owned());
+    if evaluated == 0 {
+        checks.push(CheckStatus::Skipped {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+            reason: "no crawled hreflang target pages in graph".to_owned(),
+        });
+        return;
+    }
+
+    if issues.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: format!("Hreflang targets are non-200 or non-canonical ({})", issues.len()),
+            summary: issues
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("hreflang_target_issues={}", issues.len()),
+            )],
+            remediation: Some(
+                "Ensure every `hreflang` URL points directly to an HTTP 200, indexable, self-canonical page."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
 fn check_broken_anchors(
     graph: &ApplicationGraph,
     findings: &mut Vec<Finding>,
@@ -873,42 +956,7 @@ fn check_entity_graph(
         return;
     }
 
-    let mut by_id: BTreeMap<&str, Vec<(Option<&str>, &SchemaEntitySummary)>> = BTreeMap::new();
-    let mut defined_ids: HashSet<&str> = HashSet::new();
-
-    for page in graph.pages.values() {
-        let primary_lang = page
-            .lang
-            .as_deref()
-            .and_then(|l| l.split(['-', '_']).next())
-            .map(str::trim);
-        for entity in &page.entities {
-            if let Some(id) = entity.id.as_deref() {
-                defined_ids.insert(id);
-                by_id.entry(id).or_default().push((primary_lang, entity));
-            }
-        }
-    }
-
-    let mut conflicts = Vec::new();
-    for (id, entries) in &by_id {
-        if entries.len() < 2 {
-            continue;
-        }
-        let first_types = &entries[0].1.entity_types;
-        let type_conflict = entries
-            .iter()
-            .skip(1)
-            .any(|(_, e)| &e.entity_types != first_types);
-        let first_lang = entries[0].0;
-        let first_name = &entries[0].1.name;
-        let same_lang_name_conflict = entries.iter().skip(1).any(|(lang, e)| {
-            *lang == first_lang && first_name.is_some() && e.name.is_some() && &e.name != first_name
-        });
-        if type_conflict || same_lang_name_conflict {
-            conflicts.push((*id).to_owned());
-        }
-    }
+    let (defined_ids, conflicts) = collect_entity_conflicts(graph);
 
     if conflicts.is_empty() {
         checks.push(CheckStatus::Passed {
@@ -953,6 +1001,60 @@ fn check_entity_graph(
     }
 
     check_dangling_entities(graph, &defined_ids, findings, checks);
+}
+
+fn collect_entity_conflicts(graph: &ApplicationGraph) -> (HashSet<&str>, Vec<String>) {
+    let mut by_id: BTreeMap<&str, Vec<(Option<&str>, &SchemaEntitySummary)>> = BTreeMap::new();
+    let mut ids_by_named_type: BTreeMap<(&[String], &str), HashSet<&str>> = BTreeMap::new();
+    let mut defined_ids: HashSet<&str> = HashSet::new();
+
+    for page in graph.pages.values() {
+        let primary_lang = page
+            .lang
+            .as_deref()
+            .and_then(|l| l.split(['-', '_']).next())
+            .map(str::trim);
+        for entity in &page.entities {
+            if let Some(id) = entity.id.as_deref() {
+                defined_ids.insert(id);
+                by_id.entry(id).or_default().push((primary_lang, entity));
+                if let Some(name) = entity.name.as_deref()
+                    && !name.is_empty()
+                {
+                    ids_by_named_type
+                        .entry((entity.entity_types.as_slice(), name))
+                        .or_default()
+                        .insert(id);
+                }
+            }
+        }
+    }
+
+    let mut conflicts = Vec::new();
+    for (id, entries) in &by_id {
+        if entries.len() < 2 {
+            continue;
+        }
+        let first_types = &entries[0].1.entity_types;
+        let type_conflict = entries
+            .iter()
+            .skip(1)
+            .any(|(_, e)| &e.entity_types != first_types);
+        let first_lang = entries[0].0;
+        let first_name = &entries[0].1.name;
+        let same_lang_name_conflict = entries.iter().skip(1).any(|(lang, e)| {
+            *lang == first_lang && first_name.is_some() && e.name.is_some() && &e.name != first_name
+        });
+        if type_conflict || same_lang_name_conflict {
+            conflicts.push((*id).to_owned());
+        }
+    }
+    for ((_, name), ids) in &ids_by_named_type {
+        if ids.len() >= 2 {
+            conflicts.push(format!("split-identity `{name}` across {} @ids", ids.len()));
+        }
+    }
+    (defined_ids, conflicts)
 }
 
 fn check_dangling_entities(
@@ -1948,6 +2050,7 @@ mod tests {
 
         assert!(rule_ids.contains(&RULE_CANONICAL_GRAPH));
         assert!(rule_ids.contains(&RULE_HREFLANG_RECIPROCITY));
+        assert!(rule_ids.contains(&RULE_HREFLANG_TARGETS));
     }
 
     #[test]
@@ -1979,6 +2082,34 @@ mod tests {
 
         assert!(rule_ids.contains(&RULE_ENTITY_CONFLICTS));
         assert!(rule_ids.contains(&RULE_DANGLING_ENTITIES));
+    }
+
+    #[test]
+    fn detects_split_identity_entities_across_pages() {
+        let mut p1 = page("https://example.com/a");
+        p1.entities = vec![SchemaEntitySummary {
+            id: Some("https://example.com/#org-1".to_owned()),
+            entity_types: vec!["Organization".to_owned()],
+            name: Some("Acme Corp".to_owned()),
+            same_as: Vec::new(),
+            referenced_ids: Vec::new(),
+        }];
+        let mut p2 = page("https://example.com/b");
+        p2.entities = vec![SchemaEntitySummary {
+            id: Some("https://example.com/#org-2".to_owned()),
+            entity_types: vec!["Organization".to_owned()],
+            name: Some("Acme Corp".to_owned()),
+            same_as: Vec::new(),
+            referenced_ids: Vec::new(),
+        }];
+        let graph = ApplicationGraph::from_pages(&[p1, p2], true);
+        let results = analyse(&graph);
+        let conflict = results
+            .iter()
+            .flat_map(|r| r.findings.iter())
+            .find(|f| f.rule_id.0 == RULE_ENTITY_CONFLICTS)
+            .expect("expected split-identity entity finding");
+        assert!(conflict.summary.contains("split-identity `Acme Corp`"));
     }
 
     #[test]
