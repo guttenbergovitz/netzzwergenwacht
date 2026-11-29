@@ -41,7 +41,7 @@ use crate::domain::{Confidence, EvidenceRef, EvidenceSource, Severity};
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -621,6 +621,7 @@ impl EvidenceStore {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn insert_observations(
         &self,
         connection: &turso::Connection,
@@ -645,14 +646,22 @@ impl EvidenceStore {
         }
 
         for resource in &record.summary.resources {
+            let signals_json = resource
+                .content_signals
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok());
+            let content_hash_hex = resource.content_hash.map(|h| format!("{h:016x}"));
+            let image_width = resource.image_dimensions.map(|(w, _)| i64::from(w));
+            let image_height = resource.image_dimensions.map(|(_, h)| i64::from(h));
             connection
                 .execute(
                     "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
                         byte_len, truncated, content_encoding, cache_control, etag_present,
-                        last_modified_present, error)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                        last_modified_present, error, content_signals_json, content_hash,
+                        sniffed_mime, image_width, image_height)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                      ON CONFLICT(run_id, url) DO NOTHING",
-                    (
+                    turso::params![
                         record.run_id,
                         resource.url.as_str(),
                         resource_kind_label(resource.kind),
@@ -666,7 +675,12 @@ impl EvidenceStore {
                         resource.etag_present.map(i64::from),
                         resource.last_modified_present.map(i64::from),
                         resource.error.clone(),
-                    ),
+                        signals_json,
+                        content_hash_hex,
+                        resource.sniffed_mime.clone(),
+                        image_width,
+                        image_height,
+                    ],
                 )
                 .await
                 .map_err(classify)?;
@@ -971,7 +985,8 @@ impl EvidenceStore {
                     .query(
                         "SELECT url, kind, status, http_status, content_type, byte_len, truncated,
                                 content_encoding, cache_control, etag_present, last_modified_present,
-                                error
+                                error, content_signals_json, content_hash, sniffed_mime,
+                                image_width, image_height
                          FROM resources WHERE run_id = ?1 AND kind = ?2 ORDER BY url ASC LIMIT ?3",
                         (run_id, resource_kind_label(kind), limit),
                     )
@@ -980,7 +995,8 @@ impl EvidenceStore {
                     .query(
                         "SELECT url, kind, status, http_status, content_type, byte_len, truncated,
                                 content_encoding, cache_control, etag_present, last_modified_present,
-                                error
+                                error, content_signals_json, content_hash, sniffed_mime,
+                                image_width, image_height
                          FROM resources WHERE run_id = ?1 ORDER BY url ASC LIMIT ?2",
                         (run_id, limit),
                     )
@@ -995,6 +1011,21 @@ impl EvidenceStore {
                 .ok_or_else(|| unknown_value("resource kind", &kind_label))?;
             let status = resource_status_from_label(&status_label)
                 .ok_or_else(|| unknown_value("resource status", &status_label))?;
+            let content_signals = row
+                .get::<String>(12)
+                .ok()
+                .and_then(|json| serde_json::from_str(&json).ok());
+            let content_hash = row
+                .get::<String>(13)
+                .ok()
+                .and_then(|hex| u64::from_str_radix(&hex, 16).ok());
+            let sniffed_mime = row.get::<String>(14).ok();
+            let image_dimensions = match (row.get::<i64>(15).ok(), row.get::<i64>(16).ok()) {
+                (Some(w), Some(h)) if w > 0 && h > 0 => {
+                    u32::try_from(w).ok().zip(u32::try_from(h).ok())
+                }
+                _ => None,
+            };
             resources.push(ResourceObservation {
                 url: row.get::<String>(0)?,
                 kind,
@@ -1008,10 +1039,10 @@ impl EvidenceStore {
                 last_modified_present: optional_flag(&row, 10),
                 truncated: row.get::<i64>(6)? != 0,
                 error: row.get::<String>(11).ok(),
-                content_signals: None,
-                content_hash: None,
-                sniffed_mime: None,
-                image_dimensions: None,
+                content_signals,
+                content_hash,
+                sniffed_mime,
+                image_dimensions,
             });
         }
         Ok(resources)
@@ -1652,6 +1683,13 @@ async fn initialise(database: &Database) -> Result<(), StoreError> {
             .map_err(StoreError::from)?;
         version = 7;
     }
+    if version < 8 {
+        connection
+            .execute_batch(MIGRATION_V8)
+            .await
+            .map_err(StoreError::from)?;
+        version = 8;
+    }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
         .await
@@ -1844,6 +1882,15 @@ CREATE TABLE IF NOT EXISTS page_validators (
 /// Schema v7 adds `cached_page_json` to `page_validators` for `304` evidence rehydration.
 const MIGRATION_V7: &str = "
 ALTER TABLE page_validators ADD COLUMN cached_page_json TEXT;
+";
+
+/// Schema v8 persists `content_signals`, `content_hash`, `sniffed_mime`, and `image_dimensions` on `resources`.
+const MIGRATION_V8: &str = "
+ALTER TABLE resources ADD COLUMN content_signals_json TEXT;
+ALTER TABLE resources ADD COLUMN content_hash TEXT;
+ALTER TABLE resources ADD COLUMN sniffed_mime TEXT;
+ALTER TABLE resources ADD COLUMN image_width INTEGER;
+ALTER TABLE resources ADD COLUMN image_height INTEGER;
 ";
 
 fn count(value: usize) -> i64 {
@@ -3166,5 +3213,66 @@ mod tests {
             .await
             .expect("load s3");
         assert!(!loaded3.contains_key("https://example.org/about"));
+    }
+
+    #[tokio::test]
+    async fn round_trips_resource_intelligence_fields() {
+        let store = EvidenceStore::open(&store_path("resource-roundtrip"))
+            .await
+            .expect("open");
+        let mut s = summary();
+        s.resources = vec![
+            ResourceObservation {
+                url: "https://example.org/hero.png".to_owned(),
+                kind: ResourceKind::Image,
+                status: ResourceStatus::Fetched,
+                http_status: Some(200),
+                content_type: Some("image/png".to_owned()),
+                byte_len: Some(1234),
+                content_hash: Some(0xdead_beef_cafe_1234),
+                sniffed_mime: Some("image/png".to_owned()),
+                image_dimensions: Some((1920, 1080)),
+                ..ResourceObservation::default()
+            },
+            ResourceObservation {
+                url: "https://example.org/app.css".to_owned(),
+                kind: ResourceKind::Stylesheet,
+                status: ResourceStatus::Fetched,
+                http_status: Some(200),
+                content_type: Some("text/css".to_owned()),
+                byte_len: Some(500),
+                content_signals: Some(crate::discovery::resources::ResourceContentSignals {
+                    unminified: false,
+                    has_source_map_ref: true,
+                    source_map_exposed: Some(true),
+                    missing_font_display: false,
+                    unbalanced_braces: true,
+                }),
+                ..ResourceObservation::default()
+            },
+        ];
+        store
+            .record_crawl(CrawlRecord {
+                run_id: "run-rt-1",
+                application: "https://example.org/",
+                summary: &s,
+                recorded_at_unix_secs: 1_700_000_000,
+            })
+            .await
+            .expect("record");
+        let loaded = store.resources("run-rt-1", None, 10).await.expect("read");
+        assert_eq!(loaded.len(), 2);
+        let css = &loaded[0];
+        assert_eq!(css.url, "https://example.org/app.css");
+        assert_eq!(css.content_signals.map(|c| c.unbalanced_braces), Some(true));
+        assert_eq!(
+            css.content_signals.and_then(|c| c.source_map_exposed),
+            Some(true)
+        );
+        let img = &loaded[1];
+        assert_eq!(img.url, "https://example.org/hero.png");
+        assert_eq!(img.content_hash, Some(0xdead_beef_cafe_1234));
+        assert_eq!(img.sniffed_mime.as_deref(), Some("image/png"));
+        assert_eq!(img.image_dimensions, Some((1920, 1080)));
     }
 }

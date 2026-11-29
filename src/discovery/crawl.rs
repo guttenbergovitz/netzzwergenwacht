@@ -820,6 +820,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
     let mut seen_final_urls: HashSet<String> = HashSet::new();
     let mut budget_exhausted = false;
     let mut deadline_reached = false;
+    let mut aborted_in_flight: Vec<String> = Vec::new();
 
     loop {
         if started.elapsed() >= crawl_budget.max_duration {
@@ -929,6 +930,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
             in_flight.abort_all();
             while in_flight.join_next().await.is_some() {}
             for (_, entry) in in_flight_entries.drain() {
+                aborted_in_flight.push(entry.target.as_str().to_owned());
                 pages.push(DiscoveredPage {
                     url: entry.target,
                     page_type: PageType::Unknown,
@@ -949,6 +951,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
             in_flight.abort_all();
             while in_flight.join_next().await.is_some() {}
             for (_, entry) in in_flight_entries.drain() {
+                aborted_in_flight.push(entry.target.as_str().to_owned());
                 pages.push(DiscoveredPage {
                     url: entry.target,
                     page_type: PageType::Unknown,
@@ -1112,6 +1115,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
             depth: outcome.depth,
             status: completed_status,
         });
+        frontier.mark_completed(&completed_url);
         observer(super::CrawlProgressEvent::PageCompleted {
             url: completed_url,
             status: completed_status,
@@ -1126,7 +1130,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
                 application: seed.as_str().to_owned(),
                 run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
                 frontier_urls: frontier.queued_urls(),
-                visited_urls: frontier.seen_urls(),
+                visited_urls: frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
@@ -1140,12 +1144,13 @@ pub(super) async fn crawl_concurrently_with_persistence(
         for entry in &pending {
             remaining_frontier.push(entry.target.as_str().to_owned());
         }
+        remaining_frontier.extend(aborted_in_flight);
         if !remaining_frontier.is_empty() || budget_exhausted || deadline_reached {
             let cp = crate::evidence_store::CrawlCheckpoint {
                 application: seed.as_str().to_owned(),
                 run_id: run_id.unwrap_or("scan-interrupted").to_owned(),
                 frontier_urls: remaining_frontier,
-                visited_urls: frontier.seen_urls(),
+                visited_urls: frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),

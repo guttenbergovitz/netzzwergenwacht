@@ -132,6 +132,7 @@ pub struct CrawlFrontier {
     heap: BinaryHeap<Queued>,
     best_depth: HashMap<String, usize>,
     popped: HashSet<String>,
+    completed: HashSet<String>,
     queued_count: usize,
     max_queued: usize,
     sequence: u64,
@@ -150,6 +151,7 @@ impl CrawlFrontier {
             heap: BinaryHeap::new(),
             best_depth: HashMap::new(),
             popped: HashSet::new(),
+            completed: HashSet::new(),
             queued_count: 0,
             max_queued: max_queued.max(1),
             sequence: 0,
@@ -268,6 +270,19 @@ impl CrawlFrontier {
         urls
     }
 
+    /// Marks a URL as durably acquired and analysed (distinct from merely dequeued).
+    pub fn mark_completed(&mut self, url: &str) {
+        self.completed.insert(url.to_owned());
+    }
+
+    /// Returns all durably completed URLs for checkpoint persistence.
+    #[must_use]
+    pub fn completed_urls(&self) -> Vec<String> {
+        let mut urls: Vec<String> = self.completed.iter().cloned().collect();
+        urls.sort();
+        urls
+    }
+
     /// Returns all already-visited/popped URLs for checkpoint persistence.
     #[must_use]
     pub fn seen_urls(&self) -> Vec<String> {
@@ -282,6 +297,7 @@ impl CrawlFrontier {
         for url in urls {
             self.best_depth.entry(url.clone()).or_insert(0);
             self.popped.insert(url.clone());
+            self.completed.insert(url.clone());
         }
     }
 
