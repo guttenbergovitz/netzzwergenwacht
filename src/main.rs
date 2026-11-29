@@ -192,6 +192,9 @@ enum Command {
         /// Reuse persisted `ETag`/`Last-Modified` validators for conditional re-crawls.
         #[arg(long)]
         reuse_cache: bool,
+        /// Automatically select and run available diagnostic instruments (`browser` sampling, `testssl.sh`) based on target and budget.
+        #[arg(long)]
+        auto_instruments: bool,
     },
     /// Compare a baseline and current audit report (JSON or JSONL) for regressions.
     Diff {
@@ -739,6 +742,7 @@ async fn main() -> ExitCode {
             output,
             evidence_dir,
             reuse_cache,
+            auto_instruments,
         } => {
             let mut selection = if let Some(ref path) = ignore_file {
                 match netzzwergenwacht::analysis::RuleSelection::from_ignore_file(path) {
@@ -832,14 +836,62 @@ async fn main() -> ExitCode {
                 &prior_cache,
             )
             .await;
-            if browser_sample > 0 {
+            let auto_plan = if auto_instruments {
+                let caps = netzzwergenwacht::adapters::probe_runtime_capabilities().await;
+                Some(netzzwergenwacht::adapters::select_diagnostic_instruments(
+                    &target,
+                    None,
+                    &caps,
+                    &exec_budget,
+                ))
+            } else {
+                None
+            };
+            let effective_browser_sample = if browser_sample > 0 {
+                browser_sample
+            } else if auto_plan.as_ref().is_some_and(|p| {
+                p.is_selected(netzzwergenwacht::adapters::DiagnosticInstrument::Browser)
+            }) {
+                3
+            } else {
+                0
+            };
+            if effective_browser_sample > 0 {
                 netzzwergenwacht::discovery::sample_browser_on_crawl(
                     &mut summary,
-                    browser_sample,
+                    effective_browser_sample,
                     exec_budget,
                     policy,
                 )
                 .await;
+            }
+            if let Some(plan) = &auto_plan
+                && plan.is_selected(netzzwergenwacht::adapters::DiagnosticInstrument::Testssl)
+                && let Ok(parsed_url) = url::Url::parse(target.as_str())
+            {
+                let testssl_timeout = exec_budget
+                    .audit_timeout
+                    .min(Duration::from_secs(30))
+                    .max(Duration::from_secs(10));
+                let outcome = netzzwergenwacht::adapters::testssl::run_testssl_on_target(
+                    &parsed_url,
+                    testssl_timeout,
+                )
+                .await;
+                let mut findings = Vec::new();
+                let mut checks = Vec::new();
+                netzzwergenwacht::analysis::security::analyse_testssl_outcome(
+                    &outcome,
+                    &mut findings,
+                    &mut checks,
+                );
+                summary
+                    .graph_results
+                    .push(netzzwergenwacht::domain::AnalyserResult {
+                        dwarf_id: netzzwergenwacht::brigade::DwarfId::Sicherheits,
+                        findings,
+                        checks,
+                    });
             }
             netzzwergenwacht::analysis::apply_rule_selection_to_crawl(&mut summary, &selection);
             let external_link_checks = if check_external {
