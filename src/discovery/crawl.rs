@@ -731,9 +731,22 @@ pub(super) async fn crawl_concurrently_with_persistence(
     let mut frontier = CrawlFrontier::new(queue_bound);
     let mut sitemap_urls: HashSet<String> = HashSet::new();
 
-    if let Some(evidence_store) = store
-        && let Ok(Some(checkpoint)) = evidence_store.load_checkpoint(seed.as_str()).await
-    {
+    // An unreadable checkpoint must be visible: silently treating it as "no checkpoint"
+    // would present a cold restart as if nothing had ever been saved.
+    let restored_checkpoint = match store {
+        Some(evidence_store) => match evidence_store.load_checkpoint(seed.as_str()).await {
+            Ok(checkpoint) => checkpoint,
+            Err(error) => {
+                tracing::warn!(%error, seed = seed.as_str(), "crawl checkpoint unreadable; starting cold");
+                observer(super::CrawlProgressEvent::InternalError {
+                    message: format!("failed to load crawl checkpoint; starting cold: {error}"),
+                });
+                None
+            }
+        },
+        None => None,
+    };
+    if let Some(checkpoint) = restored_checkpoint {
         // Checkpoint visitation does not prove that diagnostic evidence was committed
         // for the active run, so restored URLs remain eligible for acquisition.
         let entries = if checkpoint.frontier_entries.is_empty() {
@@ -1797,6 +1810,62 @@ mod tests {
             peak >= 2,
             "expected concurrent acquisitions, observed peak {peak}"
         );
+    }
+
+    #[tokio::test]
+    async fn unreadable_checkpoint_is_reported_not_treated_as_absent() {
+        use std::sync::Mutex;
+
+        let fixture = spawn_fixture().await;
+        let seed = AuditTarget::parse(
+            &format!("http://{}/", fixture.addr),
+            TargetPolicy::AllowPrivate,
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("nzw-corrupt-cp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = crate::evidence_store::EvidenceStore::open(&dir.join("evidence.db"))
+            .await
+            .unwrap();
+        store
+            .insert_corrupt_checkpoint_for_test(seed.as_str())
+            .await
+            .unwrap();
+
+        let events = Mutex::new(Vec::new());
+        let _ = crawl_concurrently_with_persistence(
+            seed,
+            CrawlBudget {
+                max_pages: 1,
+                max_depth: 0,
+                max_duration: Duration::from_secs(20),
+            },
+            ExecutionBudget::default(),
+            TargetPolicy::AllowPrivate,
+            &|event| {
+                if let Ok(mut seen) = events.lock() {
+                    seen.push(event);
+                }
+            },
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+            crate::discovery::CrawlStrategy::default(),
+            Some(&store),
+            None,
+        )
+        .await;
+
+        let observed = events.into_inner().unwrap_or_default();
+        assert!(
+            observed.iter().any(|event| matches!(
+                event,
+                super::super::CrawlProgressEvent::InternalError { message }
+                    if message.contains("failed to load crawl checkpoint")
+            )),
+            "a corrupt checkpoint must surface as an InternalError event"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

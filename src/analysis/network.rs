@@ -369,7 +369,7 @@ fn check_soft_error(
                 baseline.probe_url,
                 baseline.probe_status,
                 baseline.confirmation_url.as_deref().unwrap_or("none"),
-                baseline.confirmation_status.unwrap_or(0)
+                baseline.confirmation_status.map_or_else(|| "none".to_owned(), |code| code.to_string())
             ),
             evidence_refs: vec![
                 EvidenceRef::new(
@@ -381,7 +381,7 @@ fn check_soft_error(
                     format!(
                         "confirmation_url={};status={}",
                         baseline.confirmation_url.as_deref().unwrap_or("none"),
-                        baseline.confirmation_status.unwrap_or(0)
+                        baseline.confirmation_status.map_or_else(|| "none".to_owned(), |code| code.to_string())
                     ),
                 ),
             ],

@@ -351,6 +351,7 @@ impl ActiveBackgroundTask {
     /// join handle finishes, so child processes and browser sessions are confirmed
     /// gone rather than merely assumed to be.
     fn request_cancellation(&mut self) {
+        // Send fails only when the run task already dropped its receiver, i.e. it has finished.
         let _ = self.cancel.send(true);
         self.cancel_deadline = Some(Instant::now() + CANCELLATION_DEADLINE);
     }
@@ -457,6 +458,7 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
                                 }
                             },
                         };
+                        // The receiver is dropped when the launcher closes; the result is then moot.
                         let _ = tx.send(outcome).await;
                     });
                     pending_connection_test = Some(rx);
@@ -481,6 +483,7 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
                                 "no credential is available for model discovery",
                             )),
                         };
+                        // The receiver is dropped when the launcher closes; the result is then moot.
                         let _ = tx.send(result).await;
                     });
                     pending_model_discovery = Some(rx);
@@ -649,6 +652,7 @@ fn spawn_background_run(
             router,
         ))
         .await;
+        // The receiver is dropped when the operator quits mid-run; nobody is left to inform.
         let _ = Box::pin(result_tx.send(outcome)).await;
     });
 

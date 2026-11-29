@@ -311,6 +311,35 @@ impl EvidenceStore {
         Ok(self.database.connect()?)
     }
 
+    /// Stores a checkpoint row whose frontier JSON cannot be decoded, so tests can prove
+    /// that callers surface load failures instead of treating them as "no checkpoint".
+    #[cfg(test)]
+    pub(crate) async fn insert_corrupt_checkpoint_for_test(
+        &self,
+        application: &str,
+    ) -> Result<(), StoreError> {
+        let connection = self.database.connect()?;
+        connection
+            .execute(
+                "CREATE TABLE IF NOT EXISTS crawl_checkpoints (
+                    application TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL,
+                    frontier_json TEXT NOT NULL,
+                    visited_urls_json TEXT NOT NULL,
+                    updated_at_unix_secs INTEGER NOT NULL
+                )",
+                (),
+            )
+            .await?;
+        connection
+            .execute(
+                "INSERT OR REPLACE INTO crawl_checkpoints VALUES (?1, 'run', 'not json', '[]', 0)",
+                [application],
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Location of the store file, when it was opened from disk.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
@@ -1766,7 +1795,7 @@ async fn initialise(database: &Database) -> Result<(), StoreError> {
 async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
     let mut rows = connection.query("PRAGMA user_version", ()).await?;
     let version = match rows.next().await? {
-        Some(row) => row.get::<i64>(0).unwrap_or(0),
+        Some(row) => row.get::<i64>(0)?,
         None => 0,
     };
     Ok(version)

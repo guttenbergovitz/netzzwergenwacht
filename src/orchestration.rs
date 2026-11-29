@@ -106,11 +106,7 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     let (known_validators, prior_cache) = load_scan_cache(req, deadline).await;
 
     let checkpoint_store = if req.use_cache {
-        let db_path = default_evidence_db_path(Some(&req.evidence_dir));
-        timeout_at(deadline, EvidenceStore::open(&db_path))
-            .await
-            .ok()
-            .and_then(Result::ok)
+        open_checkpoint_store(req, deadline).await
     } else {
         None
     };
@@ -205,6 +201,28 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     }
 }
 
+/// Opens the evidence store used for crawl checkpoints, bounded by the audit deadline.
+///
+/// Failure only costs resumability, so it degrades to `None`, but the cause is logged so a
+/// non-resumable crawl is never mistaken for a deliberate choice.
+async fn open_checkpoint_store(
+    req: &ScanExecutionRequest,
+    deadline: Instant,
+) -> Option<EvidenceStore> {
+    let db_path = default_evidence_db_path(Some(&req.evidence_dir));
+    match timeout_at(deadline, EvidenceStore::open(&db_path)).await {
+        Ok(Ok(store)) => Some(store),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, path = %db_path.display(), "checkpoint store unavailable; crawl will not be resumable");
+            None
+        }
+        Err(_elapsed) => {
+            tracing::warn!(path = %db_path.display(), "checkpoint store open exceeded the audit deadline; crawl will not be resumable");
+            None
+        }
+    }
+}
+
 async fn load_scan_cache(
     req: &ScanExecutionRequest,
     deadline: Instant,
@@ -226,17 +244,35 @@ async fn load_scan_cache(
             .as_secs(),
     )
     .unwrap_or(i64::MAX);
-    let Ok(Ok(store)) = timeout_at(deadline, EvidenceStore::open(&db_path)).await else {
-        return (BTreeMap::new(), BTreeMap::new());
+    // A cache that cannot be read only costs revalidation (a cold crawl), never correctness,
+    // but the operator should still be able to see why the crawl was cold.
+    let store = match timeout_at(deadline, EvidenceStore::open(&db_path)).await {
+        Ok(Ok(store)) => store,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, path = %db_path.display(), "evidence cache unavailable; crawling cold");
+            return (BTreeMap::new(), BTreeMap::new());
+        }
+        Err(_elapsed) => {
+            tracing::warn!(path = %db_path.display(), "evidence cache open exceeded the audit deadline; crawling cold");
+            return (BTreeMap::new(), BTreeMap::new());
+        }
     };
-    timeout_at(
+    match timeout_at(
         deadline,
         store.page_validators_with_cache(req.target.as_str(), 86_400, now),
     )
     .await
-    .ok()
-    .and_then(Result::ok)
-    .unwrap_or_default()
+    {
+        Ok(Ok(validators)) => validators,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "cached page validators unreadable; crawling cold");
+            (BTreeMap::new(), BTreeMap::new())
+        }
+        Err(_elapsed) => {
+            tracing::warn!("cached page validators exceeded the audit deadline; crawling cold");
+            (BTreeMap::new(), BTreeMap::new())
+        }
+    }
 }
 
 async fn select_scan_instruments(

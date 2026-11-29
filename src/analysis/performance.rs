@@ -1779,6 +1779,20 @@ fn check_runtime_loaf(
         });
         return;
     }
+    // An installed observer that reported nothing is not evidence of a smooth page:
+    // absent figures must not be read as zero milliseconds of blocking.
+    if perf.loaf_count.is_none()
+        && perf.loaf_total_blocking_ms.is_none()
+        && perf.max_loaf_ms.is_none()
+    {
+        checks.push(CheckStatus::Unavailable {
+            rule_id,
+            evidence_level: EvidenceLevel::Rendered,
+            reason: "Long Animation Frames observer installed but reported no measurements"
+                .to_owned(),
+        });
+        return;
+    }
     let count = perf.loaf_count.unwrap_or(0);
     let blocking_ms = perf.loaf_total_blocking_ms.unwrap_or(0);
     let max_ms = perf.max_loaf_ms.unwrap_or(0);
@@ -3275,5 +3289,22 @@ mod tests {
                 .iter()
                 .any(|f| f.rule_id.0 == RULE_RUNTIME_HEAP_AND_DOM)
         );
+    }
+
+    #[test]
+    fn loaf_without_any_measurement_is_unavailable_not_passed() {
+        let installed_but_silent = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
+            loaf_observer_installed: true,
+            ..crate::domain::PerformanceRuntimeObs::default()
+        });
+        let res = analyse(&installed_but_silent);
+        assert!(res.checks.iter().any(|c| matches!(
+            c,
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+        )));
+        assert!(!res.checks.iter().any(|c| matches!(
+            c,
+            CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+        )));
     }
 }

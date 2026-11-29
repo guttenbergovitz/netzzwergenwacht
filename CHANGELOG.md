@@ -12,6 +12,14 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Fixed
+
+- A Long Animation Frames observer that reported no measurement was recorded as a pass; it is now `Unavailable`.
+- Soft-404 summaries print a missing confirmation status as `none` instead of `0`.
+- A failed read of the evidence store schema version is reported instead of being treated as version 0.
+- Poisoned locks in the crawl HTTP cache no longer silently disable per-host backoff.
+- An unreadable crawl checkpoint is reported through a progress event and a warning instead of being treated as absent; store-open failures during cache and checkpoint set-up are logged.
+
 ### Changed
 
 - Raised the minimum supported Rust version to 1.100 and pinned the toolchain in `rust-toolchain.toml`. CI builds on the pinned toolchain and runs a non-blocking `stable` canary job.

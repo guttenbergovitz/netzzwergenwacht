@@ -1375,6 +1375,18 @@ pub fn classify_http_refusal(
     None
 }
 
+/// Locks `mutex`, recovering the guard if a previous holder panicked.
+///
+/// Both maps guarded in [`CrawlHttpCache`] are only mutated by single, self-contained
+/// operations (insert, remove, clear), so a poisoned lock never exposes a torn invariant.
+/// Treating poisoning as "no data" would silently disable per-host overload protection,
+/// which is a worse failure than reusing the last consistent state.
+fn lock_recovering<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Reusable per-crawl pool of pinned HTTP clients plus per-host rate-limit backoff state.
 ///
 /// Reuses resolved and SSRF-validated clients across crawl requests without weakening
@@ -1403,11 +1415,10 @@ impl CrawlHttpCache {
     /// bounded by `max_wait` so [`ExecutionBudget`] deadlines are respected.
     pub async fn wait_if_backed_off(&self, host: &str, max_wait: std::time::Duration) {
         let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        let remaining = self.host_backoff.lock().ok().and_then(|map| {
-            let state = map.get(&key)?;
-            let until = state.next_allowed_at?;
-            until.checked_duration_since(Instant::now())
-        });
+        let remaining = lock_recovering(&self.host_backoff)
+            .get(&key)
+            .and_then(|state| state.next_allowed_at)
+            .and_then(|until| until.checked_duration_since(Instant::now()));
         if let Some(delay) = remaining
             && !delay.is_zero()
         {
@@ -1424,9 +1435,7 @@ impl CrawlHttpCache {
         refusal: Option<RefusalKind>,
     ) {
         let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        let Ok(mut map) = self.host_backoff.lock() else {
-            return;
-        };
+        let mut map = lock_recovering(&self.host_backoff);
         if (200..400).contains(&status) {
             map.remove(&key);
             return;
@@ -1465,16 +1474,15 @@ impl CrawlHttpCache {
     #[must_use]
     pub fn last_refusal_for_host(&self, host: &str) -> Option<RefusalKind> {
         let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        self.host_backoff
-            .lock()
-            .ok()
-            .and_then(|map| map.get(&key).and_then(|s| s.last_refusal))
+        lock_recovering(&self.host_backoff)
+            .get(&key)
+            .and_then(|state| state.last_refusal)
     }
 
     /// Number of clients currently cached.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.clients.lock().map_or(0, |clients| clients.len())
+        lock_recovering(&self.clients).len()
     }
 
     /// `true` when no client is cached yet.
@@ -1496,20 +1504,17 @@ impl CrawlHttpCache {
             http_timeout.as_millis()
         );
 
-        if let Ok(clients) = self.clients.lock()
-            && let Some(client) = clients.get(&key)
-        {
+        if let Some(client) = lock_recovering(&self.clients).get(&key) {
             return Ok(client.clone());
         }
 
         let client = build_pinned_client(host_for_pin, &pinned_addrs, http_timeout)?;
 
-        if let Ok(mut clients) = self.clients.lock() {
-            if clients.len() >= self.capacity {
-                clients.clear();
-            }
-            clients.insert(key, client.clone());
+        let mut clients = lock_recovering(&self.clients);
+        if clients.len() >= self.capacity {
+            clients.clear();
         }
+        clients.insert(key, client.clone());
         Ok(client)
     }
 }
@@ -2650,6 +2655,31 @@ mod caa_tests {
         }];
         let decoded = super::decode_body_text(&encoded, &headers);
         assert_eq!(decoded, "Zażółć gęślą jaźń");
+    }
+
+    #[test]
+    fn host_backoff_survives_a_poisoned_lock() {
+        // A panic while the lock is held must not silently disable overload protection.
+        let cache = std::sync::Arc::new(super::CrawlHttpCache::new(4));
+        let poisoner = std::sync::Arc::clone(&cache);
+        let joined = std::thread::spawn(move || {
+            let _guard = poisoner.host_backoff.lock();
+            std::panic::resume_unwind(Box::new("poison"));
+        })
+        .join();
+        assert!(joined.is_err());
+        assert!(cache.host_backoff.is_poisoned());
+
+        cache.record_response_outcome(
+            "api.example.com",
+            429,
+            Some("2"),
+            Some(super::RefusalKind::RateLimited),
+        );
+        assert_eq!(
+            cache.last_refusal_for_host("api.example.com"),
+            Some(super::RefusalKind::RateLimited)
+        );
     }
 
     #[test]
