@@ -109,6 +109,8 @@ fn take_spawnable(
     picked
 }
 
+type PriorValidatorCache = ((Option<String>, Option<String>), super::CachedPageEvidence);
+
 /// Acquires one page and prepares everything derived from it.
 async fn acquire_page(
     target: AuditTarget,
@@ -117,7 +119,7 @@ async fn acquire_page(
     schedule: PageSchedule,
     in_sitemap: bool,
     cache: Arc<collection::CrawlHttpCache>,
-    prior_validator: Option<(Option<String>, Option<String>)>,
+    prior: Option<PriorValidatorCache>,
 ) -> PageOutcome {
     let exec_budget = schedule.exec_budget;
     let policy = schedule.policy;
@@ -128,7 +130,7 @@ async fn acquire_page(
         ..exec_budget
     };
     if depth > 0
-        && let Some((etag, last_modified)) = prior_validator
+        && let Some(((etag, last_modified), cached)) = prior
         && (etag.is_some() || last_modified.is_some())
         && matches!(
             collection::check_if_unchanged(
@@ -147,17 +149,18 @@ async fn acquire_page(
             final_target: Some(target.clone()),
             depth,
             status: PageCrawlStatus::ReusedEvidence,
-            page_type: PageType::Unknown,
-            links: Vec::new(),
-            graph_input: None,
-            report: None,
-            http_status: Some(304),
-            resources: Vec::new(),
-            external_resources: 0,
+            page_type: cached.page_type,
+            links: cached.links,
+            graph_input: cached.graph_input,
+            report: cached.report,
+            http_status: cached.http_status.or(Some(304)),
+            resources: cached.resources,
+            external_resources: cached.external_resources,
             validator: Some(super::PageValidator {
                 url: target.as_str().to_owned(),
                 etag,
                 last_modified,
+                cached_page: None,
             }),
         };
     }
@@ -379,6 +382,7 @@ fn extract_page_validator(
         url: data.final_url.clone(),
         etag,
         last_modified,
+        cached_page: None,
     })
 }
 
@@ -402,7 +406,6 @@ pub(super) async fn crawl_concurrently(
 }
 
 /// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators.
-#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
 pub(super) async fn crawl_concurrently_with_validators(
     seed: AuditTarget,
     crawl_budget: CrawlBudget,
@@ -410,6 +413,30 @@ pub(super) async fn crawl_concurrently_with_validators(
     policy: TargetPolicy,
     observer: super::CrawlObserver<'_>,
     known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+) -> CrawlSummary {
+    crawl_concurrently_with_cache(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        observer,
+        known_validators,
+        &std::collections::BTreeMap::new(),
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators
+/// and cached page evidence for `304 Not Modified` rehydration.
+#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
+pub(super) async fn crawl_concurrently_with_cache(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    observer: super::CrawlObserver<'_>,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
 ) -> CrawlSummary {
     let started = Instant::now();
     let global_limit = exec_budget.max_concurrency.max(1);
@@ -544,7 +571,10 @@ pub(super) async fn crawl_concurrently_with_validators(
             let target_for_task = entry.target.clone();
             let depth_for_task = entry.depth;
             let cache = Arc::clone(&cache);
-            let prior_validator = known_validators.get(target_for_task.as_str()).cloned();
+            let prior = known_validators
+                .get(target_for_task.as_str())
+                .cloned()
+                .zip(prior_cache.get(target_for_task.as_str()).cloned());
             let handle = in_flight.spawn(async move {
                 acquire_page(
                     target_for_task,
@@ -553,7 +583,7 @@ pub(super) async fn crawl_concurrently_with_validators(
                     schedule,
                     in_sitemap,
                     cache,
-                    prior_validator,
+                    prior,
                 )
                 .await
             });
@@ -610,7 +640,23 @@ pub(super) async fn crawl_concurrently_with_validators(
             *count = count.saturating_sub(1);
         }
 
-        if let Some(val) = outcome.validator.take() {
+        if let Some(mut val) = outcome.validator.take() {
+            if matches!(
+                outcome.status,
+                PageCrawlStatus::Investigated
+                    | PageCrawlStatus::PartiallyInvestigated
+                    | PageCrawlStatus::ReusedEvidence
+            ) {
+                val.cached_page = Some(super::CachedPageEvidence {
+                    page_type: outcome.page_type,
+                    links: outcome.links.clone(),
+                    resources: outcome.resources.clone(),
+                    external_resources: outcome.external_resources,
+                    graph_input: outcome.graph_input.clone(),
+                    report: outcome.report.clone(),
+                    http_status: outcome.http_status,
+                });
+            }
             page_validators.push(val);
         }
         let is_duplicate_final = outcome.final_target.as_ref().is_some_and(|final_target| {
@@ -681,7 +727,9 @@ pub(super) async fn crawl_concurrently_with_validators(
         let completed_status = outcome.status;
         if matches!(
             completed_status,
-            PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
+            PageCrawlStatus::Investigated
+                | PageCrawlStatus::PartiallyInvestigated
+                | PageCrawlStatus::ReusedEvidence
         ) {
             analysed_pages = analysed_pages.saturating_add(1);
         } else if completed_status == PageCrawlStatus::Unreachable {
@@ -729,12 +777,18 @@ pub(super) async fn crawl_concurrently_with_validators(
         .iter()
         .filter(|page| page.status == PageCrawlStatus::Unreachable)
         .count();
+    let reused_evidence_urls = pages
+        .iter()
+        .filter(|page| page.status == PageCrawlStatus::ReusedEvidence)
+        .count();
     let analysed_urls = pages
         .iter()
         .filter(|page| {
             matches!(
                 page.status,
-                PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
+                PageCrawlStatus::Investigated
+                    | PageCrawlStatus::PartiallyInvestigated
+                    | PageCrawlStatus::ReusedEvidence
             )
         })
         .count();
@@ -792,15 +846,25 @@ pub(super) async fn crawl_concurrently_with_validators(
         max_resources,
     };
 
+    let fetched_urls = pages
+        .iter()
+        .filter(|page| {
+            matches!(
+                page.status,
+                PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
+            )
+        })
+        .count()
+        .saturating_add(failed_urls);
     let coverage = CrawlCoverage {
         discovered_urls: pages.len().saturating_add(robots_blocked),
-        fetched_urls: analysed_urls.saturating_add(failed_urls),
+        fetched_urls,
         analysed_urls,
         failed_urls,
         skipped_budget_urls,
         cancelled_urls: cancelled,
         robots_blocked_urls: robots_blocked,
-        reused_evidence_urls: 0,
+        reused_evidence_urls,
         unknown_urls: pages
             .iter()
             .filter(|page| page.status == PageCrawlStatus::Unknown)
@@ -1645,5 +1709,138 @@ mod tests {
             .collect();
         assert!(ids.contains(&"site.robots.ai_crawler_policy"), "{ids:?}");
         assert!(ids.contains(&"site.sitemap.hygiene"), "{ids:?}");
+    }
+
+    async fn spawn_cold_warm_test_server() -> std::net::SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/")
+                        .to_owned();
+                    let if_none_match = req
+                        .lines()
+                        .find(|l| l.to_ascii_lowercase().starts_with("if-none-match:"))
+                        .and_then(|l| l.split_once(':'))
+                        .map(|(_, v)| v.trim().to_owned());
+
+                    let (status, content_type, etag, body) = match path.as_str() {
+                        "/" => (
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            Some("\"home\""),
+                            "<!doctype html><html><head><title>Home</title></head><body><a href=\"/page1\">P1</a></body></html>".to_owned(),
+                        ),
+                        "/page1" if if_none_match.as_deref() == Some("\"p1\"") => (
+                            "304 Not Modified",
+                            "text/html; charset=utf-8",
+                            Some("\"p1\""),
+                            String::new(),
+                        ),
+                        "/page1" => (
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            Some("\"p1\""),
+                            "<!doctype html><html><head><title>Page 1</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><a href=\"/page2\">P2</a></body></html>".to_owned(),
+                        ),
+                        "/page2" if if_none_match.as_deref() == Some("\"p2\"") => (
+                            "304 Not Modified",
+                            "text/html; charset=utf-8",
+                            Some("\"p2\""),
+                            String::new(),
+                        ),
+                        "/page2" => (
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            Some("\"p2\""),
+                            "<!doctype html><html><head><title>Page 2</title></head><body>leaf</body></html>".to_owned(),
+                        ),
+                        "/app.css" => ("200 OK", "text/css", None, "body { color: #111; }".to_owned()),
+                        _ => ("404 Not Found", "text/plain", None, String::new()),
+                    };
+
+                    let etag_line = etag.map_or_else(String::new, |tag| format!("ETag: {tag}\r\n"));
+                    let headers = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{etag_line}Connection: close\r\n\r\n"
+                    );
+                    let _ = sock.write_all(headers.as_bytes()).await;
+                    if !body.is_empty() {
+                        let _ = sock.write_all(body.as_bytes()).await;
+                    }
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        addr
+    }
+
+    #[tokio::test]
+    async fn cold_and_warm_scans_rehydrate_links_resources_and_findings_on_304() {
+        let addr = spawn_cold_warm_test_server().await;
+
+        let seed =
+            AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+        let crawl_budget = CrawlBudget {
+            max_pages: 10,
+            max_depth: 3,
+            max_duration: Duration::from_secs(10),
+        };
+        let cold = crawl_concurrently(
+            seed.clone(),
+            crawl_budget,
+            ExecutionBudget::default(),
+            TargetPolicy::AllowPrivate,
+            &|_event| {},
+        )
+        .await;
+        assert_eq!(
+            cold.pages.len(),
+            3,
+            "cold crawl should discover /, /page1, /page2"
+        );
+        assert_eq!(cold.coverage.reused_evidence_urls, 0);
+
+        let mut known_validators = std::collections::BTreeMap::new();
+        let mut prior_cache = std::collections::BTreeMap::new();
+        for val in &cold.page_validators {
+            known_validators.insert(
+                val.url.clone(),
+                (val.etag.clone(), val.last_modified.clone()),
+            );
+            if let Some(cached) = &val.cached_page {
+                prior_cache.insert(val.url.clone(), cached.clone());
+            }
+        }
+
+        let warm = crawl_concurrently_with_cache(
+            seed,
+            crawl_budget,
+            ExecutionBudget::default(),
+            TargetPolicy::AllowPrivate,
+            &|_event| {},
+            &known_validators,
+            &prior_cache,
+        )
+        .await;
+
+        assert_eq!(warm.coverage.reused_evidence_urls, 2);
+        assert_eq!(warm.pages.len(), cold.pages.len());
+        assert_eq!(warm.coverage.analysed_urls, cold.coverage.analysed_urls);
+        assert_eq!(warm.page_resources, cold.page_resources);
+        assert_eq!(warm.analysis_totals, cold.analysis_totals);
+        assert_eq!(warm.systemic_issues.len(), cold.systemic_issues.len());
     }
 }

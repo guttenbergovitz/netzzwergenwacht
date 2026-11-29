@@ -382,6 +382,26 @@ pub enum CrawlProgressEvent {
 /// Callback receiving [`CrawlProgressEvent`]s while a crawl is in flight.
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
+/// Persisted per-page crawl evidence used to rehydrate `304 Not Modified`
+/// responses during incremental re-crawls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedPageEvidence {
+    /// Classified page type from the prior crawl.
+    pub page_type: PageType,
+    /// Outgoing same-origin links discovered on this page.
+    pub links: Vec<AuditTarget>,
+    /// Same-origin subresources referenced by this page.
+    pub resources: Vec<resources::ResourceRef>,
+    /// Cross-origin subresource references observed on this page.
+    pub external_resources: usize,
+    /// Application-graph input record for this page.
+    pub graph_input: Option<crate::analysis::graph::GraphPageInput>,
+    /// Full per-page deterministic audit report from the prior crawl.
+    pub report: Option<crate::analysis::AuditReport>,
+    /// Original HTTP status observed when the page was acquired.
+    pub http_status: Option<u16>,
+}
+
 /// HTTP cache validators (`ETag` / `Last-Modified`) retained for a crawled page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageValidator {
@@ -393,6 +413,9 @@ pub struct PageValidator {
     /// Observed `Last-Modified` response header, if present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_modified: Option<String>,
+    /// Prior crawl evidence for this URL, used to rehydrate `304 Not Modified` responses.
+    #[serde(default, skip_serializing)]
+    pub cached_page: Option<CachedPageEvidence>,
 }
 
 /// Output of a bounded multi-page crawl and systemic clustering run.
@@ -1036,6 +1059,28 @@ pub async fn crawl_and_cluster_with_validators(
         policy,
         &|_event| {},
         known_validators,
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl reusing persisted HTTP validators
+/// (`ETag` / `Last-Modified`) and prior page evidence to rehydrate `304 Not Modified` responses.
+pub async fn crawl_and_cluster_with_cache(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
+) -> CrawlSummary {
+    crawl::crawl_concurrently_with_cache(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        &|_event| {},
+        known_validators,
+        prior_cache,
     )
     .await
 }

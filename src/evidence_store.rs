@@ -41,7 +41,7 @@ use crate::domain::{Confidence, EvidenceRef, EvidenceSource, Severity};
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -1417,6 +1417,52 @@ impl EvidenceStore {
         }
         Ok(out)
     }
+
+    /// Loads persisted HTTP cache validators (`ETag` / `Last-Modified`) together with
+    /// cached per-page evidence for `304 Not Modified` rehydration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if querying the store fails.
+    pub async fn page_validators_with_cache(
+        &self,
+        application: &str,
+        max_age_secs: i64,
+        now_unix_secs: i64,
+    ) -> Result<
+        (
+            std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+            std::collections::BTreeMap<String, crate::discovery::CachedPageEvidence>,
+        ),
+        StoreError,
+    > {
+        let connection = self.database.connect()?;
+        let min_ts = now_unix_secs.saturating_sub(max_age_secs);
+        let mut rows = connection
+            .query(
+                "SELECT url, etag, last_modified, cached_page_json FROM page_validators
+                 WHERE application = ?1 AND recorded_at_unix_secs >= ?2
+                 LIMIT ?3",
+                (application, min_ts, bounded_limit(MAX_READ_ROWS)),
+            )
+            .await?;
+        let mut validators = std::collections::BTreeMap::new();
+        let mut cached = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next().await? {
+            let url = row.get::<String>(0)?;
+            let etag = row.get::<Option<String>>(1)?;
+            let last_modified = row.get::<Option<String>>(2)?;
+            let cached_json = row.get::<Option<String>>(3)?;
+            if let Some(json) = cached_json
+                && let Ok(page) =
+                    serde_json::from_str::<crate::discovery::CachedPageEvidence>(&json)
+            {
+                cached.insert(url.clone(), page);
+            }
+            validators.insert(url, (etag, last_modified));
+        }
+        Ok((validators, cached))
+    }
 }
 
 /// Resumable crawl frontier/visited checkpoint persisted in [`EvidenceStore`].
@@ -1441,19 +1487,25 @@ async fn insert_page_validators(
     recorded_at_unix_secs: i64,
 ) -> Result<(), WriteFailure> {
     for v in validators {
+        let cached_json = v
+            .cached_page
+            .as_ref()
+            .and_then(|page| serde_json::to_string(page).ok());
         connection
             .execute(
-                "INSERT INTO page_validators (application, url, etag, last_modified, recorded_at_unix_secs)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO page_validators (application, url, etag, last_modified, cached_page_json, recorded_at_unix_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(application, url) DO UPDATE SET
                    etag = excluded.etag,
                    last_modified = excluded.last_modified,
+                   cached_page_json = COALESCE(excluded.cached_page_json, page_validators.cached_page_json),
                    recorded_at_unix_secs = excluded.recorded_at_unix_secs",
                 (
                     application,
                     v.url.as_str(),
                     v.etag.as_deref(),
                     v.last_modified.as_deref(),
+                    cached_json.as_deref(),
                     recorded_at_unix_secs,
                 ),
             )
@@ -1586,6 +1638,13 @@ async fn initialise(database: &Database) -> Result<(), StoreError> {
             .await
             .map_err(StoreError::from)?;
         version = 6;
+    }
+    if version < 7 {
+        connection
+            .execute_batch(MIGRATION_V7)
+            .await
+            .map_err(StoreError::from)?;
+        version = 7;
     }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
@@ -1774,6 +1833,11 @@ CREATE TABLE IF NOT EXISTS page_validators (
     recorded_at_unix_secs INTEGER NOT NULL,
     PRIMARY KEY (application, url)
 );
+";
+
+/// Schema v7 adds `cached_page_json` to `page_validators` for `304` evidence rehydration.
+const MIGRATION_V7: &str = "
+ALTER TABLE page_validators ADD COLUMN cached_page_json TEXT;
 ";
 
 fn count(value: usize) -> i64 {
@@ -2970,6 +3034,7 @@ mod tests {
             url: "https://example.org/about".to_owned(),
             etag: Some("\"v1\"".to_owned()),
             last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+            cached_page: None,
         }];
         store
             .record_crawl(CrawlRecord {

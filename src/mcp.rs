@@ -560,7 +560,10 @@ mod tests {
             .await
             .expect("runs reply");
         assert!(reply.contains("\"content\""), "unexpected reply: {reply}");
-        assert!(!reply.contains("\"isError\":true"));
+        assert!(
+            !reply.contains("\"isError\":true"),
+            "unexpected error reply: {reply}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

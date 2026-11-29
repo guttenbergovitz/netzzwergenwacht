@@ -785,7 +785,7 @@ async fn main() -> ExitCode {
                 max_depth: effective_max_depth,
                 max_duration: exec_budget.audit_timeout,
             };
-            let known_validators = if reuse_cache {
+            let (known_validators, prior_cache) = if reuse_cache {
                 let db_path = evidence_dir
                     .as_deref()
                     .unwrap_or_else(|| Path::new(".nzw/evidence"))
@@ -800,23 +800,33 @@ async fn main() -> ExitCode {
                     .unwrap_or(i64::MAX);
                     match netzzwergenwacht::evidence_store::EvidenceStore::open(&db_path).await {
                         Ok(store) => store
-                            .page_validators(target.as_str(), 86_400, now)
+                            .page_validators_with_cache(target.as_str(), 86_400, now)
                             .await
                             .unwrap_or_default(),
-                        Err(_) => std::collections::BTreeMap::new(),
+                        Err(_) => (
+                            std::collections::BTreeMap::new(),
+                            std::collections::BTreeMap::new(),
+                        ),
                     }
                 } else {
-                    std::collections::BTreeMap::new()
+                    (
+                        std::collections::BTreeMap::new(),
+                        std::collections::BTreeMap::new(),
+                    )
                 }
             } else {
-                std::collections::BTreeMap::new()
+                (
+                    std::collections::BTreeMap::new(),
+                    std::collections::BTreeMap::new(),
+                )
             };
-            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_validators(
+            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_cache(
                 target.clone(),
                 crawl_budget,
                 exec_budget,
                 policy,
                 &known_validators,
+                &prior_cache,
             )
             .await;
             if browser_sample > 0 {

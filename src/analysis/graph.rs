@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
+use serde::{Deserialize, Serialize};
+
 use crate::analysis::document::HreflangObs;
 use crate::analysis::schema::SchemaEntitySummary;
 use crate::brigade::DwarfId;
@@ -66,7 +68,7 @@ pub const ALL_RULES: &[&str] = &[
 ];
 
 /// Compact subresource record attached to a [`GraphPageInput`] for `ResourceGraph` projection.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphResourceInput {
     /// Subresource URL.
     pub url: String,
@@ -79,7 +81,7 @@ pub struct GraphResourceInput {
 }
 
 /// Per-page input record used to construct an [`ApplicationGraph`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphPageInput {
     /// Normalised final URL after redirects.
     pub url: String,

@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use scraper::{ElementRef, Html, Selector};
+use serde::{Deserialize, Serialize};
 
 /// Single heading element (`<h1>`–`<h6>`) observed in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub struct LinkObs {
 }
 
 /// Observed `<link rel="alternate" hreflang="...">` element.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HreflangObs {
     /// Trimmed `hreflang` value (for example `"en-GB"`, `"x-default"`).
     pub lang: String,
