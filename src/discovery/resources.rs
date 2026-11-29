@@ -218,6 +218,9 @@ pub struct ResourceContentSignals {
     pub unminified: bool,
     /// True when a `sourceMappingURL=` comment was observed.
     pub has_source_map_ref: bool,
+    /// `Some(true)` when the referenced `.map` URL returned HTTP 200; `Some(false)` when non-200; `None` if not probed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_map_exposed: Option<bool>,
     /// True when a CSS `@font-face` block lacks a `font-display:` descriptor.
     pub missing_font_display: bool,
 }
@@ -261,6 +264,12 @@ pub struct ResourceObservation {
     /// Compact content signals extracted from bounded JS/CSS body inspection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_signals: Option<ResourceContentSignals>,
+    /// 64-bit FNV-1a hash of the streamed body for duplicate asset detection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<u64>,
+    /// Binary magic-byte sniffed MIME type when recognised.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sniffed_mime: Option<String>,
 }
 
 impl ResourceObservation {
@@ -394,7 +403,36 @@ const RULE_RESOURCE_LEGACY_FORMAT: &str = "perf.resources.legacy_asset_format";
 const RULE_RESOURCE_WEAK_CACHING: &str = "perf.resources.weak_caching";
 const RULE_RESOURCE_UNMINIFIED: &str = "perf.resources.unminified_text_asset";
 const RULE_RESOURCE_SOURCE_MAP: &str = "sec.resources.source_map_reference";
+const RULE_RESOURCE_SOURCE_MAP_EXPOSED: &str = "sec.resources.source_map_exposed";
 const RULE_RESOURCE_FONT_DISPLAY: &str = "perf.resources.missing_font_display";
+const RULE_RESOURCE_DUPLICATE: &str = "perf.resources.duplicate_assets";
+
+/// Extracts and validates a same-origin `sourceMappingURL=` target from `sample`.
+#[must_use]
+pub fn extract_source_map_url(
+    base_url: &AuditTarget,
+    sample: &str,
+    policy: TargetPolicy,
+) -> Option<AuditTarget> {
+    let idx = sample.rfind("sourceMappingURL=")?;
+    let raw = sample[idx + "sourceMappingURL=".len()..]
+        .lines()
+        .next()?
+        .trim()
+        .trim_end_matches("*/")
+        .trim();
+    if raw.is_empty() || raw.starts_with("data:") || raw.starts_with("blob:") {
+        return None;
+    }
+    let base = Url::parse(base_url.as_str()).ok()?;
+    let mut resolved = base.join(raw).ok()?;
+    resolved.set_fragment(None);
+    if !matches!(resolved.scheme(), "http" | "https") {
+        return None;
+    }
+    let target = AuditTarget::parse(resolved.as_str(), policy).ok()?;
+    (Origin::from_target(&target) == Origin::from_target(base_url)).then_some(target)
+}
 
 /// Extracts compact content-level signals from a bounded JS/CSS body sample.
 #[must_use]
@@ -423,6 +461,7 @@ pub fn inspect_text_resource(
     ResourceContentSignals {
         unminified,
         has_source_map_ref,
+        source_map_exposed: None,
         missing_font_display,
     }
 }
@@ -436,24 +475,43 @@ struct ResourceBuckets {
     weak_caching: Vec<String>,
     unminified: Vec<String>,
     source_maps: Vec<String>,
+    source_maps_exposed: Vec<String>,
     missing_font_display: Vec<String>,
+    duplicates: Vec<String>,
 }
 
 fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets {
     let mut buckets = ResourceBuckets::default();
+    let mut by_hash: std::collections::BTreeMap<(ResourceKind, u64), Vec<String>> =
+        std::collections::BTreeMap::new();
+
     for res in fetched {
-        let ct = res
+        let declared_ct = res
             .content_type
             .as_deref()
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
-        if !ct.is_empty() && !content_type_matches_kind(res.kind, &ct) {
-            buckets
-                .mime_mismatches
-                .push(format!("{} ({} -> {ct})", res.url, res.kind.label()));
+        let effective_ct = res
+            .sniffed_mime
+            .as_deref()
+            .map_or_else(|| declared_ct.clone(), str::to_ascii_lowercase);
+        if !effective_ct.is_empty() && !content_type_matches_kind(res.kind, &effective_ct) {
+            buckets.mime_mismatches.push(format!(
+                "{} ({} -> {effective_ct})",
+                res.url,
+                res.kind.label()
+            ));
         }
 
         let bytes = res.byte_len.unwrap_or(0);
+        if bytes >= 512
+            && let Some(hash) = res.content_hash
+        {
+            by_hash
+                .entry((res.kind, hash))
+                .or_default()
+                .push(res.url.clone());
+        }
         let is_compressed = res
             .content_encoding
             .as_deref()
@@ -480,8 +538,10 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
                 .push(format!("{} ({} {} B)", res.url, res.kind.label(), bytes));
         }
 
-        if is_legacy_asset(res.kind, &ct, bytes) {
-            buckets.legacy_formats.push(format!("{} ({ct})", res.url));
+        if is_legacy_asset(res.kind, &effective_ct, bytes) {
+            buckets
+                .legacy_formats
+                .push(format!("{} ({effective_ct})", res.url));
         }
 
         let weak_cc = res.cache_control.as_deref().is_none_or(|cc| {
@@ -499,9 +559,22 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
             if signals.has_source_map_ref {
                 buckets.source_maps.push(res.url.clone());
             }
+            if signals.source_map_exposed == Some(true) {
+                buckets.source_maps_exposed.push(res.url.clone());
+            }
             if signals.missing_font_display {
                 buckets.missing_font_display.push(res.url.clone());
             }
+        }
+    }
+
+    for ((kind, _hash), mut urls) in by_hash {
+        urls.sort();
+        urls.dedup();
+        if urls.len() >= 2 {
+            buckets
+                .duplicates
+                .push(format!("{} [{}]", urls.join(", "), kind.label()));
         }
     }
     buckets
@@ -519,7 +592,9 @@ fn skipped_resource_result() -> crate::domain::AnalyserResult {
         RULE_RESOURCE_WEAK_CACHING,
         RULE_RESOURCE_UNMINIFIED,
         RULE_RESOURCE_SOURCE_MAP,
+        RULE_RESOURCE_SOURCE_MAP_EXPOSED,
         RULE_RESOURCE_FONT_DISPLAY,
+        RULE_RESOURCE_DUPLICATE,
     ]
     .into_iter()
     .map(|rule| CheckStatus::Skipped {
@@ -558,7 +633,7 @@ type ResourceRuleSpec<'a> = (
     &'a [String],
 );
 
-fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 8] {
+fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 10] {
     use crate::domain::Severity;
     [
         (
@@ -618,12 +693,28 @@ fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 8] {
             &buckets.source_maps,
         ),
         (
+            RULE_RESOURCE_SOURCE_MAP_EXPOSED,
+            Severity::High,
+            "Publicly reachable source maps (.map) verified",
+            "Referenced `.map` files returned HTTP 200 OK on public request",
+            "Remove `.map` files from public web roots or enforce authentication on symbol servers.",
+            &buckets.source_maps_exposed,
+        ),
+        (
             RULE_RESOURCE_FONT_DISPLAY,
             Severity::Low,
             "CSS `@font-face` blocks missing `font-display`",
             "Stylesheets declared `@font-face` rules without a `font-display` strategy",
             "Add `font-display: swap` (or `optional`) to `@font-face` declarations to avoid invisible text (FOIT).",
             &buckets.missing_font_display,
+        ),
+        (
+            RULE_RESOURCE_DUPLICATE,
+            Severity::Low,
+            "Duplicate static subresources across distinct URLs",
+            "Distinct URLs served byte-identical payloads (same FNV-1a content hash)",
+            "Deduplicate identical bundles, stylesheets, images, or fonts to a single canonical URL.",
+            &buckets.duplicates,
         ),
     ]
 }
@@ -885,6 +976,8 @@ mod tests {
                 truncated: false,
                 error: None,
                 content_signals: None,
+                content_hash: None,
+                sniffed_mime: None,
             },
             ResourceObservation {
                 url: "https://example.org/fonts/inter.ttf".to_owned(),
@@ -900,6 +993,8 @@ mod tests {
                 truncated: false,
                 error: None,
                 content_signals: None,
+                content_hash: None,
+                sniffed_mime: None,
             },
         ];
         let edges = vec![PageResourceEdge {
@@ -933,6 +1028,8 @@ mod tests {
             truncated: false,
             error: None,
             content_signals: None,
+            content_hash: None,
+            sniffed_mime: None,
         };
         let skipped = ResourceObservation::skipped(
             &ResourceRef {
@@ -985,6 +1082,8 @@ mod tests {
                     truncated: false,
                     error: None,
                     content_signals: Some(js_signals),
+                    content_hash: None,
+                    sniffed_mime: None,
                 },
                 ResourceObservation {
                     url: "https://example.org/fonts.css".to_owned(),
@@ -1000,6 +1099,8 @@ mod tests {
                     truncated: false,
                     error: None,
                     content_signals: Some(css_signals),
+                    content_hash: None,
+                    sniffed_mime: None,
                 },
             ],
             &[],
@@ -1049,5 +1150,88 @@ mod tests {
             "https://example.org/fonts/inter.woff2"
         );
         assert_eq!(deps[1].kind, ResourceKind::Font);
+    }
+
+    #[test]
+    fn sniffs_binary_formats_detects_duplicates_and_exposed_source_maps() {
+        let jpeg_mime = crate::collection::sniff_binary_mime(&[0xFF, 0xD8, 0xFF, 0xE0]);
+        assert_eq!(jpeg_mime, Some("image/jpeg"));
+        let woff2_mime = crate::collection::sniff_binary_mime(b"wOF2\x00\x01\x00\x00");
+        assert_eq!(woff2_mime, Some("font/woff2"));
+
+        let js_url = target("https://example.org/assets/app.js");
+        let map_url = extract_source_map_url(
+            &js_url,
+            "console.log(1);\n//# sourceMappingURL=app.js.map\n",
+            TargetPolicy::PublicOnly,
+        )
+        .expect("resolved map url");
+        assert_eq!(map_url.as_str(), "https://example.org/assets/app.js.map");
+
+        let res = analyse_resource_observations(
+            &[
+                ResourceObservation {
+                    url: "https://example.org/a.jpg".to_owned(),
+                    kind: ResourceKind::Image,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("application/octet-stream".to_owned()),
+                    content_encoding: None,
+                    byte_len: Some(30_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    etag_present: Some(true),
+                    last_modified_present: Some(false),
+                    truncated: false,
+                    error: None,
+                    content_signals: None,
+                    content_hash: Some(0xDEAD_BEEF),
+                    sniffed_mime: Some("image/jpeg".to_owned()),
+                },
+                ResourceObservation {
+                    url: "https://example.org/b.jpg".to_owned(),
+                    kind: ResourceKind::Image,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("image/jpeg".to_owned()),
+                    content_encoding: None,
+                    byte_len: Some(30_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    etag_present: Some(true),
+                    last_modified_present: Some(false),
+                    truncated: false,
+                    error: None,
+                    content_signals: None,
+                    content_hash: Some(0xDEAD_BEEF),
+                    sniffed_mime: Some("image/jpeg".to_owned()),
+                },
+                ResourceObservation {
+                    url: "https://example.org/assets/app.js".to_owned(),
+                    kind: ResourceKind::Script,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("application/javascript".to_owned()),
+                    content_encoding: Some("br".to_owned()),
+                    byte_len: Some(5_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    etag_present: Some(true),
+                    last_modified_present: Some(false),
+                    truncated: false,
+                    error: None,
+                    content_signals: Some(ResourceContentSignals {
+                        unminified: false,
+                        has_source_map_ref: true,
+                        source_map_exposed: Some(true),
+                        missing_font_display: false,
+                    }),
+                    content_hash: Some(0x1234),
+                    sniffed_mime: None,
+                },
+            ],
+            &[],
+        );
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        assert!(ids.contains(&RULE_RESOURCE_LEGACY_FORMAT), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_DUPLICATE), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP_EXPOSED), "{ids:?}");
     }
 }

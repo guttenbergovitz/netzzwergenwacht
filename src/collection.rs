@@ -102,6 +102,10 @@ pub struct ResourceFetch {
     pub error: Option<String>,
     /// Bounded UTF-8 sample (up to 64 KiB) for text JS/CSS content inspection.
     pub body_sample: Option<String>,
+    /// 64-bit FNV-1a hash of the streamed bytes for duplicate asset detection.
+    pub content_hash: Option<u64>,
+    /// Binary magic-byte sniffed MIME type when recognised (for example `image/webp`, `font/woff2`).
+    pub sniffed_mime: Option<String>,
 }
 
 /// Acquires one subresource without retaining its body.
@@ -156,9 +160,21 @@ pub async fn fetch_resource(
     let mut read = response;
     let mut observed: u64 = 0;
     let mut truncated = false;
+    let mut fnv_hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut magic_buf = [0u8; 32];
+    let mut magic_len = 0usize;
     loop {
         match read.chunk().await {
             Ok(Some(chunk)) => {
+                for &b in &chunk {
+                    fnv_hash ^= u64::from(b);
+                    fnv_hash = fnv_hash.wrapping_mul(0x0100_0000_01b3);
+                }
+                if magic_len < magic_buf.len() {
+                    let take = (magic_buf.len() - magic_len).min(chunk.len());
+                    magic_buf[magic_len..magic_len + take].copy_from_slice(&chunk[..take]);
+                    magic_len += take;
+                }
                 if sample_text && sample_buf.len() < RESOURCE_SAMPLE_CAP {
                     let take = (RESOURCE_SAMPLE_CAP - sample_buf.len()).min(chunk.len());
                     sample_buf.extend_from_slice(&chunk[..take]);
@@ -189,6 +205,8 @@ pub async fn fetch_resource(
     } else {
         None
     };
+    let sniffed_mime = sniff_binary_mime(&magic_buf[..magic_len]).map(str::to_owned);
+    let content_hash = (observed > 0).then_some(fnv_hash);
 
     ResourceFetch {
         status_code: Some(status_code),
@@ -201,7 +219,52 @@ pub async fn fetch_resource(
         truncated,
         error: None,
         body_sample,
+        content_hash,
+        sniffed_mime,
     }
+}
+
+/// Sniffs common image and webfont formats from leading magic bytes.
+#[must_use]
+pub fn sniff_binary_mime(head: &[u8]) -> Option<&'static str> {
+    if head.len() >= 3 && head[..3] == [0xFF, 0xD8, 0xFF] {
+        return Some("image/jpeg");
+    }
+    if head.len() >= 8 && head[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return Some("image/png");
+    }
+    if head.len() >= 6 && (head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a")) {
+        return Some("image/gif");
+    }
+    if head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if head.len() >= 12
+        && &head[4..8] == b"ftyp"
+        && (&head[8..12] == b"avif" || &head[8..12] == b"avis")
+    {
+        return Some("image/avif");
+    }
+    if head.starts_with(b"wOF2") {
+        return Some("font/woff2");
+    }
+    if head.starts_with(b"wOFF") {
+        return Some("font/woff");
+    }
+    if head.starts_with(b"OTTO") {
+        return Some("font/otf");
+    }
+    if head.len() >= 4 && (head[..4] == [0x00, 0x01, 0x00, 0x00] || head.starts_with(b"true")) {
+        return Some("font/ttf");
+    }
+    let trimmed = head
+        .iter()
+        .position(|&b| !b.is_ascii_whitespace())
+        .map_or(&[][..], |i| &head[i..]);
+    if trimmed.starts_with(b"<svg") || trimmed.starts_with(b"<?xml") {
+        return Some("image/svg+xml");
+    }
+    None
 }
 
 /// Reads a response header as bounded text, dropping control characters and capping the length.

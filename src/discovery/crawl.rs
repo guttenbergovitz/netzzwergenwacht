@@ -314,9 +314,25 @@ async fn acquire_resource(
     } else {
         Vec::new()
     };
-    let content_signals = fetch.body_sample.as_deref().map(|sample| {
+    let mut content_signals = fetch.body_sample.as_deref().map(|sample| {
         resources::inspect_text_resource(reference.kind, fetch.byte_len.unwrap_or(0), sample)
     });
+    if let (Some(signals), Some(sample)) = (&mut content_signals, fetch.body_sample.as_deref())
+        && signals.has_source_map_ref
+        && let Some(map_target) = resources::extract_source_map_url(&reference.url, sample, policy)
+    {
+        let map_fetch = collection::fetch_resource(
+            &map_target,
+            policy,
+            &cache,
+            exec_budget
+                .http_timeout
+                .min(std::time::Duration::from_secs(3)),
+            1024,
+        )
+        .await;
+        signals.source_map_exposed = Some(map_fetch.status_code == Some(200));
+    }
     let obs = ResourceObservation {
         url: reference.url.as_str().to_owned(),
         kind: reference.kind,
@@ -335,6 +351,8 @@ async fn acquire_resource(
         truncated: fetch.truncated,
         error: fetch.error,
         content_signals,
+        content_hash: fetch.content_hash,
+        sniffed_mime: fetch.sniffed_mime,
     };
     (obs, css_deps)
 }
@@ -351,9 +369,15 @@ async fn acquire_resources(
     global_limit: usize,
     cache: Arc<collection::CrawlHttpCache>,
     max_resources: usize,
-) -> (Vec<ResourceObservation>, usize, usize) {
+) -> (
+    Vec<ResourceObservation>,
+    usize,
+    usize,
+    Vec<(String, ResourceRef)>,
+) {
     let deadline = Instant::now() + remaining;
     let mut observations = Vec::new();
+    let mut dep_edges = Vec::new();
     let mut seen_urls: HashSet<String> = references
         .iter()
         .map(|r| r.url.as_str().to_owned())
@@ -380,12 +404,12 @@ async fn acquire_resources(
             break;
         };
         if let Ok((observation, deps)) = joined {
+            let parent_url = observation.url.clone();
             observations.push(observation);
             for dep in deps {
-                if references.len() >= max_resources {
-                    break;
-                }
-                if seen_urls.insert(dep.url.as_str().to_owned()) {
+                dep_edges.push((parent_url.clone(), dep.clone()));
+                if references.len() < max_resources && seen_urls.insert(dep.url.as_str().to_owned())
+                {
                     references.push(dep);
                 }
             }
@@ -398,7 +422,7 @@ async fn acquire_resources(
         while join.join_next().await.is_some() {}
     }
     let unscheduled = references.len().saturating_sub(next);
-    (observations, cancelled, unscheduled)
+    (observations, cancelled, unscheduled, dep_edges)
 }
 
 fn extract_page_validator(
@@ -847,9 +871,9 @@ pub(super) async fn crawl_concurrently_with_cache(
     let skipped_by_bound = discovered_resources.saturating_sub(queued_resources.len());
 
     let remaining_for_resources = crawl_budget.max_duration.saturating_sub(started.elapsed());
-    let (mut resource_observations, resource_cancelled, resource_unscheduled) =
+    let (mut resource_observations, resource_cancelled, resource_unscheduled, css_dep_edges) =
         if remaining_for_resources.is_zero() || queued_resources.is_empty() {
-            (Vec::new(), 0, queued_resources.len())
+            (Vec::new(), 0, queued_resources.len(), Vec::new())
         } else {
             acquire_resources(
                 queued_resources,
@@ -862,6 +886,20 @@ pub(super) async fn crawl_concurrently_with_cache(
             )
             .await
         };
+    for (parent_css_url, child_dep) in css_dep_edges {
+        let referencing_pages: Vec<String> = page_resources
+            .iter()
+            .filter(|edge| edge.resource_url == parent_css_url)
+            .map(|edge| edge.page_url.clone())
+            .collect();
+        for page_url in referencing_pages {
+            page_resources.push(resources::PageResourceEdge {
+                page_url,
+                resource_url: child_dep.url.as_str().to_owned(),
+                kind: child_dep.kind,
+            });
+        }
+    }
     resource_observations.sort_by(|left, right| left.url.cmp(&right.url));
     let fetched_resources = resource_observations
         .iter()

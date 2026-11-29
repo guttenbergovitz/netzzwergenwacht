@@ -1009,6 +1009,8 @@ impl EvidenceStore {
                 truncated: row.get::<i64>(6)? != 0,
                 error: row.get::<String>(11).ok(),
                 content_signals: None,
+                content_hash: None,
+                sniffed_mime: None,
             });
         }
         Ok(resources)
@@ -2139,6 +2141,8 @@ mod tests {
             truncated: false,
             error: None,
             content_signals: None,
+            content_hash: None,
+            sniffed_mime: None,
         }
     }
 
