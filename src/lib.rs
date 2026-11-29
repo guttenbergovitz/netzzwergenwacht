@@ -21,6 +21,7 @@ pub mod investigation;
 pub mod mcp;
 pub mod patrol;
 pub mod persistence;
+pub mod report_ci;
 pub mod report_html;
 pub mod report_llm;
 pub mod report_sarif;

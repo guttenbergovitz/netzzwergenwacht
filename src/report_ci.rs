@@ -1,0 +1,320 @@
+//! CI/CD and utility export formatters (`JUnit` XML, GitHub Actions annotations,
+//! `sitemap.xml`, and `llms.txt` / Markdown index).
+
+use std::fmt::Write as _;
+
+use crate::analysis::AuditReport;
+use crate::discovery::{CrawlSummary, PageCrawlStatus};
+use crate::domain::{CheckStatus, Finding, Severity};
+
+/// Renders a single-URL [`AuditReport`] as `JUnit` XML.
+#[must_use]
+pub fn render_audit_junit(report: &AuditReport) -> String {
+    let mut tests = 0usize;
+    let mut failures = 0usize;
+    let mut skipped = 0usize;
+    let mut cases = String::new();
+
+    for analyser in &report.analysers {
+        let dwarf = analyser.dwarf_id.display_name();
+        for check in &analyser.checks {
+            tests += 1;
+            match check {
+                CheckStatus::Passed { rule_id, .. } => {
+                    let _ = writeln!(
+                        cases,
+                        "    <testcase classname=\"{}\" name=\"{}\"/>",
+                        xml_escape(dwarf),
+                        xml_escape(&rule_id.0)
+                    );
+                }
+                CheckStatus::Failed { rule_id, .. } => {
+                    failures += 1;
+                    let msg = analyser
+                        .findings
+                        .iter()
+                        .find(|f| f.rule_id == *rule_id)
+                        .map_or("check failed", |f| f.title.as_str());
+                    let _ = writeln!(
+                        cases,
+                        "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"failure\"/>\n    </testcase>",
+                        xml_escape(dwarf),
+                        xml_escape(&rule_id.0),
+                        xml_escape(msg)
+                    );
+                }
+                CheckStatus::Skipped {
+                    rule_id, reason, ..
+                }
+                | CheckStatus::Unavailable {
+                    rule_id, reason, ..
+                } => {
+                    skipped += 1;
+                    let _ = writeln!(
+                        cases,
+                        "    <testcase classname=\"{}\" name=\"{}\">\n      <skipped message=\"{}\"/>\n    </testcase>",
+                        xml_escape(dwarf),
+                        xml_escape(&rule_id.0),
+                        xml_escape(reason)
+                    );
+                }
+            }
+        }
+    }
+
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" skipped=\"{skipped}\">\n{cases}  </testsuite>\n</testsuites>\n",
+        xml_escape(report.target.as_str())
+    )
+}
+
+/// Renders a [`CrawlSummary`] as `JUnit` XML (systemic clusters + graph findings).
+#[must_use]
+pub fn render_scan_junit(summary: &CrawlSummary) -> String {
+    let mut tests = 0usize;
+    let mut failures = 0usize;
+    let mut cases = String::new();
+
+    for issue in &summary.systemic_issues {
+        tests += 1;
+        failures += 1;
+        let _ = writeln!(
+            cases,
+            "    <testcase classname=\"systemic\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
+            xml_escape(&issue.rule_id.0),
+            xml_escape(&issue.summary),
+            xml_escape(&format!("{:?}", issue.severity))
+        );
+    }
+    for analyser in &summary.graph_results {
+        for finding in &analyser.findings {
+            tests += 1;
+            failures += 1;
+            let _ = writeln!(
+                cases,
+                "    <testcase classname=\"graph\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
+                xml_escape(&finding.rule_id.0),
+                xml_escape(&finding.title),
+                xml_escape(&format!("{:?}", finding.severity))
+            );
+        }
+    }
+    if tests == 0 {
+        tests = 1;
+        let _ = writeln!(
+            cases,
+            "    <testcase classname=\"scan\" name=\"crawl_summary\"/>"
+        );
+    }
+
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" skipped=\"0\">\n{cases}  </testsuite>\n</testsuites>\n",
+        xml_escape(summary.seed.as_str())
+    )
+}
+
+/// Renders an empty `JUnit` XML wrapper when a subcommand has no test cases.
+#[must_use]
+pub fn empty_junit() -> &'static str {
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites/>\n"
+}
+
+/// Renders a single-URL [`AuditReport`] as GitHub Actions workflow annotations.
+#[must_use]
+pub fn render_audit_github_annotations(report: &AuditReport) -> String {
+    let mut out = String::new();
+    for analyser in &report.analysers {
+        for finding in &analyser.findings {
+            write_github_annotation(&mut out, finding, report.target.as_str());
+        }
+    }
+    out
+}
+
+/// Renders a [`CrawlSummary`] as GitHub Actions workflow annotations.
+#[must_use]
+pub fn render_scan_github_annotations(summary: &CrawlSummary) -> String {
+    let mut out = String::new();
+    for issue in &summary.systemic_issues {
+        let level = github_level(issue.severity);
+        let title = gh_prop_escape(&format!("[{}] {:?}", issue.rule_id.0, issue.classification));
+        let msg = gh_msg_escape(&format!(
+            "{} ({} page(s)): {}",
+            summary.seed.as_str(),
+            issue.affected_urls.len(),
+            issue.summary
+        ));
+        let _ = writeln!(out, "::{level} title={title}::{msg}");
+    }
+    for analyser in &summary.graph_results {
+        for finding in &analyser.findings {
+            write_github_annotation(&mut out, finding, summary.seed.as_str());
+        }
+    }
+    out
+}
+
+/// Renders investigated/reused pages from [`CrawlSummary`] as a Sitemaps.org `sitemap.xml`.
+#[must_use]
+pub fn render_scan_sitemap_xml(summary: &CrawlSummary) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for page in &summary.pages {
+        if matches!(
+            page.status,
+            PageCrawlStatus::Investigated | PageCrawlStatus::ReusedEvidence
+        ) {
+            let _ = writeln!(
+                out,
+                "  <url><loc>{}</loc></url>",
+                xml_escape(page.url.as_str())
+            );
+        }
+    }
+    out.push_str("</urlset>\n");
+    out
+}
+
+/// Renders a clean `llms.txt` / Markdown page index from [`CrawlSummary`].
+#[must_use]
+pub fn render_scan_llms_txt(summary: &CrawlSummary) -> String {
+    let host = url::Url::parse(summary.seed.as_str())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_else(|| summary.seed.as_str().to_owned());
+    let mut out = format!(
+        "# {host}\n\n> Discovered same-origin index from {}.\n\n## Pages\n",
+        summary.seed.as_str()
+    );
+    for page in &summary.pages {
+        if matches!(
+            page.status,
+            PageCrawlStatus::Investigated | PageCrawlStatus::ReusedEvidence
+        ) {
+            let _ = writeln!(out, "- [{}]({})", page.url.as_str(), page.url.as_str());
+        }
+    }
+    out
+}
+
+fn write_github_annotation(out: &mut String, finding: &Finding, target: &str) {
+    let level = github_level(finding.severity);
+    let title = gh_prop_escape(&format!("[{}] {}", finding.rule_id.0, finding.title));
+    let msg = gh_msg_escape(&format!("{target}: {}", finding.summary));
+    let _ = writeln!(out, "::{level} title={title}::{msg}");
+}
+
+const fn github_level(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical | Severity::High => "error",
+        Severity::Medium | Severity::Low => "warning",
+        Severity::Info => "notice",
+    }
+}
+
+fn xml_escape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn gh_prop_escape(input: &str) -> String {
+    input
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+        .replace(':', "%3A")
+        .replace(',', "%2C")
+}
+
+fn gh_msg_escape(input: &str) -> String {
+    input
+        .replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::{CrawlCoverage, CrawlSummary, DiscoveredPage, PageType};
+    use crate::domain::{
+        AuditTarget, CollectorOutcome, EvidenceSnapshot, HttpEvidence, Measurement,
+        MeasurementUnit, TargetPolicy,
+    };
+
+    #[test]
+    fn renders_junit_github_sitemap_and_llms_txt() {
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let snap = EvidenceSnapshot {
+            target: target.clone(),
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: "https://example.org/".to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: Vec::new(),
+                    elapsed_ms: Measurement::Measured {
+                        value: 15,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 64,
+                    body_truncated: false,
+                    body_text: "<html><body><p>Hello</p></body></html>".to_owned(),
+                },
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "http".to_owned(),
+            },
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        };
+        let report = crate::analysis::run_all(&snap);
+
+        let junit = render_audit_junit(&report);
+        assert!(junit.contains("<testsuites>"));
+        assert!(junit.contains("sec.headers.hsts"));
+
+        let gh = render_audit_github_annotations(&report);
+        assert!(gh.contains("title=["));
+
+        let summary = CrawlSummary {
+            seed: target.clone(),
+            pages: vec![DiscoveredPage {
+                url: target,
+                depth: 0,
+                page_type: PageType::Unknown,
+                status: PageCrawlStatus::Investigated,
+            }],
+            systemic_issues: Vec::new(),
+            budget_exhausted: false,
+            graph_results: Vec::new(),
+            coverage: CrawlCoverage::default(),
+            resources: Vec::new(),
+            page_resources: Vec::new(),
+            analysis_totals: Vec::new(),
+            page_diagnostics: Vec::new(),
+        };
+
+        let sitemap = render_scan_sitemap_xml(&summary);
+        assert!(sitemap.contains("<url><loc>https://example.org/</loc></url>"));
+
+        let llms = render_scan_llms_txt(&summary);
+        assert!(llms.contains("# example.org"));
+        assert!(llms.contains("- [https://example.org/](https://example.org/)"));
+    }
+}

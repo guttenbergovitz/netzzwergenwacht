@@ -416,6 +416,10 @@ enum OutputFormat {
     Html,
     Sarif,
     Llm,
+    Junit,
+    Github,
+    Sitemap,
+    Llms,
 }
 
 #[derive(Debug, Subcommand)]
@@ -656,7 +660,11 @@ async fn main() -> ExitCode {
                                     )
                                 );
                             }
-                            OutputFormat::Sarif => {
+                            OutputFormat::Sarif
+                            | OutputFormat::Junit
+                            | OutputFormat::Github
+                            | OutputFormat::Sitemap
+                            | OutputFormat::Llms => {
                                 println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
                             }
                         }
@@ -694,7 +702,11 @@ async fn main() -> ExitCode {
                         )
                     );
                 }
-                OutputFormat::Sarif => {
+                OutputFormat::Sarif
+                | OutputFormat::Junit
+                | OutputFormat::Github
+                | OutputFormat::Sitemap
+                | OutputFormat::Llms => {
                     println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
                 }
             }
@@ -896,6 +908,30 @@ async fn main() -> ExitCode {
                         &report.quality_assessment,
                     );
                     if let Err(code) = write_output_or_stdout(output.as_deref(), &llm) {
+                        return code;
+                    }
+                }
+                OutputFormat::Junit => {
+                    let xml = netzzwergenwacht::report_ci::render_scan_junit(&summary);
+                    if let Err(code) = write_output_or_stdout(output.as_deref(), &xml) {
+                        return code;
+                    }
+                }
+                OutputFormat::Github => {
+                    let ann = netzzwergenwacht::report_ci::render_scan_github_annotations(&summary);
+                    if let Err(code) = write_output_or_stdout(output.as_deref(), &ann) {
+                        return code;
+                    }
+                }
+                OutputFormat::Sitemap => {
+                    let xml = netzzwergenwacht::report_ci::render_scan_sitemap_xml(&summary);
+                    if let Err(code) = write_output_or_stdout(output.as_deref(), &xml) {
+                        return code;
+                    }
+                }
+                OutputFormat::Llms => {
+                    let txt = netzzwergenwacht::report_ci::render_scan_llms_txt(&summary);
+                    if let Err(code) = write_output_or_stdout(output.as_deref(), &txt) {
                         return code;
                     }
                 }
@@ -1238,7 +1274,11 @@ fn render_stored_patrol(
                 )
             );
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
         }
     }
@@ -1286,7 +1326,11 @@ fn run_report_cmd(
                     )
                 );
             }
-            OutputFormat::Sarif => {
+            OutputFormat::Sarif
+            | OutputFormat::Junit
+            | OutputFormat::Github
+            | OutputFormat::Sitemap
+            | OutputFormat::Llms => {
                 println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
             }
         }
@@ -1319,6 +1363,15 @@ fn run_report_cmd(
                 OutputFormat::Sarif => {
                     let sarif = netzzwergenwacht::report_sarif::render_audit_sarif(&audit);
                     if let Err(code) = write_output_or_stdout(output, &sarif) {
+                        return code;
+                    }
+                }
+                OutputFormat::Junit
+                | OutputFormat::Github
+                | OutputFormat::Sitemap
+                | OutputFormat::Llms => {
+                    let rendered = render_audit_ci_or_llm(&audit, format);
+                    if let Err(code) = write_output_or_stdout(output, &rendered) {
                         return code;
                     }
                 }
@@ -1449,7 +1502,11 @@ async fn run_patrol_cmd(
                 )
             );
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
         }
     }
@@ -1507,7 +1564,11 @@ fn render_portfolio_patrol(
                 netzzwergenwacht::report_html::wrap_preformatted_html("Portfolio Patrol", &summary)
             );
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
         }
     }
@@ -1581,7 +1642,11 @@ async fn run_verify(
                 return code;
             }
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
             if let Err(code) = write_output_or_stdout(output, &sarif) {
                 return code;
@@ -1667,7 +1732,11 @@ async fn run_investigate(
                 netzzwergenwacht::report_html::wrap_preformatted_html("Investigation Report", &md)
             );
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
         }
     }
@@ -2001,7 +2070,7 @@ fn emit_audit_output(
             }
             code
         }
-        OutputFormat::Llm => {
+        OutputFormat::Llm | OutputFormat::Sitemap | OutputFormat::Llms => {
             let llm = netzzwergenwacht::report_llm::render_audit_llm(report, assessment);
             match write_output_or_stdout(output, &llm) {
                 Ok(()) => code,
@@ -2021,6 +2090,31 @@ fn emit_audit_output(
                 Ok(()) => code,
                 Err(err_code) => err_code,
             }
+        }
+        OutputFormat::Junit => {
+            let xml = netzzwergenwacht::report_ci::render_audit_junit(report);
+            match write_output_or_stdout(output, &xml) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Github => {
+            let ann = netzzwergenwacht::report_ci::render_audit_github_annotations(report);
+            match write_output_or_stdout(output, &ann) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+    }
+}
+
+fn render_audit_ci_or_llm(audit: &AuditReport, format: OutputFormat) -> String {
+    match format {
+        OutputFormat::Junit => netzzwergenwacht::report_ci::render_audit_junit(audit),
+        OutputFormat::Github => netzzwergenwacht::report_ci::render_audit_github_annotations(audit),
+        _ => {
+            let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(audit);
+            netzzwergenwacht::report_llm::render_audit_llm(audit, &assessment)
         }
     }
 }
@@ -2304,7 +2398,11 @@ fn render_batch_report(
                 Err(err_code) => err_code,
             }
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             let reports: Vec<&AuditReport> = batch_report.items.iter().map(|i| &i.report).collect();
             let sarif = netzzwergenwacht::report_sarif::render_batch_sarif(&reports);
             match write_output_or_stdout(output, &sarif) {
@@ -2365,7 +2463,11 @@ fn run_diff(
                 Err(err_code) => err_code,
             }
         }
-        OutputFormat::Sarif => {
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
             let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
             match write_output_or_stdout(output, &sarif) {
                 Ok(()) => code,
