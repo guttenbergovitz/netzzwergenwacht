@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::analysis::AuditReport;
 use crate::brigade::DwarfId;
 use crate::domain::{
-    AnalyserResult, CheckStatus, CollectorOutcome, Measurement, MeasurementUnit, Severity,
+    AnalyserResult, CheckStatus, CollectorOutcome, Confidence, Measurement, MeasurementUnit,
+    Severity,
 };
 
 /// Quality dimensions evaluated by `NetzZwergenWacht` (Phase II §8).
@@ -130,6 +131,53 @@ pub struct DomainAssessment {
     pub rationale: String,
 }
 
+/// Causal scope classification of a prioritised remediation item.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum DefectScope {
+    /// Verified shared root cause (for example shared failing asset or site-wide dependency).
+    ConfirmedSharedCause,
+    /// Suspected shared template or pattern across multiple pages.
+    SuspectedCommonCause,
+    /// Same rule recurring across 2+ pages without a single confirmed common cause.
+    RecurringDefect,
+    /// Isolated single-page or individual finding.
+    IndividualDefect,
+}
+
+/// Deterministic "Fix first" remediation recommendation ranked by severity,
+/// confidence, affected-page leverage, and release-blocker status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RemediationPriorityItem {
+    /// 1-based priority rank (`1` = highest leverage fix).
+    pub rank: usize,
+    /// Rule identifier or systemic cluster identifier.
+    pub rule_id: String,
+    /// Human-readable title describing what is wrong.
+    pub title: String,
+    /// Causal scope classification.
+    pub scope: DefectScope,
+    /// Highest observed severity.
+    pub severity: Severity,
+    /// Evidence confidence.
+    pub confidence: Confidence,
+    /// Whether this item is a release blocker (`Critical` or `High`).
+    pub release_blocker: bool,
+    /// Number of affected pages (`1` minimum for site-level items).
+    pub affected_pages: usize,
+    /// Percentage of analysed pages affected (`0..=100`).
+    pub affected_page_pct: u8,
+    /// Concrete guidance on how to verify the fix.
+    pub verification_hint: String,
+    /// Bounded sample of affected URLs or evidence references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sample_locations: Vec<String>,
+    /// Deterministic priority score used for ordering.
+    pub priority_score: u32,
+}
+
 /// Multi-dimensional quality assessment across all Phase II domains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct QualityAssessment {
@@ -141,6 +189,9 @@ pub struct QualityAssessment {
     pub blockers: Vec<String>,
     /// Explicit scope and evidence limitations.
     pub limitations: Vec<String>,
+    /// Top deterministic "Fix first" remediation items ranked by leverage.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fix_first: Vec<RemediationPriorityItem>,
 }
 
 /// Maps an analyser specialist and optional rule prefix to a [`QualityDomain`].
@@ -282,7 +333,9 @@ pub fn assess_crawl_summary(summary: &crate::discovery::CrawlSummary) -> Quality
     }
 
     let http_complete = summary.coverage.analysed_urls > 0 && !summary.budget_exhausted;
-    finalise_assessment(accs, http_complete, limitations)
+    let mut assessment = finalise_assessment(accs, http_complete, limitations);
+    assessment.fix_first = prioritise_crawl_remediations(summary);
+    assessment
 }
 
 /// Computes a multi-dimensional [`QualityAssessment`] from raw analyser results
@@ -294,7 +347,262 @@ pub fn assess_from_analysers(
     limitations: Vec<String>,
 ) -> QualityAssessment {
     let accs = accumulate_domains(analysers);
-    finalise_assessment(accs, http_complete, limitations)
+    let mut assessment = finalise_assessment(accs, http_complete, limitations);
+    assessment.fix_first = prioritise_analyser_remediations(analysers);
+    assessment
+}
+
+const MAX_FIX_FIRST_ITEMS: usize = 15;
+
+fn compute_priority_score(
+    severity: Severity,
+    confidence: Confidence,
+    scope: DefectScope,
+    affected_pages: usize,
+    affected_page_pct: u8,
+) -> u32 {
+    let sev_w = match severity {
+        Severity::Critical => 400,
+        Severity::High => 300,
+        Severity::Medium => 200,
+        Severity::Low => 100,
+        Severity::Info => 20,
+    };
+    let conf_w = match confidence {
+        Confidence::High => 40,
+        Confidence::Medium => 20,
+        Confidence::Low => 5,
+    };
+    let scope_w = match scope {
+        DefectScope::ConfirmedSharedCause => 60,
+        DefectScope::SuspectedCommonCause => 40,
+        DefectScope::RecurringDefect => 25,
+        DefectScope::IndividualDefect => 0,
+    };
+    let pages_w = u32::try_from(affected_pages.saturating_mul(5).min(100)).unwrap_or(100);
+    sev_w + conf_w + scope_w + pages_w + u32::from(affected_page_pct)
+}
+
+fn pct_of(part: usize, total: usize) -> u8 {
+    if total == 0 {
+        return 0;
+    }
+    let pct = part.saturating_mul(100) / total;
+    u8::try_from(pct.min(100)).unwrap_or(100)
+}
+
+fn prioritise_crawl_remediations(
+    summary: &crate::discovery::CrawlSummary,
+) -> Vec<RemediationPriorityItem> {
+    let total_pages = summary.coverage.analysed_urls.max(1);
+    let mut items = Vec::new();
+    let mut systemic_rules = std::collections::BTreeSet::new();
+
+    for issue in &summary.systemic_issues {
+        systemic_rules.insert(issue.rule_id.0.clone());
+        let affected_pages = issue.affected_urls.len().max(1);
+        let pct = pct_of(affected_pages, total_pages);
+        let scope = if issue.rule_id.0.starts_with("netz.dependency.") {
+            DefectScope::ConfirmedSharedCause
+        } else if matches!(
+            issue.classification,
+            crate::discovery::SystemicClassification::SuspectedSharedTemplate
+                | crate::discovery::SystemicClassification::SuspectedCommonConfiguration
+        ) {
+            DefectScope::SuspectedCommonCause
+        } else {
+            DefectScope::RecurringDefect
+        };
+        items.push(RemediationPriorityItem {
+            rank: 0,
+            rule_id: issue.rule_id.0.clone(),
+            title: issue.summary.clone(),
+            scope,
+            severity: issue.severity,
+            confidence: Confidence::High,
+            release_blocker: matches!(issue.severity, Severity::Critical | Severity::High),
+            affected_pages,
+            affected_page_pct: pct,
+            verification_hint: format!(
+                "Re-run `nzw scan {}` and confirm `{}` drops to 0 affected URLs.",
+                summary.seed.as_str(),
+                issue.rule_id.0
+            ),
+            sample_locations: issue.affected_urls.iter().take(5).cloned().collect(),
+            priority_score: compute_priority_score(
+                issue.severity,
+                Confidence::High,
+                scope,
+                affected_pages,
+                pct,
+            ),
+        });
+    }
+
+    for analyser in &summary.graph_results {
+        for f in &analyser.findings {
+            let pct = pct_of(1, total_pages);
+            items.push(RemediationPriorityItem {
+                rank: 0,
+                rule_id: f.rule_id.0.clone(),
+                title: f.title.clone(),
+                scope: DefectScope::ConfirmedSharedCause,
+                severity: f.severity,
+                confidence: f.confidence,
+                release_blocker: matches!(f.severity, Severity::Critical | Severity::High),
+                affected_pages: 1,
+                affected_page_pct: pct,
+                verification_hint: f
+                    .remediation
+                    .clone()
+                    .unwrap_or_else(|| format!("Re-run scan and verify `{}` passes.", f.rule_id.0)),
+                sample_locations: f
+                    .evidence_refs
+                    .iter()
+                    .take(3)
+                    .map(|e| e.detail.clone())
+                    .collect(),
+                priority_score: compute_priority_score(
+                    f.severity,
+                    f.confidence,
+                    DefectScope::ConfirmedSharedCause,
+                    1,
+                    pct,
+                ),
+            });
+        }
+    }
+
+    push_page_diagnostic_remediations(
+        &summary.page_diagnostics,
+        &systemic_rules,
+        total_pages,
+        &mut items,
+    );
+
+    finalise_fix_first(items)
+}
+
+struct RuleAggregate {
+    severity: Severity,
+    confidence: Confidence,
+    title: String,
+    remediation: Option<String>,
+    urls: Vec<String>,
+}
+
+fn push_page_diagnostic_remediations(
+    page_diagnostics: &[crate::discovery::PageDiagnostics],
+    systemic_rules: &std::collections::BTreeSet<String>,
+    total_pages: usize,
+    items: &mut Vec<RemediationPriorityItem>,
+) {
+    let mut by_rule: std::collections::BTreeMap<String, RuleAggregate> =
+        std::collections::BTreeMap::new();
+    for diag in page_diagnostics {
+        for f in &diag.findings {
+            if systemic_rules.contains(&f.rule_id.0) {
+                continue;
+            }
+            let entry = by_rule
+                .entry(f.rule_id.0.clone())
+                .or_insert_with(|| RuleAggregate {
+                    severity: f.severity,
+                    confidence: f.confidence,
+                    title: f.title.clone(),
+                    remediation: f.remediation.clone(),
+                    urls: Vec::new(),
+                });
+            if f.severity > entry.severity {
+                entry.severity = f.severity;
+            }
+            if !entry.urls.contains(&diag.url) {
+                entry.urls.push(diag.url.clone());
+            }
+        }
+    }
+
+    for (rule_id, agg) in by_rule {
+        let affected_pages = agg.urls.len().max(1);
+        let pct = pct_of(affected_pages, total_pages);
+        let scope = if affected_pages >= 2 {
+            DefectScope::RecurringDefect
+        } else {
+            DefectScope::IndividualDefect
+        };
+        items.push(RemediationPriorityItem {
+            rank: 0,
+            rule_id: rule_id.clone(),
+            title: agg.title,
+            scope,
+            severity: agg.severity,
+            confidence: agg.confidence,
+            release_blocker: matches!(agg.severity, Severity::Critical | Severity::High),
+            affected_pages,
+            affected_page_pct: pct,
+            verification_hint: agg.remediation.unwrap_or_else(|| {
+                format!("Re-run `nzw scan` and confirm `{rule_id}` is resolved.")
+            }),
+            sample_locations: agg.urls.into_iter().take(5).collect(),
+            priority_score: compute_priority_score(
+                agg.severity,
+                agg.confidence,
+                scope,
+                affected_pages,
+                pct,
+            ),
+        });
+    }
+}
+
+fn prioritise_analyser_remediations(analysers: &[AnalyserResult]) -> Vec<RemediationPriorityItem> {
+    let mut items = Vec::new();
+    for analyser in analysers {
+        for f in &analyser.findings {
+            items.push(RemediationPriorityItem {
+                rank: 0,
+                rule_id: f.rule_id.0.clone(),
+                title: f.title.clone(),
+                scope: DefectScope::IndividualDefect,
+                severity: f.severity,
+                confidence: f.confidence,
+                release_blocker: matches!(f.severity, Severity::Critical | Severity::High),
+                affected_pages: 1,
+                affected_page_pct: 100,
+                verification_hint: f.remediation.clone().unwrap_or_else(|| {
+                    format!("Re-run `nzw check` and confirm `{}` passes.", f.rule_id.0)
+                }),
+                sample_locations: f
+                    .evidence_refs
+                    .iter()
+                    .take(3)
+                    .map(|e| e.detail.clone())
+                    .collect(),
+                priority_score: compute_priority_score(
+                    f.severity,
+                    f.confidence,
+                    DefectScope::IndividualDefect,
+                    1,
+                    100,
+                ),
+            });
+        }
+    }
+    finalise_fix_first(items)
+}
+
+fn finalise_fix_first(mut items: Vec<RemediationPriorityItem>) -> Vec<RemediationPriorityItem> {
+    items.sort_by(|a, b| {
+        b.priority_score
+            .cmp(&a.priority_score)
+            .then_with(|| b.affected_pages.cmp(&a.affected_pages))
+            .then_with(|| a.rule_id.cmp(&b.rule_id))
+    });
+    items.truncate(MAX_FIX_FIRST_ITEMS);
+    for (idx, item) in items.iter_mut().enumerate() {
+        item.rank = idx + 1;
+    }
+    items
 }
 
 fn finalise_assessment(
@@ -344,6 +652,7 @@ fn finalise_assessment(
         overall_verdict,
         blockers,
         limitations,
+        fix_first: Vec::new(),
     }
 }
 
@@ -897,5 +1206,66 @@ pub fn compute_health_score(analysers: &[AnalyserResult]) -> HealthScoreSummary 
         unobserved_checks: total_unobserved,
         coverage_pct,
         group_scores,
+    }
+}
+
+#[cfg(test)]
+mod fix_first_tests {
+    use super::*;
+    use crate::domain::{
+        EvidenceRef, EvidenceSource, Finding, FindingCategory, FindingFingerprint, FindingKind,
+        RuleId,
+    };
+
+    #[test]
+    fn fix_first_ranks_shared_high_blockers_above_single_page_low_findings() {
+        let analysers = vec![
+            AnalyserResult {
+                dwarf_id: DwarfId::Inhalts,
+                findings: vec![Finding {
+                    fingerprint: FindingFingerprint::default(),
+                    rule_id: RuleId("content.low_polish".to_owned()),
+                    category: FindingCategory::Content,
+                    evidence_level: crate::domain::EvidenceLevel::Source,
+                    kind: FindingKind::Deterministic,
+                    severity: Severity::Low,
+                    confidence: Confidence::Medium,
+                    title: "Minor typography".to_owned(),
+                    summary: "Minor".to_owned(),
+                    evidence_refs: vec![EvidenceRef::new(EvidenceSource::HttpBody, "line=1")],
+                    remediation: Some("Polish copy.".to_owned()),
+                }],
+                checks: vec![],
+            },
+            AnalyserResult {
+                dwarf_id: DwarfId::Sicherheits,
+                findings: vec![Finding {
+                    fingerprint: FindingFingerprint::default(),
+                    rule_id: RuleId("sec.headers.hsts".to_owned()),
+                    category: FindingCategory::Security,
+                    evidence_level: crate::domain::EvidenceLevel::Source,
+                    kind: FindingKind::Deterministic,
+                    severity: Severity::High,
+                    confidence: Confidence::High,
+                    title: "Missing HSTS header".to_owned(),
+                    summary: "No HSTS".to_owned(),
+                    evidence_refs: vec![EvidenceRef::new(
+                        EvidenceSource::HttpHeaders,
+                        "hsts=absent",
+                    )],
+                    remediation: Some("Enable HSTS.".to_owned()),
+                }],
+                checks: vec![],
+            },
+        ];
+
+        let assessment = assess_from_analysers(&analysers, true, vec![]);
+        assert_eq!(assessment.fix_first.len(), 2);
+        assert_eq!(assessment.fix_first[0].rank, 1);
+        assert_eq!(assessment.fix_first[0].rule_id, "sec.headers.hsts");
+        assert!(assessment.fix_first[0].release_blocker);
+        assert_eq!(assessment.fix_first[1].rank, 2);
+        assert_eq!(assessment.fix_first[1].rule_id, "content.low_polish");
+        assert!(!assessment.fix_first[1].release_blocker);
     }
 }

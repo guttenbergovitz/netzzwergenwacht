@@ -1079,6 +1079,7 @@ mod tests {
             overall_verdict: DomainVerdict::Fail,
             blockers: vec!["browser.runtime.console_error on 2 pages".to_owned()],
             limitations: vec![],
+            fix_first: vec![],
         };
 
         let html = render_scan_html(&ScanHtmlInput {
@@ -1147,6 +1148,7 @@ mod tests {
             overall_verdict: DomainVerdict::Fail,
             blockers: vec![],
             limitations: vec![],
+            fix_first: vec![],
         };
 
         let html = render_scan_html(&ScanHtmlInput {
