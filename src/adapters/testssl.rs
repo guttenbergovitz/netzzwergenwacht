@@ -1,0 +1,247 @@
+//! `testssl.sh` TLS protocol, cipher, and chain diagnostics adapter behind [`CollectorOutcome`].
+//!
+//! Invokes `testssl.sh` strictly against the single audited HTTPS origin (`host:port`,
+//! ADR 0006 origin scope) within an explicit timeout and restricted environment.
+//! Returns [`CollectorOutcome::Skipped`] when `testssl.sh` is absent or the target
+//! scheme is not HTTPS.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::process::Command;
+use url::Url;
+
+use crate::domain::CollectorOutcome;
+
+use super::{apply_restricted_environment, run_bounded_command};
+
+/// Maximum retained `testssl.sh` diagnostic findings per target.
+const MAX_TESTSSL_FINDINGS: usize = 50;
+
+/// Legacy/insecure TLS protocol identifiers flagged when offered.
+const WEAK_PROTOCOL_IDS: &[&str] = &["SSLv2", "SSLv3", "TLS1", "TLS1_1"];
+
+/// Single non-passing diagnostic entry emitted by `testssl.sh`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestsslFinding {
+    /// `testssl.sh` check identifier (for example `"TLS1_1"` or `"chain_of_trust"`).
+    pub id: String,
+    /// Normalised `testssl.sh` severity (`"LOW"`, `"MEDIUM"`, `"HIGH"`, `"CRITICAL"`, `"WARN"`, `"FATAL"`).
+    pub severity: String,
+    /// Human-readable finding description reported by `testssl.sh`.
+    pub finding: String,
+}
+
+/// Bounded TLS protocol, cipher, and chain evidence from `testssl.sh`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TestsslEvidence {
+    /// Audited `host:port` target passed to `testssl.sh`.
+    pub target: String,
+    /// Deprecated or insecure protocols observed as offered (for example `SSLv3`, `TLS1`, `TLS1_1`).
+    pub weak_protocols: Vec<String>,
+    /// Bounded sample of non-passing `testssl.sh` findings (capped at 50).
+    pub findings: Vec<TestsslFinding>,
+    /// Whether additional findings were dropped at the retention cap.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawTestsslOutput {
+    Array(Vec<RawTestsslEntry>),
+    Wrapped {
+        #[serde(rename = "scanResult", default)]
+        scan_result: Vec<RawTestsslEntry>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct RawTestsslEntry {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    severity: String,
+    #[serde(default)]
+    finding: String,
+}
+
+/// Runs `testssl.sh` against the single audited HTTPS `target_url` within `timeout`.
+///
+/// Enforces ADR 0006 origin scope by restricting execution to `https` URLs and
+/// passing only `<host>:<port>` (no crawling or arbitrary network escalation).
+/// Returns [`CollectorOutcome::Skipped`] when no `testssl.sh` binary is configured
+/// or present on `PATH`, or when `target_url` is not HTTPS.
+pub async fn run_testssl_on_target(
+    target_url: &Url,
+    timeout: Duration,
+) -> CollectorOutcome<TestsslEvidence> {
+    let bin = std::env::var("NZW_TESTSSL_BIN").unwrap_or_else(|_| "testssl.sh".to_owned());
+    run_testssl_with_bin(&bin, target_url, timeout).await
+}
+
+async fn run_testssl_with_bin(
+    bin: &str,
+    target_url: &Url,
+    timeout: Duration,
+) -> CollectorOutcome<TestsslEvidence> {
+    if target_url.scheme() != "https" {
+        return CollectorOutcome::Skipped {
+            reason: format!(
+                "Target scheme `{}` is not HTTPS; testssl.sh skipped",
+                target_url.scheme()
+            ),
+        };
+    }
+
+    let Some(host) = target_url.host_str() else {
+        return CollectorOutcome::Skipped {
+            reason: "Target URL has no host; testssl.sh skipped".to_owned(),
+        };
+    };
+
+    let port = target_url.port_or_known_default().unwrap_or(443);
+    let target = format!("{host}:{port}");
+
+    let mut probe = Command::new(bin);
+    probe.arg("--version");
+    apply_restricted_environment(&mut probe);
+    if run_bounded_command("testssl.sh --version", &mut probe, Duration::from_secs(3))
+        .await
+        .is_err()
+    {
+        return CollectorOutcome::Skipped {
+            reason: format!("testssl.sh (`{bin}`) not available on PATH or NZW_TESTSSL_BIN"),
+        };
+    }
+
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "--quiet",
+        "--color",
+        "0",
+        "--warnings",
+        "batch",
+        "--jsonfile",
+        "-",
+        &target,
+    ]);
+    apply_restricted_environment(&mut cmd);
+
+    let raw = match run_bounded_command("testssl.sh", &mut cmd, timeout).await {
+        Ok(stdout) => stdout,
+        Err(error) => return CollectorOutcome::Failed { error },
+    };
+
+    parse_testssl_outcome(&target, &raw)
+}
+
+/// Parses raw `testssl.sh --jsonfile -` output into a bounded [`CollectorOutcome<TestsslEvidence>`].
+#[must_use]
+pub fn parse_testssl_outcome(target: &str, raw: &str) -> CollectorOutcome<TestsslEvidence> {
+    let parsed: RawTestsslOutput = match serde_json::from_str(raw) {
+        Ok(value) => value,
+        Err(err) => {
+            return CollectorOutcome::Failed {
+                error: format!("testssl.sh JSON parse failed: {err}"),
+            };
+        }
+    };
+
+    let entries = match parsed {
+        RawTestsslOutput::Array(items) => items,
+        RawTestsslOutput::Wrapped { scan_result } => scan_result,
+    };
+
+    let mut evidence = TestsslEvidence {
+        target: target.to_owned(),
+        ..TestsslEvidence::default()
+    };
+
+    for entry in entries {
+        let sev = entry.severity.trim().to_ascii_uppercase();
+        if !matches!(
+            sev.as_str(),
+            "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | "WARN" | "FATAL"
+        ) {
+            continue;
+        }
+
+        if WEAK_PROTOCOL_IDS.contains(&entry.id.as_str())
+            && !evidence.weak_protocols.contains(&entry.id)
+        {
+            evidence.weak_protocols.push(entry.id.clone());
+        }
+
+        if evidence.findings.len() < MAX_TESTSSL_FINDINGS {
+            evidence.findings.push(TestsslFinding {
+                id: entry.id,
+                severity: sev,
+                finding: entry.finding,
+            });
+        } else {
+            evidence.truncated = true;
+        }
+    }
+
+    CollectorOutcome::Captured { data: evidence }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_testssl_json_array_and_flags_weak_protocols() {
+        let raw = r#"[
+            {"id": "TLS1_3", "severity": "OK", "finding": "offered"},
+            {"id": "TLS1_1", "severity": "HIGH", "finding": "offered (deprecated)"},
+            {"id": "cipherlist_DEPRECATED", "severity": "MEDIUM", "finding": "offered"},
+            {"id": "chain_of_trust", "severity": "INFO", "finding": "chain ok"}
+        ]"#;
+
+        let outcome = parse_testssl_outcome("example.com:443", raw);
+        let CollectorOutcome::Captured { data } = outcome else {
+            panic!("expected captured testssl evidence");
+        };
+        assert_eq!(data.target, "example.com:443");
+        assert_eq!(data.weak_protocols, vec!["TLS1_1".to_owned()]);
+        assert_eq!(data.findings.len(), 2);
+        assert_eq!(data.findings[0].severity, "HIGH");
+        assert_eq!(data.findings[1].id, "cipherlist_DEPRECATED");
+        assert!(!data.truncated);
+    }
+
+    #[test]
+    fn parses_wrapped_scan_result_format() {
+        let raw = r#"{"scanResult": [
+            {"id": "SSLv3", "severity": "CRITICAL", "finding": "offered"},
+            {"id": "TLS1_2", "severity": "OK", "finding": "offered"}
+        ]}"#;
+
+        let outcome = parse_testssl_outcome("example.com:8443", raw);
+        let CollectorOutcome::Captured { data } = outcome else {
+            panic!("expected captured testssl evidence");
+        };
+        assert_eq!(data.weak_protocols, vec!["SSLv3".to_owned()]);
+        assert_eq!(data.findings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn non_https_target_returns_skipped() {
+        let url = Url::parse("http://example.com/").expect("valid URL");
+        let outcome = run_testssl_on_target(&url, Duration::from_secs(2)).await;
+        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+    }
+
+    #[tokio::test]
+    async fn missing_testssl_binary_returns_skipped() {
+        let url = Url::parse("https://definitely-not-invoked.example/").expect("valid URL");
+        let outcome = run_testssl_with_bin(
+            "/nonexistent/nzw-missing-testssl-bin",
+            &url,
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+    }
+}

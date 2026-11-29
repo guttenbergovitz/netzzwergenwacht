@@ -2,6 +2,7 @@
 //!
 //! Validates both presence and basic semantic validity of security headers.
 
+use crate::adapters::testssl::TestsslEvidence;
 use crate::analysis::document::DocumentObservations;
 use crate::analysis::{header_value, require_http, skip_all};
 use crate::brigade::DwarfId;
@@ -60,6 +61,7 @@ const RULE_CONSENT_WIRING: &str = "sec.privacy.consent_wiring";
 const RULE_ANALYTICS_WITHOUT_CONSENT: &str = "sec.privacy.analytics_without_consent_wiring";
 const RULE_UA_CLOAKING_INDICATOR: &str = "sec.integrity.user_agent_divergence";
 const RULE_INLINE_INJECTION_INDICATORS: &str = "sec.integrity.inline_injection_indicators";
+const RULE_TESTSSL_TLS_HYGIENE: &str = "sec.tls.protocol_and_cipher_hygiene";
 
 const ALL_RULES: &[&str] = &[
     RULE_HTTPS,
@@ -123,6 +125,99 @@ const VALID_REFERRER_POLICIES: &[&str] = &[
     "strict-origin-when-cross-origin",
     "unsafe-url",
 ];
+
+/// Evaluates `testssl.sh` TLS protocol, cipher, and chain diagnostics when available.
+pub fn analyse_testssl_outcome(
+    outcome: &CollectorOutcome<TestsslEvidence>,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let data = match outcome {
+        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+        CollectorOutcome::Skipped { reason } => {
+            checks.push(CheckStatus::Skipped {
+                rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason: reason.clone(),
+            });
+            return;
+        }
+        CollectorOutcome::Failed { error } => {
+            checks.push(CheckStatus::Unavailable {
+                rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason: error.clone(),
+            });
+            return;
+        }
+    };
+
+    if data.findings.is_empty() && data.weak_protocols.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let has_high = !data.weak_protocols.is_empty()
+        || data
+            .findings
+            .iter()
+            .any(|f| matches!(f.severity.as_str(), "HIGH" | "CRITICAL" | "FATAL"));
+    let severity = if has_high {
+        Severity::High
+    } else {
+        Severity::Medium
+    };
+
+    let sample = data
+        .findings
+        .iter()
+        .take(3)
+        .map(|f| format!("{} [{}]: {}", f.id, f.severity, f.finding))
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+        category: FindingCategory::Security,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity,
+        confidence: Confidence::High,
+        title: format!(
+            "TLS protocol or cipher weaknesses reported by testssl.sh ({})",
+            data.findings.len()
+        ),
+        summary: format!(
+            "testssl.sh reported {} finding(s) for {} (weak protocols: {}): {sample}.",
+            data.findings.len(),
+            data.target,
+            if data.weak_protocols.is_empty() {
+                "none".to_owned()
+            } else {
+                data.weak_protocols.join(", ")
+            }
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::TlsCertificate,
+            format!(
+                "testssl_target={}; findings={}; sample={sample}",
+                data.target,
+                data.findings.len()
+            ),
+        )],
+        remediation: Some(
+            "Disable deprecated TLS/SSL protocols (SSLv2/SSLv3/TLS 1.0/TLS 1.1) and weak cipher suites, keeping TLS 1.2+ with AEAD ciphers enabled.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
+}
 
 /// Evaluates passive HTTPS and HTTP security-header posture over `snapshot`.
 #[must_use]
@@ -4085,5 +4180,71 @@ mod tests {
         assert!(finding.summary.contains("hidden_or_zero_size_iframe"));
         assert!(finding.summary.contains("cross_origin_meta_refresh"));
         assert!(!finding.title.to_ascii_lowercase().contains("compromised"));
+    }
+
+    #[test]
+    fn testssl_outcome_maps_skipped_failed_passed_and_findings() {
+        use crate::adapters::testssl::{TestsslEvidence, TestsslFinding};
+
+        let mut findings = Vec::new();
+        let mut checks = Vec::new();
+        analyse_testssl_outcome(
+            &CollectorOutcome::Skipped {
+                reason: "testssl.sh missing".to_owned(),
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Skipped { .. }));
+
+        checks.clear();
+        analyse_testssl_outcome(
+            &CollectorOutcome::Failed {
+                error: "timeout".to_owned(),
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Unavailable { .. }));
+
+        checks.clear();
+        analyse_testssl_outcome(
+            &CollectorOutcome::Captured {
+                data: TestsslEvidence {
+                    target: "example.com:443".to_owned(),
+                    weak_protocols: Vec::new(),
+                    findings: Vec::new(),
+                    truncated: false,
+                },
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Passed { .. }));
+
+        checks.clear();
+        analyse_testssl_outcome(
+            &CollectorOutcome::Captured {
+                data: TestsslEvidence {
+                    target: "example.com:443".to_owned(),
+                    weak_protocols: vec!["TLS1_1".to_owned()],
+                    findings: vec![TestsslFinding {
+                        id: "TLS1_1".to_owned(),
+                        severity: "HIGH".to_owned(),
+                        finding: "offered (deprecated)".to_owned(),
+                    }],
+                    truncated: false,
+                },
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id.0, RULE_TESTSSL_TLS_HYGIENE);
+        assert_eq!(findings[0].severity, Severity::High);
+        assert!(matches!(checks[0], CheckStatus::Failed { .. }));
     }
 }
