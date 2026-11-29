@@ -37,6 +37,7 @@ const RULE_DUPLICATE_PARAGRAPHS: &str = "inh.content.duplicate_paragraphs";
 const RULE_EMPTY_SECTIONS: &str = "inh.content.empty_sections";
 const RULE_TRUNCATED_TEXT: &str = "inh.content.truncated_text";
 const RULE_UNLINKED_PHONE_NUMBERS: &str = "inh.content.unlinked_phone_numbers";
+const RULE_AX_TOKEN_WEIGHT: &str = "inh.ax.token_weight";
 
 /// All rule identifiers owned by `InhaltsZwerg`.
 pub const ALL_RULES: &[&str] = &[
@@ -66,6 +67,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_EMPTY_SECTIONS,
     RULE_TRUNCATED_TEXT,
     RULE_UNLINKED_PHONE_NUMBERS,
+    RULE_AX_TOKEN_WEIGHT,
 ];
 
 /// Evaluates visible word count, freshness headers, and content quality signals over `http` and `obs`.
@@ -94,12 +96,62 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
     check_link_density_and_repeated_headings(obs, &mut findings, &mut checks);
     check_content_intelligence(obs, &mut findings, &mut checks);
     check_unlinked_phone_numbers(obs, &mut findings, &mut checks);
+    check_ax_token_weight(http, obs, &mut findings, &mut checks);
 
     AnalyserResult {
         dwarf_id: DwarfId::Inhalts,
         findings,
         checks,
     }
+}
+
+fn check_ax_token_weight(
+    http: &HttpEvidence,
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_AX_TOKEN_WEIGHT.to_owned());
+    let approx_tokens = http.body_bytes / 4;
+    let text_bytes = obs.main_content_text.len();
+    let low_signal_density =
+        http.body_bytes > 64 * 1024 && text_bytes.saturating_mul(20) < http.body_bytes;
+    let bloated_raw_html = http.body_bytes > 256 * 1024;
+
+    if !bloated_raw_html && !low_signal_density {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: rule_id.clone(),
+        category: FindingCategory::Content,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!("High LLM token weight for raw HTML (~{approx_tokens} tokens)"),
+        summary: format!(
+            "Raw HTML payload is {} bytes (~{approx_tokens} estimated tokens) with {text_bytes} bytes of extracted main text.",
+            http.body_bytes
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("body_bytes={};approx_tokens={approx_tokens};text_bytes={text_bytes}", http.body_bytes),
+        )],
+        remediation: Some(
+            "Reduce inline scripts/styles/SVG bloat or serve a clean Markdown/`llms.txt` representation for AI agents."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id,
+        evidence_level: EvidenceLevel::Source,
+    });
 }
 
 fn check_unlinked_phone_numbers(
@@ -1802,6 +1854,19 @@ mod tests {
                 .findings
                 .iter()
                 .any(|f| f.rule_id.0 == RULE_UNLINKED_PHONE_NUMBERS)
+        );
+    }
+
+    #[test]
+    fn flags_bloated_ax_token_weight() {
+        let padding = "<div><span></span></div>".repeat(3500);
+        let html = format!("<html><body><p>Short text.</p>{padding}</body></html>");
+        let (http, obs) = http_with_body(&html, Vec::new());
+        let res = analyse(&http, &obs);
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_AX_TOKEN_WEIGHT)
         );
     }
 }

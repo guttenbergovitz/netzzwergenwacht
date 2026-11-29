@@ -32,6 +32,7 @@ const RULE_NOINDEX_CANONICAL_CONFLICT: &str = "such.indexability.noindex_canonic
 const RULE_EMPTY_JSON_LD_ENTITIES: &str = "such.schema.empty_json_ld_entities";
 const RULE_ROBOTS_HEADER_CONFLICT: &str = "such.indexability.robots_header_conflict";
 const RULE_OG_URL_MISMATCH: &str = "such.social.og_url_mismatch";
+const RULE_CANONICAL_HEADER_MISMATCH: &str = "such.canonical.header_mismatch";
 
 /// All rule identifiers owned by `SuchZwerg`.
 pub const ALL_RULES: &[&str] = &[
@@ -58,6 +59,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_EMPTY_JSON_LD_ENTITIES,
     RULE_ROBOTS_HEADER_CONFLICT,
     RULE_OG_URL_MISMATCH,
+    RULE_CANONICAL_HEADER_MISMATCH,
 ];
 
 /// Evaluates search metadata and indexability signals over `http` and `obs`.
@@ -85,6 +87,7 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
     check_noindex_canonical_conflict_and_schema(http, obs, &mut findings, &mut checks);
     check_robots_header_conflict(http, obs, &mut findings, &mut checks);
     check_og_url_mismatch(obs, &mut findings, &mut checks);
+    check_canonical_header_mismatch(http, obs, &mut findings, &mut checks);
 
     AnalyserResult {
         dwarf_id: DwarfId::Such,
@@ -1133,6 +1136,76 @@ fn check_og_url_mismatch(
     }
 }
 
+fn check_canonical_header_mismatch(
+    http: &HttpEvidence,
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_CANONICAL_HEADER_MISMATCH.to_owned());
+    let header_canonical = extract_link_header_canonical(http);
+    let (Some(hdr_url), Some(html_url)) = (header_canonical, obs.canonical_url.as_deref()) else {
+        checks.push(CheckStatus::Skipped {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+            reason: "requires both HTTP Link rel=canonical header and HTML canonical link"
+                .to_owned(),
+        });
+        return;
+    };
+
+    if hdr_url.trim().eq_ignore_ascii_case(html_url.trim()) {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: "HTTP `Link` canonical header conflicts with HTML `<link rel=\"canonical\">`"
+                .to_owned(),
+            summary: format!(
+                "HTTP `Link` header canonical (`{hdr_url}`) differs from HTML `<link rel=\"canonical\">` (`{html_url}`)."
+            ),
+            evidence_refs: vec![
+                EvidenceRef::new(EvidenceSource::HttpHeaders, format!("link_canonical={hdr_url}")),
+                EvidenceRef::new(EvidenceSource::HttpBody, format!("html_canonical={html_url}")),
+            ],
+            remediation: Some(
+                "Align the HTTP `Link: <...>; rel=\"canonical\"` header and the HTML `<link rel=\"canonical\">` tag to the same URL."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+fn extract_link_header_canonical(http: &HttpEvidence) -> Option<String> {
+    for val in http.header_values("link") {
+        for part in val.split(',') {
+            let lower = part.to_ascii_lowercase();
+            if lower.contains("rel=\"canonical\"") || lower.contains("rel=canonical") {
+                let start = part.find('<')?;
+                let end = part[start + 1..].find('>')?;
+                let url = part[start + 1..start + 1 + end].trim();
+                if !url.is_empty() {
+                    return Some(url.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1329,6 +1402,24 @@ mod tests {
             .expect("expected URL hygiene finding");
         assert!(finding.summary.contains("session identifier in URL"));
         assert!(finding.summary.contains("URL exceeds 115 characters"));
+    }
+
+    #[test]
+    fn flags_canonical_header_mismatch() {
+        let html = r#"<html><head>
+            <link rel="canonical" href="https://example.com/a">
+        </head><body></body></html>"#;
+        let (mut http, obs) = http_with_html(html);
+        http.headers.push(crate::domain::HttpHeader {
+            name: "link".to_owned(),
+            value: r#"<https://example.com/b>; rel="canonical""#.to_owned(),
+        });
+        let res = analyse(&http, &obs);
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_CANONICAL_HEADER_MISMATCH)
+        );
     }
 
     #[test]
