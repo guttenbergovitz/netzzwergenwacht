@@ -41,6 +41,8 @@ pub enum TechnologyCategory {
     Analytics,
     /// Content delivery network.
     Cdn,
+    /// Web application firewall.
+    Waf,
     /// Hosting / edge platform.
     Hosting,
     /// Server-side implementation language runtime.
@@ -65,6 +67,8 @@ pub enum SignalSource {
     StylesheetOrigin,
     /// `Set-Cookie` response header cookie name.
     CookieName,
+    /// Structural marker observed in the captured HTML body.
+    HtmlMarker,
 }
 
 /// A single observed signal that contributed to a technology match.
@@ -477,6 +481,370 @@ const SIGNATURES: &[TechnologySignature] = &[
         matcher: "cdn.privacy-mgmt.com",
         confidence: Confidence::High,
     },
+    // --- WAFs ---
+    TechnologySignature {
+        technology: "Cloudflare WAF",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "cf-mitigated",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Cloudflare WAF",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::CookieName,
+        subject: "__cf_bm",
+        matcher: "",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "AWS WAF",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "x-amzn-waf-action",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "AWS WAF",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::CookieName,
+        subject: "aws-waf-token",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Imperva",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "x-iinfo",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Imperva",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "x-cdn",
+        matcher: "incapsula",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Imperva",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::CookieName,
+        subject: "incap_ses_",
+        matcher: "",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Sucuri",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "x-sucuri-id",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Sucuri",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "server",
+        matcher: "sucuri",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Akamai Kona",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::ResponseHeader,
+        subject: "akamai-grn",
+        matcher: "",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Akamai Kona",
+        category: TechnologyCategory::Waf,
+        source: SignalSource::CookieName,
+        subject: "ak_bmsc",
+        matcher: "",
+        confidence: Confidence::Medium,
+    },
+    // --- Additional CDNs ---
+    TechnologySignature {
+        technology: "Fastly",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "x-fastly-request-id",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Fastly",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "x-served-by",
+        matcher: "cache-",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "AWS CloudFront",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "x-amz-cf-id",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "AWS CloudFront",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "via",
+        matcher: "cloudfront",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Akamai",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "x-akamai-transformed",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Akamai",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "server",
+        matcher: "akamaighost",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "BunnyCDN",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "server",
+        matcher: "bunnycdn",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "BunnyCDN",
+        category: TechnologyCategory::Cdn,
+        source: SignalSource::ResponseHeader,
+        subject: "cdn-pullzone",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    // --- Additional CMSs ---
+    TechnologySignature {
+        technology: "Ghost",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "ghost",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Ghost",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::ResponseHeader,
+        subject: "x-ghost-cache-status",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "TYPO3",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "typo3",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "TYPO3",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::StylesheetOrigin,
+        subject: "",
+        matcher: "typo3temp/",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Webflow",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "webflow",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Webflow",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "data-wf-domain=",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Wix",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::ResponseHeader,
+        subject: "x-wix-request-id",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Squarespace",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::CookieName,
+        subject: "SS_MID",
+        matcher: "",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Hugo",
+        category: TechnologyCategory::Cms,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "hugo",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Astro",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "astro",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Astro",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "<astro-island",
+        confidence: Confidence::High,
+    },
+    // --- Frontend & Full-Stack Frameworks ---
+    TechnologySignature {
+        technology: "Next.js",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "__next_data__",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Nuxt.js",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "/_nuxt/",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Nuxt.js",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "__nuxt__",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "React",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "data-reactroot",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "React",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "react-dom",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Vue.js",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "data-v-",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Vue.js",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "vue.runtime",
+        confidence: Confidence::Medium,
+    },
+    TechnologySignature {
+        technology: "Angular",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "ng-version=",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "SvelteKit",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::ScriptOrigin,
+        subject: "",
+        matcher: "/_app/immutable/",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "SvelteKit",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "data-sveltekit-",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Gatsby",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::MetaGenerator,
+        subject: "",
+        matcher: "gatsby",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Gatsby",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "___gatsby",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Remix",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "__remixcontext",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "Laravel",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::CookieName,
+        subject: "laravel_session",
+        matcher: "",
+        confidence: Confidence::High,
+    },
+    TechnologySignature {
+        technology: "HTMX",
+        category: TechnologyCategory::Framework,
+        source: SignalSource::HtmlMarker,
+        subject: "",
+        matcher: "hx-get=",
+        confidence: Confidence::Medium,
+    },
 ];
 
 /// Detects technologies from `http` headers/cookies and, when available, document signals.
@@ -589,16 +957,12 @@ fn match_signal(
         SignalSource::ResponseHeader => http?
             .headers
             .iter()
-            .find(|h| h.name.eq_ignore_ascii_case(signature.subject))
-            .and_then(|h| {
-                if signature.matcher.is_empty()
+            .filter(|h| h.name.eq_ignore_ascii_case(signature.subject))
+            .find(|h| {
+                signature.matcher.is_empty()
                     || h.value.to_ascii_lowercase().contains(signature.matcher)
-                {
-                    Some(format!("{}: {}", h.name, h.value))
-                } else {
-                    None
-                }
-            }),
+            })
+            .map(|h| format!("{}: {}", h.name, h.value)),
         SignalSource::CookieName => http?
             .headers
             .iter()
@@ -630,6 +994,15 @@ fn match_signal(
                 .find(|s| s.href.to_ascii_lowercase().contains(signature.matcher))
                 .map(|s| format!("stylesheet href: {}", s.href))
         }),
+        SignalSource::HtmlMarker => {
+            let body = http?.body_text.as_bytes();
+            let needle = signature.matcher.as_bytes();
+            (!needle.is_empty()
+                && body
+                    .windows(needle.len())
+                    .any(|w| w.eq_ignore_ascii_case(needle)))
+            .then(|| format!("html marker: {}", signature.matcher))
+        }
     }
 }
 
@@ -641,6 +1014,7 @@ const fn category_label(category: TechnologyCategory) -> &'static str {
         TechnologyCategory::Framework => "framework",
         TechnologyCategory::Analytics => "analytics",
         TechnologyCategory::Cdn => "CDN",
+        TechnologyCategory::Waf => "WAF",
         TechnologyCategory::Hosting => "hosting",
         TechnologyCategory::Language => "language runtime",
         TechnologyCategory::Consent => "consent platform",
@@ -655,6 +1029,7 @@ const fn signal_label(source: SignalSource) -> &'static str {
         SignalSource::ScriptOrigin => "script origin",
         SignalSource::StylesheetOrigin => "stylesheet origin",
         SignalSource::CookieName => "cookie name",
+        SignalSource::HtmlMarker => "HTML marker",
     }
 }
 
@@ -663,7 +1038,8 @@ const fn signal_evidence_source(source: SignalSource) -> EvidenceSource {
     match source {
         SignalSource::MetaGenerator
         | SignalSource::ScriptOrigin
-        | SignalSource::StylesheetOrigin => EvidenceSource::HttpBody,
+        | SignalSource::StylesheetOrigin
+        | SignalSource::HtmlMarker => EvidenceSource::HttpBody,
         SignalSource::ResponseHeader | SignalSource::CookieName => EvidenceSource::HttpHeaders,
     }
 }
@@ -886,5 +1262,58 @@ mod tests {
             );
             assert!(finding.title.starts_with("Technology observed:"));
         }
+    }
+
+    #[test]
+    fn detects_wafs_cdns_cms_and_frontend_frameworks() {
+        let html = r#"<!doctype html>
+<html>
+  <head>
+    <meta name="generator" content="Ghost 5.80">
+    <script src="/_nuxt/entry.js"></script>
+  </head>
+  <body>
+    <div id="__nuxt" ng-version="18.0.0" data-v-1234abcd>
+      <script id="__NEXT_DATA__" type="application/json">{}</script>
+    </div>
+  </body>
+</html>"#;
+        let http = http_with(
+            vec![
+                ("x-amzn-waf-action", "ALLOW"),
+                ("x-amz-cf-id", "abc123"),
+                ("set-cookie", "__cf_bm=tok; Path=/; HttpOnly"),
+            ],
+            html,
+        );
+        let obs = DocumentObservations::from_html(html);
+        let matches = detect(Some(&http), Some(&obs));
+
+        let aws_waf = find(&matches, "AWS WAF");
+        assert_eq!(aws_waf.category, TechnologyCategory::Waf);
+
+        let cf_waf = find(&matches, "Cloudflare WAF");
+        assert_eq!(cf_waf.category, TechnologyCategory::Waf);
+
+        let cloudfront = find(&matches, "AWS CloudFront");
+        assert_eq!(cloudfront.category, TechnologyCategory::Cdn);
+
+        let ghost = find(&matches, "Ghost");
+        assert_eq!(ghost.category, TechnologyCategory::Cms);
+
+        assert_eq!(
+            find(&matches, "Nuxt.js").category,
+            TechnologyCategory::Framework
+        );
+        assert_eq!(
+            find(&matches, "Next.js").category,
+            TechnologyCategory::Framework
+        );
+
+        let angular = find(&matches, "Angular");
+        assert_eq!(angular.category, TechnologyCategory::Framework);
+
+        let vue = find(&matches, "Vue.js");
+        assert_eq!(vue.category, TechnologyCategory::Framework);
     }
 }
