@@ -3,12 +3,14 @@
 //! Consumes shared [`DocumentObservations`] extracted from an HTML5 parser
 //! without claiming to validate original un-repaired HTML syntax.
 
+use crate::adapters::vnu::VnuEvidence;
 use crate::analysis::document::DocumentObservations;
 use crate::analysis::header_value;
 use crate::brigade::DwarfId;
 use crate::domain::{
-    AnalyserResult, CheckStatus, Confidence, EvidenceLevel, EvidenceRef, EvidenceSource, Finding,
-    FindingCategory, FindingFingerprint, FindingKind, HttpEvidence, RuleId, Severity,
+    AnalyserResult, CheckStatus, CollectorOutcome, Confidence, EvidenceLevel, EvidenceRef,
+    EvidenceSource, Finding, FindingCategory, FindingFingerprint, FindingKind, HttpEvidence,
+    RuleId, Severity,
 };
 
 const RULE_DUPLICATE_IDS: &str = "str.doc.duplicate_ids";
@@ -26,6 +28,7 @@ const RULE_INVALID_DOCTYPE: &str = "str.html.invalid_doctype";
 const RULE_INVALID_LABEL_ASSOC: &str = "str.forms.invalid_association";
 const RULE_FORM_MISSING_SUBMIT: &str = "str.forms.missing_submit_control";
 const RULE_NESTED_INTERACTIVE: &str = "str.html.nested_interactive";
+const RULE_VNU_CONFORMANCE: &str = "str.html.vnu_conformance";
 
 /// All rule identifiers owned by `StrukturZwerg`.
 pub const ALL_RULES: &[&str] = &[
@@ -44,6 +47,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_INVALID_LABEL_ASSOC,
     RULE_FORM_MISSING_SUBMIT,
     RULE_NESTED_INTERACTIVE,
+    RULE_VNU_CONFORMANCE,
 ];
 
 /// Evaluates semantic HTML structure and element integrity over `obs`.
@@ -83,6 +87,86 @@ pub fn analyse_with_http(
         findings,
         checks,
     }
+}
+
+/// Evaluates Nu HTML Checker (`vnu`) conformance evidence when available.
+pub fn analyse_vnu_outcome(
+    outcome: &CollectorOutcome<VnuEvidence>,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let data = match outcome {
+        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+        CollectorOutcome::Skipped { reason } => {
+            checks.push(CheckStatus::Skipped {
+                rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason: reason.clone(),
+            });
+            return;
+        }
+        CollectorOutcome::Failed { error } => {
+            checks.push(CheckStatus::Unavailable {
+                rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason: error.clone(),
+            });
+            return;
+        }
+    };
+
+    if data.error_count == 0 {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let sample = data
+        .messages
+        .iter()
+        .filter(|m| m.kind == "error")
+        .take(3)
+        .map(|m| match (m.line, m.column) {
+            (Some(line), Some(col)) => format!("L{line}:{col} {}", m.message),
+            (Some(line), None) => format!("L{line} {}", m.message),
+            _ => m.message.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+        category: FindingCategory::Semantics,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!(
+            "HTML conformance errors reported by vnu ({})",
+            data.error_count
+        ),
+        summary: format!(
+            "Nu HTML Checker reported {} conformance error(s) and {} warning(s): {sample}.",
+            data.error_count, data.warning_count
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!(
+                "vnu_errors={}; vnu_warnings={}; sample={sample}",
+                data.error_count, data.warning_count
+            ),
+        )],
+        remediation: Some(
+            "Resolve the HTML conformance errors reported by Nu HTML Checker (vnu).".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
 }
 
 fn check_duplicate_ids(
@@ -917,5 +1001,76 @@ mod tests {
         let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
         assert!(ids.contains(&RULE_FORM_MISSING_SUBMIT));
         assert!(ids.contains(&RULE_NESTED_INTERACTIVE));
+    }
+
+    #[test]
+    fn vnu_outcome_maps_skipped_failed_passed_and_errors() {
+        use crate::adapters::vnu::{VnuEvidence, VnuMessage};
+
+        let mut findings = Vec::new();
+        let mut checks = Vec::new();
+        analyse_vnu_outcome(
+            &CollectorOutcome::Skipped {
+                reason: "vnu missing".to_owned(),
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Skipped { .. }));
+
+        checks.clear();
+        analyse_vnu_outcome(
+            &CollectorOutcome::Failed {
+                error: "timeout".to_owned(),
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Unavailable { .. }));
+
+        checks.clear();
+        analyse_vnu_outcome(
+            &CollectorOutcome::Captured {
+                data: VnuEvidence {
+                    error_count: 0,
+                    warning_count: 1,
+                    messages: vec![VnuMessage {
+                        kind: "info".to_owned(),
+                        message: "Trailing slash".to_owned(),
+                        line: Some(1),
+                        column: Some(10),
+                    }],
+                    truncated: false,
+                },
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 0);
+        assert!(matches!(checks[0], CheckStatus::Passed { .. }));
+
+        checks.clear();
+        analyse_vnu_outcome(
+            &CollectorOutcome::Captured {
+                data: VnuEvidence {
+                    error_count: 1,
+                    warning_count: 0,
+                    messages: vec![VnuMessage {
+                        kind: "error".to_owned(),
+                        message: "Stray end tag".to_owned(),
+                        line: Some(4),
+                        column: Some(2),
+                    }],
+                    truncated: false,
+                },
+            },
+            &mut findings,
+            &mut checks,
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id.0, RULE_VNU_CONFORMANCE);
+        assert!(matches!(checks[0], CheckStatus::Failed { .. }));
     }
 }

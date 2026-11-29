@@ -7,6 +7,7 @@
 pub mod axe;
 pub mod browser;
 pub mod lighthouse;
+pub mod vnu;
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -35,6 +36,7 @@ const SUBPROCESS_ENV_ALLOW_LIST: &[&str] = &[
     "XDG_CACHE_HOME",
     "NZW_CHROMIUM_BIN",
     "NZW_AXE_BIN",
+    "NZW_VNU_BIN",
     "NZW_BROWSER_POLICY",
     "NZW_ALLOW_UNSAFE_BROWSER_SANDBOX",
     "NZW_LOAD_TIMEOUT_MS",
