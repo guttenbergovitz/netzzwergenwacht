@@ -81,6 +81,9 @@ enum Command {
         /// Run optional Level 2 `axe-core` subprocess adapter (`ZugänglichkeitsZwerg`).
         #[arg(long)]
         axe: bool,
+        /// Automatically select and run available diagnostic adapters (`browser`, `lighthouse`, `axe`, `vnu`, `testssl.sh`) based on target and budget.
+        #[arg(long)]
+        auto_instruments: bool,
         /// Run optional `KommandantZwerg` AI synthesis (requires `NZW_LLM_API_KEY`).
         #[arg(long)]
         ai: bool,
@@ -1024,6 +1027,7 @@ async fn main() -> ExitCode {
             lighthouse,
             browser,
             axe,
+            auto_instruments,
             ai,
             tui: use_tui,
         } => {
@@ -1062,11 +1066,7 @@ async fn main() -> ExitCode {
                 max_redirects,
                 fail_on,
                 history.as_deref(),
-                AdapterOptions {
-                    lighthouse,
-                    browser,
-                    axe,
-                },
+                AdapterOptions::from_flags(lighthouse, browser, axe).with_auto(auto_instruments),
                 ai,
             )
             .await
@@ -1845,11 +1845,156 @@ fn print_investigation_text(
     println!("\nConclusion: {}", report.conclusion);
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct AdapterOptions {
-    lighthouse: bool,
-    browser: bool,
-    axe: bool,
+    requested: std::collections::BTreeSet<netzzwergenwacht::adapters::DiagnosticInstrument>,
+    auto_instruments: bool,
+}
+
+impl AdapterOptions {
+    fn from_flags(lighthouse: bool, browser: bool, axe: bool) -> Self {
+        use netzzwergenwacht::adapters::DiagnosticInstrument;
+        let mut requested = std::collections::BTreeSet::new();
+        if lighthouse {
+            requested.insert(DiagnosticInstrument::Lighthouse);
+        }
+        if browser {
+            requested.insert(DiagnosticInstrument::Browser);
+        }
+        if axe {
+            requested.insert(DiagnosticInstrument::Axe);
+        }
+        Self {
+            requested,
+            auto_instruments: false,
+        }
+    }
+
+    const fn with_auto(mut self, auto_instruments: bool) -> Self {
+        self.auto_instruments = auto_instruments;
+        self
+    }
+
+    fn has(&self, instrument: netzzwergenwacht::adapters::DiagnosticInstrument) -> bool {
+        self.requested.contains(&instrument)
+    }
+}
+
+async fn run_selected_adapters(
+    target: &AuditTarget,
+    snapshot: &mut netzzwergenwacht::domain::EvidenceSnapshot,
+    adapters: &AdapterOptions,
+    budget: &ExecutionBudget,
+    target_pol: TargetPolicy,
+    audit_started: std::time::Instant,
+) -> Option<netzzwergenwacht::adapters::InstrumentPlan> {
+    use netzzwergenwacht::adapters::DiagnosticInstrument;
+
+    let plan = if adapters.auto_instruments {
+        let caps = netzzwergenwacht::adapters::probe_runtime_capabilities().await;
+        let rem_budget = ExecutionBudget {
+            audit_timeout: remaining_audit_budget(audit_started, budget.audit_timeout)
+                .unwrap_or_default(),
+            ..*budget
+        };
+        Some(netzzwergenwacht::adapters::select_diagnostic_instruments(
+            target,
+            Some(snapshot),
+            &caps,
+            &rem_budget,
+        ))
+    } else {
+        None
+    };
+    let should_run = |inst: DiagnosticInstrument| {
+        adapters.has(inst) || plan.as_ref().is_some_and(|p| p.is_selected(inst))
+    };
+
+    if should_run(DiagnosticInstrument::Lighthouse) {
+        snapshot.lighthouse = match remaining_audit_budget(audit_started, budget.audit_timeout) {
+            Some(rem) => {
+                netzzwergenwacht::adapters::lighthouse::run_lighthouse_with_policy(
+                    target, rem, target_pol,
+                )
+                .await
+            }
+            None => CollectorOutcome::Skipped {
+                reason: "shared audit_timeout budget exhausted".to_owned(),
+            },
+        };
+    }
+    if should_run(DiagnosticInstrument::Browser) {
+        snapshot.browser = match remaining_audit_budget(audit_started, budget.audit_timeout) {
+            Some(rem) => {
+                netzzwergenwacht::adapters::browser::run_browser_with_policy(
+                    target, rem, target_pol,
+                )
+                .await
+            }
+            None => CollectorOutcome::Skipped {
+                reason: "shared audit_timeout budget exhausted".to_owned(),
+            },
+        };
+    }
+    if should_run(DiagnosticInstrument::Axe) {
+        snapshot.axe = match remaining_audit_budget(audit_started, budget.audit_timeout) {
+            Some(rem) => netzzwergenwacht::adapters::axe::run_axe(target, rem).await,
+            None => CollectorOutcome::Skipped {
+                reason: "shared audit_timeout budget exhausted".to_owned(),
+            },
+        };
+    }
+    plan
+}
+
+async fn apply_auto_vnu_and_testssl(
+    target: &AuditTarget,
+    snapshot: &netzzwergenwacht::domain::EvidenceSnapshot,
+    plan: Option<&netzzwergenwacht::adapters::InstrumentPlan>,
+    budget: &ExecutionBudget,
+    audit_started: std::time::Instant,
+    report: &mut analysis::AuditReport,
+) {
+    let Some(plan) = plan else {
+        return;
+    };
+    if plan.is_selected(netzzwergenwacht::adapters::DiagnosticInstrument::Vnu)
+        && let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
+            &snapshot.http
+        && let Some(rem) = remaining_audit_budget(audit_started, budget.audit_timeout)
+    {
+        let vnu_outcome =
+            netzzwergenwacht::adapters::vnu::run_vnu_on_html(&data.body_text, rem).await;
+        if let Some(struktur) = report
+            .analysers
+            .iter_mut()
+            .find(|a| a.dwarf_id == netzzwergenwacht::brigade::DwarfId::Struktur)
+        {
+            netzzwergenwacht::analysis::semantics::analyse_vnu_outcome(
+                &vnu_outcome,
+                &mut struktur.findings,
+                &mut struktur.checks,
+            );
+        }
+    }
+    if plan.is_selected(netzzwergenwacht::adapters::DiagnosticInstrument::Testssl)
+        && let Ok(parsed_url) = url::Url::parse(target.as_str())
+        && let Some(rem) = remaining_audit_budget(audit_started, budget.audit_timeout)
+    {
+        let testssl_outcome =
+            netzzwergenwacht::adapters::testssl::run_testssl_on_target(&parsed_url, rem).await;
+        if let Some(sec) = report
+            .analysers
+            .iter_mut()
+            .find(|a| a.dwarf_id == netzzwergenwacht::brigade::DwarfId::Sicherheits)
+        {
+            netzzwergenwacht::analysis::security::analyse_testssl_outcome(
+                &testssl_outcome,
+                &mut sec.findings,
+                &mut sec.checks,
+            );
+        }
+    }
 }
 
 fn remaining_audit_budget(started: std::time::Instant, total: Duration) -> Option<Duration> {
@@ -2009,40 +2154,15 @@ async fn run_check(
         app_cfg.dns.caa_doh_endpoint.as_deref(),
     )
     .await;
-    if adapters.lighthouse {
-        snapshot.lighthouse = match remaining_audit_budget(audit_started, budget.audit_timeout) {
-            Some(rem) => {
-                netzzwergenwacht::adapters::lighthouse::run_lighthouse_with_policy(
-                    &target, rem, target_pol,
-                )
-                .await
-            }
-            None => CollectorOutcome::Skipped {
-                reason: "shared audit_timeout budget exhausted".to_owned(),
-            },
-        };
-    }
-    if adapters.browser {
-        snapshot.browser = match remaining_audit_budget(audit_started, budget.audit_timeout) {
-            Some(rem) => {
-                netzzwergenwacht::adapters::browser::run_browser_with_policy(
-                    &target, rem, target_pol,
-                )
-                .await
-            }
-            None => CollectorOutcome::Skipped {
-                reason: "shared audit_timeout budget exhausted".to_owned(),
-            },
-        };
-    }
-    if adapters.axe {
-        snapshot.axe = match remaining_audit_budget(audit_started, budget.audit_timeout) {
-            Some(rem) => netzzwergenwacht::adapters::axe::run_axe(&target, rem).await,
-            None => CollectorOutcome::Skipped {
-                reason: "shared audit_timeout budget exhausted".to_owned(),
-            },
-        };
-    }
+    let instrument_plan = run_selected_adapters(
+        &target,
+        &mut snapshot,
+        &adapters,
+        &budget,
+        target_pol,
+        audit_started,
+    )
+    .await;
     collection::hydrate_browser_tls_and_caa(&mut snapshot);
     let origin_probes = collection::ProbeCollector::default()
         .collect_origin_probes(&target, target_pol, &budget, &[])
@@ -2050,6 +2170,15 @@ async fn run_check(
     snapshot.external_links =
         collect_external_links(&target, &snapshot, &policy_cfg, &budget).await;
     let mut report = analysis::run_all_with_origin_probes(&snapshot, Some(&origin_probes));
+    apply_auto_vnu_and_testssl(
+        &target,
+        &snapshot,
+        instrument_plan.as_ref(),
+        &budget,
+        audit_started,
+        &mut report,
+    )
+    .await;
 
     if let Some(history_path) = history
         && let Err(code) = persist_check_history(history_path, &report).await
