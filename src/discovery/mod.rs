@@ -404,6 +404,52 @@ pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 /// Bumping this invalidates persisted `304 Not Modified` snapshots after rule changes.
 pub const CACHE_RULES_VERSION: u32 = 1;
 
+/// Default freshness window (in seconds) for cached browser runtime evidence.
+pub const DEFAULT_BROWSER_FRESHNESS_SECS: u64 = 3600;
+
+/// Computes a deterministic 64-bit fingerprint of the crawl/collector configuration
+/// so changing strategy, target policy, or depth invalidates stale cached pages.
+#[must_use]
+pub fn compute_cache_fingerprint(
+    policy: TargetPolicy,
+    strategy: CrawlStrategy,
+    max_depth: usize,
+) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let bytes = format!(
+        "rules={};policy={};strategy={};depth={}",
+        CACHE_RULES_VERSION,
+        match policy {
+            TargetPolicy::PublicOnly => "public",
+            TargetPolicy::AllowPrivate => "private",
+        },
+        match strategy {
+            CrawlStrategy::Http => "http",
+            CrawlStrategy::Adaptive => "adaptive",
+            CrawlStrategy::Rendered => "rendered",
+        },
+        max_depth,
+    );
+    for b in bytes.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Returns `true` when `cached` holds browser runtime evidence captured within
+/// `max_age_secs` of `now_unix_secs`.
+#[must_use]
+pub fn has_fresh_browser_evidence(
+    cached: &CachedPageEvidence,
+    max_age_secs: u64,
+    now_unix_secs: u64,
+) -> bool {
+    cached
+        .browser_captured_at_unix_secs
+        .is_some_and(|ts| now_unix_secs.saturating_sub(ts) <= max_age_secs)
+}
+
 /// Persisted per-page crawl evidence used to rehydrate `304 Not Modified`
 /// responses during incremental re-crawls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +457,12 @@ pub struct CachedPageEvidence {
     /// Analysis rule-set version that produced this cached report.
     #[serde(default)]
     pub rules_version: u32,
+    /// Collector/crawl configuration fingerprint (`compute_cache_fingerprint`).
+    #[serde(default)]
+    pub config_fingerprint: u64,
+    /// Unix timestamp when browser runtime evidence was last captured for this page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_captured_at_unix_secs: Option<u64>,
     /// Classified page type from the prior crawl.
     pub page_type: PageType,
     /// Outgoing same-origin links discovered on this page.

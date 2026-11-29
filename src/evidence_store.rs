@@ -3080,6 +3080,8 @@ mod tests {
             .expect("open");
         let cached = crate::discovery::CachedPageEvidence {
             rules_version: crate::discovery::CACHE_RULES_VERSION,
+            config_fingerprint: 0,
+            browser_captured_at_unix_secs: None,
             page_type: PageType::Article,
             links: Vec::new(),
             resources: Vec::new(),

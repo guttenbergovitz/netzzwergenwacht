@@ -50,6 +50,8 @@ struct PageOutcome {
     external_resources: usize,
     /// Unique external `http(s)` `<a href>` links discovered on this page.
     external_links: Vec<String>,
+    /// Unix timestamp when browser runtime evidence was captured for this page.
+    browser_captured_at_unix_secs: Option<u64>,
     /// HTTP cache validator (`ETag` / `Last-Modified`) observed for this page.
     validator: Option<super::PageValidator>,
 }
@@ -114,6 +116,37 @@ fn take_spawnable(
 
 type PriorValidatorCache = ((Option<String>, Option<String>), super::CachedPageEvidence);
 
+fn rehydrate_page_outcome(
+    target: AuditTarget,
+    depth: usize,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    cached: super::CachedPageEvidence,
+) -> PageOutcome {
+    let url = target.as_str().to_owned();
+    PageOutcome {
+        final_target: Some(target.clone()),
+        target,
+        depth,
+        status: PageCrawlStatus::ReusedEvidence,
+        page_type: cached.page_type,
+        links: cached.links,
+        graph_input: cached.graph_input,
+        report: cached.report,
+        http_status: cached.http_status.or(Some(304)),
+        resources: cached.resources,
+        external_resources: cached.external_resources,
+        external_links: cached.external_links,
+        browser_captured_at_unix_secs: cached.browser_captured_at_unix_secs,
+        validator: Some(super::PageValidator {
+            url,
+            etag,
+            last_modified,
+            cached_page: None,
+        }),
+    }
+}
+
 /// Acquires one page and prepares everything derived from it.
 async fn acquire_page(
     target: AuditTarget,
@@ -132,10 +165,21 @@ async fn acquire_page(
         http_timeout: exec_budget.http_timeout.min(remaining),
         ..exec_budget
     };
+    let expected_fp = super::compute_cache_fingerprint(policy, schedule.strategy, max_depth);
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     if depth > 0
         && let Some(((etag, last_modified), cached)) = prior
         && (etag.is_some() || last_modified.is_some())
         && cached.rules_version == super::CACHE_RULES_VERSION
+        && cached.config_fingerprint == expected_fp
+        && (schedule.strategy != super::CrawlStrategy::Rendered
+            || super::has_fresh_browser_evidence(
+                &cached,
+                super::DEFAULT_BROWSER_FRESHNESS_SECS,
+                now_unix_secs,
+            ))
         && matches!(
             collection::check_if_unchanged(
                 &target,
@@ -148,26 +192,7 @@ async fn acquire_page(
             collection::ConditionalCheckOutcome::Unchanged
         )
     {
-        return PageOutcome {
-            target: target.clone(),
-            final_target: Some(target.clone()),
-            depth,
-            status: PageCrawlStatus::ReusedEvidence,
-            page_type: cached.page_type,
-            links: cached.links,
-            graph_input: cached.graph_input,
-            report: cached.report,
-            http_status: cached.http_status.or(Some(304)),
-            resources: cached.resources,
-            external_resources: cached.external_resources,
-            external_links: cached.external_links,
-            validator: Some(super::PageValidator {
-                url: target.as_str().to_owned(),
-                etag,
-                last_modified,
-                cached_page: None,
-            }),
-        };
+        return rehydrate_page_outcome(target, depth, etag, last_modified, cached);
     }
     let mut snapshot =
         collection::collect_http_cached(&target, &per_page_budget, policy, &cache).await;
@@ -197,6 +222,7 @@ async fn acquire_page(
     if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
         &snapshot.browser
     {
+        outcome.browser_captured_at_unix_secs = Some(now_unix_secs);
         let base = outcome.final_target.as_ref().unwrap_or(&outcome.target);
         let mut seen_links: HashSet<String> = outcome
             .links
@@ -421,6 +447,7 @@ fn outcome_from_snapshot(
         resources,
         external_resources,
         external_links,
+        browser_captured_at_unix_secs: None,
         validator,
     }
 }
@@ -871,6 +898,12 @@ pub(super) async fn crawl_concurrently_with_strategy(
             ) {
                 val.cached_page = Some(super::CachedPageEvidence {
                     rules_version: super::CACHE_RULES_VERSION,
+                    config_fingerprint: super::compute_cache_fingerprint(
+                        policy,
+                        strategy,
+                        crawl_budget.max_depth,
+                    ),
+                    browser_captured_at_unix_secs: outcome.browser_captured_at_unix_secs,
                     page_type: outcome.page_type,
                     links: outcome.links.clone(),
                     resources: outcome.resources.clone(),
@@ -2170,5 +2203,50 @@ mod tests {
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].url.as_str(), "https://example.org/chunk-lazy.js");
         assert_eq!(res[0].kind, super::super::ResourceKind::Script);
+    }
+
+    #[test]
+    fn cache_fingerprint_tracks_config_and_browser_freshness_is_independent() {
+        let fp_http = super::super::compute_cache_fingerprint(
+            TargetPolicy::PublicOnly,
+            super::super::CrawlStrategy::Http,
+            2,
+        );
+        let fp_rendered = super::super::compute_cache_fingerprint(
+            TargetPolicy::PublicOnly,
+            super::super::CrawlStrategy::Rendered,
+            2,
+        );
+        let fp_depth = super::super::compute_cache_fingerprint(
+            TargetPolicy::PublicOnly,
+            super::super::CrawlStrategy::Http,
+            3,
+        );
+        assert_ne!(fp_http, fp_rendered);
+        assert_ne!(fp_http, fp_depth);
+
+        let mut cached = super::super::CachedPageEvidence {
+            rules_version: super::super::CACHE_RULES_VERSION,
+            config_fingerprint: fp_http,
+            browser_captured_at_unix_secs: None,
+            page_type: PageType::Article,
+            links: Vec::new(),
+            resources: Vec::new(),
+            external_resources: 0,
+            graph_input: None,
+            report: None,
+            http_status: Some(200),
+            external_links: Vec::new(),
+        };
+        assert!(!super::super::has_fresh_browser_evidence(
+            &cached, 3600, 10_000
+        ));
+        cached.browser_captured_at_unix_secs = Some(9_000);
+        assert!(super::super::has_fresh_browser_evidence(
+            &cached, 3600, 10_000
+        ));
+        assert!(!super::super::has_fresh_browser_evidence(
+            &cached, 3600, 20_000
+        ));
     }
 }
