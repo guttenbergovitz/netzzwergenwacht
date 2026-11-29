@@ -189,12 +189,18 @@ enum Command {
         /// Directory for retained evidence (defaults to `.nzw/evidence`).
         #[arg(long)]
         evidence_dir: Option<PathBuf>,
-        /// Reuse persisted `ETag`/`Last-Modified` validators for conditional re-crawls.
+        /// Reuse persisted `ETag`/`Last-Modified` validators for conditional re-crawls (enabled by default; retained for compatibility).
         #[arg(long)]
         reuse_cache: bool,
-        /// Automatically select and run available diagnostic instruments (`browser` sampling, `testssl.sh`) based on target and budget.
+        /// Disable persisted conditional re-crawl cache for a cold scan.
+        #[arg(long)]
+        no_cache: bool,
+        /// Automatically select and run available diagnostic instruments (enabled by default; retained for compatibility).
         #[arg(long)]
         auto_instruments: bool,
+        /// Disable automatic diagnostic instrument selection (`browser` sampling, `testssl.sh`).
+        #[arg(long)]
+        no_auto_instruments: bool,
     },
     /// Compare a baseline and current audit report (JSON or JSONL) for regressions.
     Diff {
@@ -741,9 +747,13 @@ async fn main() -> ExitCode {
             browser_sample,
             output,
             evidence_dir,
-            reuse_cache,
-            auto_instruments,
+            reuse_cache: _reuse_cache,
+            no_cache,
+            auto_instruments: _auto_instruments,
+            no_auto_instruments,
         } => {
+            let use_cache = !no_cache;
+            let use_auto_instruments = !no_auto_instruments;
             let mut selection = if let Some(ref path) = ignore_file {
                 match netzzwergenwacht::analysis::RuleSelection::from_ignore_file(path) {
                     Ok(sel) => sel,
@@ -792,7 +802,7 @@ async fn main() -> ExitCode {
                 max_depth: effective_max_depth,
                 max_duration: exec_budget.audit_timeout,
             };
-            let (known_validators, prior_cache) = if reuse_cache {
+            let (known_validators, prior_cache) = if use_cache {
                 let db_path = evidence_dir
                     .as_deref()
                     .unwrap_or_else(|| Path::new(".nzw/evidence"))
@@ -827,6 +837,7 @@ async fn main() -> ExitCode {
                     std::collections::BTreeMap::new(),
                 )
             };
+            let scan_started = std::time::Instant::now();
             let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_cache(
                 target.clone(),
                 crawl_budget,
@@ -836,13 +847,19 @@ async fn main() -> ExitCode {
                 &prior_cache,
             )
             .await;
-            let auto_plan = if auto_instruments {
+            let auto_plan = if use_auto_instruments
+                && let Some(rem) = remaining_audit_budget(scan_started, exec_budget.audit_timeout)
+            {
                 let caps = netzzwergenwacht::adapters::probe_runtime_capabilities().await;
+                let rem_budget = ExecutionBudget {
+                    audit_timeout: rem,
+                    ..exec_budget
+                };
                 Some(netzzwergenwacht::adapters::select_diagnostic_instruments(
                     &target,
                     None,
                     &caps,
-                    &exec_budget,
+                    &rem_budget,
                 ))
             } else {
                 None
@@ -856,11 +873,17 @@ async fn main() -> ExitCode {
             } else {
                 0
             };
-            if effective_browser_sample > 0 {
+            if effective_browser_sample > 0
+                && let Some(rem) = remaining_audit_budget(scan_started, exec_budget.audit_timeout)
+            {
+                let browser_budget = ExecutionBudget {
+                    audit_timeout: rem,
+                    ..exec_budget
+                };
                 netzzwergenwacht::discovery::sample_browser_on_crawl(
                     &mut summary,
                     effective_browser_sample,
-                    exec_budget,
+                    browser_budget,
                     policy,
                 )
                 .await;
@@ -868,11 +891,9 @@ async fn main() -> ExitCode {
             if let Some(plan) = &auto_plan
                 && plan.is_selected(netzzwergenwacht::adapters::DiagnosticInstrument::Testssl)
                 && let Ok(parsed_url) = url::Url::parse(target.as_str())
+                && let Some(rem) = remaining_audit_budget(scan_started, exec_budget.audit_timeout)
             {
-                let testssl_timeout = exec_budget
-                    .audit_timeout
-                    .min(Duration::from_secs(30))
-                    .max(Duration::from_secs(10));
+                let testssl_timeout = rem.min(Duration::from_secs(30));
                 let outcome = netzzwergenwacht::adapters::testssl::run_testssl_on_target(
                     &parsed_url,
                     testssl_timeout,
@@ -894,15 +915,21 @@ async fn main() -> ExitCode {
                     });
             }
             netzzwergenwacht::analysis::apply_rule_selection_to_crawl(&mut summary, &selection);
-            let external_link_checks = if check_external {
+            let external_link_checks = if check_external
+                && let Some(rem) = remaining_audit_budget(scan_started, exec_budget.audit_timeout)
+            {
                 let ext_urls: Vec<String> = summary
                     .page_diagnostics
                     .iter()
                     .flat_map(|d| d.external_links.iter().cloned())
                     .collect();
+                let ext_budget = ExecutionBudget {
+                    audit_timeout: rem,
+                    ..exec_budget
+                };
                 netzzwergenwacht::collection::check_external_links(
                     &ext_urls,
-                    &exec_budget,
+                    &ext_budget,
                     policy,
                     25,
                 )
