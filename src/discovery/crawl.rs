@@ -904,12 +904,18 @@ pub(super) async fn crawl_concurrently_with_cache(
         .await;
 
     let graph = ApplicationGraph::from_pages(&graph_inputs, complete);
-    let graph_results = crate::analysis::graph::analyse_with_site_evidence(
+    let mut graph_results = crate::analysis::graph::analyse_with_site_evidence(
         &graph,
         Some(&robots_evidence),
         &sitemap_evidences,
         Some(&origin_probes),
     );
+    if !resource_observations.is_empty() {
+        graph_results.push(resources::analyse_resource_observations(
+            &resource_observations,
+            &page_resources,
+        ));
+    }
     let analysis_totals = aggregate_analysis_totals_with_graph(&page_reports, &graph_results);
 
     CrawlSummary {

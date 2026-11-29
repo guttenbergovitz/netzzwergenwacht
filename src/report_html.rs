@@ -49,7 +49,7 @@ pub fn summarise_resources(resources: &[ResourceObservation]) -> ResourcePayload
                 ResourceKind::Stylesheet => {
                     summary.stylesheet_bytes = summary.stylesheet_bytes.saturating_add(bytes);
                 }
-                ResourceKind::Image => {
+                ResourceKind::Image | ResourceKind::Font => {
                     summary.image_bytes = summary.image_bytes.saturating_add(bytes);
                 }
             }

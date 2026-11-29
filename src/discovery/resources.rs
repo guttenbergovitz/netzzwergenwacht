@@ -28,6 +28,8 @@ pub enum ResourceKind {
     Stylesheet,
     /// Image referenced by `<img src>`.
     Image,
+    /// Font preloaded/prefetched via `<link rel="preload" as="font">`.
+    Font,
 }
 
 impl ResourceKind {
@@ -38,6 +40,7 @@ impl ResourceKind {
             Self::Script => "script",
             Self::Stylesheet => "stylesheet",
             Self::Image => "image",
+            Self::Font => "font",
         }
     }
 }
@@ -189,6 +192,12 @@ pub fn discover_page_resources(
                 .images
                 .iter()
                 .filter_map(|image| image.src.as_deref().map(|src| (src, ResourceKind::Image))),
+        )
+        .chain(
+            observations
+                .font_urls
+                .iter()
+                .map(|url| (url.as_str(), ResourceKind::Font)),
         );
 
     for (raw, kind) in candidates {
@@ -221,6 +230,261 @@ pub fn discover_page_resources(
     }
 
     (references, external_refused)
+}
+
+const RULE_RESOURCE_CONTENT_TYPE: &str = "perf.resources.content_type_mismatch";
+const RULE_RESOURCE_UNCOMPRESSED: &str = "perf.resources.uncompressed_text_asset";
+const RULE_RESOURCE_OVERSIZED: &str = "perf.resources.oversized_asset";
+const RULE_RESOURCE_LEGACY_FORMAT: &str = "perf.resources.legacy_asset_format";
+const RULE_RESOURCE_WEAK_CACHING: &str = "perf.resources.weak_caching";
+
+#[derive(Default)]
+struct ResourceBuckets {
+    mime_mismatches: Vec<String>,
+    uncompressed: Vec<String>,
+    oversized: Vec<String>,
+    legacy_formats: Vec<String>,
+    weak_caching: Vec<String>,
+}
+
+fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets {
+    let mut buckets = ResourceBuckets::default();
+    for res in fetched {
+        let ct = res
+            .content_type
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if !ct.is_empty() && !content_type_matches_kind(res.kind, &ct) {
+            buckets
+                .mime_mismatches
+                .push(format!("{} ({} -> {ct})", res.url, res.kind.label()));
+        }
+
+        let bytes = res.byte_len.unwrap_or(0);
+        let is_compressed = res
+            .content_encoding
+            .as_deref()
+            .is_some_and(|enc| !enc.trim().is_empty() && !enc.eq_ignore_ascii_case("identity"));
+        if matches!(res.kind, ResourceKind::Script | ResourceKind::Stylesheet)
+            && bytes >= 10_240
+            && !is_compressed
+        {
+            buckets
+                .uncompressed
+                .push(format!("{} ({bytes} B)", res.url));
+        }
+
+        let size_limit = match res.kind {
+            ResourceKind::Script => 256_000,
+            ResourceKind::Stylesheet => 102_400,
+            ResourceKind::Image => 512_000,
+            ResourceKind::Font => 307_200,
+        };
+        if bytes > size_limit {
+            buckets
+                .oversized
+                .push(format!("{} ({} {} B)", res.url, res.kind.label(), bytes));
+        }
+
+        if is_legacy_asset(res.kind, &ct, bytes) {
+            buckets.legacy_formats.push(format!("{} ({ct})", res.url));
+        }
+
+        let weak_cc = res.cache_control.as_deref().is_none_or(|cc| {
+            let lower = cc.to_ascii_lowercase();
+            lower.contains("no-store") || lower.contains("no-cache") || lower.contains("max-age=0")
+        });
+        if weak_cc {
+            buckets.weak_caching.push(res.url.clone());
+        }
+    }
+    buckets
+}
+
+fn skipped_resource_result() -> crate::domain::AnalyserResult {
+    use crate::brigade::DwarfId;
+    use crate::domain::{AnalyserResult, CheckStatus, EvidenceLevel, RuleId};
+
+    let checks = [
+        RULE_RESOURCE_CONTENT_TYPE,
+        RULE_RESOURCE_UNCOMPRESSED,
+        RULE_RESOURCE_OVERSIZED,
+        RULE_RESOURCE_LEGACY_FORMAT,
+        RULE_RESOURCE_WEAK_CACHING,
+    ]
+    .into_iter()
+    .map(|rule| CheckStatus::Skipped {
+        rule_id: RuleId(rule.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+        reason: "no fetched 200 OK subresources available".to_owned(),
+    })
+    .collect();
+
+    AnalyserResult {
+        dwarf_id: DwarfId::Leistungs,
+        findings: Vec::new(),
+        checks,
+    }
+}
+
+fn referenced_page_count(urls: &[String], page_resources: &[PageResourceEdge]) -> usize {
+    urls.iter()
+        .filter_map(|entry| entry.split(' ').next())
+        .flat_map(|res_url| {
+            page_resources
+                .iter()
+                .filter(move |edge| edge.resource_url == res_url)
+                .map(|edge| edge.page_url.as_str())
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
+/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
+/// for MIME mismatches, missing compression, oversized payloads, legacy formats,
+/// and weak cache directives.
+#[must_use]
+pub fn analyse_resource_observations(
+    resources: &[ResourceObservation],
+    page_resources: &[PageResourceEdge],
+) -> crate::domain::AnalyserResult {
+    use crate::brigade::DwarfId;
+    use crate::domain::{
+        AnalyserResult, CheckStatus, Confidence, EvidenceLevel, EvidenceRef, EvidenceSource,
+        Finding, FindingCategory, FindingFingerprint, FindingKind, RuleId, Severity,
+    };
+
+    let mut findings = Vec::new();
+    let mut checks = Vec::new();
+
+    let fetched: Vec<&ResourceObservation> = resources
+        .iter()
+        .filter(|r| r.status == ResourceStatus::Fetched && r.http_status == Some(200))
+        .collect();
+
+    if fetched.is_empty() {
+        return skipped_resource_result();
+    }
+
+    let buckets = collect_resource_buckets(&fetched);
+
+    let specs = [
+        (
+            RULE_RESOURCE_CONTENT_TYPE,
+            Severity::Medium,
+            "Subresource Content-Type mismatches",
+            "Fetched subresources declared a MIME type inconsistent with their element role",
+            "Serve JS, CSS, image, and font assets with accurate Content-Type headers.",
+            &buckets.mime_mismatches,
+        ),
+        (
+            RULE_RESOURCE_UNCOMPRESSED,
+            Severity::Medium,
+            "Uncompressed JS/CSS subresources",
+            "Text subresources >= 10 KiB were served without gzip/brotli Content-Encoding",
+            "Enable Brotli or gzip compression for JavaScript and CSS assets.",
+            &buckets.uncompressed,
+        ),
+        (
+            RULE_RESOURCE_OVERSIZED,
+            Severity::Medium,
+            "Oversized static subresources",
+            "Subresources exceeded family byte budgets (JS >250 KiB, CSS >100 KiB, Font >300 KiB, Image >500 KiB)",
+            "Code-split scripts, purge unused CSS, subset fonts, and resize/compress heavy images.",
+            &buckets.oversized,
+        ),
+        (
+            RULE_RESOURCE_LEGACY_FORMAT,
+            Severity::Low,
+            "Legacy image or font asset formats",
+            "Assets used legacy formats (JPEG/PNG/GIF >= 20 KiB or TTF/OTF/EOT) instead of WebP/AVIF or WOFF2",
+            "Prefer AVIF/WebP for raster images and WOFF2 for web fonts.",
+            &buckets.legacy_formats,
+        ),
+        (
+            RULE_RESOURCE_WEAK_CACHING,
+            Severity::Low,
+            "Static subresources without durable caching",
+            "Fetched static assets lacked a durable Cache-Control policy (missing, no-cache, no-store, or max-age=0)",
+            "Serve versioned static assets with long-lived Cache-Control headers.",
+            &buckets.weak_caching,
+        ),
+    ];
+
+    for (rule_id, severity, title, summary_prefix, remediation, items) in specs {
+        if items.is_empty() {
+            checks.push(CheckStatus::Passed {
+                rule_id: RuleId(rule_id.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+            });
+        } else {
+            let sample = items.iter().take(5).cloned().collect::<Vec<_>>().join("; ");
+            let pages_impacted = referenced_page_count(items, page_resources);
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId(rule_id.to_owned()),
+                category: FindingCategory::Performance,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Deterministic,
+                severity,
+                confidence: Confidence::High,
+                title: format!("{title} ({})", items.len()),
+                summary: format!(
+                    "{summary_prefix} across {} asset(s) (referenced by {pages_impacted} page(s)): {sample}.",
+                    items.len()
+                ),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpHeaders,
+                    format!("count={}; sample={sample}", items.len()),
+                )],
+                remediation: Some(remediation.to_owned()),
+            });
+            checks.push(CheckStatus::Failed {
+                rule_id: RuleId(rule_id.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+            });
+        }
+    }
+
+    AnalyserResult {
+        dwarf_id: DwarfId::Leistungs,
+        findings,
+        checks,
+    }
+}
+
+fn content_type_matches_kind(kind: ResourceKind, ct: &str) -> bool {
+    match kind {
+        ResourceKind::Script => ct.contains("javascript") || ct.contains("ecmascript"),
+        ResourceKind::Stylesheet => ct.contains("text/css"),
+        ResourceKind::Image => ct.starts_with("image/"),
+        ResourceKind::Font => {
+            ct.starts_with("font/")
+                || ct.contains("application/font")
+                || ct.contains("vnd.ms-fontobject")
+                || ct.contains("octet-stream")
+        }
+    }
+}
+
+fn is_legacy_asset(kind: ResourceKind, ct: &str, bytes: u64) -> bool {
+    match kind {
+        ResourceKind::Image => {
+            bytes >= 20_480
+                && (ct.contains("image/jpeg")
+                    || ct.contains("image/png")
+                    || ct.contains("image/gif")
+                    || ct.contains("image/bmp"))
+        }
+        ResourceKind::Font => {
+            ct.contains("font/ttf")
+                || ct.contains("font/otf")
+                || ct.contains("font/sfnt")
+                || ct.contains("vnd.ms-fontobject")
+        }
+        ResourceKind::Script | ResourceKind::Stylesheet => false,
+    }
 }
 
 #[cfg(test)]
@@ -290,5 +554,62 @@ mod tests {
         let (references, external) = discover_page_resources(&base, &obs, TargetPolicy::PublicOnly);
         assert_eq!(references.len(), 0);
         assert_eq!(external, 0);
+    }
+
+    #[test]
+    fn discovers_preloaded_fonts_and_flags_deep_resource_issues() {
+        let base = target("https://example.org/");
+        let obs = DocumentObservations::from_html(
+            r#"<html><head>
+                <link rel="preload" as="font" href="/fonts/inter.ttf" crossorigin>
+            </head><body></body></html>"#,
+        );
+        let (references, _) = discover_page_resources(&base, &obs, TargetPolicy::PublicOnly);
+        assert_eq!(references.len(), 1);
+        assert_eq!(references[0].kind, ResourceKind::Font);
+
+        let resources = vec![
+            ResourceObservation {
+                url: "https://example.org/app.js".to_owned(),
+                kind: ResourceKind::Script,
+                status: ResourceStatus::Fetched,
+                http_status: Some(200),
+                content_type: Some("text/plain".to_owned()),
+                content_encoding: None,
+                byte_len: Some(300_000),
+                cache_control: Some("no-cache".to_owned()),
+                etag_present: Some(false),
+                last_modified_present: Some(false),
+                truncated: false,
+                error: None,
+            },
+            ResourceObservation {
+                url: "https://example.org/fonts/inter.ttf".to_owned(),
+                kind: ResourceKind::Font,
+                status: ResourceStatus::Fetched,
+                http_status: Some(200),
+                content_type: Some("font/ttf".to_owned()),
+                content_encoding: None,
+                byte_len: Some(45_000),
+                cache_control: Some("public, max-age=31536000, immutable".to_owned()),
+                etag_present: Some(true),
+                last_modified_present: Some(false),
+                truncated: false,
+                error: None,
+            },
+        ];
+        let edges = vec![PageResourceEdge {
+            page_url: "https://example.org/".to_owned(),
+            resource_url: "https://example.org/app.js".to_owned(),
+            kind: ResourceKind::Script,
+        }];
+
+        let res = analyse_resource_observations(&resources, &edges);
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        assert!(ids.contains(&RULE_RESOURCE_CONTENT_TYPE), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_UNCOMPRESSED), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_OVERSIZED), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_LEGACY_FORMAT), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_WEAK_CACHING), "{ids:?}");
     }
 }

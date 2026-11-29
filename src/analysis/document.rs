@@ -320,6 +320,8 @@ pub struct DocumentObservations {
     pub consent_wiring: ConsentWiringCounts,
     /// Observed `<link rel="stylesheet">` elements.
     pub stylesheets: Vec<StylesheetObs>,
+    /// Observed `<link rel="preload" as="font">` / `prefetch` font URLs.
+    pub font_urls: Vec<String>,
     /// Observed `<form>` elements.
     pub forms: Vec<FormObs>,
     /// Whether a skip-navigation link (`<a href="#...">` early in the document) is present.
@@ -693,6 +695,19 @@ fn extract_scripts_and_styles(doc: &Html, obs: &mut DocumentObservations) {
                     integrity: non_empty_attr(&el, "integrity"),
                     media: non_empty_attr(&el, "media"),
                 });
+            }
+        }
+    }
+
+    if let Ok(font_sel) = Selector::parse(r#"link[as="font"][href]"#) {
+        for el in doc.select(&font_sel) {
+            let rel = non_empty_attr(&el, "rel")
+                .map(|v| v.to_ascii_lowercase())
+                .unwrap_or_default();
+            if (rel.contains("preload") || rel.contains("prefetch"))
+                && let Some(href) = non_empty_attr(&el, "href")
+            {
+                obs.font_urls.push(href);
             }
         }
     }

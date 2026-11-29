@@ -2060,6 +2060,7 @@ const fn resource_kind_label(kind: ResourceKind) -> &'static str {
         ResourceKind::Script => "script",
         ResourceKind::Stylesheet => "stylesheet",
         ResourceKind::Image => "image",
+        ResourceKind::Font => "font",
     }
 }
 
@@ -2068,6 +2069,7 @@ fn resource_kind_from_label(label: &str) -> Option<ResourceKind> {
         "script" => Some(ResourceKind::Script),
         "stylesheet" => Some(ResourceKind::Stylesheet),
         "image" => Some(ResourceKind::Image),
+        "font" => Some(ResourceKind::Font),
         _ => None,
     }
 }

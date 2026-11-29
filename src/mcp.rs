@@ -466,6 +466,7 @@ fn parse_resource_kind(raw: &str) -> Option<ResourceKind> {
         "script" => Some(ResourceKind::Script),
         "stylesheet" => Some(ResourceKind::Stylesheet),
         "image" => Some(ResourceKind::Image),
+        "font" => Some(ResourceKind::Font),
         _ => None,
     }
 }
