@@ -234,6 +234,9 @@ pub struct PageDiagnostics {
     pub checks_unavailable: usize,
     /// Findings raised for this page.
     pub findings: Vec<PageFinding>,
+    /// Unique external `http(s)` `<a href>` link targets discovered on this page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_links: Vec<String>,
 }
 
 impl PageDiagnostics {
@@ -260,6 +263,7 @@ impl PageDiagnostics {
             checks_skipped: 0,
             checks_unavailable: 0,
             findings: Vec::new(),
+            external_links: Vec::new(),
         };
         let Some(report) = report else {
             return diagnostics;
@@ -400,6 +404,9 @@ pub struct CachedPageEvidence {
     pub report: Option<crate::analysis::AuditReport>,
     /// Original HTTP status observed when the page was acquired.
     pub http_status: Option<u16>,
+    /// External `<a href>` link targets discovered on this page.
+    #[serde(default)]
+    pub external_links: Vec<String>,
 }
 
 /// HTTP cache validators (`ETag` / `Last-Modified`) retained for a crawled page.
@@ -1041,6 +1048,44 @@ pub async fn crawl_and_cluster(
     policy: TargetPolicy,
 ) -> CrawlSummary {
     crawl_and_cluster_with_progress(seed, crawl_budget, exec_budget, policy, &|_event| {}).await
+}
+
+/// Extracts deduplicated external `http(s)` `<a href>` targets discovered on `base`.
+#[must_use]
+pub fn discover_external_links(base: &AuditTarget, obs: &DocumentObservations) -> Vec<String> {
+    let Ok(base_url) = Url::parse(base.as_str()) else {
+        return Vec::new();
+    };
+    let base_host = base_url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for link in &obs.links {
+        let trimmed = link.href.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.to_ascii_lowercase().starts_with("javascript:")
+            || trimmed.to_ascii_lowercase().starts_with("mailto:")
+            || trimmed.to_ascii_lowercase().starts_with("tel:")
+        {
+            continue;
+        }
+        let Ok(mut resolved) = base_url.join(trimmed) else {
+            continue;
+        };
+        if !matches!(resolved.scheme(), "http" | "https") {
+            continue;
+        }
+        resolved.set_fragment(None);
+        let host = resolved.host_str().unwrap_or_default().to_ascii_lowercase();
+        if host.is_empty() || host == base_host {
+            continue;
+        }
+        let url_str = String::from(resolved);
+        if seen.insert(url_str.clone()) {
+            out.push(url_str);
+        }
+    }
+    out
 }
 
 /// Performs a bounded, concurrent, same-origin crawl reusing persisted HTTP validators
@@ -1734,6 +1779,7 @@ mod tests {
                         Severity::High,
                         shared_ref.clone(),
                     )],
+                    external_links: Vec::new(),
                 },
                 PageDiagnostics {
                     url: "https://example.com/b".to_owned(),
@@ -1750,6 +1796,7 @@ mod tests {
                         Severity::High,
                         shared_ref,
                     )],
+                    external_links: Vec::new(),
                 },
             ],
             page_validators: Vec::new(),
@@ -1837,5 +1884,21 @@ mod tests {
         assert!(is_canonical_origin_alias(&http_apex, &www));
         assert!(!is_canonical_origin_alias(&apex, &sub));
         assert!(!is_canonical_origin_alias(&apex, &foreign));
+    }
+
+    #[test]
+    fn discovers_external_anchor_links_without_same_origin_or_non_http() {
+        let base = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let obs = DocumentObservations::from_html(
+            r#"<html><body>
+                <a href="/internal">Internal</a>
+                <a href="https://example.org/same#frag">Same</a>
+                <a href="https://docs.other.example/guide#section">Other</a>
+                <a href="mailto:hi@example.org">Mail</a>
+                <a href="javascript:void(0)">JS</a>
+            </body></html>"#,
+        );
+        let ext = discover_external_links(&base, &obs);
+        assert_eq!(ext, vec!["https://docs.other.example/guide".to_owned()]);
     }
 }

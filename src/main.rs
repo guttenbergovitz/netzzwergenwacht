@@ -843,17 +843,10 @@ async fn main() -> ExitCode {
             }
             netzzwergenwacht::analysis::apply_rule_selection_to_crawl(&mut summary, &selection);
             let external_link_checks = if check_external {
-                let seed_host = target.host().to_ascii_lowercase();
                 let ext_urls: Vec<String> = summary
-                    .resources
+                    .page_diagnostics
                     .iter()
-                    .map(|r| r.url.clone())
-                    .filter(|u| {
-                        url::Url::parse(u)
-                            .ok()
-                            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
-                            .is_some_and(|h| h != seed_host)
-                    })
+                    .flat_map(|d| d.external_links.iter().cloned())
                     .collect();
                 netzzwergenwacht::collection::check_external_links(
                     &ext_urls,

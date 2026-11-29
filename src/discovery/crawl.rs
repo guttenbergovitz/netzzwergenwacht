@@ -48,6 +48,8 @@ struct PageOutcome {
     resources: Vec<ResourceRef>,
     /// Cross-origin subresource references observed but not acquired.
     external_resources: usize,
+    /// Unique external `http(s)` `<a href>` links discovered on this page.
+    external_links: Vec<String>,
     /// HTTP cache validator (`ETag` / `Last-Modified`) observed for this page.
     validator: Option<super::PageValidator>,
 }
@@ -156,6 +158,7 @@ async fn acquire_page(
             http_status: cached.http_status.or(Some(304)),
             resources: cached.resources,
             external_resources: cached.external_resources,
+            external_links: cached.external_links,
             validator: Some(super::PageValidator {
                 url: target.as_str().to_owned(),
                 etag,
@@ -192,6 +195,7 @@ fn outcome_from_snapshot(
         report,
         resources,
         external_resources,
+        external_links,
     ) = match &snapshot.http {
         CollectorOutcome::Captured { data } => {
             let effective_target =
@@ -216,6 +220,7 @@ fn outcome_from_snapshot(
             // produce a partial resource list that must not be presented as the page's full set.
             let (page_resources, external_resources) =
                 resources::discover_page_resources(&effective_target, &observations, policy);
+            let external_links = super::discover_external_links(&effective_target, &observations);
             (
                 PageCrawlStatus::Investigated,
                 Some(effective_target),
@@ -225,6 +230,7 @@ fn outcome_from_snapshot(
                 Some(crate::analysis::run_all(snapshot)),
                 page_resources,
                 external_resources,
+                external_links,
             )
         }
         CollectorOutcome::Partial { data, .. } => {
@@ -232,22 +238,19 @@ fn outcome_from_snapshot(
                 AuditTarget::parse(&data.final_url, policy).unwrap_or_else(|_| target.clone());
             let observations = DocumentObservations::from_html(&data.body_text);
             let page_type = classify_page(&effective_target, &observations);
+            let graph =
+                build_captured_graph_input(&target, data, &observations, depth, in_sitemap, policy);
+            let report = crate::analysis::run_all(snapshot);
             (
                 PageCrawlStatus::PartiallyInvestigated,
                 Some(effective_target),
                 page_type,
                 Vec::new(),
-                Some(build_captured_graph_input(
-                    &target,
-                    data,
-                    &observations,
-                    depth,
-                    in_sitemap,
-                    policy,
-                )),
-                Some(crate::analysis::run_all(snapshot)),
+                Some(graph),
+                Some(report),
                 Vec::new(),
                 0,
+                Vec::new(),
             )
         }
         CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => (
@@ -259,6 +262,7 @@ fn outcome_from_snapshot(
             None,
             Vec::new(),
             0,
+            Vec::new(),
         ),
     };
 
@@ -276,6 +280,7 @@ fn outcome_from_snapshot(
         http_status,
         resources,
         external_resources,
+        external_links,
         validator,
     }
 }
@@ -655,6 +660,7 @@ pub(super) async fn crawl_concurrently_with_cache(
                     graph_input: outcome.graph_input.clone(),
                     report: outcome.report.clone(),
                     http_status: outcome.http_status,
+                    external_links: outcome.external_links.clone(),
                 });
             }
             page_validators.push(val);
@@ -702,25 +708,29 @@ pub(super) async fn crawl_concurrently_with_cache(
                 graph_inputs.push(input);
             }
             if let Some(report) = outcome.report {
-                page_diagnostics.push(super::PageDiagnostics::from_report(
+                let mut diag = super::PageDiagnostics::from_report(
                     outcome.target.as_str(),
                     outcome.http_status,
                     outcome.page_type,
                     outcome.status,
                     Some(&report),
-                ));
+                );
+                diag.external_links = outcome.external_links;
+                page_diagnostics.push(diag);
                 let report_target = outcome
                     .final_target
                     .unwrap_or_else(|| outcome.target.clone());
                 page_reports.push((report_target, outcome.page_type, report));
             } else {
-                page_diagnostics.push(super::PageDiagnostics::from_report(
+                let mut diag = super::PageDiagnostics::from_report(
                     outcome.target.as_str(),
                     outcome.http_status,
                     outcome.page_type,
                     outcome.status,
                     None,
-                ));
+                );
+                diag.external_links = outcome.external_links;
+                page_diagnostics.push(diag);
             }
         }
         let completed_url = outcome.target.as_str().to_owned();

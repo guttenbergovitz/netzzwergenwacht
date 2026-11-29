@@ -604,6 +604,7 @@ mod tests {
             checks_skipped: 0,
             checks_unavailable: 0,
             findings,
+            external_links: Vec::new(),
         };
 
         let baseline = CrawlSummary {

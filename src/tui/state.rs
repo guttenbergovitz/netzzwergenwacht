@@ -2466,6 +2466,7 @@ mod tests {
                             "status=404",
                         )],
                     }],
+                    external_links: Vec::new(),
                 }],
                 page_validators: Vec::new(),
             }),

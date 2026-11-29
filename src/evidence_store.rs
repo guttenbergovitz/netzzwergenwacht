@@ -442,6 +442,7 @@ fn audit_report_to_summary(
             checks_skipped,
             checks_unavailable,
             findings,
+            external_links: Vec::new(),
         }],
         analysis_totals,
         page_validators: Vec::new(),
@@ -2260,6 +2261,7 @@ mod tests {
                         EvidenceRef::new(EvidenceSource::HttpStatus, "status=200"),
                     ],
                 }],
+                external_links: Vec::new(),
             }],
         }
     }
