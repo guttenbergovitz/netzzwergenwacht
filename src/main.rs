@@ -849,21 +849,20 @@ async fn main() -> ExitCode {
             let quality_assessment = exec_result.quality_assessment;
 
             let run_id = scan_run_id(&target);
-            let store_path = directory.join("evidence.db");
-            let record = netzzwergenwacht::evidence_store::CrawlRecord {
-                run_id: &run_id,
-                application: target.as_str(),
-                summary: &summary,
-                recorded_at_unix_secs: unix_now_secs(),
+            let store_path =
+                netzzwergenwacht::orchestration::default_evidence_db_path(Some(&directory));
+            let (stored_at, store_error) = match netzzwergenwacht::orchestration::persist_crawl_run(
+                &store_path,
+                &run_id,
+                target.as_str(),
+                &summary,
+                unix_now_secs(),
+            )
+            .await
+            {
+                Ok(()) => (Some(store_path.display().to_string()), None),
+                Err(err) => (None, Some(err)),
             };
-            let (stored_at, store_error) =
-                match netzzwergenwacht::evidence_store::EvidenceStore::open(&store_path).await {
-                    Ok(store) => match store.record_crawl(record).await {
-                        Ok(()) => (Some(store_path.display().to_string()), None),
-                        Err(err) => (None, Some(err.to_string())),
-                    },
-                    Err(err) => (None, Some(err.to_string())),
-                };
 
             let report = ScanReport {
                 run_id: run_id.clone(),
@@ -1481,6 +1480,8 @@ async fn run_patrol_cmd(
         backend,
     ))
     .await;
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let _ = netzzwergenwacht::orchestration::persist_patrol_run(&store_path, &report).await;
 
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&report) {
@@ -1720,6 +1721,8 @@ async fn run_investigate(
         &llm,
     )
     .await;
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let _ = netzzwergenwacht::orchestration::persist_investigation_run(&store_path, &report).await;
 
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&report) {
@@ -1927,6 +1930,12 @@ async fn run_check(
         },
     )
     .await;
+
+    let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let check_run_id = format!("check-{}", report.captured_at_unix_secs);
+    let _ =
+        netzzwergenwacht::orchestration::persist_audit_run(&default_store, &check_run_id, &report)
+            .await;
 
     if let Some(history_path) = history
         && let Err(code) = persist_check_history(history_path, &report).await

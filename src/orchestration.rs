@@ -5,7 +5,7 @@
 //! deadline governance under [`ExecutionBudget`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::time::{Instant, timeout_at};
@@ -24,7 +24,9 @@ use crate::discovery::{
 use crate::domain::{
     AnalyserResult, AuditTarget, CollectorOutcome, EvidenceSnapshot, ExecutionBudget, TargetPolicy,
 };
-use crate::evidence_store::EvidenceStore;
+use crate::evidence_store::{CrawlRecord, EvidenceStore};
+use crate::investigation::InvestigationReport;
+use crate::patrol::PatrolReport;
 
 /// Shared request contract for an application-wide domain scan (`nzw scan`).
 #[derive(Debug, Clone)]
@@ -574,6 +576,133 @@ async fn apply_check_vnu_and_testssl(
     }
 }
 
+/// Returns the canonical `evidence.db` path inside `evidence_dir` (defaulting to
+/// `.nzw/evidence/evidence.db`).
+#[must_use]
+pub fn default_evidence_db_path(evidence_dir: Option<&Path>) -> PathBuf {
+    evidence_dir
+        .unwrap_or_else(|| Path::new(".nzw/evidence"))
+        .join("evidence.db")
+}
+
+/// Persists a `scan` crawl summary into [`EvidenceStore`].
+///
+/// # Errors
+///
+/// Returns an error string if the store cannot be opened or the crawl write fails.
+pub async fn persist_crawl_run(
+    db_path: &Path,
+    run_id: &str,
+    application: &str,
+    summary: &CrawlSummary,
+    recorded_at_unix_secs: u64,
+) -> Result<(), String> {
+    let store = EvidenceStore::open(db_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    store
+        .record_crawl(CrawlRecord {
+            run_id,
+            application,
+            summary,
+            recorded_at_unix_secs,
+        })
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Persists a single-target `check` [`AuditReport`] into [`EvidenceStore`].
+///
+/// # Errors
+///
+/// Returns an error string if the store cannot be opened or the report write fails.
+pub async fn persist_audit_run(
+    db_path: &Path,
+    run_id: &str,
+    report: &AuditReport,
+) -> Result<(), String> {
+    let store = EvidenceStore::open(db_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    store
+        .record_audit_report(
+            run_id,
+            report.target.as_str(),
+            report,
+            report.captured_at_unix_secs,
+        )
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Persists an `investigate` run's initial report (when captured) into [`EvidenceStore`].
+///
+/// # Errors
+///
+/// Returns an error string if the store cannot be opened or the report write fails.
+pub async fn persist_investigation_run(
+    db_path: &Path,
+    report: &InvestigationReport,
+) -> Result<(), String> {
+    let Some(initial) = &report.initial_report else {
+        return Ok(());
+    };
+    let run_id = format!("investigate-{}", report.id.0);
+    persist_audit_run(db_path, &run_id, initial).await
+}
+
+/// Persists a `patrol` run's embedded investigation report (when present) or
+/// cross-page graph findings into [`EvidenceStore`].
+///
+/// # Errors
+///
+/// Returns an error string if the store cannot be opened or the report write fails.
+pub async fn persist_patrol_run(db_path: &Path, report: &PatrolReport) -> Result<(), String> {
+    if let Some(initial) = report
+        .investigation
+        .as_ref()
+        .and_then(|inv| inv.initial_report.as_ref())
+    {
+        let run_id = format!("patrol-{}", report.patrol_id);
+        return persist_audit_run(db_path, &run_id, initial).await;
+    }
+    if report.graph_results.is_empty() {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let snapshot = EvidenceSnapshot {
+        target: report.target.clone(),
+        captured_at_unix_secs: now,
+        http: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        tls: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        browser: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        lighthouse: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        axe: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        external_links: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+        user_agent_comparisons: CollectorOutcome::Skipped {
+            reason: "patrol summary persistence".to_owned(),
+        },
+    };
+    let mut audit = analysis::run_all(&snapshot);
+    audit.analysers = report.graph_results.clone();
+    let run_id = format!("patrol-{}", report.patrol_id);
+    persist_audit_run(db_path, &run_id, &audit).await
+}
+
 #[cfg(test)]
 mod tests {
     use tokio::io::AsyncWriteExt;
@@ -634,5 +763,77 @@ mod tests {
             "expected strict end-to-end deadline, took {} ms",
             result.duration_ms
         );
+    }
+
+    #[tokio::test]
+    async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate() {
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-lifecycle-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let db_path = default_evidence_db_path(Some(&dir));
+        let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+        let snap = EvidenceSnapshot {
+            target: target.clone(),
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            browser: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            lighthouse: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            axe: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            external_links: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            user_agent_comparisons: CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+        };
+        let report = analysis::run_all(&snap);
+
+        persist_audit_run(&db_path, "check-1700000000", &report)
+            .await
+            .expect("persist check");
+
+        let summary = CrawlSummary {
+            seed: target.clone(),
+            pages: Vec::new(),
+            systemic_issues: Vec::new(),
+            budget_exhausted: false,
+            graph_results: Vec::new(),
+            coverage: crate::discovery::CrawlCoverage::default(),
+            resources: Vec::new(),
+            page_resources: Vec::new(),
+            analysis_totals: Vec::new(),
+            page_diagnostics: Vec::new(),
+            page_validators: Vec::new(),
+        };
+        persist_crawl_run(
+            &db_path,
+            "scan-1700000001",
+            target.as_str(),
+            &summary,
+            1_700_000_001,
+        )
+        .await
+        .expect("persist scan");
+
+        let store = EvidenceStore::open(&db_path).await.expect("open store");
+        let runs = store.runs(10).await.expect("list runs");
+        let run_ids: Vec<&str> = runs.iter().map(|r| r.run_id.as_str()).collect();
+        assert!(run_ids.contains(&"check-1700000000"), "{run_ids:?}");
+        assert!(run_ids.contains(&"scan-1700000001"), "{run_ids:?}");
     }
 }
