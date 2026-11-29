@@ -114,13 +114,17 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     };
 
     let crawl_rem = remaining_until(deadline).unwrap_or(Duration::from_millis(1));
+    let finalisation_headroom = (crawl_rem / 10).min(Duration::from_millis(150));
+    let crawl_cap = crawl_rem
+        .saturating_sub(finalisation_headroom)
+        .max(Duration::from_millis(1));
     let bounded_crawl_budget = CrawlBudget {
-        max_duration: req.crawl_budget.max_duration.min(crawl_rem),
+        max_duration: req.crawl_budget.max_duration.min(crawl_cap),
         ..req.crawl_budget
     };
     let bounded_exec_budget = ExecutionBudget {
-        audit_timeout: crawl_rem,
-        http_timeout: req.exec_budget.http_timeout.min(crawl_rem),
+        audit_timeout: crawl_cap,
+        http_timeout: req.exec_budget.http_timeout.min(crawl_cap),
         ..req.exec_budget
     };
     let mut summary = if let Ok(summary) = timeout_at(
@@ -597,11 +601,13 @@ pub fn default_evidence_db_path(evidence_dir: Option<&Path>) -> PathBuf {
         .join("evidence.db")
 }
 
-/// Persists a `scan` crawl summary into [`EvidenceStore`].
+/// Persists a `scan` crawl summary into [`EvidenceStore`] within a bounded
+/// finalisation timeout so persistence never hangs past the run governor.
 ///
 /// # Errors
 ///
-/// Returns an error string if the store cannot be opened or the crawl write fails.
+/// Returns an error string if the store cannot be opened, the write fails, or
+/// the bounded finalisation timeout expires.
 pub async fn persist_crawl_run(
     db_path: &Path,
     run_id: &str,
@@ -609,18 +615,25 @@ pub async fn persist_crawl_run(
     summary: &CrawlSummary,
     recorded_at_unix_secs: u64,
 ) -> Result<(), String> {
-    let store = EvidenceStore::open(db_path)
-        .await
-        .map_err(|err| err.to_string())?;
-    store
-        .record_crawl(CrawlRecord {
-            run_id,
-            application,
-            summary,
-            recorded_at_unix_secs,
-        })
-        .await
-        .map_err(|err| err.to_string())
+    let bounded = tokio::time::timeout(Duration::from_secs(10), async {
+        let store = EvidenceStore::open(db_path)
+            .await
+            .map_err(|err| err.to_string())?;
+        store
+            .record_crawl(CrawlRecord {
+                run_id,
+                application,
+                summary,
+                recorded_at_unix_secs,
+            })
+            .await
+            .map_err(|err| err.to_string())
+    })
+    .await;
+    match bounded {
+        Ok(res) => res,
+        Err(_) => Err("bounded evidence persistence timeout exceeded".to_owned()),
+    }
 }
 
 /// Persists a single-target `check` [`AuditReport`] into [`EvidenceStore`].
@@ -1083,6 +1096,83 @@ mod tests {
         assert_eq!(
             cold.summary.systemic_issues.len(),
             warm.summary.systemic_issues.len()
+        );
+    }
+
+    #[tokio::test]
+    async fn deadline_expiry_preserves_already_collected_partial_crawl_evidence() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                        .await
+                        .unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    if req.starts_with("GET /slow") {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                    let body = if req.starts_with("GET /robots.txt") {
+                        "User-agent: *\nAllow: /\n"
+                    } else {
+                        "<!doctype html><html lang=\"en\"><head><title>Fast Seed</title></head><body><a href=\"/slow\">Slow</a></body></html>"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let target =
+            AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+        let req = ScanExecutionRequest {
+            target,
+            crawl_budget: CrawlBudget {
+                max_pages: 5,
+                max_depth: 2,
+                max_duration: Duration::from_millis(400),
+            },
+            exec_budget: ExecutionBudget {
+                audit_timeout: Duration::from_millis(450),
+                http_timeout: Duration::from_secs(2),
+                max_redirects: 2,
+                max_response_bytes: 64 * 1024,
+                max_concurrency: 2,
+            },
+            policy: TargetPolicy::AllowPrivate,
+            strategy: CrawlStrategy::Http,
+            rule_selection: RuleSelection::default(),
+            use_cache: false,
+            auto_instruments: false,
+            browser_sample: 0,
+            check_external: false,
+            evidence_dir: std::env::temp_dir().join("nzw-partial-preserve"),
+        };
+
+        let result = execute_scan(&req).await;
+        assert!(
+            result.duration_ms < 1500,
+            "expected bounded execution, took {} ms",
+            result.duration_ms
+        );
+        assert!(
+            result.summary.coverage.analysed_urls >= 1,
+            "expected fast seed page to be preserved, got {:?}",
+            result.summary.coverage
+        );
+        assert!(
+            !result.summary.page_diagnostics.is_empty(),
+            "expected preserved page diagnostics"
         );
     }
 }

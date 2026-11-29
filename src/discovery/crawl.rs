@@ -724,6 +724,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
     run_id: Option<&str>,
 ) -> CrawlSummary {
     let started = Instant::now();
+    let crawl_deadline = tokio::time::Instant::from_std(started) + crawl_budget.max_duration;
     let global_limit = exec_budget.max_concurrency.max(1);
     let mut effective_limit = global_limit;
     let mut backoff_ms: u64 = 0;
@@ -747,8 +748,19 @@ pub(super) async fn crawl_concurrently_with_persistence(
 
     // The exclusion file is consulted once per crawl, before any page is fetched. A failure to
     // retrieve it is recorded rather than assumed to mean "everything is allowed".
-    let (robots_outcome, robots_rules, robots_evidence) =
-        robots::fetch_robots_with_evidence(&seed, &exec_budget, policy).await;
+    let (robots_outcome, robots_rules, robots_evidence) = match tokio::time::timeout_at(
+        crawl_deadline,
+        robots::fetch_robots_with_evidence(&seed, &exec_budget, policy),
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => (
+            super::robots::RobotsOutcome::Unavailable,
+            super::robots::RobotsRules::parse(""),
+            super::robots::RobotsEvidence::default(),
+        ),
+    };
     let mut sitemap_evidences: Vec<super::sitemap::SitemapEvidence> = Vec::new();
     let robots_rules = Arc::new(robots_rules);
     let cache = Arc::new(collection::CrawlHttpCache::new(global_limit.max(2)));
@@ -759,14 +771,19 @@ pub(super) async fn crawl_concurrently_with_persistence(
         depth: 0,
         source: DiscoverySource::Seed,
     });
-    if crawl_budget.max_depth > 0 && crawl_budget.max_pages > 1 {
-        let (seeded_urls, evidences) = super::seed_sitemap_urls_and_evidence_with_robots(
-            &seed,
-            robots_rules.sitemaps(),
-            exec_budget,
-            policy,
+    if crawl_budget.max_depth > 0
+        && crawl_budget.max_pages > 1
+        && let Ok((seeded_urls, evidences)) = tokio::time::timeout_at(
+            crawl_deadline,
+            super::seed_sitemap_urls_and_evidence_with_robots(
+                &seed,
+                robots_rules.sitemaps(),
+                exec_budget,
+                policy,
+            ),
         )
-        .await;
+        .await
+    {
         sitemap_evidences = evidences;
         for url in seeded_urls {
             sitemap_urls.insert(url.as_str().to_owned());
@@ -922,7 +939,25 @@ pub(super) async fn crawl_concurrently_with_persistence(
             break;
         }
 
-        let Some(joined) = in_flight.join_next_with_id().await else {
+        let Some(joined) = (if let Ok(next) =
+            tokio::time::timeout_at(crawl_deadline, in_flight.join_next_with_id()).await
+        {
+            next
+        } else {
+            deadline_reached = true;
+            cancelled = cancelled.saturating_add(in_flight.len());
+            in_flight.abort_all();
+            while in_flight.join_next().await.is_some() {}
+            for (_, entry) in in_flight_entries.drain() {
+                pages.push(DiscoveredPage {
+                    url: entry.target,
+                    page_type: PageType::Unknown,
+                    depth: entry.depth,
+                    status: PageCrawlStatus::SkippedBudget,
+                });
+            }
+            break;
+        }) else {
             break;
         };
         let mut outcome = match joined {
