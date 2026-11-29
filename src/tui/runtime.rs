@@ -1045,6 +1045,14 @@ async fn crawl_with_progress(
                 },
             );
         }
+        crate::discovery::CrawlProgressEvent::InternalError { message } => {
+            sink.emit(
+                EventContext::new()
+                    .with_target(target_str)
+                    .with_collector(CollectorId::Discovery),
+                DiagnosticEventPayload::RunPartiallyCompleted { reason: message },
+            );
+        }
     };
     crate::discovery::crawl_and_cluster_with_progress(
         target,

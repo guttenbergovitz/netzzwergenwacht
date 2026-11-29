@@ -381,6 +381,11 @@ pub enum CrawlProgressEvent {
         /// Of those, pages that could not be acquired.
         failed_pages: usize,
     },
+    /// A recoverable checkpoint or evidence-store operation failed.
+    InternalError {
+        /// Plain, operator-visible failure description.
+        message: String,
+    },
 }
 
 /// Crawling strategy governing how page discovery acquires DOM links and routes.

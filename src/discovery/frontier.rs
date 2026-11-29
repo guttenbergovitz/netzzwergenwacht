@@ -270,6 +270,21 @@ impl CrawlFrontier {
         urls
     }
 
+    /// Returns queued frontier entries with their depth and discovery provenance.
+    #[must_use]
+    pub fn queued_entries(&self) -> Vec<(String, usize, DiscoverySource)> {
+        let mut seen = HashSet::new();
+        let mut entries = Vec::new();
+        for queued in &self.heap {
+            let key = queued.entry.target.as_str();
+            if !self.popped.contains(key) && seen.insert(key.to_owned()) {
+                entries.push((key.to_owned(), queued.entry.depth, queued.entry.source));
+            }
+        }
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries
+    }
+
     /// Marks a URL as durably acquired and analysed (distinct from merely dequeued).
     pub fn mark_completed(&mut self, url: &str) {
         self.completed.insert(url.to_owned());

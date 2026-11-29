@@ -68,6 +68,8 @@ pub struct ScanExecutionResult {
     pub deadline_exceeded: bool,
     /// Total elapsed wall-clock duration in milliseconds.
     pub duration_ms: u64,
+    /// Absolute shared deadline for collection and final evidence persistence.
+    pub audit_deadline: Instant,
 }
 
 /// Shared request contract for a single-target deep audit (`nzw check`).
@@ -199,6 +201,7 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
         quality_assessment,
         deadline_exceeded,
         duration_ms,
+        audit_deadline: deadline,
     }
 }
 
@@ -614,8 +617,9 @@ pub async fn persist_crawl_run(
     application: &str,
     summary: &CrawlSummary,
     recorded_at_unix_secs: u64,
+    deadline: Option<Instant>,
 ) -> Result<(), String> {
-    let bounded = tokio::time::timeout(Duration::from_secs(10), async {
+    let persistence = async {
         let store = EvidenceStore::open(db_path)
             .await
             .map_err(|err| err.to_string())?;
@@ -628,8 +632,11 @@ pub async fn persist_crawl_run(
             })
             .await
             .map_err(|err| err.to_string())
-    })
-    .await;
+    };
+    let bounded = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, persistence).await,
+        None => tokio::time::timeout(Duration::from_secs(10), persistence).await,
+    };
     match bounded {
         Ok(res) => res,
         Err(_) => Err("bounded evidence persistence timeout exceeded".to_owned()),
@@ -851,6 +858,7 @@ mod tests {
             target.as_str(),
             &summary,
             1_700_000_001,
+            None,
         )
         .await
         .expect("persist scan");
@@ -1066,6 +1074,7 @@ mod tests {
             target.as_str(),
             &cold.summary,
             now_secs,
+            None,
         )
         .await
         .unwrap();

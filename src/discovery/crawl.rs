@@ -739,9 +739,27 @@ pub(super) async fn crawl_concurrently_with_persistence(
         && let Ok(Some(checkpoint)) = evidence_store.load_checkpoint(seed.as_str()).await
     {
         frontier.restore_seen(&checkpoint.visited_urls);
-        for raw_url in checkpoint.frontier_urls {
-            if let Ok(target) = AuditTarget::parse(&raw_url, policy) {
-                let _ = frontier.enqueue(target, 1, DiscoverySource::PreviousRun);
+        let entries = if checkpoint.frontier_entries.is_empty() {
+            checkpoint
+                .frontier_urls
+                .iter()
+                .map(|raw_url| (raw_url.as_str(), 1, DiscoverySource::PreviousRun))
+                .collect::<Vec<_>>()
+        } else {
+            checkpoint
+                .frontier_entries
+                .iter()
+                .map(|entry| (entry.url.as_str(), entry.depth, entry.source))
+                .collect::<Vec<_>>()
+        };
+        for (raw_url, depth, source) in entries {
+            if let Ok(target) = AuditTarget::parse(raw_url, policy) {
+                let _ = frontier.enqueue(target, depth, source);
+            }
+        }
+        for entry in checkpoint.in_flight_entries {
+            if let Ok(target) = AuditTarget::parse(&entry.url, policy) {
+                let _ = frontier.enqueue(target, entry.depth, entry.source);
             }
         }
     }
@@ -820,7 +838,7 @@ pub(super) async fn crawl_concurrently_with_persistence(
     let mut seen_final_urls: HashSet<String> = HashSet::new();
     let mut budget_exhausted = false;
     let mut deadline_reached = false;
-    let mut aborted_in_flight: Vec<String> = Vec::new();
+    let mut aborted_in_flight: Vec<super::frontier::FrontierEntry> = Vec::new();
 
     loop {
         if started.elapsed() >= crawl_budget.max_duration {
@@ -930,9 +948,9 @@ pub(super) async fn crawl_concurrently_with_persistence(
             in_flight.abort_all();
             while in_flight.join_next().await.is_some() {}
             for (_, entry) in in_flight_entries.drain() {
-                aborted_in_flight.push(entry.target.as_str().to_owned());
+                aborted_in_flight.push(entry.clone());
                 pages.push(DiscoveredPage {
-                    url: entry.target,
+                    url: entry.target.clone(),
                     page_type: PageType::Unknown,
                     depth: entry.depth,
                     status: PageCrawlStatus::SkippedBudget,
@@ -951,9 +969,9 @@ pub(super) async fn crawl_concurrently_with_persistence(
             in_flight.abort_all();
             while in_flight.join_next().await.is_some() {}
             for (_, entry) in in_flight_entries.drain() {
-                aborted_in_flight.push(entry.target.as_str().to_owned());
+                aborted_in_flight.push(entry.clone());
                 pages.push(DiscoveredPage {
-                    url: entry.target,
+                    url: entry.target.clone(),
                     page_type: PageType::Unknown,
                     depth: entry.depth,
                     status: PageCrawlStatus::SkippedBudget,
@@ -1130,12 +1148,29 @@ pub(super) async fn crawl_concurrently_with_persistence(
                 application: seed.as_str().to_owned(),
                 run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
                 frontier_urls: frontier.queued_urls(),
+                frontier_entries: frontier
+                    .queued_entries()
+                    .into_iter()
+                    .map(
+                        |(url, depth, source)| crate::evidence_store::CrawlCheckpointEntry {
+                            url,
+                            depth,
+                            source,
+                        },
+                    )
+                    .collect(),
+                in_flight_entries: Vec::new(),
                 visited_urls: frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
             };
-            let _ = evidence_store.save_checkpoint(&cp).await;
+            if let Err(error) = evidence_store.save_checkpoint(&cp).await {
+                budget_exhausted = true;
+                observer(super::CrawlProgressEvent::InternalError {
+                    message: format!("failed to persist crawl checkpoint: {error}"),
+                });
+            }
         }
     }
 
@@ -1144,20 +1179,67 @@ pub(super) async fn crawl_concurrently_with_persistence(
         for entry in &pending {
             remaining_frontier.push(entry.target.as_str().to_owned());
         }
-        remaining_frontier.extend(aborted_in_flight);
+        remaining_frontier.extend(
+            aborted_in_flight
+                .iter()
+                .map(|entry| entry.target.as_str().to_owned()),
+        );
         if !remaining_frontier.is_empty() || budget_exhausted || deadline_reached {
+            let mut frontier_entries = frontier
+                .queued_entries()
+                .into_iter()
+                .map(
+                    |(url, depth, source)| crate::evidence_store::CrawlCheckpointEntry {
+                        url,
+                        depth,
+                        source,
+                    },
+                )
+                .collect::<Vec<_>>();
+            frontier_entries.extend(pending.iter().map(|entry| {
+                crate::evidence_store::CrawlCheckpointEntry {
+                    url: entry.target.as_str().to_owned(),
+                    depth: entry.depth,
+                    source: entry.source,
+                }
+            }));
+            frontier_entries.extend(aborted_in_flight.iter().map(|entry| {
+                crate::evidence_store::CrawlCheckpointEntry {
+                    url: entry.target.as_str().to_owned(),
+                    depth: entry.depth,
+                    source: entry.source,
+                }
+            }));
             let cp = crate::evidence_store::CrawlCheckpoint {
                 application: seed.as_str().to_owned(),
                 run_id: run_id.unwrap_or("scan-interrupted").to_owned(),
                 frontier_urls: remaining_frontier,
+                frontier_entries,
+                in_flight_entries: pending
+                    .iter()
+                    .chain(aborted_in_flight.iter())
+                    .map(|entry| crate::evidence_store::CrawlCheckpointEntry {
+                        url: entry.target.as_str().to_owned(),
+                        depth: entry.depth,
+                        source: entry.source,
+                    })
+                    .collect(),
                 visited_urls: frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
             };
-            let _ = evidence_store.save_checkpoint(&cp).await;
-        } else {
-            let _ = evidence_store.clear_checkpoint(seed.as_str()).await;
+            if let Err(error) = evidence_store.save_checkpoint(&cp).await {
+                budget_exhausted = true;
+                observer(super::CrawlProgressEvent::InternalError {
+                    message: format!("failed to persist crawl checkpoint: {error}"),
+                });
+            }
+        } else if let Err(error) = evidence_store.clear_checkpoint(seed.as_str()).await {
+            budget_exhausted = true;
+            observer(super::CrawlProgressEvent::InternalError {
+                message: format!("failed to clear crawl checkpoint: {error}"),
+            });
         }
     }
 
@@ -1764,7 +1846,8 @@ mod tests {
                     analysed_pages,
                     ..
                 } => Some((*completed_pages, *analysed_pages)),
-                super::super::CrawlProgressEvent::Discovered { .. } => None,
+                super::super::CrawlProgressEvent::Discovered { .. }
+                | super::super::CrawlProgressEvent::InternalError { .. } => None,
             })
             .collect();
 

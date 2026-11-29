@@ -864,6 +864,7 @@ async fn main() -> ExitCode {
                 },
             )
             .await;
+            let audit_deadline = exec_result.audit_deadline;
             let summary = exec_result.summary;
             let external_link_checks = exec_result.external_link_checks;
             let quality_assessment = exec_result.quality_assessment;
@@ -877,6 +878,7 @@ async fn main() -> ExitCode {
                 target.as_str(),
                 &summary,
                 unix_now_secs(),
+                Some(audit_deadline),
             )
             .await
             {

@@ -1277,7 +1277,24 @@ impl EvidenceStore {
     ///
     /// Returns [`StoreError`] if serialisation or the `SQLite` upsert fails.
     pub async fn save_checkpoint(&self, checkpoint: &CrawlCheckpoint) -> Result<(), StoreError> {
-        let frontier_json = serde_json::to_string(&checkpoint.frontier_urls)
+        let entries = if checkpoint.frontier_entries.is_empty() {
+            checkpoint
+                .frontier_urls
+                .iter()
+                .map(|url| CrawlCheckpointEntry {
+                    url: url.clone(),
+                    depth: 1,
+                    source: crate::discovery::DiscoverySource::PreviousRun,
+                })
+                .collect::<Vec<_>>()
+        } else {
+            checkpoint.frontier_entries.clone()
+        };
+        let payload = CrawlCheckpointPayload {
+            frontier_entries: entries,
+            in_flight_entries: checkpoint.in_flight_entries.clone(),
+        };
+        let frontier_json = serde_json::to_string(&payload)
             .map_err(|e| StoreError::Database(format!("failed to serialise frontier: {e}")))?;
         let visited_json = serde_json::to_string(&checkpoint.visited_urls)
             .map_err(|e| StoreError::Database(format!("failed to serialise visited: {e}")))?;
@@ -1352,14 +1369,38 @@ impl EvidenceStore {
         let frontier_raw = row.get::<String>(1)?;
         let visited_raw = row.get::<String>(2)?;
         let updated_at_unix_secs = row.get::<i64>(3)?;
-        let frontier_urls = serde_json::from_str(&frontier_raw)
-            .map_err(|e| StoreError::Database(format!("invalid checkpoint frontier JSON: {e}")))?;
+        let (frontier_entries, in_flight_entries) =
+            if let Ok(payload) = serde_json::from_str::<CrawlCheckpointPayload>(&frontier_raw) {
+                (payload.frontier_entries, payload.in_flight_entries)
+            } else if let Ok(frontier_urls) = serde_json::from_str::<Vec<String>>(&frontier_raw) {
+                (
+                    frontier_urls
+                        .iter()
+                        .map(|url| CrawlCheckpointEntry {
+                            url: url.clone(),
+                            depth: 1,
+                            source: crate::discovery::DiscoverySource::PreviousRun,
+                        })
+                        .collect(),
+                    Vec::new(),
+                )
+            } else {
+                return Err(StoreError::Database(
+                    "invalid checkpoint frontier JSON".to_owned(),
+                ));
+            };
+        let frontier_urls = frontier_entries
+            .iter()
+            .map(|entry| entry.url.clone())
+            .collect();
         let visited_urls = serde_json::from_str(&visited_raw)
             .map_err(|e| StoreError::Database(format!("invalid checkpoint visited JSON: {e}")))?;
         Ok(Some(CrawlCheckpoint {
             application: application.to_owned(),
             run_id,
             frontier_urls,
+            frontier_entries,
+            in_flight_entries,
             visited_urls,
             updated_at_unix_secs,
         }))
@@ -1511,10 +1552,35 @@ pub struct CrawlCheckpoint {
     pub run_id: String,
     /// Remaining unvisited frontier URLs.
     pub frontier_urls: Vec<String>,
+    /// Frontier entries with depth and discovery provenance.
+    #[serde(default)]
+    pub frontier_entries: Vec<CrawlCheckpointEntry>,
+    /// Work dequeued but not yet durably completed when the checkpoint was captured.
+    #[serde(default)]
+    pub in_flight_entries: Vec<CrawlCheckpointEntry>,
     /// URLs already visited in this run.
     pub visited_urls: Vec<String>,
     /// Checkpoint timestamp in Unix seconds.
     pub updated_at_unix_secs: i64,
+}
+
+/// One recoverable crawl frontier or in-flight entry.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CrawlCheckpointEntry {
+    /// Normalised URL.
+    pub url: String,
+    /// Link-following depth from the seed.
+    pub depth: usize,
+    /// Stable discovery source.
+    pub source: crate::discovery::DiscoverySource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct CrawlCheckpointPayload {
+    #[serde(default)]
+    frontier_entries: Vec<CrawlCheckpointEntry>,
+    #[serde(default)]
+    in_flight_entries: Vec<CrawlCheckpointEntry>,
 }
 
 async fn insert_page_validators(
@@ -3060,6 +3126,16 @@ mod tests {
             application: "https://example.org/".to_owned(),
             run_id: "scan-1".to_owned(),
             frontier_urls: vec!["https://example.org/pricing".to_owned()],
+            frontier_entries: vec![super::CrawlCheckpointEntry {
+                url: "https://example.org/pricing".to_owned(),
+                depth: 3,
+                source: crate::discovery::DiscoverySource::Sitemap,
+            }],
+            in_flight_entries: vec![super::CrawlCheckpointEntry {
+                url: "https://example.org/details".to_owned(),
+                depth: 4,
+                source: crate::discovery::DiscoverySource::Link,
+            }],
             visited_urls: vec!["https://example.org/".to_owned()],
             updated_at_unix_secs: 1_700_000_000,
         };
