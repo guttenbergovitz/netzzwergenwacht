@@ -134,6 +134,7 @@ async fn acquire_page(
     if depth > 0
         && let Some(((etag, last_modified), cached)) = prior
         && (etag.is_some() || last_modified.is_some())
+        && cached.rules_version == super::CACHE_RULES_VERSION
         && matches!(
             collection::check_if_unchanged(
                 &target,
@@ -653,6 +654,7 @@ pub(super) async fn crawl_concurrently_with_cache(
                     | PageCrawlStatus::ReusedEvidence
             ) {
                 val.cached_page = Some(super::CachedPageEvidence {
+                    rules_version: super::CACHE_RULES_VERSION,
                     page_type: outcome.page_type,
                     links: outcome.links.clone(),
                     resources: outcome.resources.clone(),

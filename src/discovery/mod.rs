@@ -386,10 +386,18 @@ pub enum CrawlProgressEvent {
 /// Callback receiving [`CrawlProgressEvent`]s while a crawl is in flight.
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
+/// Version of the deterministic analysis rule set baked into [`CachedPageEvidence`].
+///
+/// Bumping this invalidates persisted `304 Not Modified` snapshots after rule changes.
+pub const CACHE_RULES_VERSION: u32 = 1;
+
 /// Persisted per-page crawl evidence used to rehydrate `304 Not Modified`
 /// responses during incremental re-crawls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedPageEvidence {
+    /// Analysis rule-set version that produced this cached report.
+    #[serde(default)]
+    pub rules_version: u32,
     /// Classified page type from the prior crawl.
     pub page_type: PageType,
     /// Outgoing same-origin links discovered on this page.

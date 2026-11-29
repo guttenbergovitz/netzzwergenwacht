@@ -1457,6 +1457,7 @@ impl EvidenceStore {
             if let Some(json) = cached_json
                 && let Ok(page) =
                     serde_json::from_str::<crate::discovery::CachedPageEvidence>(&json)
+                && page.rules_version == crate::discovery::CACHE_RULES_VERSION
             {
                 cached.insert(url.clone(), page);
             }
@@ -1499,7 +1500,7 @@ async fn insert_page_validators(
                  ON CONFLICT(application, url) DO UPDATE SET
                    etag = excluded.etag,
                    last_modified = excluded.last_modified,
-                   cached_page_json = COALESCE(excluded.cached_page_json, page_validators.cached_page_json),
+                   cached_page_json = excluded.cached_page_json,
                    recorded_at_unix_secs = excluded.recorded_at_unix_secs",
                 (
                     application,
@@ -3061,5 +3062,97 @@ mod tests {
                 Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned())
             ))
         );
+    }
+
+    #[tokio::test]
+    async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_rules_version_is_ignored()
+     {
+        let store = EvidenceStore::open(&store_path("validators-cache-invalidation"))
+            .await
+            .expect("open");
+        let cached = crate::discovery::CachedPageEvidence {
+            rules_version: crate::discovery::CACHE_RULES_VERSION,
+            page_type: PageType::Article,
+            links: Vec::new(),
+            resources: Vec::new(),
+            external_resources: 0,
+            graph_input: None,
+            report: None,
+            http_status: Some(200),
+            external_links: Vec::new(),
+        };
+        let mut s1 = summary();
+        s1.page_validators = vec![crate::discovery::PageValidator {
+            url: "https://example.org/about".to_owned(),
+            etag: Some("\"v1\"".to_owned()),
+            last_modified: None,
+            cached_page: Some(cached.clone()),
+        }];
+        store
+            .record_crawl(CrawlRecord {
+                run_id: "run-cache-1",
+                application: "https://example.org/",
+                summary: &s1,
+                recorded_at_unix_secs: 1_700_000_000,
+            })
+            .await
+            .expect("record s1");
+        let (_, loaded1) = store
+            .page_validators_with_cache("https://example.org/", 3600, 1_700_000_010)
+            .await
+            .expect("load s1");
+        assert!(loaded1.contains_key("https://example.org/about"));
+
+        // Re-recording a validator with `cached_page: None` clears the stale snapshot.
+        let mut s2 = summary();
+        s2.page_validators = vec![crate::discovery::PageValidator {
+            url: "https://example.org/about".to_owned(),
+            etag: Some("\"v2\"".to_owned()),
+            last_modified: None,
+            cached_page: None,
+        }];
+        store
+            .record_crawl(CrawlRecord {
+                run_id: "run-cache-2",
+                application: "https://example.org/",
+                summary: &s2,
+                recorded_at_unix_secs: 1_700_000_020,
+            })
+            .await
+            .expect("record s2");
+        let (vals2, loaded2) = store
+            .page_validators_with_cache("https://example.org/", 3600, 1_700_000_030)
+            .await
+            .expect("load s2");
+        assert_eq!(
+            vals2.get("https://example.org/about"),
+            Some(&(Some("\"v2\"".to_owned()), None))
+        );
+        assert!(!loaded2.contains_key("https://example.org/about"));
+
+        // Cached entry with an outdated rules_version is ignored.
+        let mut s3 = summary();
+        let mut stale = cached;
+        stale.rules_version = 0;
+        s3.page_validators = vec![crate::discovery::PageValidator {
+            url: "https://example.org/about".to_owned(),
+            etag: Some("\"v3\"".to_owned()),
+            last_modified: None,
+            cached_page: Some(stale),
+        }];
+        store
+            .record_crawl(CrawlRecord {
+                run_id: "run-cache-3",
+                application: "https://example.org/",
+                summary: &s3,
+                recorded_at_unix_secs: 1_700_000_040,
+            })
+            .await
+            .expect("record s3");
+        let (_, loaded3) = store
+            .page_validators_with_cache("https://example.org/", 3600, 1_700_000_050)
+            .await
+            .expect("load s3");
+        assert!(!loaded3.contains_key("https://example.org/about"));
     }
 }
