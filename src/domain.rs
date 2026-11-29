@@ -950,6 +950,13 @@ pub struct TlsEvidence {
     /// DNS resolution latency in milliseconds for the target host lookup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_elapsed_ms: Option<u64>,
+    /// Whether a full TLS handshake completed (`false` for `ServerHello`-only probes).
+    #[serde(default)]
+    pub handshake_completed: bool,
+    /// Provenance of the protocol/cipher observation (for example
+    /// `"independent_tcp_server_hello_probe"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_provenance: Option<String>,
 }
 
 /// Outcome of an individual collector stage.

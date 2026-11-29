@@ -1989,6 +1989,8 @@ async fn enrich_tls_evidence(
             {
                 data.protocol_version = Some(proto);
                 data.negotiated_cipher = Some(cipher);
+                data.handshake_completed = false;
+                data.probe_provenance = Some("independent_tcp_server_hello_probe".to_owned());
             }
         }
     }
@@ -2067,6 +2069,8 @@ fn extract_tls_evidence(
                     protocol_version: None,
                     negotiated_cipher: None,
                     dns_elapsed_ms: None,
+                    handshake_completed: false,
+                    probe_provenance: None,
                 },
             }
         }
@@ -2127,12 +2131,24 @@ async fn probe_tls_handshake(
         .await
         .ok()?
         .ok()?;
-    let mut buf = [0u8; 2048];
-    let n = tokio::time::timeout(timeout, stream.read(&mut buf))
-        .await
-        .ok()?
-        .ok()?;
-    parse_server_hello(&buf[..n])
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 1024];
+    while buf.len() < 2048 {
+        let Ok(Ok(n)) = tokio::time::timeout(timeout, stream.read(&mut tmp)).await else {
+            break;
+        };
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if buf.len() >= 5 {
+            let rec_len = usize::from(u16::from_be_bytes([buf[3], buf[4]]));
+            if buf.len() >= 5 + rec_len {
+                break;
+            }
+        }
+    }
+    parse_server_hello(&buf)
 }
 
 fn build_client_hello(sni_host: &str) -> Vec<u8> {

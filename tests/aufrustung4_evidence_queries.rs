@@ -716,6 +716,8 @@ fn tls_evidence() -> TlsEvidence {
         protocol_version: None,
         negotiated_cipher: None,
         dns_elapsed_ms: None,
+        handshake_completed: false,
+        probe_provenance: None,
     }
 }
 
