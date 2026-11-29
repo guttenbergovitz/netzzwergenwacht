@@ -22,6 +22,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Corrected the documented rule count to 296 and added `tests/rule_catalogue.rs`, which fails when rule identifiers are duplicated, malformed or undeclared, or when the published count drifts from the code.
+
 - Raised the minimum supported Rust version to 1.100 and pinned the toolchain in `rust-toolchain.toml`. CI builds on the pinned toolchain and runs a non-blocking `stable` canary job.
 - Adopted `Option::map_or_default` and `Result::map_or_default` in place of `map(..).unwrap_or_default()` (new clippy `map_unwrap_or` findings under the 1.100 MSRV).
 
