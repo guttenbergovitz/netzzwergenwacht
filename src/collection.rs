@@ -100,6 +100,8 @@ pub struct ResourceFetch {
     pub truncated: bool,
     /// Transport or validation failure, if any.
     pub error: Option<String>,
+    /// Bounded UTF-8 sample (up to 64 KiB) for text JS/CSS content inspection.
+    pub body_sample: Option<String>,
 }
 
 /// Acquires one subresource without retaining its body.
@@ -114,6 +116,7 @@ pub async fn fetch_resource(
     http_timeout: std::time::Duration,
     max_bytes: usize,
 ) -> ResourceFetch {
+    const RESOURCE_SAMPLE_CAP: usize = 64 * 1024;
     let cap = u64::try_from(max_bytes.max(1)).unwrap_or(u64::MAX);
     let client = match cache.client_for(target, http_timeout, policy).await {
         Ok(client) => client,
@@ -137,12 +140,29 @@ pub async fn fetch_resource(
 
     let status_code = response.status().as_u16();
     let headers = response.headers().clone();
+    let content_type = header_text(&headers, reqwest::header::CONTENT_TYPE);
+    let sample_text = content_type.as_deref().is_some_and(|ct| {
+        let lower = ct.to_ascii_lowercase();
+        lower.starts_with("text/")
+            || lower.contains("javascript")
+            || lower.contains("ecmascript")
+            || lower.contains("css")
+    });
+    let mut sample_buf = if sample_text {
+        Vec::with_capacity(8192)
+    } else {
+        Vec::new()
+    };
     let mut read = response;
     let mut observed: u64 = 0;
     let mut truncated = false;
     loop {
         match read.chunk().await {
             Ok(Some(chunk)) => {
+                if sample_text && sample_buf.len() < RESOURCE_SAMPLE_CAP {
+                    let take = (RESOURCE_SAMPLE_CAP - sample_buf.len()).min(chunk.len());
+                    sample_buf.extend_from_slice(&chunk[..take]);
+                }
                 observed = observed.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
                 if observed >= cap {
                     truncated = true;
@@ -153,7 +173,7 @@ pub async fn fetch_resource(
             Err(error) => {
                 return ResourceFetch {
                     status_code: Some(status_code),
-                    content_type: header_text(&headers, reqwest::header::CONTENT_TYPE),
+                    content_type,
                     content_encoding: header_text(&headers, reqwest::header::CONTENT_ENCODING),
                     byte_len: Some(observed),
                     truncated: false,
@@ -164,9 +184,15 @@ pub async fn fetch_resource(
         }
     }
 
+    let body_sample = if sample_text && !sample_buf.is_empty() {
+        Some(String::from_utf8_lossy(&sample_buf).into_owned())
+    } else {
+        None
+    };
+
     ResourceFetch {
         status_code: Some(status_code),
-        content_type: header_text(&headers, reqwest::header::CONTENT_TYPE),
+        content_type,
         content_encoding: header_text(&headers, reqwest::header::CONTENT_ENCODING),
         byte_len: Some(observed),
         cache_control: header_text(&headers, reqwest::header::CACHE_CONTROL),
@@ -174,6 +200,7 @@ pub async fn fetch_resource(
         last_modified_present: headers.contains_key(reqwest::header::LAST_MODIFIED),
         truncated,
         error: None,
+        body_sample,
     }
 }
 

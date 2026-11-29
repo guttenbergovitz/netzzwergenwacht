@@ -82,6 +82,18 @@ pub enum ResourceStatus {
     SkippedBudget,
 }
 
+/// Compact content-level signals extracted from a bounded JS/CSS body sample
+/// during acquisition (the raw payload is discarded immediately).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceContentSignals {
+    /// True when a >= 10 KiB JS/CSS sample appears unminified (multiline / low density).
+    pub unminified: bool,
+    /// True when a `sourceMappingURL=` comment was observed.
+    pub has_source_map_ref: bool,
+    /// True when a CSS `@font-face` block lacks a `font-display:` descriptor.
+    pub missing_font_display: bool,
+}
+
 /// One resource acquisition, recorded from what the response actually showed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceObservation {
@@ -118,6 +130,9 @@ pub struct ResourceObservation {
     /// Failure reason, when acquisition failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Compact content signals extracted from bounded JS/CSS body inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_signals: Option<ResourceContentSignals>,
 }
 
 impl ResourceObservation {
@@ -237,6 +252,40 @@ const RULE_RESOURCE_UNCOMPRESSED: &str = "perf.resources.uncompressed_text_asset
 const RULE_RESOURCE_OVERSIZED: &str = "perf.resources.oversized_asset";
 const RULE_RESOURCE_LEGACY_FORMAT: &str = "perf.resources.legacy_asset_format";
 const RULE_RESOURCE_WEAK_CACHING: &str = "perf.resources.weak_caching";
+const RULE_RESOURCE_UNMINIFIED: &str = "perf.resources.unminified_text_asset";
+const RULE_RESOURCE_SOURCE_MAP: &str = "sec.resources.source_map_reference";
+const RULE_RESOURCE_FONT_DISPLAY: &str = "perf.resources.missing_font_display";
+
+/// Extracts compact content-level signals from a bounded JS/CSS body sample.
+#[must_use]
+pub fn inspect_text_resource(
+    kind: ResourceKind,
+    byte_len: u64,
+    sample: &str,
+) -> ResourceContentSignals {
+    let text_kind = matches!(kind, ResourceKind::Script | ResourceKind::Stylesheet);
+    if !text_kind {
+        return ResourceContentSignals::default();
+    }
+    let line_count = sample.lines().count();
+    let avg_line_len = sample.len().checked_div(line_count).unwrap_or(sample.len());
+    let unminified = byte_len >= 10_240 && line_count >= 40 && avg_line_len < 100;
+    let has_source_map_ref = sample.contains("sourceMappingURL=");
+    let lower = if kind == ResourceKind::Stylesheet {
+        sample.to_ascii_lowercase()
+    } else {
+        String::new()
+    };
+    let missing_font_display = kind == ResourceKind::Stylesheet
+        && lower.contains("@font-face")
+        && !lower.contains("font-display");
+
+    ResourceContentSignals {
+        unminified,
+        has_source_map_ref,
+        missing_font_display,
+    }
+}
 
 #[derive(Default)]
 struct ResourceBuckets {
@@ -245,6 +294,9 @@ struct ResourceBuckets {
     oversized: Vec<String>,
     legacy_formats: Vec<String>,
     weak_caching: Vec<String>,
+    unminified: Vec<String>,
+    source_maps: Vec<String>,
+    missing_font_display: Vec<String>,
 }
 
 fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets {
@@ -298,6 +350,18 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
         if weak_cc {
             buckets.weak_caching.push(res.url.clone());
         }
+
+        if let Some(signals) = res.content_signals {
+            if signals.unminified {
+                buckets.unminified.push(format!("{} ({bytes} B)", res.url));
+            }
+            if signals.has_source_map_ref {
+                buckets.source_maps.push(res.url.clone());
+            }
+            if signals.missing_font_display {
+                buckets.missing_font_display.push(res.url.clone());
+            }
+        }
     }
     buckets
 }
@@ -312,6 +376,9 @@ fn skipped_resource_result() -> crate::domain::AnalyserResult {
         RULE_RESOURCE_OVERSIZED,
         RULE_RESOURCE_LEGACY_FORMAT,
         RULE_RESOURCE_WEAK_CACHING,
+        RULE_RESOURCE_UNMINIFIED,
+        RULE_RESOURCE_SOURCE_MAP,
+        RULE_RESOURCE_FONT_DISPLAY,
     ]
     .into_iter()
     .map(|rule| CheckStatus::Skipped {
@@ -341,52 +408,18 @@ fn referenced_page_count(urls: &[String], page_resources: &[PageResourceEdge]) -
         .len()
 }
 
-/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
-/// for MIME mismatches, missing compression, oversized payloads, legacy formats,
-/// and weak cache directives.
-#[must_use]
-pub fn analyse_resource_observations(
-    resources: &[ResourceObservation],
-    page_resources: &[PageResourceEdge],
-) -> crate::domain::AnalyserResult {
-    analyse_resource_observations_with_coverage(resources, page_resources, true)
-}
+type ResourceRuleSpec<'a> = (
+    &'static str,
+    crate::domain::Severity,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'a [String],
+);
 
-/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
-/// while respecting resource acquisition completeness (`coverage_complete`).
-///
-/// When `coverage_complete` is `false` or any observation failed, was truncated,
-/// or was skipped, rules without observed violations emit [`crate::domain::CheckStatus::Skipped`]
-/// instead of [`crate::domain::CheckStatus::Passed`] ("absence of evidence is not evidence of absence").
-#[must_use]
-pub fn analyse_resource_observations_with_coverage(
-    resources: &[ResourceObservation],
-    page_resources: &[PageResourceEdge],
-    coverage_complete: bool,
-) -> crate::domain::AnalyserResult {
-    use crate::brigade::DwarfId;
-    use crate::domain::{AnalyserResult, Severity};
-
-    let mut findings = Vec::new();
-    let mut checks = Vec::new();
-
-    let all_observations_complete = coverage_complete
-        && resources
-            .iter()
-            .all(|r| r.status == ResourceStatus::Fetched && !r.truncated);
-
-    let fetched: Vec<&ResourceObservation> = resources
-        .iter()
-        .filter(|r| r.status == ResourceStatus::Fetched && r.http_status == Some(200))
-        .collect();
-
-    if fetched.is_empty() {
-        return skipped_resource_result();
-    }
-
-    let buckets = collect_resource_buckets(&fetched);
-
-    let specs = [
+fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 8] {
+    use crate::domain::Severity;
+    [
         (
             RULE_RESOURCE_CONTENT_TYPE,
             Severity::Medium,
@@ -427,9 +460,78 @@ pub fn analyse_resource_observations_with_coverage(
             "Serve versioned static assets with long-lived Cache-Control headers.",
             &buckets.weak_caching,
         ),
-    ];
+        (
+            RULE_RESOURCE_UNMINIFIED,
+            Severity::Low,
+            "Unminified JS/CSS subresources",
+            "Text JS/CSS subresources >= 10 KiB appeared unminified based on line density",
+            "Minify production JavaScript and CSS bundles before deployment.",
+            &buckets.unminified,
+        ),
+        (
+            RULE_RESOURCE_SOURCE_MAP,
+            Severity::Low,
+            "Source map references in production assets",
+            "Static JS/CSS assets declared a `sourceMappingURL=` directive",
+            "Strip public `sourceMappingURL` comments or restrict `.map` artefacts to internal symbol servers.",
+            &buckets.source_maps,
+        ),
+        (
+            RULE_RESOURCE_FONT_DISPLAY,
+            Severity::Low,
+            "CSS `@font-face` blocks missing `font-display`",
+            "Stylesheets declared `@font-face` rules without a `font-display` strategy",
+            "Add `font-display: swap` (or `optional`) to `@font-face` declarations to avoid invisible text (FOIT).",
+            &buckets.missing_font_display,
+        ),
+    ]
+}
 
-    for (rule_id, severity, title, summary_prefix, remediation, items) in specs {
+/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
+/// for MIME mismatches, missing compression, oversized payloads, legacy formats,
+/// and weak cache directives.
+#[must_use]
+pub fn analyse_resource_observations(
+    resources: &[ResourceObservation],
+    page_resources: &[PageResourceEdge],
+) -> crate::domain::AnalyserResult {
+    analyse_resource_observations_with_coverage(resources, page_resources, true)
+}
+
+/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
+/// while respecting resource acquisition completeness (`coverage_complete`).
+///
+/// When `coverage_complete` is `false` or any observation failed, was truncated,
+/// or was skipped, rules without observed violations emit [`crate::domain::CheckStatus::Skipped`]
+/// instead of [`crate::domain::CheckStatus::Passed`] ("absence of evidence is not evidence of absence").
+#[must_use]
+pub fn analyse_resource_observations_with_coverage(
+    resources: &[ResourceObservation],
+    page_resources: &[PageResourceEdge],
+    coverage_complete: bool,
+) -> crate::domain::AnalyserResult {
+    use crate::brigade::DwarfId;
+    use crate::domain::AnalyserResult;
+
+    let mut findings = Vec::new();
+    let mut checks = Vec::new();
+
+    let all_observations_complete = coverage_complete
+        && resources
+            .iter()
+            .all(|r| r.status == ResourceStatus::Fetched && !r.truncated);
+    let fetched: Vec<&ResourceObservation> = resources
+        .iter()
+        .filter(|r| r.status == ResourceStatus::Fetched && r.http_status == Some(200))
+        .collect();
+    if fetched.is_empty() {
+        return skipped_resource_result();
+    }
+    let buckets = collect_resource_buckets(&fetched);
+
+    for (rule_id, severity, title, summary_prefix, remediation, items) in
+        resource_rule_specs(&buckets)
+    {
         emit_resource_rule(
             rule_id,
             severity,
@@ -640,6 +742,7 @@ mod tests {
                 last_modified_present: Some(false),
                 truncated: false,
                 error: None,
+                content_signals: None,
             },
             ResourceObservation {
                 url: "https://example.org/fonts/inter.ttf".to_owned(),
@@ -654,6 +757,7 @@ mod tests {
                 last_modified_present: Some(false),
                 truncated: false,
                 error: None,
+                content_signals: None,
             },
         ];
         let edges = vec![PageResourceEdge {
@@ -686,6 +790,7 @@ mod tests {
             last_modified_present: Some(false),
             truncated: false,
             error: None,
+            content_signals: None,
         };
         let skipped = ResourceObservation::skipped(
             &ResourceRef {
@@ -704,5 +809,62 @@ mod tests {
             "incomplete coverage must never emit Passed: {:?}",
             res.checks
         );
+    }
+
+    #[test]
+    fn inspects_js_and_css_content_for_minification_source_maps_and_font_display() {
+        let js_sample = format!(
+            "{}\n//# sourceMappingURL=app.js.map\n",
+            "const x = 1;\n".repeat(60)
+        );
+        let js_signals = inspect_text_resource(ResourceKind::Script, 15_000, &js_sample);
+        assert!(js_signals.unminified);
+        assert!(js_signals.has_source_map_ref);
+        assert!(!js_signals.missing_font_display);
+
+        let css_sample = "@font-face { font-family: 'Inter'; src: url('/inter.woff2'); }";
+        let css_signals = inspect_text_resource(ResourceKind::Stylesheet, 2_000, css_sample);
+        assert!(css_signals.missing_font_display);
+        assert!(!css_signals.unminified);
+
+        let res = analyse_resource_observations(
+            &[
+                ResourceObservation {
+                    url: "https://example.org/app.js".to_owned(),
+                    kind: ResourceKind::Script,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("application/javascript".to_owned()),
+                    content_encoding: Some("br".to_owned()),
+                    byte_len: Some(15_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    etag_present: Some(true),
+                    last_modified_present: Some(false),
+                    truncated: false,
+                    error: None,
+                    content_signals: Some(js_signals),
+                },
+                ResourceObservation {
+                    url: "https://example.org/fonts.css".to_owned(),
+                    kind: ResourceKind::Stylesheet,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("text/css".to_owned()),
+                    content_encoding: Some("br".to_owned()),
+                    byte_len: Some(2_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    etag_present: Some(true),
+                    last_modified_present: Some(false),
+                    truncated: false,
+                    error: None,
+                    content_signals: Some(css_signals),
+                },
+            ],
+            &[],
+        );
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        assert!(ids.contains(&RULE_RESOURCE_UNMINIFIED), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_FONT_DISPLAY), "{ids:?}");
     }
 }

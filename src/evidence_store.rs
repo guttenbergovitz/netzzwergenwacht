@@ -1008,6 +1008,7 @@ impl EvidenceStore {
                 last_modified_present: optional_flag(&row, 10),
                 truncated: row.get::<i64>(6)? != 0,
                 error: row.get::<String>(11).ok(),
+                content_signals: None,
             });
         }
         Ok(resources)
@@ -2135,6 +2136,7 @@ mod tests {
             last_modified_present: Some(false),
             truncated: false,
             error: None,
+            content_signals: None,
         }
     }
 

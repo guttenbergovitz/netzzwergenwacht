@@ -1849,6 +1849,7 @@ mod tests {
             last_modified_present: None,
             truncated: false,
             error: None,
+            content_signals: None,
         }];
         let edges = vec![
             PageResourceEdge {

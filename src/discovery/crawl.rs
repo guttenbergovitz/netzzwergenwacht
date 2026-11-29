@@ -305,6 +305,9 @@ async fn acquire_resource(
         cap,
     )
     .await;
+    let content_signals = fetch.body_sample.as_deref().map(|sample| {
+        resources::inspect_text_resource(reference.kind, fetch.byte_len.unwrap_or(0), sample)
+    });
     ResourceObservation {
         url: reference.url.as_str().to_owned(),
         kind: reference.kind,
@@ -322,6 +325,7 @@ async fn acquire_resource(
         last_modified_present: Some(fetch.last_modified_present),
         truncated: fetch.truncated,
         error: fetch.error,
+        content_signals,
     }
 }
 
