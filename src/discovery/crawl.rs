@@ -471,14 +471,18 @@ async fn acquire_resource(
         cap,
     )
     .await;
-    let css_deps = if reference.kind == super::ResourceKind::Stylesheet {
-        fetch
+    let subresource_deps = match reference.kind {
+        super::ResourceKind::Stylesheet => fetch
             .body_sample
             .as_deref()
             .map(|sample| resources::discover_css_dependencies(&reference.url, sample, policy))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+            .unwrap_or_default(),
+        super::ResourceKind::Script => fetch
+            .body_sample
+            .as_deref()
+            .map(|sample| resources::discover_js_dependencies(&reference.url, sample, policy))
+            .unwrap_or_default(),
+        _ => Vec::new(),
     };
     let mut content_signals = fetch.body_sample.as_deref().map(|sample| {
         resources::inspect_text_resource(reference.kind, fetch.byte_len.unwrap_or(0), sample)
@@ -519,8 +523,9 @@ async fn acquire_resource(
         content_signals,
         content_hash: fetch.content_hash,
         sniffed_mime: fetch.sniffed_mime,
+        image_dimensions: fetch.image_dimensions,
     };
-    (obs, css_deps)
+    (obs, subresource_deps)
 }
 
 /// Acquires discovered resources with bounded concurrency, never beyond `remaining`.

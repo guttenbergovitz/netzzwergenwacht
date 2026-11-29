@@ -1011,6 +1011,7 @@ impl EvidenceStore {
                 content_signals: None,
                 content_hash: None,
                 sniffed_mime: None,
+                image_dimensions: None,
             });
         }
         Ok(resources)
@@ -2143,6 +2144,7 @@ mod tests {
             content_signals: None,
             content_hash: None,
             sniffed_mime: None,
+            image_dimensions: None,
         }
     }
 

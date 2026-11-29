@@ -152,6 +152,82 @@ pub fn discover_css_dependencies(
     deps
 }
 
+/// Extracts same-origin ES module script dependencies (`import`, `export ... from`,
+/// and dynamic `import('...')`) from a JavaScript body sample resolved against `js_url`.
+///
+/// Bare package specifiers (such as `"react"`) are ignored because only relative
+/// (`./`, `../`, `/`) or explicit `http(s)://` references identify fetchable URLs.
+#[must_use]
+pub fn discover_js_dependencies(
+    js_url: &AuditTarget,
+    js_sample: &str,
+    policy: TargetPolicy,
+) -> Vec<ResourceRef> {
+    let Ok(base) = Url::parse(js_url.as_str()) else {
+        return Vec::new();
+    };
+    let base_origin = Origin::from_target(js_url);
+    let mut seen = std::collections::HashSet::new();
+    let mut deps = Vec::new();
+
+    for spec in extract_js_module_specifiers(js_sample) {
+        if !(spec.starts_with("./")
+            || spec.starts_with("../")
+            || spec.starts_with('/')
+            || spec.starts_with("http://")
+            || spec.starts_with("https://"))
+        {
+            continue;
+        }
+        push_css_dep(
+            &base,
+            &base_origin,
+            spec,
+            ResourceKind::Script,
+            policy,
+            &mut seen,
+            &mut deps,
+        );
+    }
+    deps
+}
+
+fn extract_js_module_specifiers(js_sample: &str) -> Vec<&str> {
+    let mut specs = Vec::new();
+    for line in js_sample.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("import ")
+            .or_else(|| trimmed.strip_prefix("export "))
+        {
+            let target = rest.rsplit_once(" from ").map_or(rest, |(_, after)| after);
+            if let Some(spec) = extract_quoted_specifier(target.trim_start()) {
+                specs.push(spec);
+            }
+        }
+    }
+    let mut cursor = 0usize;
+    while let Some(rel) = js_sample[cursor..].find("import(") {
+        let start = cursor + rel + "import(".len();
+        if let Some(spec) = extract_quoted_specifier(js_sample[start..].trim_start()) {
+            specs.push(spec);
+        }
+        cursor = start;
+    }
+    specs
+}
+
+fn extract_quoted_specifier(snippet: &str) -> Option<&str> {
+    let quote = snippet.chars().next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let rest = &snippet[1..];
+    let end = rest.find(quote)?;
+    let inner = rest[..end].trim();
+    (!inner.is_empty()).then_some(inner)
+}
+
 fn extract_css_url_token(snippet: &str) -> Option<&str> {
     let lower = snippet.to_ascii_lowercase();
     if let Some(idx) = lower.find("url(") {
@@ -212,6 +288,7 @@ fn push_css_dep(
 
 /// Compact content-level signals extracted from a bounded JS/CSS body sample
 /// during acquisition (the raw payload is discarded immediately).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceContentSignals {
     /// True when a >= 10 KiB JS/CSS sample appears unminified (multiline / low density).
@@ -223,6 +300,9 @@ pub struct ResourceContentSignals {
     pub source_map_exposed: Option<bool>,
     /// True when a CSS `@font-face` block lacks a `font-display:` descriptor.
     pub missing_font_display: bool,
+    /// True when a CSS stylesheet has unbalanced `{}` braces outside strings and comments.
+    #[serde(default)]
+    pub unbalanced_braces: bool,
 }
 
 /// One resource acquisition, recorded from what the response actually showed.
@@ -270,6 +350,9 @@ pub struct ResourceObservation {
     /// Binary magic-byte sniffed MIME type when recognised.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sniffed_mime: Option<String>,
+    /// Intrinsic `(width, height)` pixel dimensions parsed from image headers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_dimensions: Option<(u32, u32)>,
 }
 
 impl ResourceObservation {
@@ -406,6 +489,8 @@ const RULE_RESOURCE_SOURCE_MAP: &str = "sec.resources.source_map_reference";
 const RULE_RESOURCE_SOURCE_MAP_EXPOSED: &str = "sec.resources.source_map_exposed";
 const RULE_RESOURCE_FONT_DISPLAY: &str = "perf.resources.missing_font_display";
 const RULE_RESOURCE_DUPLICATE: &str = "perf.resources.duplicate_assets";
+const RULE_RESOURCE_IMAGE_DIMENSIONS: &str = "perf.resources.oversized_image_dimensions";
+const RULE_RESOURCE_CSS_SYNTAX: &str = "str.resources.css_unbalanced_braces";
 
 /// Extracts and validates a same-origin `sourceMappingURL=` target from `sample`.
 #[must_use]
@@ -457,13 +542,70 @@ pub fn inspect_text_resource(
     let missing_font_display = kind == ResourceKind::Stylesheet
         && lower.contains("@font-face")
         && !lower.contains("font-display");
+    let unbalanced_braces = kind == ResourceKind::Stylesheet && has_unbalanced_css_braces(sample);
 
     ResourceContentSignals {
         unminified,
         has_source_map_ref,
         source_map_exposed: None,
         missing_font_display,
+        unbalanced_braces,
     }
+}
+
+/// Checks whether CSS has unbalanced `{}` braces outside `/* ... */` comments
+/// and single/double-quoted strings.
+#[must_use]
+pub fn has_unbalanced_css_braces(css: &str) -> bool {
+    let bytes = css.as_bytes();
+    let mut depth: isize = 0;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut in_comment = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_comment {
+            if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+                in_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            in_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth < 0 {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    depth != 0
 }
 
 #[derive(Default)]
@@ -478,6 +620,8 @@ struct ResourceBuckets {
     source_maps_exposed: Vec<String>,
     missing_font_display: Vec<String>,
     duplicates: Vec<String>,
+    oversized_image_dimensions: Vec<String>,
+    css_syntax_errors: Vec<String>,
 }
 
 fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets {
@@ -552,6 +696,14 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
             buckets.weak_caching.push(res.url.clone());
         }
 
+        if let Some((w, h)) = res.image_dimensions
+            && (w > 2560 || h > 2560 || u64::from(w) * u64::from(h) > 4_194_304)
+        {
+            buckets
+                .oversized_image_dimensions
+                .push(format!("{} ({w}x{h}px)", res.url));
+        }
+
         if let Some(signals) = res.content_signals {
             if signals.unminified {
                 buckets.unminified.push(format!("{} ({bytes} B)", res.url));
@@ -564,6 +716,9 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
             }
             if signals.missing_font_display {
                 buckets.missing_font_display.push(res.url.clone());
+            }
+            if signals.unbalanced_braces {
+                buckets.css_syntax_errors.push(res.url.clone());
             }
         }
     }
@@ -595,6 +750,8 @@ fn skipped_resource_result() -> crate::domain::AnalyserResult {
         RULE_RESOURCE_SOURCE_MAP_EXPOSED,
         RULE_RESOURCE_FONT_DISPLAY,
         RULE_RESOURCE_DUPLICATE,
+        RULE_RESOURCE_IMAGE_DIMENSIONS,
+        RULE_RESOURCE_CSS_SYNTAX,
     ]
     .into_iter()
     .map(|rule| CheckStatus::Skipped {
@@ -633,7 +790,7 @@ type ResourceRuleSpec<'a> = (
     &'a [String],
 );
 
-fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 10] {
+fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 12] {
     use crate::domain::Severity;
     [
         (
@@ -715,6 +872,22 @@ fn resource_rule_specs(buckets: &ResourceBuckets) -> [ResourceRuleSpec<'_>; 10] 
             "Distinct URLs served byte-identical payloads (same FNV-1a content hash)",
             "Deduplicate identical bundles, stylesheets, images, or fonts to a single canonical URL.",
             &buckets.duplicates,
+        ),
+        (
+            RULE_RESOURCE_IMAGE_DIMENSIONS,
+            Severity::Medium,
+            "Oversized intrinsic image dimensions",
+            "Raster images exceeded 2560px in width/height or 4 megapixels",
+            "Resize high-resolution images to match rendered display dimensions and serve responsive `srcset` variants.",
+            &buckets.oversized_image_dimensions,
+        ),
+        (
+            RULE_RESOURCE_CSS_SYNTAX,
+            Severity::Medium,
+            "Stylesheets with unbalanced braces",
+            "CSS stylesheets contained unclosed or unmatched `{}` blocks",
+            "Fix CSS syntax errors so downstream rules are not silently dropped by browsers.",
+            &buckets.css_syntax_errors,
         ),
     ]
 }
@@ -978,6 +1151,7 @@ mod tests {
                 content_signals: None,
                 content_hash: None,
                 sniffed_mime: None,
+                image_dimensions: None,
             },
             ResourceObservation {
                 url: "https://example.org/fonts/inter.ttf".to_owned(),
@@ -995,6 +1169,7 @@ mod tests {
                 content_signals: None,
                 content_hash: None,
                 sniffed_mime: None,
+                image_dimensions: None,
             },
         ];
         let edges = vec![PageResourceEdge {
@@ -1030,6 +1205,7 @@ mod tests {
             content_signals: None,
             content_hash: None,
             sniffed_mime: None,
+            image_dimensions: None,
         };
         let skipped = ResourceObservation::skipped(
             &ResourceRef {
@@ -1084,6 +1260,7 @@ mod tests {
                     content_signals: Some(js_signals),
                     content_hash: None,
                     sniffed_mime: None,
+                    image_dimensions: None,
                 },
                 ResourceObservation {
                     url: "https://example.org/fonts.css".to_owned(),
@@ -1101,6 +1278,7 @@ mod tests {
                     content_signals: Some(css_signals),
                     content_hash: None,
                     sniffed_mime: None,
+                    image_dimensions: None,
                 },
             ],
             &[],
@@ -1186,6 +1364,7 @@ mod tests {
                     content_signals: None,
                     content_hash: Some(0xDEAD_BEEF),
                     sniffed_mime: Some("image/jpeg".to_owned()),
+                    image_dimensions: None,
                 },
                 ResourceObservation {
                     url: "https://example.org/b.jpg".to_owned(),
@@ -1203,6 +1382,7 @@ mod tests {
                     content_signals: None,
                     content_hash: Some(0xDEAD_BEEF),
                     sniffed_mime: Some("image/jpeg".to_owned()),
+                    image_dimensions: None,
                 },
                 ResourceObservation {
                     url: "https://example.org/assets/app.js".to_owned(),
@@ -1222,9 +1402,11 @@ mod tests {
                         has_source_map_ref: true,
                         source_map_exposed: Some(true),
                         missing_font_display: false,
+                        unbalanced_braces: false,
                     }),
                     content_hash: Some(0x1234),
                     sniffed_mime: None,
+                    image_dimensions: None,
                 },
             ],
             &[],
@@ -1233,5 +1415,80 @@ mod tests {
         assert!(ids.contains(&RULE_RESOURCE_LEGACY_FORMAT), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_DUPLICATE), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP_EXPOSED), "{ids:?}");
+    }
+
+    #[test]
+    fn discovers_es_module_js_dependencies_and_ignores_bare_specifiers() {
+        let js_url = AuditTarget::parse(
+            "https://example.com/assets/app.js",
+            TargetPolicy::PublicOnly,
+        )
+        .unwrap();
+        let js = r#"
+import React from 'react';
+import { init } from './chunks/init.js';
+export { helper } from "../shared/helper.js";
+import '/assets/polyfill.js';
+const lazy = () => import('./lazy-widget.js');
+const ext = () => import('https://cdn.other.example/mod.js');
+"#;
+        let deps = discover_js_dependencies(&js_url, js, TargetPolicy::PublicOnly);
+        let urls: Vec<&str> = deps.iter().map(|d| d.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://example.com/assets/chunks/init.js",
+                "https://example.com/shared/helper.js",
+                "https://example.com/assets/polyfill.js",
+                "https://example.com/assets/lazy-widget.js",
+            ]
+        );
+        assert!(deps.iter().all(|d| d.kind == ResourceKind::Script));
+    }
+
+    #[test]
+    fn detects_unbalanced_css_braces_while_ignoring_strings_and_comments() {
+        assert!(!has_unbalanced_css_braces(
+            r#"/* { unclosed in comment */ .a::before { content: "}"; color: red; }"#
+        ));
+        assert!(has_unbalanced_css_braces(".a { color: red;"));
+        assert!(has_unbalanced_css_braces(".a { color: red; }}"));
+    }
+
+    #[test]
+    fn flags_oversized_image_dimensions_and_css_syntax_errors() {
+        let res = analyse_resource_observations(
+            &[
+                ResourceObservation {
+                    url: "https://example.com/hero.png".to_owned(),
+                    kind: ResourceKind::Image,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("image/webp".to_owned()),
+                    byte_len: Some(200_000),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    image_dimensions: Some((4000, 3000)),
+                    ..ResourceObservation::default()
+                },
+                ResourceObservation {
+                    url: "https://example.com/broken.css".to_owned(),
+                    kind: ResourceKind::Stylesheet,
+                    status: ResourceStatus::Fetched,
+                    http_status: Some(200),
+                    content_type: Some("text/css".to_owned()),
+                    byte_len: Some(1200),
+                    cache_control: Some("public, max-age=31536000".to_owned()),
+                    content_signals: Some(ResourceContentSignals {
+                        unbalanced_braces: true,
+                        ..ResourceContentSignals::default()
+                    }),
+                    ..ResourceObservation::default()
+                },
+            ],
+            &[],
+        );
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        assert!(ids.contains(&RULE_RESOURCE_IMAGE_DIMENSIONS), "{ids:?}");
+        assert!(ids.contains(&RULE_RESOURCE_CSS_SYNTAX), "{ids:?}");
     }
 }
