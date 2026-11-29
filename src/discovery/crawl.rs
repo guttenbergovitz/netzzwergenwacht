@@ -15,7 +15,7 @@ use super::frontier::{CrawlFrontier, DiscoverySource, EnqueueOutcome};
 use super::resources::{self, ResourceCoverage, ResourceObservation, ResourceRef, ResourceStatus};
 use super::robots;
 use super::{
-    CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType,
+    CrawlBudget, CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType,
     aggregate_analysis_totals_with_graph, build_captured_graph_input, classify_page,
     cluster_systemic_issues, discover_same_origin_links, prioritise_representative_urls,
     unreachable_graph_input,
@@ -612,325 +612,467 @@ fn extract_page_validator(
     })
 }
 
+/// Mutable state of one crawl: configuration, the scheduling frontier, in-flight acquisitions
+/// and everything harvested so far.
+///
+/// The scheduler is one state machine, so its state lives in one place. Each method owns one
+/// transition (fill workers, absorb an outcome, abort at the deadline, checkpoint, finish) and
+/// states the invariant it protects, instead of all of them sharing one long function scope.
+struct CrawlRun<'a> {
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    strategy: super::CrawlStrategy,
+    known_validators: &'a super::KnownValidators,
+    prior_cache: &'a super::PriorPageCache,
+    observer: super::CrawlObserver<'a>,
+    store: Option<&'a crate::evidence_store::EvidenceStore>,
+    run_id: Option<&'a str>,
+    started: Instant,
+    crawl_deadline: tokio::time::Instant,
+    global_limit: usize,
+    per_origin_limit: usize,
+    effective_limit: usize,
+    backoff_ms: u64,
+    backoff_until: Option<Instant>,
+    frontier: CrawlFrontier,
+    sitemap_urls: HashSet<String>,
+    robots_outcome: super::robots::RobotsOutcome,
+    robots_rules: Arc<super::robots::RobotsRules>,
+    robots_evidence: super::robots::RobotsEvidence,
+    sitemap_evidences: Vec<super::sitemap::SitemapEvidence>,
+    cache: Arc<collection::CrawlHttpCache>,
+    pages: Vec<DiscoveredPage>,
+    page_reports: Vec<(AuditTarget, PageType, AuditReport)>,
+    page_diagnostics: Vec<super::PageDiagnostics>,
+    page_validators: Vec<super::PageValidator>,
+    graph_inputs: Vec<GraphPageInput>,
+    in_flight: JoinSet<PageOutcome>,
+    in_flight_entries: HashMap<tokio::task::Id, super::frontier::FrontierEntry>,
+    per_origin_in_flight: HashMap<String, usize>,
+    pending: Vec<super::frontier::FrontierEntry>,
+    fetched: usize,
+    analysed_pages: usize,
+    failed_pages: usize,
+    cancelled: usize,
+    robots_blocked: usize,
+    resource_refs: HashMap<String, ResourceRef>,
+    page_resources: Vec<resources::PageResourceEdge>,
+    external_resources: usize,
+    seen_final_urls: HashSet<String>,
+    budget_exhausted: bool,
+    deadline_reached: bool,
+    aborted_in_flight: Vec<super::frontier::FrontierEntry>,
+}
+
 /// Runs the bounded, concurrent, same-origin crawl described by `request`.
 ///
 /// Optional [`crate::evidence_store::EvidenceStore`] checkpoint persistence provides streaming
 /// progress and interrupted-scan recovery.
-#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
 pub(super) async fn run_crawl(request: super::CrawlRequest<'_>) -> CrawlSummary {
-    let super::CrawlRequest {
-        seed,
-        crawl_budget,
-        exec_budget,
-        policy,
-        strategy,
-        known_validators,
-        prior_cache,
-        checkpoint,
-        observer,
-    } = request;
-    let (store, run_id) = match checkpoint {
-        Some((evidence_store, run_id)) => (Some(evidence_store), run_id),
-        None => (None, None),
-    };
-    let started = Instant::now();
-    let crawl_deadline = tokio::time::Instant::from_std(started) + crawl_budget.max_duration;
-    let global_limit = exec_budget.max_concurrency.max(1);
-    let mut effective_limit = global_limit;
-    let mut backoff_ms: u64 = 0;
-    let mut backoff_until: Option<Instant> = None;
-    let per_origin_limit = global_limit.clamp(1, MAX_PER_ORIGIN);
-    let queue_bound = crawl_budget.max_pages.saturating_mul(4).clamp(32, 4096);
+    let mut run = CrawlRun::new(request);
+    run.restore_checkpoint().await;
+    run.prepare().await;
+    run.drive().await;
+    run.persist_final_checkpoint().await;
+    run.finish().await
+}
 
-    let mut frontier = CrawlFrontier::new(queue_bound);
-    let mut sitemap_urls: HashSet<String> = HashSet::new();
-
-    // An unreadable checkpoint must be visible: silently treating it as "no checkpoint"
-    // would present a cold restart as if nothing had ever been saved.
-    let restored_checkpoint = match store {
-        Some(evidence_store) => match evidence_store.load_checkpoint(seed.as_str()).await {
-            Ok(checkpoint) => checkpoint,
-            Err(error) => {
-                tracing::warn!(%error, seed = seed.as_str(), "crawl checkpoint unreadable; starting cold");
-                observer(super::CrawlProgressEvent::InternalError {
-                    message: format!("failed to load crawl checkpoint; starting cold: {error}"),
-                });
-                None
-            }
-        },
-        None => None,
-    };
-    if let Some(checkpoint) = restored_checkpoint {
-        // Checkpoint visitation does not prove that diagnostic evidence was committed
-        // for the active run, so restored URLs remain eligible for acquisition.
-        let entries = if checkpoint.frontier_entries.is_empty() {
-            checkpoint
-                .frontier_urls
-                .iter()
-                .map(|raw_url| (raw_url.as_str(), 1, DiscoverySource::PreviousRun))
-                .collect::<Vec<_>>()
-        } else {
-            checkpoint
-                .frontier_entries
-                .iter()
-                .map(|entry| (entry.url.as_str(), entry.depth, entry.source))
-                .collect::<Vec<_>>()
+impl<'a> CrawlRun<'a> {
+    fn new(request: super::CrawlRequest<'a>) -> Self {
+        let super::CrawlRequest {
+            seed,
+            crawl_budget,
+            exec_budget,
+            policy,
+            strategy,
+            known_validators,
+            prior_cache,
+            checkpoint,
+            observer,
+        } = request;
+        let (store, run_id) = match checkpoint {
+            Some((evidence_store, run_id)) => (Some(evidence_store), run_id),
+            None => (None, None),
         };
-        for (raw_url, depth, source) in entries {
-            if let Ok(target) = AuditTarget::parse(raw_url, policy) {
-                let _ = frontier.enqueue(target, depth, source);
-            }
-        }
-        for entry in checkpoint.in_flight_entries {
-            if let Ok(target) = AuditTarget::parse(&entry.url, policy) {
-                let _ = frontier.enqueue(target, entry.depth, entry.source);
-            }
-        }
-    }
-
-    // The exclusion file is consulted once per crawl, before any page is fetched. A failure to
-    // retrieve it is recorded rather than assumed to mean "everything is allowed".
-    let (robots_outcome, robots_rules, robots_evidence) = match tokio::time::timeout_at(
-        crawl_deadline,
-        robots::fetch_robots_with_evidence(&seed, &exec_budget, policy),
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(_) => (
-            super::robots::RobotsOutcome::Unavailable,
-            super::robots::RobotsRules::parse(""),
-            super::robots::RobotsEvidence::default(),
-        ),
-    };
-    let mut sitemap_evidences: Vec<super::sitemap::SitemapEvidence> = Vec::new();
-    let robots_rules = Arc::new(robots_rules);
-    let cache = Arc::new(collection::CrawlHttpCache::new(global_limit.max(2)));
-
-    let _ = frontier.enqueue(seed.clone(), 0, DiscoverySource::Seed);
-    observer(super::CrawlProgressEvent::Discovered {
-        url: seed.as_str().to_owned(),
-        depth: 0,
-        source: DiscoverySource::Seed,
-    });
-    if crawl_budget.max_depth > 0
-        && crawl_budget.max_pages > 1
-        && let Ok((seeded_urls, evidences)) = tokio::time::timeout_at(
-            crawl_deadline,
-            super::seed_sitemap_urls_and_evidence_with_robots(
-                &seed,
-                robots_rules.sitemaps(),
-                exec_budget,
-                policy,
-            ),
-        )
-        .await
-    {
-        sitemap_evidences = evidences;
-        for url in seeded_urls {
-            sitemap_urls.insert(url.as_str().to_owned());
-            if frontier.enqueue(url.clone(), 1, DiscoverySource::Sitemap)
-                == EnqueueOutcome::Enqueued
-            {
-                observer(super::CrawlProgressEvent::Discovered {
-                    url: url.as_str().to_owned(),
-                    depth: 1,
-                    source: DiscoverySource::Sitemap,
-                });
-            }
+        let started = Instant::now();
+        let global_limit = exec_budget.max_concurrency.max(1);
+        let queue_bound = crawl_budget.max_pages.saturating_mul(4).clamp(32, 4096);
+        Self {
+            seed,
+            crawl_budget,
+            exec_budget,
+            policy,
+            strategy,
+            known_validators,
+            prior_cache,
+            observer,
+            store,
+            run_id,
+            started,
+            crawl_deadline: tokio::time::Instant::from_std(started) + crawl_budget.max_duration,
+            global_limit,
+            per_origin_limit: global_limit.clamp(1, MAX_PER_ORIGIN),
+            effective_limit: global_limit,
+            backoff_ms: 0,
+            backoff_until: None,
+            frontier: CrawlFrontier::new(queue_bound),
+            sitemap_urls: HashSet::new(),
+            robots_outcome: super::robots::RobotsOutcome::Unavailable,
+            robots_rules: Arc::new(super::robots::RobotsRules::parse("")),
+            robots_evidence: super::robots::RobotsEvidence::default(),
+            sitemap_evidences: Vec::new(),
+            cache: Arc::new(collection::CrawlHttpCache::new(global_limit.max(2))),
+            pages: Vec::new(),
+            page_reports: Vec::new(),
+            page_diagnostics: Vec::new(),
+            page_validators: Vec::new(),
+            graph_inputs: Vec::new(),
+            in_flight: JoinSet::new(),
+            in_flight_entries: HashMap::new(),
+            per_origin_in_flight: HashMap::new(),
+            pending: Vec::new(),
+            fetched: 0,
+            analysed_pages: 0,
+            failed_pages: 0,
+            cancelled: 0,
+            robots_blocked: 0,
+            resource_refs: HashMap::new(),
+            page_resources: Vec::new(),
+            external_resources: 0,
+            seen_final_urls: HashSet::new(),
+            budget_exhausted: false,
+            deadline_reached: false,
+            aborted_in_flight: Vec::new(),
         }
     }
 
-    let mut pages: Vec<DiscoveredPage> = Vec::new();
-    let mut page_reports = Vec::new();
-    let mut page_diagnostics: Vec<super::PageDiagnostics> = Vec::new();
-    let mut page_validators: Vec<super::PageValidator> = Vec::new();
-    let mut graph_inputs = Vec::new();
-    let mut in_flight: JoinSet<PageOutcome> = JoinSet::new();
-    let mut in_flight_entries: HashMap<tokio::task::Id, super::frontier::FrontierEntry> =
-        HashMap::new();
-    let mut per_origin_in_flight: HashMap<String, usize> = HashMap::new();
-    let mut pending: Vec<super::frontier::FrontierEntry> = Vec::new();
-    let mut fetched = 0usize;
-    let mut analysed_pages = 0usize;
-    let mut failed_pages = 0usize;
-    let mut cancelled = 0usize;
-    let mut robots_blocked = 0usize;
-    let mut resource_refs: HashMap<String, ResourceRef> = HashMap::new();
-    let mut page_resources: Vec<resources::PageResourceEdge> = Vec::new();
-    let mut external_resources = 0usize;
-    let mut seen_final_urls: HashSet<String> = HashSet::new();
-    let mut budget_exhausted = false;
-    let mut deadline_reached = false;
-    let mut aborted_in_flight: Vec<super::frontier::FrontierEntry> = Vec::new();
-
-    loop {
-        if started.elapsed() >= crawl_budget.max_duration {
-            deadline_reached = true;
-        }
-
-        // Fill the worker pool while budget, backpressure, and origin capacity allow.
-        while !deadline_reached
-            && in_flight.len() < effective_limit
-            && fetched < crawl_budget.max_pages
-        {
-            if let Some(until) = backoff_until.take() {
-                let now = Instant::now();
-                if until > now {
-                    let remaining = crawl_budget.max_duration.saturating_sub(started.elapsed());
-                    if remaining.is_zero() {
-                        deadline_reached = true;
-                        break;
+    /// Re-queues work saved by an interrupted crawl of the same seed.
+    async fn restore_checkpoint(&mut self) {
+        // An unreadable checkpoint must be visible: silently treating it as "no checkpoint"
+        // would present a cold restart as if nothing had ever been saved.
+        let restored_checkpoint = match self.store {
+            Some(evidence_store) => {
+                match evidence_store.load_checkpoint(self.seed.as_str()).await {
+                    Ok(checkpoint) => checkpoint,
+                    Err(error) => {
+                        tracing::warn!(%error, self.seed = self.seed.as_str(), "crawl checkpoint unreadable; starting cold");
+                        (self.observer)(super::CrawlProgressEvent::InternalError {
+                            message: format!(
+                                "failed to load crawl checkpoint; starting cold: {error}"
+                            ),
+                        });
+                        None
                     }
-                    tokio::time::sleep((until - now).min(remaining)).await;
                 }
             }
+            None => None,
+        };
+        if let Some(checkpoint) = restored_checkpoint {
+            // Checkpoint visitation does not prove that diagnostic evidence was committed
+            // for the active run, so restored URLs remain eligible for acquisition.
+            let entries = if checkpoint.frontier_entries.is_empty() {
+                checkpoint
+                    .frontier_urls
+                    .iter()
+                    .map(|raw_url| (raw_url.as_str(), 1, DiscoverySource::PreviousRun))
+                    .collect::<Vec<_>>()
+            } else {
+                checkpoint
+                    .frontier_entries
+                    .iter()
+                    .map(|entry| (entry.url.as_str(), entry.depth, entry.source))
+                    .collect::<Vec<_>>()
+            };
+            for (raw_url, depth, source) in entries {
+                if let Ok(target) = AuditTarget::parse(raw_url, self.policy) {
+                    let _ = self.frontier.enqueue(target, depth, source);
+                }
+            }
+            for entry in checkpoint.in_flight_entries {
+                if let Ok(target) = AuditTarget::parse(&entry.url, self.policy) {
+                    let _ = self.frontier.enqueue(target, entry.depth, entry.source);
+                }
+            }
+        }
+    }
+
+    /// Consults the exclusion file, queues the seed and any sitemap URLs.
+    ///
+    /// Robots and sitemap retrieval share the crawl deadline. A failed or timed-out retrieval is
+    /// recorded as such rather than read as "everything is allowed".
+    async fn prepare(&mut self) {
+        // The exclusion file is consulted once per crawl, before any page is fetched. A failure to
+        // retrieve it is recorded rather than assumed to mean "everything is allowed".
+        let (robots_outcome, robots_rules, robots_evidence) = match tokio::time::timeout_at(
+            self.crawl_deadline,
+            robots::fetch_robots_with_evidence(&self.seed, &self.exec_budget, self.policy),
+        )
+        .await
+        {
+            Ok(res) => res,
+            Err(_) => (
+                super::robots::RobotsOutcome::Unavailable,
+                super::robots::RobotsRules::parse(""),
+                super::robots::RobotsEvidence::default(),
+            ),
+        };
+        self.robots_outcome = robots_outcome;
+        self.robots_rules = Arc::new(robots_rules);
+        self.robots_evidence = robots_evidence;
+
+        let _ = self
+            .frontier
+            .enqueue(self.seed.clone(), 0, DiscoverySource::Seed);
+        (self.observer)(super::CrawlProgressEvent::Discovered {
+            url: self.seed.as_str().to_owned(),
+            depth: 0,
+            source: DiscoverySource::Seed,
+        });
+        if self.crawl_budget.max_depth > 0
+            && self.crawl_budget.max_pages > 1
+            && let Ok((seeded_urls, evidences)) = tokio::time::timeout_at(
+                self.crawl_deadline,
+                super::seed_sitemap_urls_and_evidence_with_robots(
+                    &self.seed,
+                    self.robots_rules.sitemaps(),
+                    self.exec_budget,
+                    self.policy,
+                ),
+            )
+            .await
+        {
+            self.sitemap_evidences = evidences;
+            for url in seeded_urls {
+                self.sitemap_urls.insert(url.as_str().to_owned());
+                if self
+                    .frontier
+                    .enqueue(url.clone(), 1, DiscoverySource::Sitemap)
+                    == EnqueueOutcome::Enqueued
+                {
+                    (self.observer)(super::CrawlProgressEvent::Discovered {
+                        url: url.as_str().to_owned(),
+                        depth: 1,
+                        source: DiscoverySource::Sitemap,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Time left before the crawl duration budget is spent.
+    fn remaining_budget(&self) -> std::time::Duration {
+        self.crawl_budget
+            .max_duration
+            .saturating_sub(self.started.elapsed())
+    }
+
+    /// Sleeps out a throttling backoff window, bounded by the crawl budget.
+    ///
+    /// Returns `false` when the budget ran out while waiting, after marking the deadline reached.
+    async fn wait_out_backoff(&mut self) -> bool {
+        let Some(until) = self.backoff_until.take() else {
+            return true;
+        };
+        let now = Instant::now();
+        if until <= now {
+            return true;
+        }
+        let remaining = self.remaining_budget();
+        if remaining.is_zero() {
+            self.deadline_reached = true;
+            return false;
+        }
+        tokio::time::sleep((until - now).min(remaining)).await;
+        true
+    }
+
+    /// Starts one acquisition for `entry` and tracks it as in flight.
+    fn spawn_page(
+        &mut self,
+        entry: super::frontier::FrontierEntry,
+        remaining: std::time::Duration,
+    ) {
+        let origin = origin_key(&entry.target);
+        *self.per_origin_in_flight.entry(origin).or_insert(0) += 1;
+        self.fetched = self.fetched.saturating_add(1);
+        let in_sitemap = self.sitemap_urls.contains(entry.target.as_str());
+        let schedule = PageSchedule {
+            exec_budget: self.exec_budget,
+            policy: self.policy,
+            max_depth: self.crawl_budget.max_depth,
+            strategy: self.strategy,
+        };
+        let target_for_task = entry.target.clone();
+        let depth_for_task = entry.depth;
+        let task_cache = Arc::clone(&self.cache);
+        let prior = self
+            .known_validators
+            .get(target_for_task.as_str())
+            .cloned()
+            .zip(self.prior_cache.get(target_for_task.as_str()).cloned());
+        let handle = self.in_flight.spawn(async move {
+            acquire_page(
+                target_for_task,
+                depth_for_task,
+                remaining,
+                schedule,
+                in_sitemap,
+                task_cache,
+                prior,
+            )
+            .await
+        });
+        self.in_flight_entries.insert(handle.id(), entry);
+    }
+
+    /// Starts acquisitions while budget, backpressure and origin capacity allow.
+    ///
+    /// Invariant: a depth `d + 1` task never starts while a depth `d` task is in flight, so
+    /// shallower discoveries always win before deeper URLs are popped.
+    async fn fill_workers(&mut self) {
+        // Fill the worker pool while budget, backpressure, and origin capacity allow.
+        while !self.deadline_reached
+            && self.in_flight.len() < self.effective_limit
+            && self.fetched < self.crawl_budget.max_pages
+        {
+            if !self.wait_out_backoff().await {
+                break;
+            }
             let Some(entry) = take_spawnable(
-                &mut frontier,
-                &mut pending,
-                &per_origin_in_flight,
-                per_origin_limit,
+                &mut self.frontier,
+                &mut self.pending,
+                &self.per_origin_in_flight,
+                self.per_origin_limit,
             ) else {
                 break;
             };
             // Hard BFS layer barrier: never start depth d+1 while any depth d task is still
             // in flight, so shallower discoveries always win before deeper URLs are popped.
-            if in_flight_entries
+            if self
+                .in_flight_entries
                 .values()
                 .map(|active| active.depth)
                 .min()
                 .is_some_and(|active_depth| entry.depth > active_depth)
             {
-                pending.push(entry);
+                self.pending.push(entry);
                 break;
             }
-            let remaining = crawl_budget.max_duration.saturating_sub(started.elapsed());
+            let remaining = self.remaining_budget();
             if remaining.is_zero() {
-                deadline_reached = true;
+                self.deadline_reached = true;
                 // Put the entry back so it is accounted for as skipped, not lost.
-                pending.push(entry);
+                self.pending.push(entry);
                 break;
             }
-            if !robots_rules.allows(&robots::path_and_query(&entry.target)) {
-                robots_blocked = robots_blocked.saturating_add(1);
+            if !self
+                .robots_rules
+                .allows(&robots::path_and_query(&entry.target))
+            {
+                self.robots_blocked = self.robots_blocked.saturating_add(1);
                 continue;
             }
-            let remaining = if fetched > 0
-                && let Some(delay) = robots_rules.crawl_delay()
+            let remaining = if self.fetched > 0
+                && let Some(delay) = self.robots_rules.crawl_delay()
             {
                 tokio::time::sleep(delay.min(remaining)).await;
-                let left = crawl_budget.max_duration.saturating_sub(started.elapsed());
+                let left = self.remaining_budget();
                 if left.is_zero() {
-                    deadline_reached = true;
-                    pending.push(entry);
+                    self.deadline_reached = true;
+                    self.pending.push(entry);
                     break;
                 }
                 left
             } else {
                 remaining
             };
-            let origin = origin_key(&entry.target);
-            *per_origin_in_flight.entry(origin).or_insert(0) += 1;
-            fetched = fetched.saturating_add(1);
-            let in_sitemap = sitemap_urls.contains(entry.target.as_str());
-            let schedule = PageSchedule {
-                exec_budget,
-                policy,
-                max_depth: crawl_budget.max_depth,
-                strategy,
-            };
-            let target_for_task = entry.target.clone();
-            let depth_for_task = entry.depth;
-            let cache = Arc::clone(&cache);
-            let prior = known_validators
-                .get(target_for_task.as_str())
-                .cloned()
-                .zip(prior_cache.get(target_for_task.as_str()).cloned());
-            let handle = in_flight.spawn(async move {
-                acquire_page(
-                    target_for_task,
-                    depth_for_task,
-                    remaining,
-                    schedule,
-                    in_sitemap,
-                    cache,
-                    prior,
-                )
-                .await
+            self.spawn_page(entry, remaining);
+        }
+    }
+
+    /// Cancels every in-flight acquisition and records its page as skipped by budget.
+    ///
+    /// No acquisition may outlive the crawl deadline. Aborting the tasks drops the adapter
+    /// guards, which terminate any child process group. The entries are kept in
+    /// `aborted_in_flight` so the final checkpoint can resume them.
+    async fn abort_in_flight(&mut self) {
+        self.cancelled = self.cancelled.saturating_add(self.in_flight.len());
+        self.in_flight.abort_all();
+        while self.in_flight.join_next().await.is_some() {}
+        for (_, entry) in self.in_flight_entries.drain() {
+            self.aborted_in_flight.push(entry.clone());
+            self.pages.push(DiscoveredPage {
+                url: entry.target,
+                page_type: PageType::Unknown,
+                depth: entry.depth,
+                status: PageCrawlStatus::SkippedBudget,
             });
-            in_flight_entries.insert(handle.id(), entry);
         }
+    }
 
-        if in_flight.is_empty() {
-            break;
-        }
-
-        if deadline_reached {
-            // No acquisition may outlive the crawl deadline. Aborting the tasks drops the
-            // adapter guards, which terminate any child process group.
-            cancelled = cancelled.saturating_add(in_flight.len());
-            in_flight.abort_all();
-            while in_flight.join_next().await.is_some() {}
-            for (_, entry) in in_flight_entries.drain() {
-                aborted_in_flight.push(entry.clone());
-                pages.push(DiscoveredPage {
-                    url: entry.target.clone(),
-                    page_type: PageType::Unknown,
-                    depth: entry.depth,
-                    status: PageCrawlStatus::SkippedBudget,
-                });
+    /// Drives the scheduler until the frontier is exhausted, the budget is spent or the
+    /// deadline passes.
+    async fn drive(&mut self) {
+        loop {
+            if self.started.elapsed() >= self.crawl_budget.max_duration {
+                self.deadline_reached = true;
             }
-            break;
-        }
-
-        let Some(joined) = (if let Ok(next) =
-            tokio::time::timeout_at(crawl_deadline, in_flight.join_next_with_id()).await
-        {
-            next
-        } else {
-            deadline_reached = true;
-            cancelled = cancelled.saturating_add(in_flight.len());
-            in_flight.abort_all();
-            while in_flight.join_next().await.is_some() {}
-            for (_, entry) in in_flight_entries.drain() {
-                aborted_in_flight.push(entry.clone());
-                pages.push(DiscoveredPage {
-                    url: entry.target.clone(),
-                    page_type: PageType::Unknown,
-                    depth: entry.depth,
-                    status: PageCrawlStatus::SkippedBudget,
-                });
+            self.fill_workers().await;
+            if self.in_flight.is_empty() {
+                break;
             }
-            break;
-        }) else {
-            break;
-        };
-        let mut outcome = match joined {
-            Ok((id, outcome)) => {
-                in_flight_entries.remove(&id);
-                outcome
+            if self.deadline_reached {
+                self.abort_in_flight().await;
+                break;
             }
-            Err(join_err) => {
-                if let Some(entry) = in_flight_entries.remove(&join_err.id()) {
-                    if let Some(count) = per_origin_in_flight.get_mut(&origin_key(&entry.target)) {
-                        *count = count.saturating_sub(1);
-                    }
-                    failed_pages = failed_pages.saturating_add(1);
-                    pages.push(DiscoveredPage {
-                        url: entry.target,
-                        page_type: PageType::Unknown,
-                        depth: entry.depth,
-                        status: PageCrawlStatus::Unreachable,
-                    });
+            let Ok(next) =
+                tokio::time::timeout_at(self.crawl_deadline, self.in_flight.join_next_with_id())
+                    .await
+            else {
+                self.deadline_reached = true;
+                self.abort_in_flight().await;
+                break;
+            };
+            let Some(joined) = next else {
+                break;
+            };
+            match joined {
+                Ok((id, outcome)) => {
+                    self.in_flight_entries.remove(&id);
+                    self.absorb_outcome(outcome);
                 }
-                continue;
+                Err(join_err) => {
+                    self.absorb_join_error(&join_err);
+                    continue;
+                }
             }
-        };
-
-        if let Some(count) = per_origin_in_flight.get_mut(&origin_key(&outcome.target)) {
-            *count = count.saturating_sub(1);
+            self.checkpoint_progress().await;
         }
+    }
 
+    /// Records a page task that panicked or was cancelled as unreachable.
+    fn absorb_join_error(&mut self, join_err: &tokio::task::JoinError) {
+        if let Some(entry) = self.in_flight_entries.remove(&join_err.id()) {
+            if let Some(count) = self
+                .per_origin_in_flight
+                .get_mut(&origin_key(&entry.target))
+            {
+                *count = count.saturating_sub(1);
+            }
+            self.failed_pages = self.failed_pages.saturating_add(1);
+            self.pages.push(DiscoveredPage {
+                url: entry.target,
+                page_type: PageType::Unknown,
+                depth: entry.depth,
+                status: PageCrawlStatus::Unreachable,
+            });
+        }
+    }
+
+    /// Stores the page's HTTP validators, with cached evidence when the page was analysed.
+    fn record_validator(&mut self, outcome: &mut PageOutcome) {
         if let Some(mut val) = outcome.validator.take() {
             if matches!(
                 outcome.status,
@@ -941,9 +1083,9 @@ pub(super) async fn run_crawl(request: super::CrawlRequest<'_>) -> CrawlSummary 
                 val.cached_page = Some(super::CachedPageEvidence {
                     rules_version: super::CACHE_RULES_VERSION,
                     config_fingerprint: super::compute_cache_fingerprint(
-                        policy,
-                        strategy,
-                        crawl_budget.max_depth,
+                        self.policy,
+                        self.strategy,
+                        self.crawl_budget.max_depth,
                     ),
                     browser_captured_at_unix_secs: outcome.browser_captured_at_unix_secs,
                     page_type: outcome.page_type,
@@ -956,123 +1098,155 @@ pub(super) async fn run_crawl(request: super::CrawlRequest<'_>) -> CrawlSummary 
                     external_links: outcome.external_links.clone(),
                 });
             }
-            page_validators.push(val);
+            self.page_validators.push(val);
         }
+    }
+
+    /// Queues same-origin links discovered at `depth`, flagging an exhausted queue bound.
+    fn queue_links(&mut self, links: Vec<AuditTarget>, depth: usize) {
+        for link in links {
+            match self
+                .frontier
+                .enqueue(link.clone(), depth, DiscoverySource::Link)
+            {
+                EnqueueOutcome::QueueFull => self.budget_exhausted = true,
+                EnqueueOutcome::Enqueued => {
+                    (self.observer)(super::CrawlProgressEvent::Discovered {
+                        url: link.as_str().to_owned(),
+                        depth,
+                        source: DiscoverySource::Link,
+                    });
+                }
+                EnqueueOutcome::Duplicate => {}
+            }
+        }
+    }
+
+    /// Records the resources a page references; each shared resource is fetched once later.
+    fn queue_resources(&mut self, page: &AuditTarget, references: Vec<ResourceRef>) {
+        for reference in references {
+            self.page_resources.push(resources::PageResourceEdge {
+                page_url: page.as_str().to_owned(),
+                resource_url: reference.url.as_str().to_owned(),
+                kind: reference.kind,
+            });
+            self.resource_refs
+                .entry(reference.url.as_str().to_owned())
+                .or_insert(reference);
+        }
+    }
+
+    /// Halves concurrency and backs off after throttling (429 or 503); recovers on success.
+    fn adapt_concurrency(&mut self, http_status: Option<u16>) {
+        if matches!(http_status, Some(429 | 503)) {
+            self.effective_limit = (self.effective_limit / 2).max(1);
+            self.backoff_ms = if self.backoff_ms == 0 {
+                200
+            } else {
+                (self.backoff_ms * 2).min(5_000)
+            };
+            self.backoff_until =
+                Some(Instant::now() + std::time::Duration::from_millis(self.backoff_ms));
+        } else if matches!(http_status, Some(200..=399)) {
+            self.backoff_ms = 0;
+            self.backoff_until = None;
+            self.effective_limit = (self.effective_limit + 1).min(self.global_limit);
+        }
+    }
+
+    /// Folds one finished acquisition into the crawl: queues new links, harvests resources,
+    /// diagnostics and reports, adapts concurrency to throttling, and records the page.
+    fn absorb_outcome(&mut self, mut outcome: PageOutcome) {
+        if let Some(count) = self
+            .per_origin_in_flight
+            .get_mut(&origin_key(&outcome.target))
+        {
+            *count = count.saturating_sub(1);
+        }
+
+        self.record_validator(&mut outcome);
         let is_duplicate_final = outcome.final_target.as_ref().is_some_and(|final_target| {
-            frontier.mark_seen(final_target);
-            !seen_final_urls.insert(final_target.as_str().to_owned())
+            self.frontier.mark_seen(final_target);
+            !self
+                .seen_final_urls
+                .insert(final_target.as_str().to_owned())
         });
 
         if is_duplicate_final {
-            page_diagnostics.push(super::PageDiagnostics::from_report(
-                outcome.target.as_str(),
-                outcome.http_status,
-                outcome.page_type,
-                outcome.status,
-                None,
-            ));
-        } else {
-            for link in outcome.links {
-                match frontier.enqueue(link.clone(), outcome.depth + 1, DiscoverySource::Link) {
-                    EnqueueOutcome::QueueFull => budget_exhausted = true,
-                    EnqueueOutcome::Enqueued => {
-                        observer(super::CrawlProgressEvent::Discovered {
-                            url: link.as_str().to_owned(),
-                            depth: outcome.depth + 1,
-                            source: DiscoverySource::Link,
-                        });
-                    }
-                    EnqueueOutcome::Duplicate => {}
-                }
-            }
-
-            for reference in outcome.resources {
-                page_resources.push(resources::PageResourceEdge {
-                    page_url: outcome.target.as_str().to_owned(),
-                    resource_url: reference.url.as_str().to_owned(),
-                    kind: reference.kind,
-                });
-                resource_refs
-                    .entry(reference.url.as_str().to_owned())
-                    .or_insert(reference);
-            }
-            external_resources = external_resources.saturating_add(outcome.external_resources);
-            if let Some(input) = outcome.graph_input {
-                graph_inputs.push(input);
-            }
-            if let Some(report) = outcome.report {
-                let mut diag = super::PageDiagnostics::from_report(
-                    outcome.target.as_str(),
-                    outcome.http_status,
-                    outcome.page_type,
-                    outcome.status,
-                    Some(&report),
-                );
-                diag.external_links = outcome.external_links;
-                page_diagnostics.push(diag);
-                let report_target = outcome
-                    .final_target
-                    .unwrap_or_else(|| outcome.target.clone());
-                page_reports.push((report_target, outcome.page_type, report));
-            } else {
-                let mut diag = super::PageDiagnostics::from_report(
+            self.page_diagnostics
+                .push(super::PageDiagnostics::from_report(
                     outcome.target.as_str(),
                     outcome.http_status,
                     outcome.page_type,
                     outcome.status,
                     None,
-                );
-                diag.external_links = outcome.external_links;
-                page_diagnostics.push(diag);
+                ));
+        } else {
+            self.queue_links(outcome.links, outcome.depth + 1);
+            self.queue_resources(&outcome.target, outcome.resources);
+            self.external_resources = self
+                .external_resources
+                .saturating_add(outcome.external_resources);
+            if let Some(input) = outcome.graph_input {
+                self.graph_inputs.push(input);
+            }
+            let mut diag = super::PageDiagnostics::from_report(
+                outcome.target.as_str(),
+                outcome.http_status,
+                outcome.page_type,
+                outcome.status,
+                outcome.report.as_ref(),
+            );
+            diag.external_links = outcome.external_links;
+            self.page_diagnostics.push(diag);
+            if let Some(report) = outcome.report {
+                let report_target = outcome
+                    .final_target
+                    .unwrap_or_else(|| outcome.target.clone());
+                self.page_reports
+                    .push((report_target, outcome.page_type, report));
             }
         }
         let completed_url = outcome.target.as_str().to_owned();
         let completed_status = outcome.status;
-        if matches!(outcome.http_status, Some(429 | 503)) {
-            effective_limit = (effective_limit / 2).max(1);
-            backoff_ms = if backoff_ms == 0 {
-                200
-            } else {
-                (backoff_ms * 2).min(5_000)
-            };
-            backoff_until = Some(Instant::now() + std::time::Duration::from_millis(backoff_ms));
-        } else if matches!(outcome.http_status, Some(200..=399)) {
-            backoff_ms = 0;
-            backoff_until = None;
-            effective_limit = (effective_limit + 1).min(global_limit);
-        }
+        self.adapt_concurrency(outcome.http_status);
         if matches!(
             completed_status,
             PageCrawlStatus::Investigated
                 | PageCrawlStatus::PartiallyInvestigated
                 | PageCrawlStatus::ReusedEvidence
         ) {
-            analysed_pages = analysed_pages.saturating_add(1);
+            self.analysed_pages = self.analysed_pages.saturating_add(1);
         } else if completed_status == PageCrawlStatus::Unreachable {
-            failed_pages = failed_pages.saturating_add(1);
+            self.failed_pages = self.failed_pages.saturating_add(1);
         }
-        pages.push(DiscoveredPage {
+        self.pages.push(DiscoveredPage {
             url: outcome.target,
             page_type: outcome.page_type,
             depth: outcome.depth,
             status: completed_status,
         });
-        frontier.mark_completed(&completed_url);
-        observer(super::CrawlProgressEvent::PageCompleted {
+        self.frontier.mark_completed(&completed_url);
+        (self.observer)(super::CrawlProgressEvent::PageCompleted {
             url: completed_url,
             status: completed_status,
-            completed_pages: pages.len(),
-            analysed_pages,
-            failed_pages,
+            completed_pages: self.pages.len(),
+            analysed_pages: self.analysed_pages,
+            failed_pages: self.failed_pages,
         });
-        if let Some(evidence_store) = store
-            && pages.len().is_multiple_of(10)
+    }
+
+    /// Saves a progress checkpoint every tenth completed page.
+    async fn checkpoint_progress(&mut self) {
+        if let Some(evidence_store) = self.store
+            && self.pages.len().is_multiple_of(10)
         {
             let cp = crate::evidence_store::CrawlCheckpoint {
-                application: seed.as_str().to_owned(),
-                run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
-                frontier_urls: frontier.queued_urls(),
-                frontier_entries: frontier
+                application: self.seed.as_str().to_owned(),
+                run_id: self.run_id.unwrap_or("scan-in-progress").to_owned(),
+                frontier_urls: self.frontier.queued_urls(),
+                frontier_entries: self
+                    .frontier
                     .queued_entries()
                     .into_iter()
                     .map(
@@ -1084,290 +1258,346 @@ pub(super) async fn run_crawl(request: super::CrawlRequest<'_>) -> CrawlSummary 
                     )
                     .collect(),
                 in_flight_entries: Vec::new(),
-                visited_urls: frontier.completed_urls(),
+                visited_urls: self.frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
             };
             if let Err(error) = evidence_store.save_checkpoint(&cp).await {
-                budget_exhausted = true;
-                observer(super::CrawlProgressEvent::InternalError {
+                self.budget_exhausted = true;
+                (self.observer)(super::CrawlProgressEvent::InternalError {
                     message: format!("failed to persist crawl checkpoint: {error}"),
                 });
             }
         }
     }
 
-    if let Some(evidence_store) = store {
-        let mut remaining_frontier = frontier.queued_urls();
-        for entry in &pending {
-            remaining_frontier.push(entry.target.as_str().to_owned());
-        }
-        remaining_frontier.extend(
-            aborted_in_flight
-                .iter()
-                .map(|entry| entry.target.as_str().to_owned()),
-        );
-        if !remaining_frontier.is_empty() || budget_exhausted || deadline_reached {
-            let mut frontier_entries = frontier
-                .queued_entries()
-                .into_iter()
-                .map(
-                    |(url, depth, source)| crate::evidence_store::CrawlCheckpointEntry {
-                        url,
-                        depth,
-                        source,
-                    },
-                )
-                .collect::<Vec<_>>();
-            frontier_entries.extend(pending.iter().map(|entry| {
-                crate::evidence_store::CrawlCheckpointEntry {
-                    url: entry.target.as_str().to_owned(),
-                    depth: entry.depth,
-                    source: entry.source,
-                }
-            }));
-            frontier_entries.extend(aborted_in_flight.iter().map(|entry| {
-                crate::evidence_store::CrawlCheckpointEntry {
-                    url: entry.target.as_str().to_owned(),
-                    depth: entry.depth,
-                    source: entry.source,
-                }
-            }));
-            let cp = crate::evidence_store::CrawlCheckpoint {
-                application: seed.as_str().to_owned(),
-                run_id: run_id.unwrap_or("scan-interrupted").to_owned(),
-                frontier_urls: remaining_frontier,
-                frontier_entries,
-                in_flight_entries: pending
+    /// Persists remaining work, or clears the checkpoint when the crawl finished cleanly.
+    async fn persist_final_checkpoint(&mut self) {
+        if let Some(evidence_store) = self.store {
+            let mut remaining_frontier = self.frontier.queued_urls();
+            for entry in &self.pending {
+                remaining_frontier.push(entry.target.as_str().to_owned());
+            }
+            remaining_frontier.extend(
+                self.aborted_in_flight
                     .iter()
-                    .chain(aborted_in_flight.iter())
-                    .map(|entry| crate::evidence_store::CrawlCheckpointEntry {
+                    .map(|entry| entry.target.as_str().to_owned()),
+            );
+            if !remaining_frontier.is_empty() || self.budget_exhausted || self.deadline_reached {
+                let mut frontier_entries = self
+                    .frontier
+                    .queued_entries()
+                    .into_iter()
+                    .map(
+                        |(url, depth, source)| crate::evidence_store::CrawlCheckpointEntry {
+                            url,
+                            depth,
+                            source,
+                        },
+                    )
+                    .collect::<Vec<_>>();
+                frontier_entries.extend(self.pending.iter().map(|entry| {
+                    crate::evidence_store::CrawlCheckpointEntry {
                         url: entry.target.as_str().to_owned(),
                         depth: entry.depth,
                         source: entry.source,
-                    })
-                    .collect(),
-                visited_urls: frontier.completed_urls(),
-                updated_at_unix_secs: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
-            };
-            if let Err(error) = evidence_store.save_checkpoint(&cp).await {
-                budget_exhausted = true;
-                observer(super::CrawlProgressEvent::InternalError {
-                    message: format!("failed to persist crawl checkpoint: {error}"),
+                    }
+                }));
+                frontier_entries.extend(self.aborted_in_flight.iter().map(|entry| {
+                    crate::evidence_store::CrawlCheckpointEntry {
+                        url: entry.target.as_str().to_owned(),
+                        depth: entry.depth,
+                        source: entry.source,
+                    }
+                }));
+                let cp = crate::evidence_store::CrawlCheckpoint {
+                    application: self.seed.as_str().to_owned(),
+                    run_id: self.run_id.unwrap_or("scan-interrupted").to_owned(),
+                    frontier_urls: remaining_frontier,
+                    frontier_entries,
+                    in_flight_entries: self
+                        .pending
+                        .iter()
+                        .chain(self.aborted_in_flight.iter())
+                        .map(|entry| crate::evidence_store::CrawlCheckpointEntry {
+                            url: entry.target.as_str().to_owned(),
+                            depth: entry.depth,
+                            source: entry.source,
+                        })
+                        .collect(),
+                    visited_urls: self.frontier.completed_urls(),
+                    updated_at_unix_secs: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
+                };
+                if let Err(error) = evidence_store.save_checkpoint(&cp).await {
+                    self.budget_exhausted = true;
+                    (self.observer)(super::CrawlProgressEvent::InternalError {
+                        message: format!("failed to persist crawl checkpoint: {error}"),
+                    });
+                }
+            } else if let Err(error) = evidence_store.clear_checkpoint(self.seed.as_str()).await {
+                self.budget_exhausted = true;
+                (self.observer)(super::CrawlProgressEvent::InternalError {
+                    message: format!("failed to clear crawl checkpoint: {error}"),
                 });
             }
-        } else if let Err(error) = evidence_store.clear_checkpoint(seed.as_str()).await {
-            budget_exhausted = true;
-            observer(super::CrawlProgressEvent::InternalError {
-                message: format!("failed to clear crawl checkpoint: {error}"),
+        }
+    }
+
+    /// Records work that was never acquired as skipped instead of dropping it silently.
+    fn drain_unacquired(&mut self) {
+        // Anything still queued was not acquired. Record it explicitly instead of dropping it.
+        while let Some(entry) = self.frontier.pop() {
+            self.budget_exhausted = true;
+            self.pages.push(DiscoveredPage {
+                url: entry.target,
+                page_type: PageType::Unknown,
+                depth: entry.depth,
+                status: PageCrawlStatus::SkippedBudget,
+            });
+        }
+        for entry in std::mem::take(&mut self.pending) {
+            self.budget_exhausted = true;
+            self.pages.push(DiscoveredPage {
+                url: entry.target,
+                page_type: PageType::Unknown,
+                depth: entry.depth,
+                status: PageCrawlStatus::SkippedBudget,
             });
         }
     }
 
-    // Anything still queued was not acquired. Record it explicitly instead of dropping it.
-    while let Some(entry) = frontier.pop() {
-        budget_exhausted = true;
-        pages.push(DiscoveredPage {
-            url: entry.target,
-            page_type: PageType::Unknown,
-            depth: entry.depth,
-            status: PageCrawlStatus::SkippedBudget,
-        });
-    }
-    for entry in pending {
-        budget_exhausted = true;
-        pages.push(DiscoveredPage {
-            url: entry.target,
-            page_type: PageType::Unknown,
-            depth: entry.depth,
-            status: PageCrawlStatus::SkippedBudget,
-        });
-    }
+    /// Acquires shared resources, runs graph analysis and assembles the final summary.
+    async fn finish(mut self) -> CrawlSummary {
+        self.drain_unacquired();
+        self.pages
+            .sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
+        self.page_reports
+            .sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+        let complete = !self.budget_exhausted && !self.deadline_reached && self.cancelled == 0;
 
-    pages.sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
-    page_reports.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+        let (resource_observations, resource_coverage) = self.acquire_shared_resources().await;
+        let coverage = self.coverage(complete, resource_coverage);
 
-    let failed_urls = pages
-        .iter()
-        .filter(|page| page.status == PageCrawlStatus::Unreachable)
-        .count();
-    let reused_evidence_urls = pages
-        .iter()
-        .filter(|page| page.status == PageCrawlStatus::ReusedEvidence)
-        .count();
-    let analysed_urls = pages
-        .iter()
-        .filter(|page| {
-            matches!(
-                page.status,
-                PageCrawlStatus::Investigated
-                    | PageCrawlStatus::PartiallyInvestigated
-                    | PageCrawlStatus::ReusedEvidence
-            )
-        })
-        .count();
-    let skipped_budget_urls = pages
-        .iter()
-        .filter(|page| page.status == PageCrawlStatus::SkippedBudget)
-        .count();
-    let complete = !budget_exhausted && !deadline_reached && cancelled == 0;
-
-    // Shared resources are acquired once per crawl, after the page population is known, so a
-    // stylesheet referenced by every page costs one request rather than one per page.
-    let mut queued_resources: Vec<ResourceRef> = resource_refs.into_values().collect();
-    queued_resources.sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
-    let discovered_resources = queued_resources.len();
-    let max_resources = crawl_budget.max_pages.saturating_mul(8).clamp(32, 1024);
-    queued_resources.truncate(max_resources);
-    let skipped_by_bound = discovered_resources.saturating_sub(queued_resources.len());
-
-    let remaining_for_resources = crawl_budget.max_duration.saturating_sub(started.elapsed());
-    let (mut resource_observations, resource_cancelled, resource_unscheduled, css_dep_edges) =
-        if remaining_for_resources.is_zero() || queued_resources.is_empty() {
-            (Vec::new(), 0, queued_resources.len(), Vec::new())
-        } else {
-            acquire_resources(
-                queued_resources,
-                exec_budget,
-                policy,
-                remaining_for_resources,
-                global_limit,
-                Arc::clone(&cache),
-                max_resources,
-            )
-            .await
-        };
-    for (parent_css_url, child_dep) in css_dep_edges {
-        let referencing_pages: Vec<String> = page_resources
-            .iter()
-            .filter(|edge| edge.resource_url == parent_css_url)
-            .map(|edge| edge.page_url.clone())
-            .collect();
-        for page_url in referencing_pages {
-            page_resources.push(resources::PageResourceEdge {
-                page_url,
-                resource_url: child_dep.url.as_str().to_owned(),
-                kind: child_dep.kind,
-            });
-        }
-    }
-    resource_observations.sort_by(|left, right| left.url.cmp(&right.url));
-    let fetched_resources = resource_observations
-        .iter()
-        .filter(|observation| observation.status == ResourceStatus::Fetched)
-        .count();
-    let failed_resources = resource_observations
-        .iter()
-        .filter(|observation| observation.status == ResourceStatus::Failed)
-        .count();
-    let truncated_resources = resource_observations
-        .iter()
-        .filter(|observation| observation.truncated)
-        .count();
-    let resource_coverage = ResourceCoverage {
-        discovered_resources,
-        fetched_resources,
-        failed_resources,
-        skipped_resources: skipped_by_bound.saturating_add(resource_unscheduled),
-        cancelled_resources: resource_cancelled,
-        truncated_resources,
-        external_refused: external_resources,
-        max_resources,
-    };
-
-    let fetched_urls = pages
-        .iter()
-        .filter(|page| {
-            matches!(
-                page.status,
-                PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
-            )
-        })
-        .count()
-        .saturating_add(failed_urls);
-    let coverage = CrawlCoverage {
-        discovered_urls: pages.len().saturating_add(robots_blocked),
-        fetched_urls,
-        analysed_urls,
-        failed_urls,
-        skipped_budget_urls,
-        cancelled_urls: cancelled,
-        robots_blocked_urls: robots_blocked,
-        reused_evidence_urls,
-        unknown_urls: pages
-            .iter()
-            .filter(|page| page.status == PageCrawlStatus::Unknown)
-            .count(),
-        robots: robots_outcome,
-        queue_rejections: frontier.queue_full_count(),
-        duplicate_offers: frontier.duplicate_count(),
-        max_pages: crawl_budget.max_pages,
-        max_depth: crawl_budget.max_depth,
-        complete,
-        resources: resource_coverage,
-    };
-
-    page_resources.sort();
-    page_resources.dedup();
-
-    page_diagnostics.sort_by(|left, right| left.url.cmp(&right.url));
-    let mut systemic_issues = cluster_systemic_issues(&page_reports);
-    systemic_issues.extend(super::cluster_failed_resource_dependencies(
-        &resource_observations,
-        &page_resources,
-        &pages,
-    ));
-    // Origin-level well-known probes (security.txt, llms.txt, …) feed the site rules.
-    // A dedicated small budget keeps the probes bounded independently of the crawl spend.
-    let probe_budget = ExecutionBudget {
-        audit_timeout: exec_budget
-            .audit_timeout
-            .min(std::time::Duration::from_secs(20)),
-        http_timeout: exec_budget
-            .http_timeout
-            .min(std::time::Duration::from_secs(10)),
-        ..exec_budget
-    };
-    let origin_probes = crate::collection::ProbeCollector::default()
-        .collect_origin_probes(&seed, policy, &probe_budget, &[])
-        .await;
-
-    let graph = ApplicationGraph::from_pages(&graph_inputs, complete);
-    let mut graph_results = crate::analysis::graph::analyse_with_site_evidence(
-        &graph,
-        Some(&robots_evidence),
-        &sitemap_evidences,
-        Some(&origin_probes),
-    );
-    if !resource_observations.is_empty() {
-        let resource_coverage_complete = complete
-            && resource_coverage.skipped_resources == 0
-            && resource_coverage.cancelled_resources == 0
-            && resource_coverage.failed_resources == 0
-            && resource_coverage.truncated_resources == 0;
-        graph_results.push(resources::analyse_resource_observations_with_coverage(
+        self.page_resources.sort();
+        self.page_resources.dedup();
+        self.page_diagnostics
+            .sort_by(|left, right| left.url.cmp(&right.url));
+        let mut systemic_issues = cluster_systemic_issues(&self.page_reports);
+        systemic_issues.extend(super::cluster_failed_resource_dependencies(
             &resource_observations,
-            &page_resources,
-            resource_coverage_complete,
+            &self.page_resources,
+            &self.pages,
         ));
-    }
-    let analysis_totals = aggregate_analysis_totals_with_graph(&page_reports, &graph_results);
+        let graph_results = self
+            .analyse_graph(complete, resource_coverage, &resource_observations)
+            .await;
+        let analysis_totals =
+            aggregate_analysis_totals_with_graph(&self.page_reports, &graph_results);
 
-    CrawlSummary {
-        seed,
-        pages,
-        systemic_issues,
-        budget_exhausted,
-        graph_results,
-        coverage,
-        resources: resource_observations,
-        page_resources,
-        analysis_totals,
-        page_diagnostics,
-        page_validators,
+        CrawlSummary {
+            seed: self.seed,
+            pages: self.pages,
+            systemic_issues,
+            budget_exhausted: self.budget_exhausted,
+            graph_results,
+            coverage,
+            resources: resource_observations,
+            page_resources: self.page_resources,
+            analysis_totals,
+            page_diagnostics: self.page_diagnostics,
+            page_validators: self.page_validators,
+        }
+    }
+
+    /// Fetches each shared resource once, after the page population is known, so a stylesheet
+    /// referenced by every page costs one request rather than one per page.
+    async fn acquire_shared_resources(&mut self) -> (Vec<ResourceObservation>, ResourceCoverage) {
+        // Shared resources are acquired once per crawl, after the page population is known, so a
+        // stylesheet referenced by every page costs one request rather than one per page.
+        let mut queued_resources: Vec<ResourceRef> = std::mem::take(&mut self.resource_refs)
+            .into_values()
+            .collect();
+        queued_resources.sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
+        let discovered_resources = queued_resources.len();
+        let max_resources = self
+            .crawl_budget
+            .max_pages
+            .saturating_mul(8)
+            .clamp(32, 1024);
+        queued_resources.truncate(max_resources);
+        let skipped_by_bound = discovered_resources.saturating_sub(queued_resources.len());
+
+        let remaining_for_resources = self
+            .crawl_budget
+            .max_duration
+            .saturating_sub(self.started.elapsed());
+        let (mut resource_observations, resource_cancelled, resource_unscheduled, css_dep_edges) =
+            if remaining_for_resources.is_zero() || queued_resources.is_empty() {
+                (Vec::new(), 0, queued_resources.len(), Vec::new())
+            } else {
+                acquire_resources(
+                    queued_resources,
+                    self.exec_budget,
+                    self.policy,
+                    remaining_for_resources,
+                    self.global_limit,
+                    Arc::clone(&self.cache),
+                    max_resources,
+                )
+                .await
+            };
+        for (parent_css_url, child_dep) in css_dep_edges {
+            let referencing_pages: Vec<String> = self
+                .page_resources
+                .iter()
+                .filter(|edge| edge.resource_url == parent_css_url)
+                .map(|edge| edge.page_url.clone())
+                .collect();
+            for page_url in referencing_pages {
+                self.page_resources.push(resources::PageResourceEdge {
+                    page_url,
+                    resource_url: child_dep.url.as_str().to_owned(),
+                    kind: child_dep.kind,
+                });
+            }
+        }
+        resource_observations.sort_by(|left, right| left.url.cmp(&right.url));
+        let fetched_resources = resource_observations
+            .iter()
+            .filter(|observation| observation.status == ResourceStatus::Fetched)
+            .count();
+        let failed_resources = resource_observations
+            .iter()
+            .filter(|observation| observation.status == ResourceStatus::Failed)
+            .count();
+        let truncated_resources = resource_observations
+            .iter()
+            .filter(|observation| observation.truncated)
+            .count();
+        let resource_coverage = ResourceCoverage {
+            discovered_resources,
+            fetched_resources,
+            failed_resources,
+            skipped_resources: skipped_by_bound.saturating_add(resource_unscheduled),
+            cancelled_resources: resource_cancelled,
+            truncated_resources,
+            external_refused: self.external_resources,
+            max_resources,
+        };
+        (resource_observations, resource_coverage)
+    }
+
+    /// Summarises what the crawl covered, so omissions are explicit rather than implied.
+    fn coverage(&self, complete: bool, resource_coverage: ResourceCoverage) -> CrawlCoverage {
+        let failed_urls = self
+            .pages
+            .iter()
+            .filter(|page| page.status == PageCrawlStatus::Unreachable)
+            .count();
+        let reused_evidence_urls = self
+            .pages
+            .iter()
+            .filter(|page| page.status == PageCrawlStatus::ReusedEvidence)
+            .count();
+        let analysed_urls = self
+            .pages
+            .iter()
+            .filter(|page| {
+                matches!(
+                    page.status,
+                    PageCrawlStatus::Investigated
+                        | PageCrawlStatus::PartiallyInvestigated
+                        | PageCrawlStatus::ReusedEvidence
+                )
+            })
+            .count();
+        let skipped_budget_urls = self
+            .pages
+            .iter()
+            .filter(|page| page.status == PageCrawlStatus::SkippedBudget)
+            .count();
+        let fetched_urls = self
+            .pages
+            .iter()
+            .filter(|page| {
+                matches!(
+                    page.status,
+                    PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
+                )
+            })
+            .count()
+            .saturating_add(failed_urls);
+        CrawlCoverage {
+            discovered_urls: self.pages.len().saturating_add(self.robots_blocked),
+            fetched_urls,
+            analysed_urls,
+            failed_urls,
+            skipped_budget_urls,
+            cancelled_urls: self.cancelled,
+            robots_blocked_urls: self.robots_blocked,
+            reused_evidence_urls,
+            unknown_urls: self
+                .pages
+                .iter()
+                .filter(|page| page.status == PageCrawlStatus::Unknown)
+                .count(),
+            robots: self.robots_outcome,
+            queue_rejections: self.frontier.queue_full_count(),
+            duplicate_offers: self.frontier.duplicate_count(),
+            max_pages: self.crawl_budget.max_pages,
+            max_depth: self.crawl_budget.max_depth,
+            complete,
+            resources: resource_coverage,
+        }
+    }
+
+    /// Probes origin-level well-known paths and runs the application-graph analysers.
+    async fn analyse_graph(
+        &self,
+        complete: bool,
+        resource_coverage: ResourceCoverage,
+        resource_observations: &[ResourceObservation],
+    ) -> Vec<crate::domain::AnalyserResult> {
+        // Origin-level well-known probes (security.txt, llms.txt, …) feed the site rules.
+        // A dedicated small budget keeps the probes bounded independently of the crawl spend.
+        let probe_budget = ExecutionBudget {
+            audit_timeout: self
+                .exec_budget
+                .audit_timeout
+                .min(std::time::Duration::from_secs(20)),
+            http_timeout: self
+                .exec_budget
+                .http_timeout
+                .min(std::time::Duration::from_secs(10)),
+            ..self.exec_budget
+        };
+        let origin_probes = crate::collection::ProbeCollector::default()
+            .collect_origin_probes(&self.seed, self.policy, &probe_budget, &[])
+            .await;
+
+        let graph = ApplicationGraph::from_pages(&self.graph_inputs, complete);
+        let mut graph_results = crate::analysis::graph::analyse_with_site_evidence(
+            &graph,
+            Some(&self.robots_evidence),
+            &self.sitemap_evidences,
+            Some(&origin_probes),
+        );
+        if !resource_observations.is_empty() {
+            let resource_coverage_complete = complete
+                && resource_coverage.skipped_resources == 0
+                && resource_coverage.cancelled_resources == 0
+                && resource_coverage.failed_resources == 0
+                && resource_coverage.truncated_resources == 0;
+            graph_results.push(resources::analyse_resource_observations_with_coverage(
+                resource_observations,
+                &self.page_resources,
+                resource_coverage_complete,
+            ));
+        }
+        graph_results
     }
 }
 
