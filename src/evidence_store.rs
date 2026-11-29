@@ -176,7 +176,7 @@ pub struct StoredDependent {
 /// The evidence references are read back as the same [`EvidenceRef`] values that
 /// produced them, so a stored finding can be navigated to its observation without
 /// a second acquisition.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredFinding {
     /// Page the finding was raised for.
     pub page_url: String,
@@ -223,7 +223,7 @@ pub struct StoredDwarfTotal {
 }
 
 /// Summary row for one recorded run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredRun {
     /// Run identifier.
     pub run_id: String,
@@ -240,7 +240,7 @@ pub struct StoredRun {
 }
 
 /// Page row read back from the store.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredPage {
     /// Normalised page URL.
     pub url: String,
@@ -253,7 +253,7 @@ pub struct StoredPage {
 }
 
 /// Systemic cluster row read back from the store.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredSystemicIssue {
     /// Cluster identifier.
     pub issue_id: String,

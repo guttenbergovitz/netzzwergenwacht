@@ -4,13 +4,15 @@
 //! bounded site-scan tools over line-delimited JSON-RPC on `stdin`/`stdout`.
 
 use std::io::{BufRead as _, Write as _};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::analysis::assessment::{assess_crawl_summary, assess_from_analysers};
-use crate::discovery::CrawlBudget;
-use crate::domain::{AuditTarget, CollectorOutcome, ExecutionBudget, TargetPolicy};
+use crate::discovery::{CrawlBudget, PageCrawlStatus, ResourceKind};
+use crate::domain::{AuditTarget, CollectorOutcome, ExecutionBudget, Severity, TargetPolicy};
+use crate::evidence_store::EvidenceStore;
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -126,8 +128,14 @@ fn err_response(id: Value, code: i64, message: String) -> JsonRpcResponse {
 }
 
 fn mcp_tool_definitions() -> Value {
-    json!([
-        {
+    let mut defs = mcp_live_tool_definitions();
+    defs.extend(mcp_store_tool_definitions());
+    Value::Array(defs)
+}
+
+fn mcp_live_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
             "name": "nzw_validate_url",
             "description": "Validate a target URL against NetzZwergenWacht SSRF and target policies without performing network I/O.",
             "inputSchema": {
@@ -137,8 +145,8 @@ fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["url"]
             }
-        },
-        {
+        }),
+        json!({
             "name": "nzw_audit_url",
             "description": "Run a bounded deterministic audit on a single URL and return prioritised LLM fix prompts.",
             "inputSchema": {
@@ -148,8 +156,8 @@ fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["url"]
             }
-        },
-        {
+        }),
+        json!({
             "name": "nzw_scan_site",
             "description": "Run a bounded same-origin site scan and return grouped fix prompts.",
             "inputSchema": {
@@ -161,8 +169,92 @@ fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["url"]
             }
-        }
-    ])
+        }),
+    ]
+}
+
+fn mcp_store_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "nzw_list_runs",
+            "description": "List recent persisted crawl/audit runs from the local EvidenceStore.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 20 }
+                }
+            }
+        }),
+        json!({
+            "name": "nzw_query_findings",
+            "description": "Query persisted findings for a run_id from EvidenceStore, optionally filtered by page_url or min_severity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "page_url": { "type": "string" },
+                    "min_severity": { "type": "string", "enum": ["critical", "high", "medium", "low", "info"] },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["run_id"]
+            }
+        }),
+        json!({
+            "name": "nzw_query_pages",
+            "description": "Query persisted crawled pages for a run_id from EvidenceStore.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "status": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["run_id"]
+            }
+        }),
+        json!({
+            "name": "nzw_query_resources",
+            "description": "Query persisted subresources for a run_id from EvidenceStore.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["script", "stylesheet", "image"] },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["run_id"]
+            }
+        }),
+        json!({
+            "name": "nzw_query_systemic_issues",
+            "description": "Query systemic defect clusters for a run_id from EvidenceStore.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["run_id"]
+            }
+        }),
+        json!({
+            "name": "nzw_query_graph_results",
+            "description": "Query cross-page ApplicationGraph analyser results for a run_id from EvidenceStore.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "db_path": { "type": "string" }
+                },
+                "required": ["run_id"]
+            }
+        }),
+    ]
 }
 
 fn tool_error_response(id: Value, message: &str) -> JsonRpcResponse {
@@ -180,6 +272,19 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
         return err_response(id, -32602, "Missing tool `name`".to_owned());
     };
     let args = params.get("arguments").unwrap_or(&Value::Null);
+
+    if matches!(
+        name,
+        "nzw_list_runs"
+            | "nzw_query_findings"
+            | "nzw_query_pages"
+            | "nzw_query_resources"
+            | "nzw_query_systemic_issues"
+            | "nzw_query_graph_results"
+    ) {
+        return handle_store_tool_call(id, name, args).await;
+    }
+
     let policy = if allow_private {
         TargetPolicy::AllowPrivate
     } else {
@@ -250,6 +355,121 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
     }
 }
 
+async fn handle_store_tool_call(id: Value, name: &str, args: &Value) -> JsonRpcResponse {
+    let db_path = args
+        .get("db_path")
+        .and_then(Value::as_str)
+        .unwrap_or(".nzw/evidence/evidence.db");
+    let path = Path::new(db_path);
+    if !path.exists() {
+        return tool_error_response(id, &format!("evidence database not found: {db_path}"));
+    }
+    let store = match EvidenceStore::open(path).await {
+        Ok(store) => store,
+        Err(err) => return tool_error_response(id, &format!("failed to open store: {err}")),
+    };
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .and_then(|v| usize::try_from(v).ok())
+        .unwrap_or(25)
+        .clamp(1, 100);
+
+    if name == "nzw_list_runs" {
+        return match store.runs(limit).await {
+            Ok(runs) => json_text_response(id, &runs),
+            Err(err) => tool_error_response(id, &format!("store error: {err}")),
+        };
+    }
+
+    let Some(run_id) = args.get("run_id").and_then(Value::as_str) else {
+        return err_response(id, -32602, "Missing required argument `run_id`".to_owned());
+    };
+
+    match name {
+        "nzw_query_findings" => {
+            let page_url = args.get("page_url").and_then(Value::as_str);
+            let min_sev = args
+                .get("min_severity")
+                .and_then(Value::as_str)
+                .and_then(parse_severity);
+            match store.findings(run_id, page_url, min_sev, limit).await {
+                Ok(rows) => json_text_response(id, &rows),
+                Err(err) => tool_error_response(id, &format!("store error: {err}")),
+            }
+        }
+        "nzw_query_pages" => {
+            let status = args
+                .get("status")
+                .and_then(Value::as_str)
+                .and_then(parse_page_status);
+            match store.pages(run_id, status, limit).await {
+                Ok(rows) => json_text_response(id, &rows),
+                Err(err) => tool_error_response(id, &format!("store error: {err}")),
+            }
+        }
+        "nzw_query_resources" => {
+            let kind = args
+                .get("kind")
+                .and_then(Value::as_str)
+                .and_then(parse_resource_kind);
+            match store.resources(run_id, kind, limit).await {
+                Ok(rows) => json_text_response(id, &rows),
+                Err(err) => tool_error_response(id, &format!("store error: {err}")),
+            }
+        }
+        "nzw_query_systemic_issues" => match store.systemic_issues(run_id, limit).await {
+            Ok(rows) => json_text_response(id, &rows),
+            Err(err) => tool_error_response(id, &format!("store error: {err}")),
+        },
+        "nzw_query_graph_results" => match store.graph_results(run_id).await {
+            Ok(rows) => json_text_response(id, &rows),
+            Err(err) => tool_error_response(id, &format!("store error: {err}")),
+        },
+        other => err_response(id, -32601, format!("Unknown tool: {other}")),
+    }
+}
+
+fn json_text_response<T: Serialize>(id: Value, value: &T) -> JsonRpcResponse {
+    match serde_json::to_string_pretty(value) {
+        Ok(text) => ok_response(id, json!({ "content": [{ "type": "text", "text": text }] })),
+        Err(err) => tool_error_response(id, &format!("failed to serialise response: {err}")),
+    }
+}
+
+fn parse_severity(raw: &str) -> Option<Severity> {
+    match raw.to_ascii_lowercase().as_str() {
+        "critical" => Some(Severity::Critical),
+        "high" => Some(Severity::High),
+        "medium" => Some(Severity::Medium),
+        "low" => Some(Severity::Low),
+        "info" => Some(Severity::Info),
+        _ => None,
+    }
+}
+
+fn parse_page_status(raw: &str) -> Option<PageCrawlStatus> {
+    match raw.to_ascii_lowercase().as_str() {
+        "investigated" => Some(PageCrawlStatus::Investigated),
+        "partially_investigated" => Some(PageCrawlStatus::PartiallyInvestigated),
+        "reused_evidence" => Some(PageCrawlStatus::ReusedEvidence),
+        "skipped_budget" => Some(PageCrawlStatus::SkippedBudget),
+        "excluded" => Some(PageCrawlStatus::Excluded),
+        "unreachable" => Some(PageCrawlStatus::Unreachable),
+        "unknown" => Some(PageCrawlStatus::Unknown),
+        _ => None,
+    }
+}
+
+fn parse_resource_kind(raw: &str) -> Option<ResourceKind> {
+    match raw.to_ascii_lowercase().as_str() {
+        "script" => Some(ResourceKind::Script),
+        "stylesheet" => Some(ResourceKind::Stylesheet),
+        "image" => Some(ResourceKind::Image),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +519,49 @@ mod tests {
         )
         .await;
         assert!(notif.is_none());
+    }
+
+    #[tokio::test]
+    async fn mcp_store_tools_list_and_query_persisted_runs() {
+        let list = handle_mcp_request_line(
+            r#"{"jsonrpc":"2.0","id":10,"method":"tools/list","params":{}}"#,
+            false,
+        )
+        .await
+        .expect("tools/list");
+        for expected in [
+            "nzw_list_runs",
+            "nzw_query_findings",
+            "nzw_query_pages",
+            "nzw_query_resources",
+            "nzw_query_systemic_issues",
+            "nzw_query_graph_results",
+        ] {
+            assert!(list.contains(expected), "missing {expected} in {list}");
+        }
+
+        let dir = std::env::temp_dir().join(format!("nzw-mcp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let db_path = dir.join("evidence.db");
+        let store = EvidenceStore::open(&db_path).await.expect("open store");
+        drop(store);
+
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "nzw_list_runs",
+                "arguments": { "db_path": db_path.to_string_lossy() }
+            }
+        });
+        let reply = handle_mcp_request_line(&req.to_string(), false)
+            .await
+            .expect("runs reply");
+        assert!(reply.contains("\"content\""), "unexpected reply: {reply}");
+        assert!(!reply.contains("\"isError\":true"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
