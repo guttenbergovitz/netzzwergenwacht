@@ -295,7 +295,7 @@ async fn acquire_resource(
     exec_budget: ExecutionBudget,
     policy: TargetPolicy,
     cache: Arc<collection::CrawlHttpCache>,
-) -> ResourceObservation {
+) -> (ResourceObservation, Vec<ResourceRef>) {
     let cap = exec_budget.max_response_bytes.min(RESOURCE_BYTE_CAP);
     let fetch = collection::fetch_resource(
         &reference.url,
@@ -305,10 +305,19 @@ async fn acquire_resource(
         cap,
     )
     .await;
+    let css_deps = if reference.kind == super::ResourceKind::Stylesheet {
+        fetch
+            .body_sample
+            .as_deref()
+            .map(|sample| resources::discover_css_dependencies(&reference.url, sample, policy))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let content_signals = fetch.body_sample.as_deref().map(|sample| {
         resources::inspect_text_resource(reference.kind, fetch.byte_len.unwrap_or(0), sample)
     });
-    ResourceObservation {
+    let obs = ResourceObservation {
         url: reference.url.as_str().to_owned(),
         kind: reference.kind,
         status: if fetch.error.is_some() {
@@ -326,7 +335,8 @@ async fn acquire_resource(
         truncated: fetch.truncated,
         error: fetch.error,
         content_signals,
-    }
+    };
+    (obs, css_deps)
 }
 
 /// Acquires discovered resources with bounded concurrency, never beyond `remaining`.
@@ -334,16 +344,21 @@ async fn acquire_resource(
 /// Returns the observations, the number cancelled at the deadline and the number never scheduled
 /// because the deadline expired first. Nothing is invented for a resource that was not acquired.
 async fn acquire_resources(
-    references: Vec<ResourceRef>,
+    mut references: Vec<ResourceRef>,
     exec_budget: ExecutionBudget,
     policy: TargetPolicy,
     remaining: std::time::Duration,
     global_limit: usize,
     cache: Arc<collection::CrawlHttpCache>,
+    max_resources: usize,
 ) -> (Vec<ResourceObservation>, usize, usize) {
     let deadline = Instant::now() + remaining;
     let mut observations = Vec::new();
-    let mut join: JoinSet<ResourceObservation> = JoinSet::new();
+    let mut seen_urls: HashSet<String> = references
+        .iter()
+        .map(|r| r.url.as_str().to_owned())
+        .collect();
+    let mut join: JoinSet<(ResourceObservation, Vec<ResourceRef>)> = JoinSet::new();
     let mut next = 0usize;
 
     while next < references.len() || !join.is_empty() {
@@ -364,8 +379,16 @@ async fn acquire_resources(
         let Some(joined) = join.join_next().await else {
             break;
         };
-        if let Ok(observation) = joined {
+        if let Ok((observation, deps)) = joined {
             observations.push(observation);
+            for dep in deps {
+                if references.len() >= max_resources {
+                    break;
+                }
+                if seen_urls.insert(dep.url.as_str().to_owned()) {
+                    references.push(dep);
+                }
+            }
         }
     }
 
@@ -835,6 +858,7 @@ pub(super) async fn crawl_concurrently_with_cache(
                 remaining_for_resources,
                 global_limit,
                 Arc::clone(&cache),
+                max_resources,
             )
             .await
         };

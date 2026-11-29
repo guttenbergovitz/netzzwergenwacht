@@ -30,6 +30,8 @@ pub enum ResourceKind {
     Image,
     /// Font preloaded/prefetched via `<link rel="preload" as="font">`.
     Font,
+    /// Web App Manifest referenced by `<link rel="manifest">`.
+    Manifest,
 }
 
 impl ResourceKind {
@@ -41,6 +43,7 @@ impl ResourceKind {
             Self::Stylesheet => "stylesheet",
             Self::Image => "image",
             Self::Font => "font",
+            Self::Manifest => "manifest",
         }
     }
 }
@@ -80,6 +83,131 @@ pub enum ResourceStatus {
     Failed,
     /// Never acquired because the crawl deadline or resource bound was reached.
     SkippedBudget,
+}
+
+/// Extracts same-origin CSS `@import` stylesheets and `@font-face` font URLs
+/// from a CSS body sample resolved against `css_url`.
+#[must_use]
+pub fn discover_css_dependencies(
+    css_url: &AuditTarget,
+    css_sample: &str,
+    policy: TargetPolicy,
+) -> Vec<ResourceRef> {
+    let Ok(base) = Url::parse(css_url.as_str()) else {
+        return Vec::new();
+    };
+    let base_origin = Origin::from_target(css_url);
+    let mut seen = std::collections::HashSet::new();
+    let mut deps = Vec::new();
+
+    for line in css_sample.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("@import")
+            && let Some(raw_url) = extract_css_url_token(trimmed)
+        {
+            push_css_dep(
+                &base,
+                &base_origin,
+                raw_url,
+                ResourceKind::Stylesheet,
+                policy,
+                &mut seen,
+                &mut deps,
+            );
+        }
+    }
+
+    let lower_all = css_sample.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel_idx) = lower_all[cursor..].find("@font-face") {
+        let start = cursor + rel_idx;
+        let Some(open_rel) = lower_all[start..].find('{') else {
+            break;
+        };
+        let block_start = start + open_rel + 1;
+        let Some(close_rel) = lower_all[block_start..].find('}') else {
+            break;
+        };
+        let block = &css_sample[block_start..block_start + close_rel];
+        let mut url_cursor = 0usize;
+        while let Some(u_rel) = block[url_cursor..].to_ascii_lowercase().find("url(") {
+            let u_start = url_cursor + u_rel;
+            if let Some(raw_url) = extract_css_url_token(&block[u_start..]) {
+                push_css_dep(
+                    &base,
+                    &base_origin,
+                    raw_url,
+                    ResourceKind::Font,
+                    policy,
+                    &mut seen,
+                    &mut deps,
+                );
+            }
+            url_cursor = u_start + 4;
+        }
+        cursor = block_start + close_rel + 1;
+    }
+
+    deps
+}
+
+fn extract_css_url_token(snippet: &str) -> Option<&str> {
+    let lower = snippet.to_ascii_lowercase();
+    if let Some(idx) = lower.find("url(") {
+        let rest = &snippet[idx + 4..];
+        let end = rest.find(')')?;
+        let inner = rest[..end]
+            .trim()
+            .trim_matches(|c| c == '\'' || c == '"')
+            .trim();
+        if !inner.is_empty() {
+            return Some(inner);
+        }
+    }
+    for quote in ['"', '\''] {
+        if let Some(start) = snippet.find(quote) {
+            let rest = &snippet[start + 1..];
+            if let Some(end) = rest.find(quote) {
+                let inner = rest[..end].trim();
+                if !inner.is_empty() {
+                    return Some(inner);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn push_css_dep(
+    base: &Url,
+    base_origin: &Origin,
+    raw: &str,
+    kind: ResourceKind,
+    policy: TargetPolicy,
+    seen: &mut std::collections::HashSet<String>,
+    deps: &mut Vec<ResourceRef>,
+) {
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("data:") || lower.starts_with("blob:") || lower.starts_with('#') {
+        return;
+    }
+    let Ok(mut resolved) = base.join(raw) else {
+        return;
+    };
+    resolved.set_fragment(None);
+    if !matches!(resolved.scheme(), "http" | "https") {
+        return;
+    }
+    let Ok(target) = AuditTarget::parse(resolved.as_str(), policy) else {
+        return;
+    };
+    if Origin::from_target(&target) != *base_origin {
+        return;
+    }
+    if seen.insert(target.as_str().to_owned()) {
+        deps.push(ResourceRef { url: target, kind });
+    }
 }
 
 /// Compact content-level signals extracted from a bounded JS/CSS body sample
@@ -213,6 +341,18 @@ pub fn discover_page_resources(
                 .font_urls
                 .iter()
                 .map(|url| (url.as_str(), ResourceKind::Font)),
+        )
+        .chain(
+            observations
+                .srcset_urls
+                .iter()
+                .map(|url| (url.as_str(), ResourceKind::Image)),
+        )
+        .chain(
+            observations
+                .manifest_urls
+                .iter()
+                .map(|url| (url.as_str(), ResourceKind::Manifest)),
         );
 
     for (raw, kind) in candidates {
@@ -332,6 +472,7 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
             ResourceKind::Stylesheet => 102_400,
             ResourceKind::Image => 512_000,
             ResourceKind::Font => 307_200,
+            ResourceKind::Manifest => 65_536,
         };
         if bytes > size_limit {
             buckets
@@ -625,6 +766,7 @@ fn content_type_matches_kind(kind: ResourceKind, ct: &str) -> bool {
                 || ct.contains("vnd.ms-fontobject")
                 || ct.contains("octet-stream")
         }
+        ResourceKind::Manifest => ct.contains("json"),
     }
 }
 
@@ -643,7 +785,7 @@ fn is_legacy_asset(kind: ResourceKind, ct: &str, bytes: u64) -> bool {
                 || ct.contains("font/sfnt")
                 || ct.contains("vnd.ms-fontobject")
         }
-        ResourceKind::Script | ResourceKind::Stylesheet => false,
+        ResourceKind::Script | ResourceKind::Stylesheet | ResourceKind::Manifest => false,
     }
 }
 
@@ -866,5 +1008,46 @@ mod tests {
         assert!(ids.contains(&RULE_RESOURCE_UNMINIFIED), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_FONT_DISPLAY), "{ids:?}");
+    }
+
+    #[test]
+    fn discovers_srcset_manifest_and_css_import_and_font_dependencies() {
+        let base = target("https://example.org/");
+        let obs = DocumentObservations::from_html(
+            r#"<html><head>
+                <link rel="manifest" href="/app.webmanifest">
+            </head><body>
+                <picture>
+                    <source srcset="/hero.avif 1x, /hero@2x.avif 2x">
+                    <img src="/hero.jpg" srcset="/hero-sm.jpg 480w, /hero-lg.jpg 1200w" alt="Hero">
+                </picture>
+            </body></html>"#,
+        );
+        let (refs, _) = discover_page_resources(&base, &obs, TargetPolicy::PublicOnly);
+        let urls: Vec<&str> = refs.iter().map(|r| r.url.as_str()).collect();
+        assert!(urls.contains(&"https://example.org/app.webmanifest"));
+        assert!(urls.contains(&"https://example.org/hero-sm.jpg"));
+        assert!(urls.contains(&"https://example.org/hero@2x.avif"));
+
+        let css_url = target("https://example.org/styles/main.css");
+        let css = r#"
+            @import "./tokens.css";
+            @font-face {
+                font-family: "Inter";
+                src: url("/fonts/inter.woff2") format("woff2"), url("https://cdn.other.example/x.woff2");
+            }
+        "#;
+        let deps = discover_css_dependencies(&css_url, css, TargetPolicy::PublicOnly);
+        assert_eq!(deps.len(), 2, "{deps:?}");
+        assert_eq!(
+            deps[0].url.as_str(),
+            "https://example.org/styles/tokens.css"
+        );
+        assert_eq!(deps[0].kind, ResourceKind::Stylesheet);
+        assert_eq!(
+            deps[1].url.as_str(),
+            "https://example.org/fonts/inter.woff2"
+        );
+        assert_eq!(deps[1].kind, ResourceKind::Font);
     }
 }

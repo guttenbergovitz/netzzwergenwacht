@@ -322,6 +322,10 @@ pub struct DocumentObservations {
     pub stylesheets: Vec<StylesheetObs>,
     /// Observed `<link rel="preload" as="font">` / `prefetch` font URLs.
     pub font_urls: Vec<String>,
+    /// Candidate image URLs extracted from `<img srcset>` and `<picture><source srcset>`.
+    pub srcset_urls: Vec<String>,
+    /// Web App Manifest URLs from `<link rel="manifest" href="...">`.
+    pub manifest_urls: Vec<String>,
     /// Observed `<form>` elements.
     pub forms: Vec<FormObs>,
     /// Whether a skip-navigation link (`<a href="#...">` early in the document) is present.
@@ -711,6 +715,14 @@ fn extract_scripts_and_styles(doc: &Html, obs: &mut DocumentObservations) {
             }
         }
     }
+
+    if let Ok(manifest_sel) = Selector::parse(r#"link[rel="manifest"][href]"#) {
+        for el in doc.select(&manifest_sel) {
+            if let Some(href) = non_empty_attr(&el, "href") {
+                obs.manifest_urls.push(href);
+            }
+        }
+    }
 }
 
 /// Counts consent-API markers in one inline script's text, saturating per kind.
@@ -791,9 +803,32 @@ fn extract_landmarks(doc: &Html, obs: &mut DocumentObservations) {
     };
 }
 
+fn push_srcset_urls(raw: &str, out: &mut Vec<String>) {
+    for entry in raw.split(',') {
+        if let Some(url) = entry.split_whitespace().next()
+            && !url.is_empty()
+        {
+            out.push(url.to_owned());
+        }
+    }
+}
+
+fn extract_picture_srcsets(doc: &Html, out: &mut Vec<String>) {
+    if let Ok(source_sel) = Selector::parse("picture source[srcset]") {
+        for el in doc.select(&source_sel) {
+            if let Some(srcset) = non_empty_attr(&el, "srcset") {
+                push_srcset_urls(&srcset, out);
+            }
+        }
+    }
+}
+
 fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
     if let Ok(img_sel) = Selector::parse("img") {
         for el in doc.select(&img_sel) {
+            if let Some(srcset) = non_empty_attr(&el, "srcset") {
+                push_srcset_urls(&srcset, &mut obs.srcset_urls);
+            }
             let has_srcset = non_empty_attr(&el, "srcset").is_some()
                 || has_ancestor_with_selector(&el, "picture", "source[srcset]");
             obs.images.push(ImageObs {
@@ -806,6 +841,7 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
             });
         }
     }
+    extract_picture_srcsets(doc, &mut obs.srcset_urls);
 
     if let Ok(svg_sel) = Selector::parse("svg") {
         let mut seen_svgs: HashSet<String> = HashSet::new();

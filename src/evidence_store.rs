@@ -2064,6 +2064,7 @@ const fn resource_kind_label(kind: ResourceKind) -> &'static str {
         ResourceKind::Stylesheet => "stylesheet",
         ResourceKind::Image => "image",
         ResourceKind::Font => "font",
+        ResourceKind::Manifest => "manifest",
     }
 }
 
@@ -2073,6 +2074,7 @@ fn resource_kind_from_label(label: &str) -> Option<ResourceKind> {
         "stylesheet" => Some(ResourceKind::Stylesheet),
         "image" => Some(ResourceKind::Image),
         "font" => Some(ResourceKind::Font),
+        "manifest" => Some(ResourceKind::Manifest),
         _ => None,
     }
 }
