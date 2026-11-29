@@ -559,7 +559,10 @@ pub async fn fetch_robots_with_evidence(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             match data.status_code {
                 200..=299 => {
-                    let sitemaps = super::parse_robots_sitemaps(&data.body_text, seed, policy);
+                    let effective_base =
+                        super::effective_canonical_base(seed, &data.final_url, policy);
+                    let sitemaps =
+                        super::parse_robots_sitemaps(&data.body_text, &effective_base, policy);
                     let evidence = RobotsEvidence::parse(&data.body_text, Some(data.status_code));
                     (
                         RobotsOutcome::Observed,

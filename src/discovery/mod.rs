@@ -417,6 +417,51 @@ pub struct CrawlSummary {
     pub page_diagnostics: Vec<PageDiagnostics>,
 }
 
+/// Returns `true` when `resolved` stays within the same canonical origin as
+/// `requested`, allowing `apex <-> www` host aliases and `http -> https`
+/// upgrades on the same (or `apex <-> www`) host with default/matching ports.
+#[must_use]
+pub(crate) fn is_canonical_origin_alias(requested: &AuditTarget, resolved: &AuditTarget) -> bool {
+    if Origin::from_target(requested) == Origin::from_target(resolved) {
+        return true;
+    }
+    let (Ok(req), Ok(res)) = (
+        Url::parse(requested.as_str()),
+        Url::parse(resolved.as_str()),
+    ) else {
+        return false;
+    };
+    let scheme_ok =
+        req.scheme() == res.scheme() || (req.scheme() == "http" && res.scheme() == "https");
+    if !scheme_ok {
+        return false;
+    }
+    if req.port_or_known_default() != res.port_or_known_default()
+        && !(req.port().is_none() && res.port().is_none())
+    {
+        return false;
+    }
+    let (Some(asked_host), Some(final_host)) = (req.host_str(), res.host_str()) else {
+        return false;
+    };
+    let asked = asked_host.to_ascii_lowercase();
+    let landed = final_host.to_ascii_lowercase();
+    asked == landed || landed == format!("www.{asked}") || asked == format!("www.{landed}")
+}
+
+/// Resolves the effective origin base for parsing sitemaps/robots after redirects:
+/// promotes `final_url` when it is a canonical alias of `requested`.
+pub(crate) fn effective_canonical_base(
+    requested: &AuditTarget,
+    final_url: &str,
+    policy: TargetPolicy,
+) -> AuditTarget {
+    AuditTarget::parse(final_url, policy)
+        .ok()
+        .filter(|resolved| is_canonical_origin_alias(requested, resolved))
+        .unwrap_or_else(|| requested.clone())
+}
+
 /// Extracts normalised, deduplicated, same-origin [`AuditTarget`] links from `obs`.
 #[must_use]
 pub fn discover_same_origin_links(
@@ -1114,9 +1159,7 @@ pub async fn seed_sitemap_urls_and_evidence_with_robots(
         roots.push(sm_target);
     }
     for sm in robots_sitemaps {
-        if Origin::from_target(sm) == Origin::from_target(seed)
-            && seen_roots.insert(sm.as_str().to_owned())
-        {
+        if is_canonical_origin_alias(seed, sm) && seen_roots.insert(sm.as_str().to_owned()) {
             roots.push(sm.clone());
         }
     }
@@ -1165,12 +1208,13 @@ async fn collect_child_sitemaps(
         if !(200..=299).contains(&data.status_code) {
             continue;
         }
+        let effective_base = effective_canonical_base(seed, &data.final_url, policy);
         evidences.push(sitemap::SitemapEvidence::parse(
             &data.body_text,
-            seed,
+            &effective_base,
             policy,
         ));
-        let child_indices = parse_sitemap_index_urls(&data.body_text, seed, policy);
+        let child_indices = parse_sitemap_index_urls(&data.body_text, &effective_base, policy);
         if !child_indices.is_empty() && depth < MAX_SITEMAP_INDEX_DEPTH {
             for child in child_indices {
                 if visited_sitemaps.insert(child.as_str().to_owned()) {
@@ -1178,7 +1222,7 @@ async fn collect_child_sitemaps(
                 }
             }
         }
-        for u in parse_sitemap_urls(&data.body_text, seed, policy) {
+        for u in parse_sitemap_urls(&data.body_text, &effective_base, policy) {
             if visited_urls.insert(u.as_str().to_owned()) {
                 all_urls.push(u);
             }
@@ -1692,5 +1736,24 @@ mod tests {
         assert_eq!(issues[0].severity, Severity::High);
         assert_eq!(issues[0].shared_cause_confidence, Confidence::High);
         assert!(issues[0].summary.contains("HTTP 500"));
+    }
+
+    #[test]
+    fn canonical_origin_alias_allows_apex_www_and_http_upgrade_only() {
+        let apex = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let www =
+            AuditTarget::parse("https://www.example.org/home", TargetPolicy::PublicOnly).unwrap();
+        let http_apex =
+            AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let sub =
+            AuditTarget::parse("https://blog.example.org/", TargetPolicy::PublicOnly).unwrap();
+        let foreign =
+            AuditTarget::parse("https://other.example/", TargetPolicy::PublicOnly).unwrap();
+
+        assert!(is_canonical_origin_alias(&apex, &www));
+        assert!(is_canonical_origin_alias(&www, &apex));
+        assert!(is_canonical_origin_alias(&http_apex, &www));
+        assert!(!is_canonical_origin_alias(&apex, &sub));
+        assert!(!is_canonical_origin_alias(&apex, &foreign));
     }
 }

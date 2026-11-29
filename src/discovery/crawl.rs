@@ -157,7 +157,8 @@ fn outcome_from_snapshot(
             let effective_target =
                 AuditTarget::parse(&data.final_url, policy).unwrap_or_else(|_| target.clone());
             let same_origin_as_requested = super::Origin::from_target(&effective_target)
-                == super::Origin::from_target(&target);
+                == super::Origin::from_target(&target)
+                || (depth == 0 && super::is_canonical_origin_alias(&target, &effective_target));
             let observations = DocumentObservations::from_html(&data.body_text);
             let page_type = classify_page(&effective_target, &observations);
             let graph_input =
