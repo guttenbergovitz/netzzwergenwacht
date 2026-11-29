@@ -1372,17 +1372,32 @@ fn check_exposed_secrets(
 
     let mut matched = Vec::new();
     let body = &http.body_text;
-    if body.contains("-----BEGIN RSA PRIVATE KEY-----")
-        || body.contains("-----BEGIN EC PRIVATE KEY-----")
-        || body.contains("-----BEGIN OPENSSH PRIVATE KEY-----")
-    {
+    let private_keys = [
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "-----BEGIN EC PRIVATE KEY-----",
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "-----BEGIN PRIVATE KEY-----",
+    ];
+    if private_keys.iter().any(|marker| body.contains(marker)) {
         matched.push("private_key_block");
     }
-    if body.contains("sk_live_") {
-        matched.push("stripe_live_secret_prefix");
-    }
-    if body.contains("ghp_") {
-        matched.push("github_pat_prefix");
+    let token_prefixes: &[(&str, usize, &str)] = &[
+        ("sk_live_", 16, "stripe_live_secret_prefix"),
+        ("rk_live_", 16, "stripe_restricted_key_prefix"),
+        ("ghp_", 16, "github_pat_prefix"),
+        ("gho_", 16, "github_oauth_prefix"),
+        ("github_pat_", 20, "github_fine_grained_pat"),
+        ("sk-proj-", 20, "openai_project_secret_key"),
+        ("sk-ant-api", 20, "anthropic_api_key"),
+        ("AIza", 30, "google_api_key"),
+        ("xoxb-", 16, "slack_bot_token"),
+        ("xoxp-", 16, "slack_user_token"),
+        ("SG.", 20, "sendgrid_api_key"),
+    ];
+    for &(prefix, min_suffix, label) in token_prefixes {
+        if has_token_with_prefix(body, prefix, min_suffix) {
+            matched.push(label);
+        }
     }
     if let Some(idx) = body.find("AKIA") {
         let rest = &body[idx + 4..];
@@ -1425,6 +1440,22 @@ fn check_exposed_secrets(
             evidence_level: EvidenceLevel::Source,
         });
     }
+}
+
+fn has_token_with_prefix(body: &str, prefix: &str, min_suffix: usize) -> bool {
+    let mut cursor = 0usize;
+    while let Some(rel) = body[cursor..].find(prefix) {
+        let after = &body[cursor + rel + prefix.len()..];
+        let token_len = after
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'-' | b'.'))
+            .count();
+        if token_len >= min_suffix {
+            return true;
+        }
+        cursor += rel + prefix.len();
+    }
+    false
 }
 
 fn check_cross_origin_isolation(

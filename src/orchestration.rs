@@ -944,4 +944,115 @@ mod tests {
             "completed scan should clear checkpoint"
         );
     }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                        .await
+                        .unwrap_or(0);
+                    let req_head = String::from_utf8_lossy(&buf[..n]);
+                    let has_inm = req_head
+                        .lines()
+                        .any(|l| l.to_ascii_lowercase().starts_with("if-none-match:"));
+                    let resp = if req_head.starts_with("GET /robots.txt") {
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 26\r\n\r\nUser-agent: *\nAllow: /\n"
+                            .to_owned()
+                    } else if req_head.starts_with("GET /app.css") {
+                        let css = "body { color: #111; }";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nETag: \"css-v1\"\r\nContent-Length: {}\r\n\r\n{css}",
+                            css.len()
+                        )
+                    } else if has_inm {
+                        "HTTP/1.1 304 Not Modified\r\nETag: \"page-v1\"\r\n\r\n".to_owned()
+                    } else if req_head.starts_with("GET /about") {
+                        let html = "<!doctype html><html lang=\"en\"><head><title>About Us</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><h1>About</h1></body></html>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nETag: \"page-v1\"\r\nContent-Length: {}\r\n\r\n{html}",
+                            html.len()
+                        )
+                    } else {
+                        let html = "<!doctype html><html lang=\"en\"><head><title>Home Page</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><h1>Home</h1><a href=\"/about\">About</a></body></html>";
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nETag: \"page-v1\"\r\nContent-Length: {}\r\n\r\n{html}",
+                            html.len()
+                        )
+                    };
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-cold-warm-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let target =
+            AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+        let req = ScanExecutionRequest {
+            target: target.clone(),
+            crawl_budget: CrawlBudget {
+                max_pages: 5,
+                max_depth: 2,
+                max_duration: Duration::from_secs(5),
+            },
+            exec_budget: ExecutionBudget {
+                audit_timeout: Duration::from_secs(5),
+                http_timeout: Duration::from_secs(2),
+                max_redirects: 2,
+                max_response_bytes: 64 * 1024,
+                max_concurrency: 2,
+            },
+            policy: TargetPolicy::AllowPrivate,
+            strategy: CrawlStrategy::Http,
+            rule_selection: RuleSelection::default(),
+            use_cache: true,
+            auto_instruments: false,
+            browser_sample: 0,
+            check_external: false,
+            evidence_dir: dir.clone(),
+        };
+
+        let cold = execute_scan(&req).await;
+        assert_eq!(cold.summary.pages.len(), 2);
+        persist_crawl_run(
+            &default_evidence_db_path(Some(&dir)),
+            "cold-1",
+            target.as_str(),
+            &cold.summary,
+            1_700_000_000,
+        )
+        .await
+        .unwrap();
+
+        let warm = execute_scan(&req).await;
+        let cold_urls: Vec<&str> = cold.summary.pages.iter().map(|p| p.url.as_str()).collect();
+        let warm_urls: Vec<&str> = warm.summary.pages.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(cold_urls, warm_urls);
+        assert_eq!(
+            cold.summary.page_diagnostics.len(),
+            warm.summary.page_diagnostics.len()
+        );
+        assert_eq!(cold.summary.page_resources, warm.summary.page_resources);
+        assert_eq!(cold.summary.resources.len(), warm.summary.resources.len());
+        assert_eq!(
+            cold.summary.systemic_issues.len(),
+            warm.summary.systemic_issues.len()
+        );
+    }
 }
