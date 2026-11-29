@@ -33,6 +33,7 @@ const RULE_BEHAVIOURAL: &str = "a11y.behavioural.keyboard_and_focus";
 const RULE_DOC_TITLE_PRESENCE: &str = "a11y.doc.title_presence";
 const RULE_GENERIC_PAGE_TITLE: &str = "a11y.doc.generic_page_title";
 const RULE_ARIA_SPEC_COMPLIANCE: &str = "a11y.aria.spec_compliance";
+const RULE_LABEL_IN_NAME: &str = "a11y.interactive.label_in_name";
 const RULE_AX_HIGH_IGNORED_RATIO: &str = "a11y.ax.high_ignored_ratio";
 const RULE_BEHAVIOURAL_FOCUS_TRAP: &str = "a11y.behavioural.focus_trap";
 const RULE_BEHAVIOURAL_FOCUS_INDICATOR: &str = "a11y.behavioural.missing_focus_indicator";
@@ -61,6 +62,7 @@ pub const SOURCE_RULES: &[&str] = &[
     RULE_DOC_TITLE_PRESENCE,
     RULE_GENERIC_PAGE_TITLE,
     RULE_ARIA_SPEC_COMPLIANCE,
+    RULE_LABEL_IN_NAME,
 ];
 
 /// Evaluates source-level accessibility checks and records higher-level gaps.
@@ -106,6 +108,7 @@ pub fn analyse_with_browser(
     check_ambiguous_links(obs, &mut findings, &mut checks);
     check_doc_title_accessibility(obs, &mut findings, &mut checks);
     check_aria_spec_compliance(obs, &mut findings, &mut checks);
+    check_label_in_name(obs, &mut findings, &mut checks);
 
     check_axe_violations(axe, &mut findings, &mut checks);
     check_ax_tree(browser, &mut findings, &mut checks);
@@ -883,6 +886,12 @@ fn check_aria_spec_compliance(
     }
 
     let mut refs = Vec::new();
+    if obs.aria_validation.body_aria_hidden {
+        refs.push(EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            "body_aria_hidden=<body aria-hidden=\"true\">".to_owned(),
+        ));
+    }
     for (tag, role) in obs.aria_validation.invalid_roles.iter().take(4) {
         refs.push(EvidenceRef::new(
             EvidenceSource::HttpBody,
@@ -901,6 +910,24 @@ fn check_aria_spec_compliance(
             format!("unknown_aria_attr=<{tag} {attr}>"),
         ));
     }
+    for (tag, attr, val) in obs.aria_validation.invalid_attr_values.iter().take(4) {
+        refs.push(EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("invalid_attr_value=<{tag} {attr}=\"{val}\">"),
+        ));
+    }
+    for (tag, role, parent) in obs.aria_validation.missing_required_parents.iter().take(4) {
+        refs.push(EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("missing_parent=<{tag} role=\"{role}\"> requires {parent}"),
+        ));
+    }
+
+    let severity = if obs.aria_validation.body_aria_hidden {
+        Severity::High
+    } else {
+        Severity::Medium
+    };
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
@@ -908,23 +935,84 @@ fn check_aria_spec_compliance(
         category: FindingCategory::Accessibility,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
-        severity: Severity::Medium,
+        severity,
         confidence: Confidence::High,
         title: format!("WAI-ARIA 1.2 role/attribute conformance issues ({total})"),
         summary: format!(
-            "Observed {} invalid role(s), {} missing required ARIA attribute(s), and {} unrecognised `aria-*` attribute(s).",
+            "Observed {} invalid role(s), {} missing required attribute(s), {} unknown `aria-*` attribute(s), {} invalid attribute value(s), {} missing required parent role(s){}.",
             obs.aria_validation.invalid_roles.len(),
             obs.aria_validation.missing_required_attrs.len(),
             obs.aria_validation.unknown_aria_attrs.len(),
+            obs.aria_validation.invalid_attr_values.len(),
+            obs.aria_validation.missing_required_parents.len(),
+            if obs.aria_validation.body_aria_hidden {
+                ", and `aria-hidden=\"true\"` on `<body>`"
+            } else {
+                ""
+            },
         ),
         evidence_refs: refs,
         remediation: Some(
-            "Use valid WAI-ARIA 1.2 role tokens, supply required state attributes for widget roles, and remove typoed `aria-*` attributes."
+            "Use valid WAI-ARIA 1.2 roles, attribute names and values, required parent/child containers, and never set `aria-hidden=\"true\"` on `<body>`."
                 .to_owned(),
         ),
     });
     checks.push(CheckStatus::Failed {
         rule_id: RuleId(RULE_ARIA_SPEC_COMPLIANCE.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
+}
+
+fn check_label_in_name(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mismatches = &obs.aria_validation.label_in_name_mismatches;
+    let rule_id = RuleId(RULE_LABEL_IN_NAME.to_owned());
+    if mismatches.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let refs: Vec<EvidenceRef> = mismatches
+        .iter()
+        .take(5)
+        .map(|(tag, visible, label)| {
+            EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("<{tag}> visible=\"{visible}\" aria-label=\"{label}\""),
+            )
+        })
+        .collect();
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: rule_id.clone(),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!(
+            "Interactive controls violate WCAG Label in Name ({})",
+            mismatches.len()
+        ),
+        summary: format!(
+            "{} interactive control(s) have an `aria-label` that does not contain their visible text label.",
+            mismatches.len()
+        ),
+        evidence_refs: refs,
+        remediation: Some(
+            "Ensure `aria-label` on buttons and links starts with or contains the visible text label."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id,
         evidence_level: EvidenceLevel::Source,
     });
 }
