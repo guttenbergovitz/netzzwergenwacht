@@ -1604,6 +1604,7 @@ async fn handle_http_send_error(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 async fn execute_bounded_get(
     initial_target: &AuditTarget,
     budget: &ExecutionBudget,
@@ -1613,6 +1614,8 @@ async fn execute_bounded_get(
     let started = Instant::now();
     let mut current_target = initial_target.clone();
     let mut redirect_chain = Vec::new();
+    let mut last_dns_elapsed_ms: Option<u64> = None;
+    let mut last_pinned_addrs: Option<Vec<SocketAddr>> = None;
 
     loop {
         let client = match source {
@@ -1626,7 +1629,11 @@ async fn execute_bounded_get(
                     ClientSource::FreshWithUserAgent(ua) => ua,
                     _ => USER_AGENT,
                 };
+                let dns_started = Instant::now();
                 let pinned_addrs = resolve_and_validate(&current_target, policy).await?;
+                last_dns_elapsed_ms =
+                    Some(u64::try_from(dns_started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                last_pinned_addrs = Some(pinned_addrs.clone());
                 let host_for_pin = strip_ipv6_brackets(current_target.host());
                 build_pinned_client_with_ua(host_for_pin, &pinned_addrs, budget.http_timeout, ua)?
             }
@@ -1688,7 +1695,16 @@ async fn execute_bounded_get(
             })
             .collect();
 
-        let tls = extract_tls_evidence(&current_target, &response, captured_now_i64());
+        let tls = enrich_tls_evidence(
+            &current_target,
+            &response,
+            last_dns_elapsed_ms,
+            last_pinned_addrs
+                .as_deref()
+                .and_then(|a| a.first().copied()),
+            budget.http_timeout,
+        )
+        .await;
 
         let body_cap = if is_non_textual_content_type(&headers) {
             0
@@ -1956,6 +1972,29 @@ fn captured_now_i64() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
+async fn enrich_tls_evidence(
+    target: &AuditTarget,
+    response: &reqwest::Response,
+    dns_elapsed_ms: Option<u64>,
+    pinned_addr: Option<SocketAddr>,
+    http_timeout: std::time::Duration,
+) -> CollectorOutcome<TlsEvidence> {
+    let mut tls = extract_tls_evidence(target, response, captured_now_i64());
+    if let CollectorOutcome::Captured { data } = &mut tls {
+        data.dns_elapsed_ms = dns_elapsed_ms;
+        if let Some(addr) = pinned_addr {
+            let probe_timeout = http_timeout.min(std::time::Duration::from_secs(2));
+            if let Some((proto, cipher)) =
+                probe_tls_handshake(addr, strip_ipv6_brackets(target.host()), probe_timeout).await
+            {
+                data.protocol_version = Some(proto);
+                data.negotiated_cipher = Some(cipher);
+            }
+        }
+    }
+    tls
+}
+
 fn extract_tls_evidence(
     target: &AuditTarget,
     response: &reqwest::Response,
@@ -2025,6 +2064,9 @@ fn extract_tls_evidence(
                     caa_records: Vec::new(),
                     caa_query_succeeded: false,
                     caa_lookup_outcome: CaaLookupOutcome::NotAttempted,
+                    protocol_version: None,
+                    negotiated_cipher: None,
+                    dns_elapsed_ms: None,
                 },
             }
         }
@@ -2066,6 +2108,151 @@ fn strip_ipv6_brackets(host: &str) -> &str {
     host.strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
         .unwrap_or(host)
+}
+
+/// Performs a bounded pure-Rust TLS `ClientHello`/`ServerHello` probe against
+/// an already-pinned [`SocketAddr`] to extract `(protocol_version, cipher_suite)`.
+async fn probe_tls_handshake(
+    addr: SocketAddr,
+    sni_host: &str,
+    timeout: std::time::Duration,
+) -> Option<(String, String)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let hello = build_client_hello(sni_host);
+    let mut stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    tokio::time::timeout(timeout, stream.write_all(&hello))
+        .await
+        .ok()?
+        .ok()?;
+    let mut buf = [0u8; 2048];
+    let n = tokio::time::timeout(timeout, stream.read(&mut buf))
+        .await
+        .ok()?
+        .ok()?;
+    parse_server_hello(&buf[..n])
+}
+
+fn build_client_hello(sni_host: &str) -> Vec<u8> {
+    let mut exts = Vec::new();
+    // SNI extension (0x0000) when host is a DNS name.
+    if !sni_host.is_empty() && sni_host.parse::<std::net::IpAddr>().is_err() {
+        let host_bytes = sni_host.as_bytes();
+        let entry_len = u16::try_from(host_bytes.len()).unwrap_or(0);
+        let list_len = entry_len + 3;
+        let ext_len = list_len + 2;
+        exts.extend_from_slice(&0x0000_u16.to_be_bytes());
+        exts.extend_from_slice(&ext_len.to_be_bytes());
+        exts.extend_from_slice(&list_len.to_be_bytes());
+        exts.push(0x00); // host_name
+        exts.extend_from_slice(&entry_len.to_be_bytes());
+        exts.extend_from_slice(host_bytes);
+    }
+    // supported_versions extension (0x002b): TLS 1.3 (0x0304), TLS 1.2 (0x0303).
+    exts.extend_from_slice(&[0x00, 0x2b, 0x00, 0x05, 0x04, 0x03, 0x04, 0x03, 0x03]);
+    // signature_algorithms extension (0x000d)
+    exts.extend_from_slice(&[
+        0x00, 0x0d, 0x00, 0x0a, 0x00, 0x08, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x01,
+    ]);
+    // supported_groups extension (0x000a): x25519, secp256r1
+    exts.extend_from_slice(&[0x00, 0x0a, 0x00, 0x06, 0x00, 0x04, 0x00, 0x1d, 0x00, 0x17]);
+
+    let ciphers: &[u16] = &[
+        0x1301, // TLS_AES_128_GCM_SHA256
+        0x1302, // TLS_AES_256_GCM_SHA384
+        0x1303, // TLS_CHACHA20_POLY1305_SHA256
+        0xc02b, // TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        0xc02f, // TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        0xc02c, // TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+        0xc030, // TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        0xcca8, // TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+        0xcca9, // TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+    ];
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x03, 0x03]); // legacy_version TLS 1.2
+    body.extend_from_slice(&[0x11; 32]); // random
+    body.push(0x00); // session_id len
+    let cipher_bytes_len = u16::try_from(ciphers.len() * 2).unwrap_or(0);
+    body.extend_from_slice(&cipher_bytes_len.to_be_bytes());
+    for c in ciphers {
+        body.extend_from_slice(&c.to_be_bytes());
+    }
+    body.extend_from_slice(&[0x01, 0x00]); // compression_methods: null
+    let ext_total = u16::try_from(exts.len()).unwrap_or(0);
+    body.extend_from_slice(&ext_total.to_be_bytes());
+    body.extend_from_slice(&exts);
+
+    let body_len = u32::try_from(body.len()).unwrap_or(0);
+    let mut handshake = Vec::with_capacity(4 + body.len());
+    handshake.push(0x01); // ClientHello
+    handshake.extend_from_slice(&body_len.to_be_bytes()[1..4]);
+    handshake.extend_from_slice(&body);
+
+    let rec_len = u16::try_from(handshake.len()).unwrap_or(0);
+    let mut record = Vec::with_capacity(5 + handshake.len());
+    record.extend_from_slice(&[0x16, 0x03, 0x01]); // Handshake, TLS 1.0 record layer
+    record.extend_from_slice(&rec_len.to_be_bytes());
+    record.extend_from_slice(&handshake);
+    record
+}
+
+/// Parses a TLS `ServerHello` record into `(protocol_version, cipher_suite_name)`.
+#[must_use]
+pub fn parse_server_hello(record: &[u8]) -> Option<(String, String)> {
+    if record.len() < 44 || record[0] != 0x16 || record[5] != 0x02 {
+        return None;
+    }
+    // Skip record header (5) + handshake header (4) = 9
+    let mut pos = 9usize;
+    let legacy_version = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
+    pos += 2 + 32; // legacy_version + random
+    let sid_len = usize::from(*record.get(pos)?);
+    pos += 1 + sid_len;
+    let cipher_id = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
+    pos += 2 + 1; // cipher_suite + compression_method
+
+    let mut negotiated_version = legacy_version;
+    if pos + 2 <= record.len() {
+        let ext_len = usize::from(u16::from_be_bytes([record[pos], record[pos + 1]]));
+        pos += 2;
+        let ext_end = (pos + ext_len).min(record.len());
+        while pos + 4 <= ext_end {
+            let ext_type = u16::from_be_bytes([record[pos], record[pos + 1]]);
+            let elen = usize::from(u16::from_be_bytes([record[pos + 2], record[pos + 3]]));
+            pos += 4;
+            if ext_type == 0x002b && elen >= 2 && pos + 2 <= ext_end {
+                negotiated_version = u16::from_be_bytes([record[pos], record[pos + 1]]);
+            }
+            pos += elen;
+        }
+    }
+
+    let proto = match negotiated_version {
+        0x0304 => "TLSv1.3".to_owned(),
+        0x0303 => "TLSv1.2".to_owned(),
+        0x0302 => "TLSv1.1".to_owned(),
+        0x0301 => "TLSv1.0".to_owned(),
+        other => format!("0x{other:04x}"),
+    };
+    Some((proto, cipher_suite_name(cipher_id)))
+}
+
+fn cipher_suite_name(id: u16) -> String {
+    match id {
+        0x1301 => "TLS_AES_128_GCM_SHA256".to_owned(),
+        0x1302 => "TLS_AES_256_GCM_SHA384".to_owned(),
+        0x1303 => "TLS_CHACHA20_POLY1305_SHA256".to_owned(),
+        0xc02b => "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256".to_owned(),
+        0xc02c => "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384".to_owned(),
+        0xc02f => "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".to_owned(),
+        0xc030 => "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384".to_owned(),
+        0xcca8 => "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
+        0xcca9 => "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
+        other => format!("0x{other:04x}"),
+    }
 }
 
 const fn is_redirect_status(status: StatusCode) -> bool {
@@ -2744,5 +2931,43 @@ mod caa_tests {
         assert!(!results[1].broken);
         assert_eq!(results[2].status_code, Some(404));
         assert!(results[2].broken);
+    }
+
+    #[test]
+    fn parses_tls13_and_tls12_server_hello_protocol_and_cipher() {
+        // Synthetic TLS 1.3 ServerHello: legacy 0x0303, cipher 0x1301, supported_versions=0x0304
+        let mut tls13 = vec![0x16, 0x03, 0x03, 0x00, 0x30]; // record header
+        tls13.extend_from_slice(&[0x02, 0x00, 0x00, 0x2c]); // ServerHello handshake header
+        tls13.extend_from_slice(&[0x03, 0x03]); // legacy_version TLS 1.2
+        tls13.extend_from_slice(&[0xAA; 32]); // random
+        tls13.push(0x00); // session_id_len
+        tls13.extend_from_slice(&[0x13, 0x01]); // TLS_AES_128_GCM_SHA256
+        tls13.push(0x00); // compression
+        tls13.extend_from_slice(&[0x00, 0x06]); // extensions len
+        tls13.extend_from_slice(&[0x00, 0x2b, 0x00, 0x02, 0x03, 0x04]); // supported_versions=TLSv1.3
+        assert_eq!(
+            super::parse_server_hello(&tls13),
+            Some(("TLSv1.3".to_owned(), "TLS_AES_128_GCM_SHA256".to_owned()))
+        );
+
+        // Synthetic TLS 1.2 ServerHello: 0x0303, cipher 0xc02f, no extensions
+        let mut tls12 = vec![0x16, 0x03, 0x03, 0x00, 0x2a];
+        tls12.extend_from_slice(&[0x02, 0x00, 0x00, 0x26]);
+        tls12.extend_from_slice(&[0x03, 0x03]);
+        tls12.extend_from_slice(&[0xBB; 32]);
+        tls12.push(0x00);
+        tls12.extend_from_slice(&[0xc0, 0x2f]); // TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        tls12.push(0x00);
+        assert_eq!(
+            super::parse_server_hello(&tls12),
+            Some((
+                "TLSv1.2".to_owned(),
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".to_owned()
+            ))
+        );
+
+        let hello = super::build_client_hello("example.com");
+        assert_eq!(hello[0], 0x16);
+        assert_eq!(hello[5], 0x01);
     }
 }

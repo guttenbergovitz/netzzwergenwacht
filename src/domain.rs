@@ -941,6 +941,15 @@ pub struct TlsEvidence {
     /// Explicit outcome of the DNS CAA lookup, including failure and policy states.
     #[serde(default)]
     pub caa_lookup_outcome: CaaLookupOutcome,
+    /// Negotiated TLS protocol version (for example `"TLSv1.3"` or `"TLSv1.2"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<String>,
+    /// Negotiated TLS cipher suite name (for example `"TLS_AES_128_GCM_SHA256"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negotiated_cipher: Option<String>,
+    /// DNS resolution latency in milliseconds for the target host lookup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns_elapsed_ms: Option<u64>,
 }
 
 /// Outcome of an individual collector stage.

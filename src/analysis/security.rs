@@ -3548,6 +3548,9 @@ mod tests {
                     caa_records: Vec::new(),
                     caa_query_succeeded: false,
                     caa_lookup_outcome: CaaLookupOutcome::NotAttempted,
+                    protocol_version: None,
+                    negotiated_cipher: None,
+                    dns_elapsed_ms: None,
                 },
             }
         } else {
@@ -4016,6 +4019,9 @@ mod tests {
                     caa_records: Vec::new(),
                     caa_query_succeeded: false,
                     caa_lookup_outcome: CaaLookupOutcome::NotAttempted,
+                    protocol_version: None,
+                    negotiated_cipher: None,
+                    dns_elapsed_ms: None,
                 },
                 warnings: vec![
                     "TLS verification failed (CaUsedAsEndEntity); captured via diagnostic probe"

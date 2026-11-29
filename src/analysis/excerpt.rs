@@ -894,6 +894,9 @@ mod tests {
                     caa_records: Vec::new(),
                     caa_query_succeeded: true,
                     caa_lookup_outcome: CaaLookupOutcome::NoRecordsObserved,
+                    protocol_version: None,
+                    negotiated_cipher: None,
+                    dns_elapsed_ms: None,
                 },
             },
             browser: CollectorOutcome::Skipped {

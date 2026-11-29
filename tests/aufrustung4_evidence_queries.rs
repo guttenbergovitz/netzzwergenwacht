@@ -713,6 +713,9 @@ fn tls_evidence() -> TlsEvidence {
         caa_records: vec!["0 issue \"letsencrypt.org\"".to_owned()],
         caa_query_succeeded: true,
         caa_lookup_outcome: netzzwergenwacht::domain::CaaLookupOutcome::NotAttempted,
+        protocol_version: None,
+        negotiated_cipher: None,
+        dns_elapsed_ms: None,
     }
 }
 
