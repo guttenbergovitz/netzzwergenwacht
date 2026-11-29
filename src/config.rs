@@ -290,6 +290,29 @@ pub struct PolicyConfig {
     /// Optional Level 2 collectors (`"browser"`, `"lighthouse"`, `"axe"`) that must
     /// produce `"captured"` evidence for the quality gate to pass.
     pub require_collectors: Vec<String>,
+    /// Optional upper bound on `skipped_checks + unavailable_checks` for coverage-aware gates.
+    #[serde(default)]
+    pub max_skipped_checks: Option<usize>,
+    /// When `true`, fail the release gate if `overall_verdict` is `InsufficientEvidence`.
+    #[serde(default)]
+    pub require_complete_coverage: bool,
+    /// Explicit finding waivers with mandatory expiry timestamps.
+    #[serde(default)]
+    pub waivers: Vec<FindingWaiver>,
+}
+
+/// Time-bounded finding waiver for release quality gates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FindingWaiver {
+    /// Exact rule identifier to waive (for example `"sec.headers.hsts"`).
+    pub rule_id: String,
+    /// Audit-trail justification for waiving this finding.
+    pub reason: String,
+    /// Unix epoch timestamp (seconds) after which this waiver is expired and ignored.
+    pub expires_at_unix_secs: i64,
+    /// Optional target URL prefix restricting where this waiver applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_prefix: Option<String>,
 }
 
 /// Result of evaluating an [`AuditReport`] against a [`PolicyConfig`].
@@ -302,6 +325,12 @@ pub struct PolicyEvaluation {
     /// Multi-dimensional quality assessment underlying this evaluation.
     #[serde(default)]
     pub quality_assessment: Option<crate::analysis::assessment::QualityAssessment>,
+    /// Number of findings suppressed by active (non-expired) waivers.
+    #[serde(default)]
+    pub waived_findings: usize,
+    /// Identifiers of configured waivers that were expired at evaluation time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expired_waivers: Vec<String>,
 }
 
 /// Evaluates `report` against `policy`.
@@ -311,7 +340,23 @@ pub struct PolicyEvaluation {
 /// collection) fails the gate.
 #[must_use]
 pub fn evaluate_policy(report: &AuditReport, policy: &PolicyConfig) -> PolicyEvaluation {
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    evaluate_policy_at(report, policy, now_unix_secs)
+}
+
+/// Evaluates `report` against `policy` at an explicit Unix timestamp (`now_unix_secs`)
+/// so waiver expiry checks are deterministic in tests and offline replay.
+#[must_use]
+pub fn evaluate_policy_at(
+    report: &AuditReport,
+    policy: &PolicyConfig,
+    now_unix_secs: i64,
+) -> PolicyEvaluation {
     let mut violations = Vec::new();
+    let (active_waivers, expired_waivers) =
+        partition_waivers(&policy.waivers, report.target.as_str(), now_unix_secs);
 
     if matches!(report.http, CollectorOutcome::Failed { .. }) {
         violations.push("HTTP collection failed".to_owned());
@@ -321,7 +366,134 @@ pub fn evaluate_policy(report: &AuditReport, policy: &PolicyConfig) -> PolicyEva
         violations.push("HTTP collection was partial (response truncated)".to_owned());
     }
 
-    for req in &policy.require_collectors {
+    check_required_collectors(report, &policy.require_collectors, &mut violations);
+
+    let mut waived_findings = 0usize;
+    let mut unwaived_critical = 0usize;
+    let mut unwaived_high = 0usize;
+    let mut unwaived_actionable = 0usize;
+    let mut unwaived_threshold = 0usize;
+
+    for finding in report.analysers.iter().flat_map(|a| a.findings.iter()) {
+        let is_waived = active_waivers
+            .iter()
+            .any(|w| w.rule_id.trim() == finding.rule_id.0);
+        if is_waived {
+            waived_findings += 1;
+            continue;
+        }
+        if finding.severity == Severity::Critical {
+            unwaived_critical += 1;
+        } else if finding.severity == Severity::High {
+            unwaived_high += 1;
+        }
+        if finding.severity >= Severity::Low {
+            unwaived_actionable += 1;
+        }
+        if policy
+            .fail_on_severity
+            .is_some_and(|threshold| finding.severity >= threshold)
+        {
+            unwaived_threshold += 1;
+        }
+    }
+
+    let has_explicit_thresholds = policy.fail_on_severity.is_some()
+        || policy.max_critical.is_some()
+        || policy.max_high.is_some();
+
+    if let Some(threshold) = policy.fail_on_severity
+        && unwaived_threshold > 0
+    {
+        violations.push(format!(
+            "{unwaived_threshold} findings met or exceeded severity threshold {threshold:?}"
+        ));
+    }
+
+    if let Some(max_crit) = policy.max_critical
+        && unwaived_critical > max_crit
+    {
+        violations.push(format!(
+            "critical findings ({unwaived_critical}) exceeded max_critical ({max_crit})"
+        ));
+    }
+
+    if let Some(max_high) = policy.max_high
+        && unwaived_high > max_high
+    {
+        violations.push(format!(
+            "high findings ({unwaived_high}) exceeded max_high ({max_high})"
+        ));
+    }
+
+    if !has_explicit_thresholds && unwaived_actionable > 0 {
+        violations.push(format!(
+            "{unwaived_actionable} actionable findings detected under default policy"
+        ));
+    }
+
+    let incomplete_checks = report.summary.skipped_checks + report.summary.unavailable_checks;
+    if let Some(max_skipped) = policy.max_skipped_checks
+        && incomplete_checks > max_skipped
+    {
+        violations.push(format!(
+            "incomplete checks ({incomplete_checks} skipped/unavailable) exceeded max_skipped_checks ({max_skipped})"
+        ));
+    }
+
+    let assessment = crate::analysis::assessment::assess_audit_report(report);
+    if policy.require_complete_coverage
+        && assessment.overall_verdict
+            == crate::analysis::assessment::DomainVerdict::InsufficientEvidence
+    {
+        violations.push(
+            "coverage-aware gate failed: overall quality verdict is InsufficientEvidence"
+                .to_owned(),
+        );
+    }
+
+    PolicyEvaluation {
+        passed: violations.is_empty(),
+        violations,
+        quality_assessment: Some(assessment),
+        waived_findings,
+        expired_waivers,
+    }
+}
+
+fn partition_waivers<'a>(
+    waivers: &'a [FindingWaiver],
+    target: &str,
+    now_unix_secs: i64,
+) -> (Vec<&'a FindingWaiver>, Vec<String>) {
+    let mut active = Vec::new();
+    let mut expired = Vec::new();
+    for waiver in waivers {
+        let prefix_matches = waiver
+            .target_prefix
+            .as_deref()
+            .is_none_or(|p| target.starts_with(p));
+        if !prefix_matches {
+            continue;
+        }
+        if waiver.expires_at_unix_secs <= now_unix_secs {
+            expired.push(format!(
+                "{} (expired at {})",
+                waiver.rule_id, waiver.expires_at_unix_secs
+            ));
+        } else {
+            active.push(waiver);
+        }
+    }
+    (active, expired)
+}
+
+fn check_required_collectors(
+    report: &AuditReport,
+    require_collectors: &[String],
+    violations: &mut Vec<String>,
+) {
+    for req in require_collectors {
         let name = req.trim().to_ascii_lowercase();
         if name.is_empty() {
             continue;
@@ -345,62 +517,6 @@ pub fn evaluate_policy(report: &AuditReport, policy: &PolicyConfig) -> PolicyEva
                 ));
             }
         }
-    }
-
-    let has_explicit_thresholds = policy.fail_on_severity.is_some()
-        || policy.max_critical.is_some()
-        || policy.max_high.is_some();
-
-    if let Some(threshold) = policy.fail_on_severity {
-        let count: usize = report
-            .analysers
-            .iter()
-            .flat_map(|a| a.findings.iter())
-            .filter(|f| f.severity >= threshold)
-            .count();
-        if count > 0 {
-            violations.push(format!(
-                "{count} findings met or exceeded severity threshold {threshold:?}"
-            ));
-        }
-    }
-
-    if let Some(max_crit) = policy.max_critical
-        && report.summary.critical_findings > max_crit
-    {
-        violations.push(format!(
-            "critical findings ({}) exceeded max_critical ({max_crit})",
-            report.summary.critical_findings
-        ));
-    }
-
-    if let Some(max_high) = policy.max_high
-        && report.summary.high_findings > max_high
-    {
-        violations.push(format!(
-            "high findings ({}) exceeded max_high ({max_high})",
-            report.summary.high_findings
-        ));
-    }
-
-    if !has_explicit_thresholds {
-        let actionable = report.summary.critical_findings
-            + report.summary.high_findings
-            + report.summary.medium_findings
-            + report.summary.low_findings;
-        if actionable > 0 {
-            violations.push(format!(
-                "{actionable} actionable findings detected under default policy"
-            ));
-        }
-    }
-
-    let quality_assessment = Some(crate::analysis::assessment::assess_audit_report(report));
-
-    PolicyEvaluation {
-        passed: violations.is_empty(),
-        violations,
-        quality_assessment,
     }
 }
 
@@ -1023,6 +1139,78 @@ model = "llama3.2"
         assert_eq!(
             cfg.models.resolve_for_dwarf(DwarfId::Leistungs).model,
             "gpt-4o-mini"
+        );
+    }
+
+    #[test]
+    fn waivers_suppress_findings_until_expiry_and_coverage_gates_enforce_completeness() {
+        let target = AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let snap = EvidenceSnapshot {
+            target,
+            captured_at_unix_secs: 0,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: "http://example.org/".to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: Vec::new(),
+                    elapsed_ms: Measurement::Measured {
+                        value: 10,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 0,
+                    body_truncated: false,
+                    body_text: String::new(),
+                },
+            },
+            tls: CollectorOutcome::Skipped {
+                reason: "http".to_owned(),
+            },
+            browser: CollectorOutcome::Skipped {
+                reason: "not enabled".to_owned(),
+            },
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        };
+        let report = analysis::run_all(&snap);
+
+        // Active waiver suppresses `sec.transport.https`
+        let active_policy = PolicyConfig {
+            fail_on_severity: Some(Severity::High),
+            waivers: vec![FindingWaiver {
+                rule_id: "sec.transport.https".to_owned(),
+                reason: "staging HTTP test".to_owned(),
+                expires_at_unix_secs: 2_000_000_000,
+                target_prefix: Some("http://example.org/".to_owned()),
+            }],
+            ..PolicyConfig::default()
+        };
+        let active_eval = evaluate_policy_at(&report, &active_policy, 1_700_000_000);
+        assert!(active_eval.passed, "{:?}", active_eval.violations);
+        assert_eq!(active_eval.waived_findings, 1);
+        assert_eq!(active_eval.expired_waivers.len(), 0);
+
+        // Expired waiver does NOT suppress the High finding
+        let expired_eval = evaluate_policy_at(&report, &active_policy, 2_100_000_000);
+        assert!(!expired_eval.passed);
+        assert_eq!(expired_eval.waived_findings, 0);
+        assert_eq!(expired_eval.expired_waivers.len(), 1);
+
+        // Coverage-aware gate fails when skipped checks exceed threshold
+        let coverage_policy = PolicyConfig {
+            fail_on_severity: Some(Severity::Critical),
+            max_skipped_checks: Some(0),
+            ..PolicyConfig::default()
+        };
+        let coverage_eval = evaluate_policy_at(&report, &coverage_policy, 1_700_000_000);
+        assert!(!coverage_eval.passed);
+        assert!(
+            coverage_eval
+                .violations
+                .iter()
+                .any(|v| v.contains("max_skipped_checks"))
         );
     }
 }
