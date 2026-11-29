@@ -306,19 +306,44 @@ pub struct PolicyConfig {
 pub struct FindingWaiver {
     /// Exact rule identifier to waive (for example `"sec.headers.hsts"`).
     pub rule_id: String,
-    /// Audit-trail justification for waiving this finding.
+    /// Optional exact finding fingerprint restricting the waiver to one finding instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Optional exact application/seed URL restricting where this waiver applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<String>,
+    /// Optional exact page URL restricting where this waiver applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
+    /// Mandatory non-empty audit-trail justification for waiving this finding.
     pub reason: String,
     /// Unix epoch timestamp (seconds) after which this waiver is expired and ignored.
     pub expires_at_unix_secs: i64,
-    /// Optional target URL prefix restricting where this waiver applies.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub target_prefix: Option<String>,
 }
 
-/// Result of evaluating an [`AuditReport`] against a [`PolicyConfig`].
+/// Canonical release acceptance verdict distinct from raw finding counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcceptanceOutcome {
+    /// All acceptance requirements and coverage gates satisfied.
+    #[default]
+    Pass,
+    /// Confirmed policy violations (unwaived findings or failed required gates).
+    Fail,
+    /// Required discovery, collector, or rule coverage was not established.
+    InsufficientEvidence,
+    /// Execution, transport, or persistence failure prevented an authoritative audit.
+    Error,
+}
+
+/// Result of evaluating an [`AuditReport`] or [`crate::discovery::CrawlSummary`]
+/// against a [`PolicyConfig`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PolicyEvaluation {
-    /// Whether the audit satisfied all configured policy gates.
+    /// Canonical acceptance outcome (`pass`, `fail`, `insufficient_evidence`, `error`).
+    #[serde(default)]
+    pub outcome: AcceptanceOutcome,
+    /// Whether the audit satisfied all configured policy gates (`outcome == Pass`).
     pub passed: bool,
     /// Human-readable gate violations when `passed` is `false`.
     pub violations: Vec<String>,
@@ -355,87 +380,54 @@ pub fn evaluate_policy_at(
     now_unix_secs: i64,
 ) -> PolicyEvaluation {
     let mut violations = Vec::new();
-    let (active_waivers, expired_waivers) =
-        partition_waivers(&policy.waivers, report.target.as_str(), now_unix_secs);
+    let mut coverage_insufficient = false;
+    let mut execution_error = false;
+    let (active_waivers, expired_waivers) = partition_waivers(
+        &policy.waivers,
+        report.target.as_str(),
+        report.target.as_str(),
+        now_unix_secs,
+    );
 
     if matches!(report.http, CollectorOutcome::Failed { .. }) {
+        execution_error = true;
         violations.push("HTTP collection failed".to_owned());
     } else if matches!(report.http, CollectorOutcome::Skipped { .. }) {
+        coverage_insufficient = true;
         violations.push("HTTP collection was skipped".to_owned());
     } else if matches!(report.http, CollectorOutcome::Partial { .. }) {
+        coverage_insufficient = true;
         violations.push("HTTP collection was partial (response truncated)".to_owned());
     }
 
+    let before_req = violations.len();
     check_required_collectors(report, &policy.require_collectors, &mut violations);
+    if violations.len() > before_req {
+        coverage_insufficient = true;
+    }
 
-    let mut waived_findings = 0usize;
-    let mut unwaived_critical = 0usize;
-    let mut unwaived_high = 0usize;
-    let mut unwaived_actionable = 0usize;
-    let mut unwaived_threshold = 0usize;
-
-    for finding in report.analysers.iter().flat_map(|a| a.findings.iter()) {
-        let is_waived = active_waivers
+    let finding_stats = count_unwaived_findings(
+        report
+            .analysers
             .iter()
-            .any(|w| w.rule_id.trim() == finding.rule_id.0);
-        if is_waived {
-            waived_findings += 1;
-            continue;
-        }
-        if finding.severity == Severity::Critical {
-            unwaived_critical += 1;
-        } else if finding.severity == Severity::High {
-            unwaived_high += 1;
-        }
-        if finding.severity >= Severity::Low {
-            unwaived_actionable += 1;
-        }
-        if policy
-            .fail_on_severity
-            .is_some_and(|threshold| finding.severity >= threshold)
-        {
-            unwaived_threshold += 1;
-        }
-    }
-
-    let has_explicit_thresholds = policy.fail_on_severity.is_some()
-        || policy.max_critical.is_some()
-        || policy.max_high.is_some();
-
-    if let Some(threshold) = policy.fail_on_severity
-        && unwaived_threshold > 0
-    {
-        violations.push(format!(
-            "{unwaived_threshold} findings met or exceeded severity threshold {threshold:?}"
-        ));
-    }
-
-    if let Some(max_crit) = policy.max_critical
-        && unwaived_critical > max_crit
-    {
-        violations.push(format!(
-            "critical findings ({unwaived_critical}) exceeded max_critical ({max_crit})"
-        ));
-    }
-
-    if let Some(max_high) = policy.max_high
-        && unwaived_high > max_high
-    {
-        violations.push(format!(
-            "high findings ({unwaived_high}) exceeded max_high ({max_high})"
-        ));
-    }
-
-    if !has_explicit_thresholds && unwaived_actionable > 0 {
-        violations.push(format!(
-            "{unwaived_actionable} actionable findings detected under default policy"
-        ));
-    }
+            .flat_map(|a| a.findings.iter())
+            .map(|f| FindingGateInput {
+                rule_id: &f.rule_id.0,
+                fingerprint: &f.fingerprint.0,
+                severity: f.severity,
+                page_url: report.target.as_str(),
+            }),
+        &active_waivers,
+        report.target.as_str(),
+        policy.fail_on_severity,
+    );
+    let has_finding_violation = apply_finding_thresholds(policy, &finding_stats, &mut violations);
 
     let incomplete_checks = report.summary.skipped_checks + report.summary.unavailable_checks;
     if let Some(max_skipped) = policy.max_skipped_checks
         && incomplete_checks > max_skipped
     {
+        coverage_insufficient = true;
         violations.push(format!(
             "incomplete checks ({incomplete_checks} skipped/unavailable) exceeded max_skipped_checks ({max_skipped})"
         ));
@@ -446,34 +438,316 @@ pub fn evaluate_policy_at(
         && assessment.overall_verdict
             == crate::analysis::assessment::DomainVerdict::InsufficientEvidence
     {
+        coverage_insufficient = true;
         violations.push(
             "coverage-aware gate failed: overall quality verdict is InsufficientEvidence"
                 .to_owned(),
         );
     }
 
+    let outcome = resolve_acceptance_outcome(
+        execution_error,
+        has_finding_violation,
+        coverage_insufficient,
+    );
+
     PolicyEvaluation {
-        passed: violations.is_empty(),
+        outcome,
+        passed: outcome == AcceptanceOutcome::Pass,
         violations,
         quality_assessment: Some(assessment),
-        waived_findings,
+        waived_findings: finding_stats.waived,
         expired_waivers,
     }
 }
 
+/// Evaluates an application-wide [`crate::discovery::CrawlSummary`] against
+/// `policy`, incorporating page, resource, systemic, graph, coverage,
+/// interruption, and persistence outcomes.
+#[must_use]
+pub fn evaluate_crawl_policy(
+    summary: &crate::discovery::CrawlSummary,
+    policy: &PolicyConfig,
+    deadline_exceeded: bool,
+    persistence_error: Option<&str>,
+) -> PolicyEvaluation {
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    evaluate_crawl_policy_at(
+        summary,
+        policy,
+        deadline_exceeded,
+        persistence_error,
+        now_unix_secs,
+    )
+}
+
+/// Deterministic variant of [`evaluate_crawl_policy`] at an explicit Unix
+/// timestamp (`now_unix_secs`).
+#[must_use]
+pub fn evaluate_crawl_policy_at(
+    summary: &crate::discovery::CrawlSummary,
+    policy: &PolicyConfig,
+    deadline_exceeded: bool,
+    persistence_error: Option<&str>,
+    now_unix_secs: i64,
+) -> PolicyEvaluation {
+    let mut violations = Vec::new();
+    let mut execution_error = false;
+    let mut coverage_insufficient = false;
+
+    if let Some(err) = persistence_error {
+        execution_error = true;
+        violations.push(format!("evidence persistence failed: {err}"));
+    }
+
+    if summary.coverage.analysed_urls == 0 && summary.coverage.failed_urls > 0 {
+        execution_error = true;
+        violations.push("seed acquisition failed; zero pages analysed".to_owned());
+    }
+
+    let (active_waivers, expired_waivers) = partition_waivers(
+        &policy.waivers,
+        summary.seed.as_str(),
+        summary.seed.as_str(),
+        now_unix_secs,
+    );
+
+    let page_findings = summary.page_diagnostics.iter().flat_map(|d| {
+        d.findings.iter().map(move |f| FindingGateInput {
+            rule_id: &f.rule_id.0,
+            fingerprint: "",
+            severity: f.severity,
+            page_url: d.url.as_str(),
+        })
+    });
+    let graph_findings = summary.graph_results.iter().flat_map(|a| {
+        a.findings.iter().map(|f| FindingGateInput {
+            rule_id: &f.rule_id.0,
+            fingerprint: &f.fingerprint.0,
+            severity: f.severity,
+            page_url: summary.seed.as_str(),
+        })
+    });
+    let finding_stats = count_unwaived_findings(
+        page_findings.chain(graph_findings),
+        &active_waivers,
+        summary.seed.as_str(),
+        policy.fail_on_severity,
+    );
+    let has_finding_violation = apply_finding_thresholds(policy, &finding_stats, &mut violations);
+
+    let incomplete_crawl = deadline_exceeded
+        || summary.budget_exhausted
+        || summary.coverage.cancelled_urls > 0
+        || summary.coverage.skipped_budget_urls > 0
+        || summary.coverage.failed_urls > 0
+        || summary.coverage.resources.failed_resources > 0
+        || summary.coverage.resources.cancelled_resources > 0;
+    if policy.require_complete_coverage && incomplete_crawl {
+        coverage_insufficient = true;
+        violations.push(format!(
+            "incomplete crawl coverage (analysed={}, failed={}, skipped={}, cancelled={}, deadline_exceeded={deadline_exceeded})",
+            summary.coverage.analysed_urls,
+            summary.coverage.failed_urls,
+            summary.coverage.skipped_budget_urls,
+            summary.coverage.cancelled_urls,
+        ));
+    }
+
+    let assessment = crate::analysis::assessment::assess_crawl_summary(summary);
+    if policy.require_complete_coverage
+        && assessment.overall_verdict
+            == crate::analysis::assessment::DomainVerdict::InsufficientEvidence
+    {
+        coverage_insufficient = true;
+        violations.push(
+            "coverage-aware gate failed: overall quality verdict is InsufficientEvidence"
+                .to_owned(),
+        );
+    }
+
+    let outcome = resolve_acceptance_outcome(
+        execution_error,
+        has_finding_violation,
+        coverage_insufficient,
+    );
+
+    PolicyEvaluation {
+        outcome,
+        passed: outcome == AcceptanceOutcome::Pass,
+        violations,
+        quality_assessment: Some(assessment),
+        waived_findings: finding_stats.waived,
+        expired_waivers,
+    }
+}
+
+struct FindingGateInput<'a> {
+    rule_id: &'a str,
+    fingerprint: &'a str,
+    severity: Severity,
+    page_url: &'a str,
+}
+
+#[derive(Default)]
+struct FindingGateStats {
+    waived: usize,
+    critical: usize,
+    high: usize,
+    actionable: usize,
+    threshold_matches: usize,
+}
+
+fn count_unwaived_findings<'a>(
+    findings: impl Iterator<Item = FindingGateInput<'a>>,
+    active_waivers: &[&FindingWaiver],
+    application: &str,
+    fail_on_severity: Option<Severity>,
+) -> FindingGateStats {
+    let mut stats = FindingGateStats::default();
+    for item in findings {
+        let is_waived = active_waivers.iter().any(|w| {
+            waiver_matches(
+                w,
+                item.rule_id,
+                item.fingerprint,
+                application,
+                item.page_url,
+            )
+        });
+        if is_waived {
+            stats.waived += 1;
+            continue;
+        }
+        if item.severity == Severity::Critical {
+            stats.critical += 1;
+        } else if item.severity == Severity::High {
+            stats.high += 1;
+        }
+        if item.severity >= Severity::Low {
+            stats.actionable += 1;
+        }
+        if fail_on_severity.is_some_and(|threshold| item.severity >= threshold) {
+            stats.threshold_matches += 1;
+        }
+    }
+    stats
+}
+
+fn apply_finding_thresholds(
+    policy: &PolicyConfig,
+    stats: &FindingGateStats,
+    violations: &mut Vec<String>,
+) -> bool {
+    let mut failed = false;
+    let has_explicit_thresholds = policy.fail_on_severity.is_some()
+        || policy.max_critical.is_some()
+        || policy.max_high.is_some();
+
+    if let Some(threshold) = policy.fail_on_severity
+        && stats.threshold_matches > 0
+    {
+        failed = true;
+        violations.push(format!(
+            "{} findings met or exceeded severity threshold {threshold:?}",
+            stats.threshold_matches
+        ));
+    }
+    if let Some(max_crit) = policy.max_critical
+        && stats.critical > max_crit
+    {
+        failed = true;
+        violations.push(format!(
+            "critical findings ({}) exceeded max_critical ({max_crit})",
+            stats.critical
+        ));
+    }
+    if let Some(max_high) = policy.max_high
+        && stats.high > max_high
+    {
+        failed = true;
+        violations.push(format!(
+            "high findings ({}) exceeded max_high ({max_high})",
+            stats.high
+        ));
+    }
+    if !has_explicit_thresholds && stats.actionable > 0 {
+        failed = true;
+        violations.push(format!(
+            "{} actionable findings detected under default policy",
+            stats.actionable
+        ));
+    }
+    failed
+}
+
+const fn resolve_acceptance_outcome(
+    execution_error: bool,
+    has_finding_violation: bool,
+    coverage_insufficient: bool,
+) -> AcceptanceOutcome {
+    if execution_error {
+        AcceptanceOutcome::Error
+    } else if has_finding_violation {
+        AcceptanceOutcome::Fail
+    } else if coverage_insufficient {
+        AcceptanceOutcome::InsufficientEvidence
+    } else {
+        AcceptanceOutcome::Pass
+    }
+}
+
+fn waiver_matches(
+    waiver: &FindingWaiver,
+    rule_id: &str,
+    fingerprint: &str,
+    application: &str,
+    page_url: &str,
+) -> bool {
+    if waiver.reason.trim().is_empty() || waiver.rule_id.trim() != rule_id {
+        return false;
+    }
+    if let Some(fp) = waiver.fingerprint.as_deref()
+        && fp.trim() != fingerprint
+    {
+        return false;
+    }
+    if let Some(app) = waiver.application.as_deref()
+        && app.trim() != application
+    {
+        return false;
+    }
+    if let Some(page) = waiver.page_url.as_deref()
+        && page.trim() != page_url
+    {
+        return false;
+    }
+    true
+}
+
 fn partition_waivers<'a>(
     waivers: &'a [FindingWaiver],
-    target: &str,
+    application: &str,
+    page_url: &str,
     now_unix_secs: i64,
 ) -> (Vec<&'a FindingWaiver>, Vec<String>) {
     let mut active = Vec::new();
     let mut expired = Vec::new();
     for waiver in waivers {
-        let prefix_matches = waiver
-            .target_prefix
+        if waiver.reason.trim().is_empty() {
+            continue;
+        }
+        let app_ok = waiver
+            .application
             .as_deref()
-            .is_none_or(|p| target.starts_with(p));
-        if !prefix_matches {
+            .is_none_or(|a| a.trim() == application);
+        let page_ok = waiver
+            .page_url
+            .as_deref()
+            .is_none_or(|p| p.trim() == page_url);
+        if !app_ok && !page_ok {
             continue;
         }
         if waiver.expires_at_unix_secs <= now_unix_secs {
@@ -1181,9 +1455,11 @@ model = "llama3.2"
             fail_on_severity: Some(Severity::High),
             waivers: vec![FindingWaiver {
                 rule_id: "sec.transport.https".to_owned(),
+                fingerprint: None,
+                application: Some("http://example.org/".to_owned()),
+                page_url: None,
                 reason: "staging HTTP test".to_owned(),
                 expires_at_unix_secs: 2_000_000_000,
-                target_prefix: Some("http://example.org/".to_owned()),
             }],
             ..PolicyConfig::default()
         };

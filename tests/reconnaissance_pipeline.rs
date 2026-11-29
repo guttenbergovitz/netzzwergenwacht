@@ -327,8 +327,9 @@ async fn scan_cli_json_surfaces_graph_results() {
         .output()
         .expect("run nzw scan");
     assert!(
-        output.status.success(),
-        "nzw scan failed: {}",
+        matches!(output.status.code(), Some(0 | 1)),
+        "nzw scan failed with {:?}: {}",
+        output.status.code(),
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid scan JSON");

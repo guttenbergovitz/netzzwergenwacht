@@ -23,6 +23,7 @@ use netzzwergenwacht::tui::{self, ThemeMode, TuiStartupOptions};
 const EXIT_OK: u8 = 0;
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_COLLECTION_OR_INPUT_ERROR: u8 = 2;
+const EXIT_INSUFFICIENT_EVIDENCE: u8 = 3;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -155,6 +156,9 @@ enum Command {
         /// Allow loopback and private network targets (for local testing only).
         #[arg(long)]
         allow_private: bool,
+        /// Fail release gate if any finding has severity >= this threshold.
+        #[arg(long, value_enum)]
+        fail_on: Option<FailOnSeverity>,
         /// Maximum number of pages to acquire (overrides `--level` default).
         #[arg(long)]
         max_pages: Option<usize>,
@@ -522,6 +526,7 @@ struct ScanReport {
     systemic_issues: Vec<netzzwergenwacht::discovery::SystemicIssue>,
     graph_results: Vec<netzzwergenwacht::domain::AnalyserResult>,
     quality_assessment: netzzwergenwacht::analysis::assessment::QualityAssessment,
+    acceptance: PolicyEvaluation,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     external_link_checks: Vec<netzzwergenwacht::collection::ExternalLinkCheck>,
     stored_at: Option<String>,
@@ -605,6 +610,11 @@ impl ScanReport {
             lines.extend(format_fix_first_table(&self.quality_assessment.fix_first));
         }
         lines.push(String::new());
+        lines.push(format!("ACCEPTANCE: {:?}", self.acceptance.outcome));
+        for violation in &self.acceptance.violations {
+            lines.push(format!("  [Violation] {violation}"));
+        }
+        lines.push(String::new());
         match (&self.stored_at, &self.store_error) {
             (Some(path), _) => lines.push(format!("  Evidence retained:   {path}")),
             (None, Some(error)) => lines.push(format!("  Evidence NOT stored: {error}")),
@@ -642,11 +652,16 @@ impl ScanReport {
     }
 }
 
-/// Builds a run identity from the seed origin and the current second.
+/// Builds a unique run identity from the seed origin, nanosecond timestamp, and process ID.
 fn scan_run_id(target: &AuditTarget) -> String {
     use std::hash::{Hash, Hasher};
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     target.as_str().hash(&mut hasher);
+    nanos.hash(&mut hasher);
+    std::process::id().hash(&mut hasher);
     format!("scan-{}-{:016x}", unix_now_secs(), hasher.finish())
 }
 
@@ -759,6 +774,7 @@ async fn main() -> ExitCode {
             config,
             format,
             allow_private,
+            fail_on,
             max_pages,
             max_depth,
             level,
@@ -817,7 +833,7 @@ async fn main() -> ExitCode {
                     return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
                 }
             };
-            let policy = target_policy(allow_private);
+            let policy = target_policy(allow_private || loaded.config.policy.allow_private);
             let target = match AuditTarget::parse(&url, policy) {
                 Ok(target) => target,
                 Err(err) => {
@@ -868,6 +884,14 @@ async fn main() -> ExitCode {
                 Err(err) => (None, Some(err)),
             };
 
+            let policy_cfg = merge_policy(&loaded.config.policy, allow_private, fail_on);
+            let acceptance = config::evaluate_crawl_policy(
+                &summary,
+                &policy_cfg,
+                exec_result.deadline_exceeded,
+                store_error.as_deref(),
+            );
+
             let report = ScanReport {
                 run_id: run_id.clone(),
                 application: target.as_str().to_owned(),
@@ -877,6 +901,7 @@ async fn main() -> ExitCode {
                 systemic_issues: summary.systemic_issues.clone(),
                 graph_results: summary.graph_results.clone(),
                 quality_assessment,
+                acceptance,
                 external_link_checks,
                 stored_at,
                 store_error,
@@ -962,11 +987,7 @@ async fn main() -> ExitCode {
                     }
                 }
             }
-            if report.store_error.is_some() {
-                ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
-            } else {
-                ExitCode::from(EXIT_OK)
-            }
+            exit_code_for_acceptance(report.acceptance.outcome)
         }
         Command::Mcp { allow_private } => {
             match netzzwergenwacht::mcp::run_stdio_server(allow_private).await {
@@ -2466,15 +2487,22 @@ const fn target_policy(allow_private: bool) -> TargetPolicy {
     }
 }
 
+fn exit_code_for_acceptance(outcome: config::AcceptanceOutcome) -> ExitCode {
+    match outcome {
+        config::AcceptanceOutcome::Pass => ExitCode::from(EXIT_OK),
+        config::AcceptanceOutcome::Fail => ExitCode::from(EXIT_FINDINGS),
+        config::AcceptanceOutcome::Error => ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR),
+        config::AcceptanceOutcome::InsufficientEvidence => {
+            ExitCode::from(EXIT_INSUFFICIENT_EVIDENCE)
+        }
+    }
+}
+
 fn exit_code_for_report(report: &AuditReport, eval: &PolicyEvaluation) -> ExitCode {
     if matches!(report.http, CollectorOutcome::Failed { .. }) {
         return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
     }
-    if eval.passed {
-        ExitCode::from(EXIT_OK)
-    } else {
-        ExitCode::from(EXIT_FINDINGS)
-    }
+    exit_code_for_acceptance(eval.outcome)
 }
 
 fn print_text_report(
