@@ -186,6 +186,272 @@ async fn terminate_process_group(child: &mut tokio::process::Child, pid: Option<
     let _ = child.kill().await;
 }
 
+/// Optional external diagnostic instruments managed by `NetzZwergenWacht`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DiagnosticInstrument {
+    /// Headless Chromium runtime, DOM, `LoAF`, and heap telemetry.
+    Browser,
+    /// Google Lighthouse Core Web Vitals and performance audit.
+    Lighthouse,
+    /// `axe-core` rendered accessibility audit.
+    Axe,
+    /// Nu HTML Checker (`vnu`) HTML5 conformance validator.
+    Vnu,
+    /// `testssl.sh` TLS protocol, cipher, and chain diagnostics.
+    Testssl,
+}
+
+/// Local availability of optional external diagnostic binaries.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RuntimeCapabilities {
+    /// Set of locally callable external diagnostic instruments.
+    pub available: std::collections::BTreeSet<DiagnosticInstrument>,
+}
+
+impl RuntimeCapabilities {
+    /// Returns `true` when `instrument` was detected as locally callable.
+    #[must_use]
+    pub fn has(&self, instrument: DiagnosticInstrument) -> bool {
+        self.available.contains(&instrument)
+    }
+}
+
+/// Decision for a single [`DiagnosticInstrument`] produced by [`select_diagnostic_instruments`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstrumentDecision {
+    /// Instrument evaluated.
+    pub instrument: DiagnosticInstrument,
+    /// Whether the instrument should be executed.
+    pub selected: bool,
+    /// Explicit deterministic rationale for selection or skipping.
+    pub reason: String,
+}
+
+/// Deterministic plan of optional diagnostic instruments for a target and budget.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InstrumentPlan {
+    /// Per-instrument decisions in execution order.
+    pub decisions: Vec<InstrumentDecision>,
+}
+
+impl InstrumentPlan {
+    /// Returns `true` if `instrument` was selected for execution.
+    #[must_use]
+    pub fn is_selected(&self, instrument: DiagnosticInstrument) -> bool {
+        self.decisions
+            .iter()
+            .any(|d| d.instrument == instrument && d.selected)
+    }
+}
+
+async fn probe_binary(env_var: Option<&str>, candidates: &[&str]) -> bool {
+    if let Some(var) = env_var
+        && let Ok(custom) = std::env::var(var)
+        && !custom.trim().is_empty()
+    {
+        let mut cmd = Command::new(custom.trim());
+        cmd.arg("--version");
+        apply_restricted_environment(&mut cmd);
+        return run_bounded_command("probe", &mut cmd, Duration::from_secs(2))
+            .await
+            .is_ok();
+    }
+    for bin in candidates {
+        let mut cmd = Command::new(bin);
+        cmd.arg("--version");
+        apply_restricted_environment(&mut cmd);
+        if run_bounded_command("probe", &mut cmd, Duration::from_secs(2))
+            .await
+            .is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Probes locally installed optional diagnostic instruments concurrently within
+/// a 2-second per-binary bound.
+pub async fn probe_runtime_capabilities() -> RuntimeCapabilities {
+    let (browser_available, lighthouse_available, axe_available, vnu_available, testssl_available) = tokio::join!(
+        probe_binary(
+            Some("NZW_CHROMIUM_BIN"),
+            &[
+                "chromium",
+                "chromium-browser",
+                "google-chrome",
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            ]
+        ),
+        probe_binary(None, &["lighthouse"]),
+        probe_binary(Some("NZW_AXE_BIN"), &["axe"]),
+        probe_binary(Some("NZW_VNU_BIN"), &["vnu"]),
+        probe_binary(Some("NZW_TESTSSL_BIN"), &["testssl.sh"]),
+    );
+    let mut available = std::collections::BTreeSet::new();
+    if browser_available {
+        available.insert(DiagnosticInstrument::Browser);
+    }
+    if lighthouse_available {
+        available.insert(DiagnosticInstrument::Lighthouse);
+    }
+    if axe_available {
+        available.insert(DiagnosticInstrument::Axe);
+    }
+    if vnu_available {
+        available.insert(DiagnosticInstrument::Vnu);
+    }
+    if testssl_available {
+        available.insert(DiagnosticInstrument::Testssl);
+    }
+    RuntimeCapabilities { available }
+}
+
+/// Deterministically selects which optional diagnostic instruments should run for
+/// `target` given optional Level 1 `snapshot`, `capabilities`, and `budget`.
+#[must_use]
+pub fn select_diagnostic_instruments(
+    target: &crate::domain::AuditTarget,
+    snapshot: Option<&crate::domain::EvidenceSnapshot>,
+    capabilities: &RuntimeCapabilities,
+    budget: &crate::domain::ExecutionBudget,
+) -> InstrumentPlan {
+    let (content_type, body_text) = snapshot
+        .and_then(|snap| match &snap.http {
+            crate::domain::CollectorOutcome::Captured { data }
+            | crate::domain::CollectorOutcome::Partial { data, .. } => Some((
+                data.first_header_value("content-type").map(str::to_owned),
+                data.body_text.as_str(),
+            )),
+            _ => None,
+        })
+        .unwrap_or((None, ""));
+    select_diagnostic_instruments_for_response(
+        target,
+        content_type.as_deref(),
+        body_text,
+        capabilities,
+        budget,
+    )
+}
+
+/// Deterministically selects optional diagnostic instruments from `target`,
+/// optional HTTP `content_type` and `body_text`, `capabilities`, and `budget`.
+#[must_use]
+pub fn select_diagnostic_instruments_for_response(
+    target: &crate::domain::AuditTarget,
+    content_type: Option<&str>,
+    body_text: &str,
+    capabilities: &RuntimeCapabilities,
+    budget: &crate::domain::ExecutionBudget,
+) -> InstrumentPlan {
+    let is_https = target.as_str().starts_with("https://");
+    let (is_html, has_spa_signals) = classify_html_signals(content_type, body_text);
+
+    let decisions = vec![
+        decide_instrument(
+            DiagnosticInstrument::Browser,
+            capabilities.has(DiagnosticInstrument::Browser)
+                && is_html
+                && budget.audit_timeout >= Duration::from_secs(5),
+            if !capabilities.has(DiagnosticInstrument::Browser) {
+                "Chromium binary unavailable".to_owned()
+            } else if !is_html {
+                "Target response is not HTML".to_owned()
+            } else if budget.audit_timeout < Duration::from_secs(5) {
+                "Remaining audit budget below 5s browser floor".to_owned()
+            } else if has_spa_signals {
+                "Selected: HTML with client-side script/app signals detected".to_owned()
+            } else {
+                "Selected: HTML document eligible for rendered inspection".to_owned()
+            },
+        ),
+        decide_instrument(
+            DiagnosticInstrument::Axe,
+            capabilities.has(DiagnosticInstrument::Axe)
+                && is_html
+                && budget.audit_timeout >= Duration::from_secs(8),
+            if !capabilities.has(DiagnosticInstrument::Axe) {
+                "axe-core binary unavailable".to_owned()
+            } else if !is_html {
+                "Target response is not HTML".to_owned()
+            } else if budget.audit_timeout < Duration::from_secs(8) {
+                "Remaining audit budget below 8s axe floor".to_owned()
+            } else {
+                "Selected: HTML document eligible for rendered accessibility checks".to_owned()
+            },
+        ),
+        decide_instrument(
+            DiagnosticInstrument::Lighthouse,
+            capabilities.has(DiagnosticInstrument::Lighthouse)
+                && is_html
+                && budget.audit_timeout >= Duration::from_secs(15),
+            if !capabilities.has(DiagnosticInstrument::Lighthouse) {
+                "Lighthouse binary unavailable".to_owned()
+            } else if !is_html {
+                "Target response is not HTML".to_owned()
+            } else if budget.audit_timeout < Duration::from_secs(15) {
+                "Remaining audit budget below 15s Lighthouse floor".to_owned()
+            } else {
+                "Selected: HTML document and budget support Core Web Vitals run".to_owned()
+            },
+        ),
+        decide_instrument(
+            DiagnosticInstrument::Vnu,
+            capabilities.has(DiagnosticInstrument::Vnu) && is_html,
+            if !capabilities.has(DiagnosticInstrument::Vnu) {
+                "Nu HTML Checker (vnu) binary unavailable".to_owned()
+            } else if !is_html {
+                "Target response is not HTML".to_owned()
+            } else {
+                "Selected: captured HTML eligible for offline vnu conformance".to_owned()
+            },
+        ),
+        decide_instrument(
+            DiagnosticInstrument::Testssl,
+            capabilities.has(DiagnosticInstrument::Testssl)
+                && is_https
+                && budget.audit_timeout >= Duration::from_secs(10),
+            if !capabilities.has(DiagnosticInstrument::Testssl) {
+                "testssl.sh binary unavailable".to_owned()
+            } else if !is_https {
+                "Target scheme is not HTTPS".to_owned()
+            } else if budget.audit_timeout < Duration::from_secs(10) {
+                "Remaining audit budget below 10s testssl.sh floor".to_owned()
+            } else {
+                "Selected: HTTPS origin eligible for TLS protocol/cipher audit".to_owned()
+            },
+        ),
+    ];
+
+    InstrumentPlan { decisions }
+}
+
+fn decide_instrument(
+    instrument: DiagnosticInstrument,
+    selected: bool,
+    reason: String,
+) -> InstrumentDecision {
+    InstrumentDecision {
+        instrument,
+        selected,
+        reason,
+    }
+}
+
+fn classify_html_signals(content_type: Option<&str>, body_text: &str) -> (bool, bool) {
+    let is_html = content_type.is_none_or(|ct| {
+        let lower = ct.to_ascii_lowercase();
+        lower.contains("text/html") || lower.contains("application/xhtml")
+    });
+    let lower_body = body_text.to_ascii_lowercase();
+    let has_spa_signals = lower_body.contains("<script src=")
+        || lower_body.contains("id=\"root\"")
+        || lower_body.contains("id=\"app\"")
+        || lower_body.contains("__next");
+    (is_html, has_spa_signals)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +485,64 @@ mod tests {
                 "credential variable `{name}` leaked into an adapter subprocess"
             );
         }
+    }
+
+    #[test]
+    fn auto_selects_instruments_from_target_capabilities_and_budget() {
+        use crate::domain::{AuditTarget, ExecutionBudget, TargetPolicy};
+
+        let https_target =
+            AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).expect("target");
+        let http_target =
+            AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("target");
+
+        let all_caps = RuntimeCapabilities {
+            available: [
+                DiagnosticInstrument::Browser,
+                DiagnosticInstrument::Lighthouse,
+                DiagnosticInstrument::Axe,
+                DiagnosticInstrument::Vnu,
+                DiagnosticInstrument::Testssl,
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let full_budget = ExecutionBudget::default();
+
+        let plan_https =
+            select_diagnostic_instruments(&https_target, None, &all_caps, &full_budget);
+        assert!(plan_https.is_selected(DiagnosticInstrument::Browser));
+        assert!(plan_https.is_selected(DiagnosticInstrument::Lighthouse));
+        assert!(plan_https.is_selected(DiagnosticInstrument::Axe));
+        assert!(plan_https.is_selected(DiagnosticInstrument::Vnu));
+        assert!(plan_https.is_selected(DiagnosticInstrument::Testssl));
+
+        // Non-HTTPS skips testssl.sh automatically.
+        let plan_http = select_diagnostic_instruments(&http_target, None, &all_caps, &full_budget);
+        assert!(!plan_http.is_selected(DiagnosticInstrument::Testssl));
+
+        // Non-HTML JSON endpoint skips Browser/Axe/Lighthouse/Vnu, keeps Testssl on HTTPS.
+        let plan_json = select_diagnostic_instruments_for_response(
+            &https_target,
+            Some("application/json"),
+            "{\"ok\":true}",
+            &all_caps,
+            &full_budget,
+        );
+        assert!(!plan_json.is_selected(DiagnosticInstrument::Browser));
+        assert!(!plan_json.is_selected(DiagnosticInstrument::Vnu));
+        assert!(plan_json.is_selected(DiagnosticInstrument::Testssl));
+
+        // Tight 6s budget keeps Browser/Vnu, skips Lighthouse (15s floor) and Testssl (10s floor).
+        let tight_budget = ExecutionBudget {
+            audit_timeout: Duration::from_secs(6),
+            ..ExecutionBudget::default()
+        };
+        let plan_tight =
+            select_diagnostic_instruments(&https_target, None, &all_caps, &tight_budget);
+        assert!(plan_tight.is_selected(DiagnosticInstrument::Browser));
+        assert!(plan_tight.is_selected(DiagnosticInstrument::Vnu));
+        assert!(!plan_tight.is_selected(DiagnosticInstrument::Lighthouse));
+        assert!(!plan_tight.is_selected(DiagnosticInstrument::Testssl));
     }
 }
