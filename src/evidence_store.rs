@@ -926,7 +926,7 @@ impl EvidenceStore {
             .query(
                 "SELECT run_id, application, seed_url, recorded_at_unix_secs, complete,
                         discovered_urls
-                 FROM runs ORDER BY recorded_at_unix_secs DESC, run_id ASC LIMIT ?1",
+                 FROM runs ORDER BY recorded_at_unix_secs DESC, rowid DESC LIMIT ?1",
                 (bounded_limit(limit),),
             )
             .await?;
@@ -1481,7 +1481,7 @@ impl EvidenceStore {
             .query(
                 "SELECT run_id FROM runs
                  WHERE application = ?1 AND recorded_at_unix_secs >= ?2
-                 ORDER BY recorded_at_unix_secs DESC LIMIT 1",
+                 ORDER BY recorded_at_unix_secs DESC, rowid DESC LIMIT 1",
                 (application, min_ts),
             )
             .await?;
@@ -2547,6 +2547,32 @@ mod tests {
         let runs = store.runs(10).await.expect("runs");
         assert_eq!(runs.len(), 1);
         assert!(!runs[0].complete);
+    }
+
+    #[tokio::test]
+    async fn runs_recorded_within_one_second_list_the_latest_insertion_first() {
+        // `recorded_at_unix_secs` has one-second resolution, so a quick partial scan followed
+        // by its resumption can share a timestamp. Run identifiers are random, so they cannot
+        // break the tie; insertion order must.
+        let store = EvidenceStore::open(&store_path("same-second"))
+            .await
+            .expect("open");
+        let summary = summary();
+        for run_id in ["run-a-first", "run-z-second"] {
+            store
+                .record_crawl(CrawlRecord {
+                    run_id,
+                    application: "https://example.org",
+                    summary: &summary,
+                    recorded_at_unix_secs: 1_700_000_000,
+                })
+                .await
+                .expect("record");
+        }
+
+        let runs = store.runs(10).await.expect("runs");
+        assert_eq!(runs[0].run_id, "run-z-second");
+        assert_eq!(runs[1].run_id, "run-a-first");
     }
 
     #[tokio::test]

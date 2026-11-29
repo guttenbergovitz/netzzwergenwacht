@@ -14,6 +14,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- Evidence store run listings break same-second ties by insertion order. Previously a partial scan and its resumption recorded in the same second could be listed in random order, so "latest run" could return the partial run.
+
 - A Long Animation Frames observer that reported no measurement was recorded as a pass; it is now `Unavailable`.
 - Soft-404 summaries print a missing confirmation status as `none` instead of `0`.
 - A failed read of the evidence store schema version is reported instead of being treated as version 0.
