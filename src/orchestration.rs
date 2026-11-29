@@ -1,0 +1,638 @@
+//! Shared diagnostic engine orchestration for CLI, TUI, MCP, and future GUI clients.
+//!
+//! Centralises end-to-end `scan` and `check` execution, capability-based
+//! instrument selection, conditional cache loading, and strict wall-clock
+//! deadline governance under [`ExecutionBudget`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tokio::time::{Instant, timeout_at};
+
+use crate::adapters::{
+    DiagnosticInstrument, InstrumentPlan, probe_runtime_capabilities, select_diagnostic_instruments,
+};
+use crate::analysis::assessment::{QualityAssessment, assess_crawl_summary};
+use crate::analysis::{self, AuditReport, RuleSelection};
+use crate::brigade::DwarfId;
+use crate::collection::{self, ExternalLinkCheck};
+use crate::discovery::{
+    CrawlBudget, CrawlStrategy, CrawlSummary, crawl_and_cluster_with_strategy,
+    sample_browser_on_crawl,
+};
+use crate::domain::{
+    AnalyserResult, AuditTarget, CollectorOutcome, EvidenceSnapshot, ExecutionBudget, TargetPolicy,
+};
+use crate::evidence_store::EvidenceStore;
+
+/// Shared request contract for an application-wide domain scan (`nzw scan`).
+#[derive(Debug, Clone)]
+pub struct ScanExecutionRequest {
+    /// Validated seed target.
+    pub target: AuditTarget,
+    /// Crawl bounds (`max_pages`, `max_depth`, `max_duration`).
+    pub crawl_budget: CrawlBudget,
+    /// Shared execution budget governing all phases end-to-end.
+    pub exec_budget: ExecutionBudget,
+    /// SSRF target policy.
+    pub policy: TargetPolicy,
+    /// Crawling strategy (`Http`, `Adaptive`, or `Rendered`).
+    pub strategy: CrawlStrategy,
+    /// Rule inclusion/exclusion filter.
+    pub rule_selection: RuleSelection,
+    /// Whether to reuse persisted `ETag`/`Last-Modified` validators and snapshots.
+    pub use_cache: bool,
+    /// Whether to automatically probe and run optional diagnostic instruments.
+    pub auto_instruments: bool,
+    /// Explicit browser sample cap (`0` uses auto-selection when enabled).
+    pub browser_sample: usize,
+    /// Whether to verify reachability of discovered external anchor links.
+    pub check_external: bool,
+    /// Directory containing `evidence.db`.
+    pub evidence_dir: PathBuf,
+}
+
+/// Complete outcome of a shared [`execute_scan`] invocation.
+#[derive(Debug, Clone)]
+pub struct ScanExecutionResult {
+    /// Crawl summary, coverage, resources, systemic issues, and graph results.
+    pub summary: CrawlSummary,
+    /// Opt-in external anchor reachability checks.
+    pub external_link_checks: Vec<ExternalLinkCheck>,
+    /// Multi-dimensional quality assessment including `fix_first` prioritisation.
+    pub quality_assessment: QualityAssessment,
+    /// True when the shared end-to-end [`ExecutionBudget::audit_timeout`] ceiling fired.
+    pub deadline_exceeded: bool,
+    /// Total elapsed wall-clock duration in milliseconds.
+    pub duration_ms: u64,
+}
+
+/// Shared request contract for a single-target deep audit (`nzw check`).
+#[derive(Debug, Clone)]
+pub struct CheckExecutionRequest {
+    /// Validated target URL.
+    pub target: AuditTarget,
+    /// Shared execution budget governing all phases end-to-end.
+    pub budget: ExecutionBudget,
+    /// SSRF target policy.
+    pub policy: TargetPolicy,
+    /// Optional custom `DoH` endpoint for CAA lookups.
+    pub caa_doh_endpoint: Option<String>,
+    /// Explicitly requested optional instruments.
+    pub requested_instruments: BTreeSet<DiagnosticInstrument>,
+    /// Whether to automatically select additional available instruments.
+    pub auto_instruments: bool,
+    /// Whether to verify third-party external anchor links found in the document.
+    pub check_external: bool,
+}
+
+fn remaining_until(deadline: Instant) -> Option<Duration> {
+    let rem = deadline.saturating_duration_since(Instant::now());
+    if rem.is_zero() { None } else { Some(rem) }
+}
+
+/// Executes a bounded domain scan under one strict end-to-end deadline
+/// (`exec_budget.audit_timeout`).
+pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
+    let started = Instant::now();
+    let deadline = started + req.exec_budget.audit_timeout;
+    let mut deadline_exceeded = false;
+
+    let (known_validators, prior_cache) = load_scan_cache(req, deadline).await;
+
+    let crawl_rem = remaining_until(deadline).unwrap_or(Duration::from_millis(1));
+    let bounded_crawl_budget = CrawlBudget {
+        max_duration: req.crawl_budget.max_duration.min(crawl_rem),
+        ..req.crawl_budget
+    };
+    let bounded_exec_budget = ExecutionBudget {
+        audit_timeout: crawl_rem,
+        http_timeout: req.exec_budget.http_timeout.min(crawl_rem),
+        ..req.exec_budget
+    };
+    let mut summary = if let Ok(summary) = timeout_at(
+        deadline,
+        crawl_and_cluster_with_strategy(
+            req.target.clone(),
+            bounded_crawl_budget,
+            bounded_exec_budget,
+            req.policy,
+            &known_validators,
+            &prior_cache,
+            req.strategy,
+        ),
+    )
+    .await
+    {
+        summary
+    } else {
+        deadline_exceeded = true;
+        CrawlSummary {
+            seed: req.target.clone(),
+            pages: Vec::new(),
+            systemic_issues: Vec::new(),
+            budget_exhausted: true,
+            graph_results: Vec::new(),
+            coverage: crate::discovery::CrawlCoverage::default(),
+            resources: Vec::new(),
+            page_resources: Vec::new(),
+            analysis_totals: Vec::new(),
+            page_diagnostics: Vec::new(),
+            page_validators: Vec::new(),
+        }
+    };
+
+    let auto_plan = select_scan_instruments(req, deadline, &mut deadline_exceeded).await;
+    run_scan_browser_sampling(
+        req,
+        auto_plan.as_ref(),
+        deadline,
+        &mut summary,
+        &mut deadline_exceeded,
+    )
+    .await;
+    run_scan_testssl(
+        req,
+        auto_plan.as_ref(),
+        deadline,
+        &mut summary,
+        &mut deadline_exceeded,
+    )
+    .await;
+
+    analysis::apply_rule_selection_to_crawl(&mut summary, &req.rule_selection);
+
+    let external_link_checks =
+        run_scan_external_links(req, &summary, deadline, &mut deadline_exceeded).await;
+
+    let mut quality_assessment = assess_crawl_summary(&summary);
+    if deadline_exceeded {
+        quality_assessment.limitations.push(
+            "End-to-end ExecutionBudget deadline reached; remaining optional phases were skipped."
+                .to_owned(),
+        );
+    }
+
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    ScanExecutionResult {
+        summary,
+        external_link_checks,
+        quality_assessment,
+        deadline_exceeded,
+        duration_ms,
+    }
+}
+
+async fn load_scan_cache(
+    req: &ScanExecutionRequest,
+    deadline: Instant,
+) -> (
+    BTreeMap<String, (Option<String>, Option<String>)>,
+    BTreeMap<String, crate::discovery::CachedPageEvidence>,
+) {
+    if !req.use_cache {
+        return (BTreeMap::new(), BTreeMap::new());
+    }
+    let db_path = req.evidence_dir.join("evidence.db");
+    if !db_path.exists() {
+        return (BTreeMap::new(), BTreeMap::new());
+    }
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+    .unwrap_or(i64::MAX);
+    let Ok(Ok(store)) = timeout_at(deadline, EvidenceStore::open(&db_path)).await else {
+        return (BTreeMap::new(), BTreeMap::new());
+    };
+    timeout_at(
+        deadline,
+        store.page_validators_with_cache(req.target.as_str(), 86_400, now),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default()
+}
+
+async fn select_scan_instruments(
+    req: &ScanExecutionRequest,
+    deadline: Instant,
+    deadline_exceeded: &mut bool,
+) -> Option<InstrumentPlan> {
+    if !req.auto_instruments {
+        return None;
+    }
+    if remaining_until(deadline).is_none() {
+        *deadline_exceeded = true;
+        return None;
+    }
+    let Ok(caps) = timeout_at(deadline, probe_runtime_capabilities()).await else {
+        *deadline_exceeded = true;
+        return None;
+    };
+    let Some(rem) = remaining_until(deadline) else {
+        *deadline_exceeded = true;
+        return None;
+    };
+    let rem_budget = ExecutionBudget {
+        audit_timeout: rem,
+        ..req.exec_budget
+    };
+    Some(select_diagnostic_instruments(
+        &req.target,
+        None,
+        &caps,
+        &rem_budget,
+    ))
+}
+
+async fn run_scan_browser_sampling(
+    req: &ScanExecutionRequest,
+    auto_plan: Option<&InstrumentPlan>,
+    deadline: Instant,
+    summary: &mut CrawlSummary,
+    deadline_exceeded: &mut bool,
+) {
+    let effective_sample = if req.browser_sample > 0 {
+        req.browser_sample
+    } else if auto_plan.is_some_and(|p| p.is_selected(DiagnosticInstrument::Browser)) {
+        3
+    } else {
+        0
+    };
+    if effective_sample == 0 {
+        return;
+    }
+    let Some(rem) = remaining_until(deadline) else {
+        *deadline_exceeded = true;
+        return;
+    };
+    let browser_budget = ExecutionBudget {
+        audit_timeout: rem,
+        ..req.exec_budget
+    };
+    if timeout_at(
+        deadline,
+        sample_browser_on_crawl(summary, effective_sample, browser_budget, req.policy),
+    )
+    .await
+    .is_err()
+    {
+        *deadline_exceeded = true;
+    }
+}
+
+async fn run_scan_testssl(
+    req: &ScanExecutionRequest,
+    auto_plan: Option<&InstrumentPlan>,
+    deadline: Instant,
+    summary: &mut CrawlSummary,
+    deadline_exceeded: &mut bool,
+) {
+    let Some(plan) = auto_plan else {
+        return;
+    };
+    if !plan.is_selected(DiagnosticInstrument::Testssl) {
+        return;
+    }
+    let Ok(parsed_url) = url::Url::parse(req.target.as_str()) else {
+        return;
+    };
+    let Some(rem) = remaining_until(deadline) else {
+        *deadline_exceeded = true;
+        return;
+    };
+    let testssl_timeout = rem.min(Duration::from_secs(30));
+    let Ok(outcome) = timeout_at(
+        deadline,
+        crate::adapters::testssl::run_testssl_on_target(&parsed_url, testssl_timeout),
+    )
+    .await
+    else {
+        *deadline_exceeded = true;
+        return;
+    };
+    let mut findings = Vec::new();
+    let mut checks = Vec::new();
+    analysis::security::analyse_testssl_outcome(&outcome, &mut findings, &mut checks);
+    summary.graph_results.push(AnalyserResult {
+        dwarf_id: DwarfId::Sicherheits,
+        findings,
+        checks,
+    });
+}
+
+async fn run_scan_external_links(
+    req: &ScanExecutionRequest,
+    summary: &CrawlSummary,
+    deadline: Instant,
+    deadline_exceeded: &mut bool,
+) -> Vec<ExternalLinkCheck> {
+    if !req.check_external {
+        return Vec::new();
+    }
+    let Some(rem) = remaining_until(deadline) else {
+        *deadline_exceeded = true;
+        return Vec::new();
+    };
+    let ext_urls: Vec<String> = summary
+        .page_diagnostics
+        .iter()
+        .flat_map(|d| d.external_links.iter().cloned())
+        .collect();
+    let ext_budget = ExecutionBudget {
+        audit_timeout: rem,
+        ..req.exec_budget
+    };
+    if let Ok(checks) = timeout_at(
+        deadline,
+        collection::check_external_links(&ext_urls, &ext_budget, req.policy, 25),
+    )
+    .await
+    {
+        checks
+    } else {
+        *deadline_exceeded = true;
+        Vec::new()
+    }
+}
+
+/// Executes a bounded single-target audit (`nzw check`) under one strict
+/// end-to-end deadline (`budget.audit_timeout`).
+pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
+    let deadline = Instant::now() + req.budget.audit_timeout;
+    let mut snapshot = collection::collect_http_with_caa_endpoint(
+        &req.target,
+        &req.budget,
+        req.policy,
+        req.caa_doh_endpoint.as_deref(),
+    )
+    .await;
+
+    let plan = if req.auto_instruments {
+        if let Some(rem) = remaining_until(deadline) {
+            if let Ok(caps) = timeout_at(deadline, probe_runtime_capabilities()).await {
+                let rem_budget = ExecutionBudget {
+                    audit_timeout: rem,
+                    ..req.budget
+                };
+                Some(select_diagnostic_instruments(
+                    &req.target,
+                    Some(&snapshot),
+                    &caps,
+                    &rem_budget,
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let should_run = |inst: DiagnosticInstrument| {
+        req.requested_instruments.contains(&inst)
+            || plan.as_ref().is_some_and(|p| p.is_selected(inst))
+    };
+
+    if should_run(DiagnosticInstrument::Lighthouse) {
+        snapshot.lighthouse = run_bounded_adapter(deadline, |rem| {
+            crate::adapters::lighthouse::run_lighthouse_with_policy(&req.target, rem, req.policy)
+        })
+        .await;
+    }
+    if should_run(DiagnosticInstrument::Browser) {
+        snapshot.browser = run_bounded_adapter(deadline, |rem| {
+            crate::adapters::browser::run_browser_with_policy(&req.target, rem, req.policy)
+        })
+        .await;
+    }
+    if should_run(DiagnosticInstrument::Axe) {
+        snapshot.axe = run_bounded_adapter(deadline, |rem| {
+            crate::adapters::axe::run_axe(&req.target, rem)
+        })
+        .await;
+    }
+
+    collection::hydrate_browser_tls_and_caa(&mut snapshot);
+
+    let origin_probes = if let Some(rem) = remaining_until(deadline) {
+        let probe_budget = ExecutionBudget {
+            audit_timeout: rem,
+            ..req.budget
+        };
+        timeout_at(
+            deadline,
+            collection::ProbeCollector::default().collect_origin_probes(
+                &req.target,
+                req.policy,
+                &probe_budget,
+                &[],
+            ),
+        )
+        .await
+        .ok()
+    } else {
+        None
+    };
+
+    snapshot.external_links = collect_check_external_links(req, &snapshot, deadline).await;
+
+    let mut report = analysis::run_all_with_origin_probes(&snapshot, origin_probes.as_ref());
+    apply_check_vnu_and_testssl(req, &snapshot, plan.as_ref(), deadline, &mut report).await;
+    report
+}
+
+async fn run_bounded_adapter<T, F, Fut>(deadline: Instant, f: F) -> CollectorOutcome<T>
+where
+    F: FnOnce(Duration) -> Fut,
+    Fut: std::future::Future<Output = CollectorOutcome<T>>,
+{
+    let Some(rem) = remaining_until(deadline) else {
+        return CollectorOutcome::Skipped {
+            reason: "shared audit_timeout budget exhausted".to_owned(),
+        };
+    };
+    timeout_at(deadline, f(rem))
+        .await
+        .unwrap_or_else(|_| CollectorOutcome::Skipped {
+            reason: "shared audit_timeout budget exhausted".to_owned(),
+        })
+}
+
+async fn collect_check_external_links(
+    req: &CheckExecutionRequest,
+    snapshot: &EvidenceSnapshot,
+    deadline: Instant,
+) -> CollectorOutcome<crate::domain::ExternalLinksEvidence> {
+    if !req.check_external {
+        return CollectorOutcome::Skipped {
+            reason:
+                "external link checks disabled by policy ([policy] external_link_checks = false)"
+                    .to_owned(),
+        };
+    }
+    let (CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. }) =
+        &snapshot.http
+    else {
+        return CollectorOutcome::Skipped {
+            reason: "no HTML document available for external link extraction".to_owned(),
+        };
+    };
+    if data.body_truncated {
+        return CollectorOutcome::Skipped {
+            reason: "no complete HTML document available for external link extraction".to_owned(),
+        };
+    }
+    let Some(rem) = remaining_until(deadline) else {
+        return CollectorOutcome::Skipped {
+            reason: "shared audit_timeout budget exhausted".to_owned(),
+        };
+    };
+    let obs = analysis::document::DocumentObservations::from_html(&data.body_text);
+    let hrefs: Vec<String> = obs.links.into_iter().map(|l| l.href).collect();
+    let links_budget = ExecutionBudget {
+        audit_timeout: rem.min(Duration::from_secs(30)),
+        http_timeout: req.budget.http_timeout.min(Duration::from_secs(10)),
+        max_redirects: 3,
+        max_response_bytes: 8 * 1024,
+        max_concurrency: req.budget.max_concurrency.clamp(1, 8),
+    };
+    let origin_host = url::Url::parse(req.target.as_str())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default();
+    timeout_at(
+        deadline,
+        collection::external_links::ExternalLinkCollector::default().check_links_with_policy(
+            &origin_host,
+            hrefs,
+            &links_budget,
+            req.policy,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| CollectorOutcome::Skipped {
+        reason: "shared audit_timeout budget exhausted".to_owned(),
+    })
+}
+
+async fn apply_check_vnu_and_testssl(
+    req: &CheckExecutionRequest,
+    snapshot: &EvidenceSnapshot,
+    plan: Option<&InstrumentPlan>,
+    deadline: Instant,
+    report: &mut AuditReport,
+) {
+    let Some(plan) = plan else {
+        return;
+    };
+    if plan.is_selected(DiagnosticInstrument::Vnu)
+        && let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
+            &snapshot.http
+        && let Some(rem) = remaining_until(deadline)
+        && let Ok(vnu_outcome) = timeout_at(
+            deadline,
+            crate::adapters::vnu::run_vnu_on_html(&data.body_text, rem),
+        )
+        .await
+        && let Some(struktur) = report
+            .analysers
+            .iter_mut()
+            .find(|a| a.dwarf_id == DwarfId::Struktur)
+    {
+        analysis::semantics::analyse_vnu_outcome(
+            &vnu_outcome,
+            &mut struktur.findings,
+            &mut struktur.checks,
+        );
+    }
+    if plan.is_selected(DiagnosticInstrument::Testssl)
+        && let Ok(parsed_url) = url::Url::parse(req.target.as_str())
+        && let Some(rem) = remaining_until(deadline)
+        && let Ok(testssl_outcome) = timeout_at(
+            deadline,
+            crate::adapters::testssl::run_testssl_on_target(&parsed_url, rem),
+        )
+        .await
+        && let Some(sec) = report
+            .analysers
+            .iter_mut()
+            .find(|a| a.dwarf_id == DwarfId::Sicherheits)
+    {
+        analysis::security::analyse_testssl_outcome(
+            &testssl_outcome,
+            &mut sec.findings,
+            &mut sec.checks,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn scan_enforces_strict_end_to_end_deadline_against_slow_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    let _ = sock
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html></html>",
+                        )
+                        .await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+
+        let target =
+            AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+        let req = ScanExecutionRequest {
+            target,
+            crawl_budget: CrawlBudget {
+                max_pages: 5,
+                max_depth: 2,
+                max_duration: Duration::from_millis(250),
+            },
+            exec_budget: ExecutionBudget {
+                audit_timeout: Duration::from_millis(300),
+                http_timeout: Duration::from_secs(2),
+                max_redirects: 2,
+                max_response_bytes: 64 * 1024,
+                max_concurrency: 2,
+            },
+            policy: TargetPolicy::AllowPrivate,
+            strategy: CrawlStrategy::Http,
+            rule_selection: RuleSelection::default(),
+            use_cache: false,
+            auto_instruments: true,
+            browser_sample: 0,
+            check_external: true,
+            evidence_dir: std::env::temp_dir().join("nzw-orch-test"),
+        };
+
+        let result = execute_scan(&req).await;
+        assert!(
+            result.duration_ms < 1500,
+            "expected strict end-to-end deadline, took {} ms",
+            result.duration_ms
+        );
+    }
+}

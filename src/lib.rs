@@ -19,6 +19,7 @@ pub mod evidence_store;
 pub mod intelligence;
 pub mod investigation;
 pub mod mcp;
+pub mod orchestration;
 pub mod patrol;
 pub mod persistence;
 pub mod report_ci;
