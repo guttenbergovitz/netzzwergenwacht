@@ -114,7 +114,7 @@ fn take_spawnable(
     picked
 }
 
-type PriorValidatorCache = ((Option<String>, Option<String>), super::CachedPageEvidence);
+type PriorValidatorCache = (super::HttpValidators, super::CachedPageEvidence);
 
 fn rehydrate_page_outcome(
     target: AuditTarget,
@@ -170,7 +170,13 @@ async fn acquire_page(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if depth > 0
-        && let Some(((etag, last_modified), cached)) = prior
+        && let Some((
+            super::HttpValidators {
+                etag,
+                last_modified,
+            },
+            cached,
+        )) = prior
         && (etag.is_some() || last_modified.is_some())
         && cached.rules_version == super::CACHE_RULES_VERSION
         && cached.config_fingerprint == expected_fp
@@ -2564,7 +2570,10 @@ mod tests {
         for val in &cold.page_validators {
             known_validators.insert(
                 val.url.clone(),
-                (val.etag.clone(), val.last_modified.clone()),
+                crate::discovery::HttpValidators {
+                    etag: val.etag.clone(),
+                    last_modified: val.last_modified.clone(),
+                },
             );
             if let Some(cached) = &val.cached_page {
                 prior_cache.insert(val.url.clone(), cached.clone());

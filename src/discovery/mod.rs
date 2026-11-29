@@ -405,7 +405,18 @@ pub enum CrawlStrategy {
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
 /// Persisted HTTP validators (`ETag`, `Last-Modified`) keyed by page URL.
-pub type KnownValidators = std::collections::BTreeMap<String, (Option<String>, Option<String>)>;
+pub type KnownValidators = std::collections::BTreeMap<String, HttpValidators>;
+
+/// HTTP cache validators a server issued for one page, used for conditional revalidation.
+///
+/// Either field may be absent; a page with neither cannot be revalidated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HttpValidators {
+    /// Opaque `ETag` response header value.
+    pub etag: Option<String>,
+    /// `Last-Modified` response header value.
+    pub last_modified: Option<String>,
+}
 
 /// Prior page evidence keyed by page URL, used to rehydrate `304 Not Modified` responses.
 pub type PriorPageCache = std::collections::BTreeMap<String, CachedPageEvidence>;

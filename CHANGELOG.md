@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Persisted page validators are exposed as `discovery::HttpValidators { etag, last_modified }` instead of an unnamed `(Option<String>, Option<String>)` tuple.
+
 - Replaced the `crawl_and_cluster_with_*` entry-point ladder with `discovery::CrawlRequest` and `discovery::crawl`. `crawl_and_cluster` remains as shorthand; the unused `_with_validators`, `_with_cache`, `_with_strategy`, `_with_persistence` and `_with_progress` variants are removed.
 
 - Corrected the documented rule count to 296 and added `tests/rule_catalogue.rs`, which fails when rule identifiers are duplicated, malformed or undeclared, or when the published count drifts from the code.

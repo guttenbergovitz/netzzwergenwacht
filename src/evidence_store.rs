@@ -1502,7 +1502,7 @@ impl EvidenceStore {
         application: &str,
         max_age_secs: i64,
         now_unix_secs: i64,
-    ) -> Result<std::collections::BTreeMap<String, (Option<String>, Option<String>)>, StoreError>
+    ) -> Result<std::collections::BTreeMap<String, crate::discovery::HttpValidators>, StoreError>
     {
         let connection = self.database.connect()?;
         let min_ts = now_unix_secs.saturating_sub(max_age_secs);
@@ -1519,7 +1519,13 @@ impl EvidenceStore {
             let url = row.get::<String>(0)?;
             let etag = row.get::<Option<String>>(1)?;
             let last_modified = row.get::<Option<String>>(2)?;
-            out.insert(url, (etag, last_modified));
+            out.insert(
+                url,
+                crate::discovery::HttpValidators {
+                    etag,
+                    last_modified,
+                },
+            );
         }
         Ok(out)
     }
@@ -1537,7 +1543,7 @@ impl EvidenceStore {
         now_unix_secs: i64,
     ) -> Result<
         (
-            std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+            std::collections::BTreeMap<String, crate::discovery::HttpValidators>,
             std::collections::BTreeMap<String, crate::discovery::CachedPageEvidence>,
         ),
         StoreError,
@@ -1566,7 +1572,13 @@ impl EvidenceStore {
             {
                 cached.insert(url.clone(), page);
             }
-            validators.insert(url, (etag, last_modified));
+            validators.insert(
+                url,
+                crate::discovery::HttpValidators {
+                    etag,
+                    last_modified,
+                },
+            );
         }
         Ok((validators, cached))
     }
@@ -3245,10 +3257,10 @@ mod tests {
             .expect("load validators");
         assert_eq!(
             loaded.get("https://example.org/about"),
-            Some(&(
-                Some("\"v1\"".to_owned()),
-                Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned())
-            ))
+            Some(&crate::discovery::HttpValidators {
+                etag: Some("\"v1\"".to_owned()),
+                last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+            })
         );
     }
 
@@ -3316,7 +3328,10 @@ mod tests {
             .expect("load s2");
         assert_eq!(
             vals2.get("https://example.org/about"),
-            Some(&(Some("\"v2\"".to_owned()), None))
+            Some(&crate::discovery::HttpValidators {
+                etag: Some("\"v2\"".to_owned()),
+                last_modified: None,
+            })
         );
         assert!(!loaded2.contains_key("https://example.org/about"));
 

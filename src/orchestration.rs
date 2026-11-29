@@ -229,7 +229,7 @@ async fn load_scan_cache(
     req: &ScanExecutionRequest,
     deadline: Instant,
 ) -> (
-    BTreeMap<String, (Option<String>, Option<String>)>,
+    BTreeMap<String, crate::discovery::HttpValidators>,
     BTreeMap<String, crate::discovery::CachedPageEvidence>,
 ) {
     if !req.use_cache {
