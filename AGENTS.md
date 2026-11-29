@@ -58,6 +58,8 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 cargo test --all-targets --locked
 ```
 
+Prefer `rtk` (Rust Token Killer) as a command prefix (for example `rtk cargo test ...`, `rtk git status`) whenever available in the shell to keep command output compact.
+
 Follow **Git Flow** for branching (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`) as defined in `docs/conventions.md`. Follow **Conventional Commits** in `en-GB`. Keep commits atomic and never commit secrets or files from `.specs/`.
 
 Never add AI/LLM attribution to commits: no `Co-Authored-By` trailers for AI tools, no "Generated with" footers, no tool advertising in commit messages, PR descriptions, or code comments. Commits are authored by the human developer.

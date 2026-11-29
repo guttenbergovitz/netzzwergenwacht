@@ -93,6 +93,7 @@ impl DiagnosticBackend for StaticBackend {
                 page_resources: Vec::new(),
                 analysis_totals: Vec::new(),
                 page_diagnostics: Vec::new(),
+                page_validators: Vec::new(),
             }
         })
     }

@@ -2207,6 +2207,7 @@ mod tests {
                     page_resources: Vec::new(),
                     analysis_totals: Vec::new(),
                     page_diagnostics: Vec::new(),
+                    page_validators: Vec::new(),
                 }
             })
         }
@@ -2667,6 +2668,7 @@ mod tests {
                     page_resources: Vec::new(),
                     analysis_totals: Vec::new(),
                     page_diagnostics: Vec::new(),
+                    page_validators: Vec::new(),
                 }
             })
         }

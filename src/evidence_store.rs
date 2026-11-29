@@ -41,7 +41,7 @@ use crate::domain::{Confidence, EvidenceRef, EvidenceSource, Severity};
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -444,6 +444,7 @@ fn audit_report_to_summary(
             findings,
         }],
         analysis_totals,
+        page_validators: Vec::new(),
         coverage: CrawlCoverage {
             discovered_urls: 1,
             fetched_urls: 1,
@@ -691,6 +692,13 @@ impl EvidenceStore {
         }
 
         insert_graph_results(connection, record.run_id, &record.summary.graph_results).await?;
+        insert_page_validators(
+            connection,
+            record.application,
+            &record.summary.page_validators,
+            epoch(record.recorded_at_unix_secs),
+        )
+        .await?;
 
         for edge in &record.summary.page_resources {
             connection
@@ -1377,6 +1385,38 @@ impl EvidenceStore {
         let run_id = row.get::<String>(0)?;
         self.pages(&run_id, None, MAX_READ_ROWS).await
     }
+
+    /// Loads fresh (`<= max_age_secs`) `ETag` / `Last-Modified` validators for `application`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if querying the store fails.
+    pub async fn page_validators(
+        &self,
+        application: &str,
+        max_age_secs: i64,
+        now_unix_secs: i64,
+    ) -> Result<std::collections::BTreeMap<String, (Option<String>, Option<String>)>, StoreError>
+    {
+        let connection = self.database.connect()?;
+        let min_ts = now_unix_secs.saturating_sub(max_age_secs);
+        let mut rows = connection
+            .query(
+                "SELECT url, etag, last_modified FROM page_validators
+                 WHERE application = ?1 AND recorded_at_unix_secs >= ?2
+                 LIMIT ?3",
+                (application, min_ts, bounded_limit(MAX_READ_ROWS)),
+            )
+            .await?;
+        let mut out = std::collections::BTreeMap::new();
+        while let Some(row) = rows.next().await? {
+            let url = row.get::<String>(0)?;
+            let etag = row.get::<Option<String>>(1)?;
+            let last_modified = row.get::<Option<String>>(2)?;
+            out.insert(url, (etag, last_modified));
+        }
+        Ok(out)
+    }
 }
 
 /// Resumable crawl frontier/visited checkpoint persisted in [`EvidenceStore`].
@@ -1392,6 +1432,35 @@ pub struct CrawlCheckpoint {
     pub visited_urls: Vec<String>,
     /// Checkpoint timestamp in Unix seconds.
     pub updated_at_unix_secs: i64,
+}
+
+async fn insert_page_validators(
+    connection: &turso::Connection,
+    application: &str,
+    validators: &[crate::discovery::PageValidator],
+    recorded_at_unix_secs: i64,
+) -> Result<(), WriteFailure> {
+    for v in validators {
+        connection
+            .execute(
+                "INSERT INTO page_validators (application, url, etag, last_modified, recorded_at_unix_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(application, url) DO UPDATE SET
+                   etag = excluded.etag,
+                   last_modified = excluded.last_modified,
+                   recorded_at_unix_secs = excluded.recorded_at_unix_secs",
+                (
+                    application,
+                    v.url.as_str(),
+                    v.etag.as_deref(),
+                    v.last_modified.as_deref(),
+                    recorded_at_unix_secs,
+                ),
+            )
+            .await
+            .map_err(classify)?;
+    }
+    Ok(())
 }
 
 async fn insert_graph_results(
@@ -1510,6 +1579,13 @@ async fn initialise(database: &Database) -> Result<(), StoreError> {
             .await
             .map_err(StoreError::from)?;
         version = 5;
+    }
+    if version < 6 {
+        connection
+            .execute_batch(MIGRATION_V6)
+            .await
+            .map_err(StoreError::from)?;
+        version = 6;
     }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
@@ -1685,6 +1761,18 @@ CREATE TABLE IF NOT EXISTS graph_results (
     dwarf_id TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     PRIMARY KEY (run_id, dwarf_id)
+);
+";
+
+/// Schema v6 adds `page_validators` for conditional HTTP re-crawl caching.
+const MIGRATION_V6: &str = "
+CREATE TABLE IF NOT EXISTS page_validators (
+    application TEXT NOT NULL,
+    url TEXT NOT NULL,
+    etag TEXT,
+    last_modified TEXT,
+    recorded_at_unix_secs INTEGER NOT NULL,
+    PRIMARY KEY (application, url)
 );
 ";
 
@@ -2014,6 +2102,7 @@ mod tests {
 
         CrawlSummary {
             seed: target("https://example.org/"),
+            page_validators: Vec::new(),
             pages: vec![
                 DiscoveredPage {
                     url: target("https://example.org/"),
@@ -2869,5 +2958,39 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn page_validators_round_trip_for_conditional_recrawl() {
+        let store = EvidenceStore::open(&store_path("validators"))
+            .await
+            .expect("open");
+        let mut s = summary();
+        s.page_validators = vec![crate::discovery::PageValidator {
+            url: "https://example.org/about".to_owned(),
+            etag: Some("\"v1\"".to_owned()),
+            last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
+        }];
+        store
+            .record_crawl(CrawlRecord {
+                run_id: "run-val",
+                application: "https://example.org/",
+                summary: &s,
+                recorded_at_unix_secs: 1_700_000_000,
+            })
+            .await
+            .expect("record");
+
+        let loaded = store
+            .page_validators("https://example.org/", 3600, 1_700_000_100)
+            .await
+            .expect("load validators");
+        assert_eq!(
+            loaded.get("https://example.org/about"),
+            Some(&(
+                Some("\"v1\"".to_owned()),
+                Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned())
+            ))
+        );
     }
 }

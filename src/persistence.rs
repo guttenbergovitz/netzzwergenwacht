@@ -654,6 +654,7 @@ mod tests {
             graph_results: Vec::new(),
             resources: Vec::new(),
             page_resources: Vec::new(),
+            page_validators: Vec::new(),
         };
 
         let current = CrawlSummary {

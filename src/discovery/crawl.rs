@@ -48,6 +48,8 @@ struct PageOutcome {
     resources: Vec<ResourceRef>,
     /// Cross-origin subresource references observed but not acquired.
     external_resources: usize,
+    /// HTTP cache validator (`ETag` / `Last-Modified`) observed for this page.
+    validator: Option<super::PageValidator>,
 }
 
 /// Crawl-wide acquisition settings shared by every page task.
@@ -115,6 +117,7 @@ async fn acquire_page(
     schedule: PageSchedule,
     in_sitemap: bool,
     cache: Arc<collection::CrawlHttpCache>,
+    prior_validator: Option<(Option<String>, Option<String>)>,
 ) -> PageOutcome {
     let exec_budget = schedule.exec_budget;
     let policy = schedule.policy;
@@ -124,6 +127,40 @@ async fn acquire_page(
         http_timeout: exec_budget.http_timeout.min(remaining),
         ..exec_budget
     };
+    if depth > 0
+        && let Some((etag, last_modified)) = prior_validator
+        && (etag.is_some() || last_modified.is_some())
+        && matches!(
+            collection::check_if_unchanged(
+                &target,
+                etag.as_deref(),
+                last_modified.as_deref(),
+                &per_page_budget,
+                policy,
+            )
+            .await,
+            collection::ConditionalCheckOutcome::Unchanged
+        )
+    {
+        return PageOutcome {
+            target: target.clone(),
+            final_target: Some(target.clone()),
+            depth,
+            status: PageCrawlStatus::ReusedEvidence,
+            page_type: PageType::Unknown,
+            links: Vec::new(),
+            graph_input: None,
+            report: None,
+            http_status: Some(304),
+            resources: Vec::new(),
+            external_resources: 0,
+            validator: Some(super::PageValidator {
+                url: target.as_str().to_owned(),
+                etag,
+                last_modified,
+            }),
+        };
+    }
     let snapshot = collection::collect_http_cached(&target, &per_page_budget, policy, &cache).await;
     outcome_from_snapshot(target, depth, max_depth, in_sitemap, policy, &snapshot)
 }
@@ -222,6 +259,8 @@ fn outcome_from_snapshot(
         ),
     };
 
+    let validator = extract_page_validator(snapshot);
+
     PageOutcome {
         target,
         final_target,
@@ -234,6 +273,7 @@ fn outcome_from_snapshot(
         http_status,
         resources,
         external_resources,
+        validator,
     }
 }
 
@@ -325,14 +365,51 @@ async fn acquire_resources(
     (observations, cancelled, unscheduled)
 }
 
+fn extract_page_validator(
+    snapshot: &crate::domain::EvidenceSnapshot,
+) -> Option<super::PageValidator> {
+    let (CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. }) =
+        &snapshot.http
+    else {
+        return None;
+    };
+    let etag = data.first_header_value("etag").map(str::to_owned);
+    let last_modified = data.first_header_value("last-modified").map(str::to_owned);
+    (etag.is_some() || last_modified.is_some()).then(|| super::PageValidator {
+        url: data.final_url.clone(),
+        etag,
+        last_modified,
+    })
+}
+
 /// Performs a bounded, concurrent, same-origin crawl starting from `seed`.
-#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
 pub(super) async fn crawl_concurrently(
     seed: AuditTarget,
     crawl_budget: CrawlBudget,
     exec_budget: ExecutionBudget,
     policy: TargetPolicy,
     observer: super::CrawlObserver<'_>,
+) -> CrawlSummary {
+    crawl_concurrently_with_validators(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        observer,
+        &std::collections::BTreeMap::new(),
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators.
+#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
+pub(super) async fn crawl_concurrently_with_validators(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    observer: super::CrawlObserver<'_>,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
 ) -> CrawlSummary {
     let started = Instant::now();
     let global_limit = exec_budget.max_concurrency.max(1);
@@ -382,6 +459,7 @@ pub(super) async fn crawl_concurrently(
     let mut pages: Vec<DiscoveredPage> = Vec::new();
     let mut page_reports = Vec::new();
     let mut page_diagnostics: Vec<super::PageDiagnostics> = Vec::new();
+    let mut page_validators: Vec<super::PageValidator> = Vec::new();
     let mut graph_inputs = Vec::new();
     let mut in_flight: JoinSet<PageOutcome> = JoinSet::new();
     let mut in_flight_entries: HashMap<tokio::task::Id, super::frontier::FrontierEntry> =
@@ -466,6 +544,7 @@ pub(super) async fn crawl_concurrently(
             let target_for_task = entry.target.clone();
             let depth_for_task = entry.depth;
             let cache = Arc::clone(&cache);
+            let prior_validator = known_validators.get(target_for_task.as_str()).cloned();
             let handle = in_flight.spawn(async move {
                 acquire_page(
                     target_for_task,
@@ -474,6 +553,7 @@ pub(super) async fn crawl_concurrently(
                     schedule,
                     in_sitemap,
                     cache,
+                    prior_validator,
                 )
                 .await
             });
@@ -504,7 +584,7 @@ pub(super) async fn crawl_concurrently(
         let Some(joined) = in_flight.join_next_with_id().await else {
             break;
         };
-        let outcome = match joined {
+        let mut outcome = match joined {
             Ok((id, outcome)) => {
                 in_flight_entries.remove(&id);
                 outcome
@@ -530,6 +610,9 @@ pub(super) async fn crawl_concurrently(
             *count = count.saturating_sub(1);
         }
 
+        if let Some(val) = outcome.validator.take() {
+            page_validators.push(val);
+        }
         let is_duplicate_final = outcome.final_target.as_ref().is_some_and(|final_target| {
             frontier.mark_seen(final_target);
             !seen_final_urls.insert(final_target.as_str().to_owned())
@@ -776,6 +859,7 @@ pub(super) async fn crawl_concurrently(
         page_resources,
         analysis_totals,
         page_diagnostics,
+        page_validators,
     }
 }
 

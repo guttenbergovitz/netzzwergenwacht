@@ -308,6 +308,7 @@ mod tests {
             page_resources: Vec::new(),
             analysis_totals: Vec::new(),
             page_diagnostics: Vec::new(),
+            page_validators: Vec::new(),
         };
 
         let sitemap = render_scan_sitemap_xml(&summary);

@@ -382,6 +382,19 @@ pub enum CrawlProgressEvent {
 /// Callback receiving [`CrawlProgressEvent`]s while a crawl is in flight.
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
+/// HTTP cache validators (`ETag` / `Last-Modified`) retained for a crawled page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageValidator {
+    /// Normalised page URL.
+    pub url: String,
+    /// Observed `ETag` response header, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// Observed `Last-Modified` response header, if present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_modified: Option<String>,
+}
+
 /// Output of a bounded multi-page crawl and systemic clustering run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrawlSummary {
@@ -415,6 +428,9 @@ pub struct CrawlSummary {
     /// Per-page deterministic diagnostics, sorted by URL.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub page_diagnostics: Vec<PageDiagnostics>,
+    /// Observed `ETag` / `Last-Modified` validators for conditional re-crawls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_validators: Vec<PageValidator>,
 }
 
 /// Returns `true` when `resolved` stays within the same canonical origin as
@@ -1002,6 +1018,26 @@ pub async fn crawl_and_cluster(
     policy: TargetPolicy,
 ) -> CrawlSummary {
     crawl_and_cluster_with_progress(seed, crawl_budget, exec_budget, policy, &|_event| {}).await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl reusing persisted HTTP validators
+/// (`ETag` / `Last-Modified`) for conditional revalidation when available.
+pub async fn crawl_and_cluster_with_validators(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+) -> CrawlSummary {
+    crawl::crawl_concurrently_with_validators(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        &|_event| {},
+        known_validators,
+    )
+    .await
 }
 
 /// Performs a bounded crawl while reporting acquisition progress to `observer`.
@@ -1671,6 +1707,7 @@ mod tests {
                     )],
                 },
             ],
+            page_validators: Vec::new(),
         };
 
         let grouped = group_fixes_by_component(&summary);

@@ -186,6 +186,9 @@ enum Command {
         /// Directory for retained evidence (defaults to `.nzw/evidence`).
         #[arg(long)]
         evidence_dir: Option<PathBuf>,
+        /// Reuse persisted `ETag`/`Last-Modified` validators for conditional re-crawls.
+        #[arg(long)]
+        reuse_cache: bool,
     },
     /// Compare a baseline and current audit report (JSON or JSONL) for regressions.
     Diff {
@@ -732,6 +735,7 @@ async fn main() -> ExitCode {
             browser_sample,
             output,
             evidence_dir,
+            reuse_cache,
         } => {
             let mut selection = if let Some(ref path) = ignore_file {
                 match netzzwergenwacht::analysis::RuleSelection::from_ignore_file(path) {
@@ -781,11 +785,38 @@ async fn main() -> ExitCode {
                 max_depth: effective_max_depth,
                 max_duration: exec_budget.audit_timeout,
             };
-            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster(
+            let known_validators = if reuse_cache {
+                let db_path = evidence_dir
+                    .as_deref()
+                    .unwrap_or_else(|| Path::new(".nzw/evidence"))
+                    .join("evidence.db");
+                if db_path.exists() {
+                    let now = i64::try_from(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs(),
+                    )
+                    .unwrap_or(i64::MAX);
+                    match netzzwergenwacht::evidence_store::EvidenceStore::open(&db_path).await {
+                        Ok(store) => store
+                            .page_validators(target.as_str(), 86_400, now)
+                            .await
+                            .unwrap_or_default(),
+                        Err(_) => std::collections::BTreeMap::new(),
+                    }
+                } else {
+                    std::collections::BTreeMap::new()
+                }
+            } else {
+                std::collections::BTreeMap::new()
+            };
+            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_validators(
                 target.clone(),
                 crawl_budget,
                 exec_budget,
                 policy,
+                &known_validators,
             )
             .await;
             if browser_sample > 0 {
