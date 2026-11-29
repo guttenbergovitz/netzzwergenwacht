@@ -21,6 +21,7 @@ const RULE_CORE_WEB_VITALS: &str = "perf.browser.core_web_vitals";
 const RULE_RENDER_BLOCKING_SCRIPTS: &str = "perf.dom.render_blocking_scripts";
 const RULE_THIRD_PARTY_SCRIPTS: &str = "perf.dom.third_party_scripts";
 const RULE_DOM_SIZE: &str = "perf.dom.size";
+const RULE_DOM_NESTING_DEPTH: &str = "perf.dom.nesting_depth";
 const RULE_INLINE_SCRIPT_WEIGHT: &str = "perf.dom.inline_script_weight";
 const RULE_DUPLICATE_SCRIPTS: &str = "perf.dom.duplicate_scripts";
 const RULE_RENDER_BLOCKING_CSS: &str = "perf.dom.render_blocking_stylesheets";
@@ -57,6 +58,7 @@ const ALL_SOURCE_RULES: &[&str] = &[
     RULE_RENDER_BLOCKING_SCRIPTS,
     RULE_THIRD_PARTY_SCRIPTS,
     RULE_DOM_SIZE,
+    RULE_DOM_NESTING_DEPTH,
     RULE_INLINE_SCRIPT_WEIGHT,
     RULE_DUPLICATE_SCRIPTS,
     RULE_RENDER_BLOCKING_CSS,
@@ -144,6 +146,7 @@ fn analyse_with_thresholds_and_document(
         check_render_blocking_scripts(doc, &mut findings, &mut checks);
         check_third_party_scripts(http, doc, &mut findings, &mut checks);
         check_dom_size(doc, &mut findings, &mut checks);
+        check_dom_nesting_depth(doc, &mut findings, &mut checks);
         check_inline_script_weight(doc, &mut findings, &mut checks);
         check_duplicate_scripts(doc, &mut findings, &mut checks);
         check_render_blocking_css(doc, &mut findings, &mut checks);
@@ -618,6 +621,53 @@ fn check_third_party_scripts(
             evidence_level: EvidenceLevel::Source,
         });
     }
+}
+
+fn check_dom_nesting_depth(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_DOM_NESTING_DEPTH.to_owned());
+    if obs.max_dom_depth <= 30 {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let severity = if obs.max_dom_depth > 45 {
+        Severity::Medium
+    } else {
+        Severity::Low
+    };
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: rule_id.clone(),
+        category: FindingCategory::Performance,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity,
+        confidence: Confidence::High,
+        title: format!("Excessive DOM nesting depth ({} levels)", obs.max_dom_depth),
+        summary: format!(
+            "Document DOM tree reaches {} nesting levels (threshold: 30), increasing style/layout recalculation cost.",
+            obs.max_dom_depth
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("max_dom_depth={}", obs.max_dom_depth),
+        )],
+        remediation: Some(
+            "Flatten unnecessary wrapper elements to keep DOM nesting depth at or below 30 levels."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id,
+        evidence_level: EvidenceLevel::Source,
+    });
 }
 
 fn check_dom_size(

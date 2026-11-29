@@ -329,6 +329,12 @@ pub struct DocumentObservations {
     pub preconnect_count: usize,
     /// Count of inline `<svg>` elements lacking `aria-hidden="true"` and an accessible label.
     pub inline_svg_without_a11y: usize,
+    /// Count of inline `<svg>` elements whose markup exceeds 5120 bytes.
+    pub oversized_inline_svgs: usize,
+    /// Count of duplicate non-trivial inline `<svg>` payloads (> 128 bytes).
+    pub duplicate_inline_svgs: usize,
+    /// Maximum element nesting depth observed in the HTML DOM tree.
+    pub max_dom_depth: usize,
     /// Deterministic 64-bit FNV-1a fingerprint of page chrome (stylesheets, scripts, landmarks,
     /// and header/nav/footer element skeleton) for template clustering.
     pub chrome_fingerprint: Option<u64>,
@@ -786,6 +792,7 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
     }
 
     if let Ok(svg_sel) = Selector::parse("svg") {
+        let mut seen_svgs: HashSet<String> = HashSet::new();
         for el in doc.select(&svg_sel) {
             let hidden = el
                 .value()
@@ -797,8 +804,16 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
             if !hidden && !has_label {
                 obs.inline_svg_without_a11y += 1;
             }
+            let svg_html = el.html();
+            if svg_html.len() > 5120 {
+                obs.oversized_inline_svgs += 1;
+            }
+            if svg_html.len() > 128 && !seen_svgs.insert(svg_html) {
+                obs.duplicate_inline_svgs += 1;
+            }
         }
     }
+    obs.max_dom_depth = max_element_depth(doc.root_element(), 0);
 
     if let Ok(form_sel) = Selector::parse("form") {
         let pwd_sel = Selector::parse(r#"input[type="password"]"#).ok();
@@ -1185,6 +1200,19 @@ fn has_descendant_interactive(el: &ElementRef<'_>) -> bool {
         return el.select(&sel).any(|child| child.id() != el.id());
     }
     false
+}
+
+fn max_element_depth(el: ElementRef<'_>, current_depth: usize) -> usize {
+    if current_depth >= 256 {
+        return current_depth;
+    }
+    let mut deepest = current_depth;
+    for child in el.children() {
+        if let Some(child_el) = ElementRef::wrap(child) {
+            deepest = deepest.max(max_element_depth(child_el, current_depth + 1));
+        }
+    }
+    deepest
 }
 
 #[cfg(test)]

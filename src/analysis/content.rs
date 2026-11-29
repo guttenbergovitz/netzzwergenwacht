@@ -36,6 +36,7 @@ const RULE_BOILERPLATE_RATIO: &str = "inh.content.boilerplate_ratio";
 const RULE_DUPLICATE_PARAGRAPHS: &str = "inh.content.duplicate_paragraphs";
 const RULE_EMPTY_SECTIONS: &str = "inh.content.empty_sections";
 const RULE_TRUNCATED_TEXT: &str = "inh.content.truncated_text";
+const RULE_UNLINKED_PHONE_NUMBERS: &str = "inh.content.unlinked_phone_numbers";
 
 /// All rule identifiers owned by `InhaltsZwerg`.
 pub const ALL_RULES: &[&str] = &[
@@ -64,6 +65,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_DUPLICATE_PARAGRAPHS,
     RULE_EMPTY_SECTIONS,
     RULE_TRUNCATED_TEXT,
+    RULE_UNLINKED_PHONE_NUMBERS,
 ];
 
 /// Evaluates visible word count, freshness headers, and content quality signals over `http` and `obs`.
@@ -91,12 +93,96 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
     check_language_mismatch(obs, &mut findings, &mut checks);
     check_link_density_and_repeated_headings(obs, &mut findings, &mut checks);
     check_content_intelligence(obs, &mut findings, &mut checks);
+    check_unlinked_phone_numbers(obs, &mut findings, &mut checks);
 
     AnalyserResult {
         dwarf_id: DwarfId::Inhalts,
         findings,
         checks,
     }
+}
+
+fn check_unlinked_phone_numbers(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_UNLINKED_PHONE_NUMBERS.to_owned());
+    let has_tel_link = obs
+        .link_hrefs
+        .iter()
+        .any(|h| h.to_ascii_lowercase().starts_with("tel:"));
+    if has_tel_link {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    let phone = find_international_phone_candidate(&obs.main_content_text);
+    let Some(sample) = phone else {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    };
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: rule_id.clone(),
+        category: FindingCategory::Content,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::Medium,
+        title: "Plain-text phone number without clickable `tel:` link".to_owned(),
+        summary: format!(
+            "Observed formatted phone number (`{sample}`) in page text without any `<a href=\"tel:...\">` link."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("phone_candidate={sample}"),
+        )],
+        remediation: Some(
+            "Wrap phone numbers in `<a href=\"tel:...\">` links for mobile usability.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id,
+        evidence_level: EvidenceLevel::Source,
+    });
+}
+
+fn find_international_phone_candidate(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b != b'+' {
+            continue;
+        }
+        let rest = &text[idx..];
+        let mut digits = 0usize;
+        let mut end = 0usize;
+        for (off, ch) in rest.char_indices() {
+            if off == 0 {
+                end = 1;
+                continue;
+            }
+            if ch.is_ascii_digit() {
+                digits += 1;
+                end = off + ch.len_utf8();
+            } else if matches!(ch, ' ' | '-' | '(' | ')' | '.') && digits > 0 && off < 22 {
+                end = off + ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if (9..=15).contains(&digits) {
+            return Some(rest[..end].trim().to_owned());
+        }
+    }
+    None
 }
 
 fn check_thin_content(
@@ -1695,5 +1781,27 @@ mod tests {
         assert!(ids.contains(&RULE_LANGUAGE_MISMATCH));
         assert!(ids.contains(&RULE_EXCESSIVE_LINK_DENSITY));
         assert!(ids.contains(&RULE_REPEATED_HEADINGS));
+    }
+
+    #[test]
+    fn flags_unlinked_international_phone_numbers() {
+        let html = "<html><body><p>Call us at +48 123 456 789 today.</p></body></html>";
+        let (http, obs) = http_with_body(html, Vec::new());
+        let res = analyse(&http, &obs);
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_UNLINKED_PHONE_NUMBERS)
+        );
+
+        let linked_html = "<html><body><p>Call <a href=\"tel:+48123456789\">+48 123 456 789</a>.</p></body></html>";
+        let (http2, obs2) = http_with_body(linked_html, Vec::new());
+        let res2 = analyse(&http2, &obs2);
+        assert!(
+            !res2
+                .findings
+                .iter()
+                .any(|f| f.rule_id.0 == RULE_UNLINKED_PHONE_NUMBERS)
+        );
     }
 }

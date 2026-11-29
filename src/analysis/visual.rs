@@ -21,6 +21,7 @@ const RULE_IMAGE_SRCSET: &str = "vis.images.responsive_srcset";
 const RULE_IMAGE_FILENAME: &str = "vis.images.filename_quality";
 const RULE_IMAGE_HOTLINKED: &str = "vis.images.hotlinked";
 const RULE_INLINE_SVG_A11Y: &str = "vis.images.inline_svg_a11y";
+const RULE_INLINE_SVG_HYGIENE: &str = "vis.images.inline_svg_hygiene";
 const RULE_OVERSIZED_IMAGES: &str = "vis.rendered.oversized_images";
 const RULE_ASPECT_DISTORTION: &str = "vis.rendered.aspect_ratio_distortion";
 const RULE_ABOVE_FOLD_LAZY: &str = "vis.rendered.above_fold_lazy_lcp";
@@ -46,6 +47,7 @@ pub const ALL_SOURCE_RULES: &[&str] = &[
     RULE_IMAGE_FILENAME,
     RULE_IMAGE_HOTLINKED,
     RULE_INLINE_SVG_A11Y,
+    RULE_INLINE_SVG_HYGIENE,
     RULE_INLINE_DATA_URI,
     RULE_VIDEO_CONTROLS_POSTER,
     RULE_VIEWPORT_ZOOM_LOCKED,
@@ -89,6 +91,7 @@ pub fn analyse_with_document(
         check_image_filename_quality(doc, &mut findings, &mut checks);
         check_hotlinked_images(snapshot, doc, &mut findings, &mut checks);
         check_inline_svg_a11y(doc, &mut findings, &mut checks);
+        check_inline_svg_hygiene(doc, &mut findings, &mut checks);
         check_inline_data_uri_images(doc, &mut findings, &mut checks);
         check_video_controls_or_poster(doc, &mut findings, &mut checks);
         check_viewport_zoom_locked(doc, &mut findings, &mut checks);
@@ -701,6 +704,51 @@ fn check_inline_svg_a11y(
             evidence_level: EvidenceLevel::Source,
         });
     }
+}
+
+fn check_inline_svg_hygiene(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_INLINE_SVG_HYGIENE.to_owned());
+    if obs.oversized_inline_svgs == 0 && obs.duplicate_inline_svgs == 0 {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: rule_id.clone(),
+        category: FindingCategory::Visual,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        title: "Oversized or duplicated inline <svg> markup".to_owned(),
+        summary: format!(
+            "Observed {} oversized inline `<svg>` (>5120 bytes) and {} duplicated inline `<svg>` payload(s).",
+            obs.oversized_inline_svgs, obs.duplicate_inline_svgs
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!(
+                "oversized_svgs={};duplicate_svgs={}",
+                obs.oversized_inline_svgs, obs.duplicate_inline_svgs
+            ),
+        )],
+        remediation: Some(
+            "Move large or repeated inline SVGs into cacheable external `.svg` assets or an SVG sprite."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id,
+        evidence_level: EvidenceLevel::Source,
+    });
 }
 
 fn check_rendered_image_geometry(
@@ -1685,5 +1733,25 @@ mod tests {
             ]),
             2
         );
+    }
+
+    #[test]
+    fn flags_oversized_and_duplicate_inline_svgs() {
+        let big_path = "M0 0 ".repeat(1100);
+        let dup_svg = format!(
+            "<svg aria-hidden=\"true\" viewBox=\"0 0 100 100\"><path d=\"{}\"/></svg>",
+            "M1 1 ".repeat(30)
+        );
+        let html = format!(
+            "<html><body><svg aria-hidden=\"true\"><path d=\"{big_path}\"/></svg>{dup_svg}{dup_svg}</body></html>"
+        );
+        let obs = DocumentObservations::from_html(&html);
+        assert_eq!(obs.oversized_inline_svgs, 1);
+        assert_eq!(obs.duplicate_inline_svgs, 1);
+        let mut findings = Vec::new();
+        let mut checks = Vec::new();
+        check_inline_svg_hygiene(&obs, &mut findings, &mut checks);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].rule_id.0, RULE_INLINE_SVG_HYGIENE);
     }
 }

@@ -30,6 +30,7 @@ const RULE_CHARSET_MISMATCH: &str = "netz.http.character_encoding_mismatch";
 const RULE_INVALID_CONTENT_ENCODING: &str = "netz.http.invalid_content_encoding";
 const RULE_INTERMEDIARY_ERROR: &str = "netz.http.intermediary_error_response";
 const RULE_EXTERNAL_REACHABILITY: &str = "netz.links.external_reachability";
+const RULE_HTTP3_ALT_SVC: &str = "netz.http.http3_alt_svc";
 
 const ALL_RULES: &[&str] = &[
     RULE_HTTP_STATUS,
@@ -51,6 +52,7 @@ const ALL_RULES: &[&str] = &[
     RULE_INVALID_CONTENT_ENCODING,
     RULE_INTERMEDIARY_ERROR,
     RULE_EXTERNAL_REACHABILITY,
+    RULE_HTTP3_ALT_SVC,
 ];
 
 /// Random-URL baseline and confirmation re-fetch outcome used to detect soft-404 responses
@@ -152,6 +154,7 @@ pub fn analyse_with_baseline(
     check_content_encoding_integrity(http, &mut findings, &mut checks);
     check_intermediary_error_response(http, &mut findings, &mut checks);
     check_external_link_reachability(snapshot, &mut findings, &mut checks);
+    check_http3_alt_svc(http, &mut findings, &mut checks);
 
     if let Some(doc) = obs {
         check_soft_error(http, doc, soft_404_baseline, &mut findings, &mut checks);
@@ -1314,6 +1317,60 @@ fn check_external_link_reachability(
         rule_id: RuleId(RULE_EXTERNAL_REACHABILITY.to_owned()),
         evidence_level: EvidenceLevel::Source,
     });
+}
+
+fn check_http3_alt_svc(
+    http: &HttpEvidence,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let rule_id = RuleId(RULE_HTTP3_ALT_SVC.to_owned());
+    if !http.final_url.starts_with("https://") || !(200..=399).contains(&http.status_code) {
+        checks.push(CheckStatus::Skipped {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+            reason: "HTTP/3 Alt-Svc advertisement is evaluated on 2xx/3xx HTTPS responses only"
+                .to_owned(),
+        });
+        return;
+    }
+    if http.supports_http3_alt_svc() {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Performance,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Info,
+            confidence: Confidence::Medium,
+            title: "No HTTP/3 `Alt-Svc` advertisement observed".to_owned(),
+            summary: format!(
+                "HTTPS response did not advertise HTTP/3 (`h3`) via `Alt-Svc` (observed protocols: {}).",
+                if http.alt_svc_protocols().is_empty() {
+                    "none".to_owned()
+                } else {
+                    http.alt_svc_protocols().join(", ")
+                }
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpHeaders,
+                "alt_svc_h3=false".to_owned(),
+            )],
+            remediation: Some(
+                "Enable HTTP/3 (`Alt-Svc: h3=\":443\"; ma=86400`) on the edge or origin to reduce connection latency."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
 }
 
 #[cfg(test)]
