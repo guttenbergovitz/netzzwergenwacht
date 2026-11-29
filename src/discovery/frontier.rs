@@ -306,16 +306,6 @@ impl CrawlFrontier {
         urls
     }
 
-    /// Marks previously visited URLs from an interrupted scan checkpoint as seen
-    /// so a resumed crawl skips re-fetching them.
-    pub fn restore_seen(&mut self, urls: &[String]) {
-        for url in urls {
-            self.best_depth.entry(url.clone()).or_insert(0);
-            self.popped.insert(url.clone());
-            self.completed.insert(url.clone());
-        }
-    }
-
     /// Number of URLs waiting to be acquired.
     #[must_use]
     pub fn len(&self) -> usize {

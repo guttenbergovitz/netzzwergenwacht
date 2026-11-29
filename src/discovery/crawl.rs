@@ -738,7 +738,8 @@ pub(super) async fn crawl_concurrently_with_persistence(
     if let Some(evidence_store) = store
         && let Ok(Some(checkpoint)) = evidence_store.load_checkpoint(seed.as_str()).await
     {
-        frontier.restore_seen(&checkpoint.visited_urls);
+        // Checkpoint visitation does not prove that diagnostic evidence was committed
+        // for the active run, so restored URLs remain eligible for acquisition.
         let entries = if checkpoint.frontier_entries.is_empty() {
             checkpoint
                 .frontier_urls
