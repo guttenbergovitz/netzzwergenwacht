@@ -94,6 +94,13 @@ tasks:
     cmds:
       - cargo run --release --locked -- scan {{.URL}} --max-pages {{.MAX_PAGES | default 50}} --max-depth {{.MAX_DEPTH | default 2}} --browser-sample {{.BROWSER_SAMPLE | default 3}} --format html -o {{.OUT | default "scan-report.html"}}
 
+  scan:md:
+    desc: Crawl an application and write a shareable Markdown report (URL required; optional OUT=scan-report.md)
+    requires:
+      vars: [URL]
+    cmds:
+      - cargo run --release --locked -- scan {{.URL}} --max-pages {{.MAX_PAGES | default 50}} --max-depth {{.MAX_DEPTH | default 2}} --browser-sample {{.BROWSER_SAMPLE | default 0}} --format markdown -o {{.OUT | default "scan-report.md"}}
+
   scan:private:
     desc: Crawl a loopback or private target, bypassing the public-only policy (URL required)
     requires:

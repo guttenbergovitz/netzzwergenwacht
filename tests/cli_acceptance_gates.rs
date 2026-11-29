@@ -7,7 +7,9 @@
 //! - incomplete coverage under `require_complete_coverage = true`,
 //! - active scoped waivers vs expired waivers.
 
+use std::fmt::Write as _;
 use std::process::Command;
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -42,6 +44,26 @@ async fn spawn_gate_fixture() -> std::net::SocketAddr {
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
                         body.len()
                     )
+                } else if path == "/many" {
+                    let mut links = String::new();
+                    for index in 0..12 {
+                        let _ = write!(links, "<a href=\"/page/{index:02}\">Page {index}</a>");
+                    }
+                    let body = format!(
+                        "<!doctype html><html lang=\"en\"><head><title>Many</title></head><body>{links}</body></html>"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else if path.starts_with("/page/") {
+                    let body = format!(
+                        "<!doctype html><html><head><title>{path}</title></head><body><p>{path}</p></body></html>"
+                    );
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
                 } else if path == "/second" {
                     let body = "<!doctype html><html lang=\"en\"><head><title>Second</title></head><body><h1>Second</h1></body></html>";
                     format!(
@@ -66,6 +88,31 @@ async fn spawn_gate_fixture() -> std::net::SocketAddr {
 
 fn nzw_bin() -> &'static str {
     env!("CARGO_BIN_EXE_nzw")
+}
+
+async fn spawn_slow_fixture() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let mut request = [0; 2048];
+                let _ = socket.read(&mut request).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let body =
+                    "<!doctype html><html lang=\"en\"><title>Slow</title><body>ok</body></html>";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    (address, server)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -123,6 +170,48 @@ async fn cli_scan_enforces_domain_wide_gates_coverage_and_waivers() {
     assert_eq!(out_crit.status.code(), Some(1));
     let crit_json: serde_json::Value = serde_json::from_slice(&out_crit.stdout).unwrap();
     assert_eq!(crit_json["acceptance"]["outcome"], "fail");
+    let page_diagnostics = crit_json["page_diagnostics"]
+        .as_array()
+        .expect("scan JSON should expose page-level diagnostics");
+    let secret_finding = page_diagnostics
+        .iter()
+        .flat_map(|page| {
+            page["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(move |finding| (page, finding))
+        })
+        .find(|(_, finding)| finding["rule_id"] == "sec.dom.exposed_secrets")
+        .expect("secret finding should be visible in scan JSON");
+    assert!(
+        secret_finding.0["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/secret")
+    );
+    assert_ne!(
+        secret_finding.1["evidence_refs"].as_array().unwrap().len(),
+        0
+    );
+
+    let out_text = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &format!("http://{addr}/secret"),
+            "--allow-private",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--format",
+            "text",
+            "--evidence-dir",
+        ])
+        .arg(&evidence_dir)
+        .output()
+        .expect("run nzw scan text report");
+    let text_report = String::from_utf8_lossy(&out_text.stdout);
+    assert!(text_report.contains("PAGE FINDINGS"));
+    assert!(text_report.contains("sec.dom.exposed_secrets"));
 
     // 3. Incomplete coverage fails strict acceptance profile with exit code 3
     let strict_cfg = tmp.join("strict.toml");
@@ -209,4 +298,253 @@ async fn cli_scan_enforces_domain_wide_gates_coverage_and_waivers() {
     let exp_json: serde_json::Value = serde_json::from_slice(&out_expired.stdout).unwrap();
     assert_eq!(exp_json["acceptance"]["outcome"], "fail");
     assert_eq!(exp_json["acceptance"]["waived_findings"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deadline_with_no_page_evidence_cannot_pass_acceptance() {
+    let (address, server) = spawn_slow_fixture().await;
+    let tmp = std::env::temp_dir().join(format!(
+        "nzw-cli-deadline-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &format!("http://{address}/"),
+            "--allow-private",
+            "--max-pages",
+            "5",
+            "--max-depth",
+            "1",
+            "--audit-timeout-secs",
+            "1",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--strategy",
+            "http",
+            "--format",
+            "json",
+            "--evidence-dir",
+        ])
+        .arg(&tmp)
+        .output()
+        .expect("run timed-out nzw scan");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .expect("timed-out scan should still emit its structured report");
+    assert_eq!(report["coverage"]["analysed_urls"], 0);
+    assert_eq!(
+        report["acceptance"]["outcome"], "insufficient_evidence",
+        "an audit with no collected page evidence must not pass: {report}"
+    );
+    assert_ne!(
+        output.status.code(),
+        Some(0),
+        "an audit with no collected page evidence must return a non-zero status"
+    );
+    let path = tmp.join("deadline.md");
+    let markdown_output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &format!("http://{address}/"),
+            "--allow-private",
+            "--max-pages",
+            "5",
+            "--max-depth",
+            "1",
+            "--audit-timeout-secs",
+            "1",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--format",
+            "markdown",
+            "--output",
+        ])
+        .arg(&path)
+        .arg("--evidence-dir")
+        .arg(&tmp)
+        .output()
+        .expect("run timed-out Markdown scan");
+    assert_eq!(markdown_output.status.code(), Some(3));
+    let markdown = std::fs::read_to_string(path).unwrap();
+    assert!(markdown.contains("audit deadline exceeded"));
+    assert!(markdown.contains("InsufficientEvidence"));
+    assert!(markdown.contains("Crawl coverage is incomplete"));
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn markdown_report_records_evidence_persistence_error() {
+    let address = spawn_gate_fixture().await;
+    let tmp = std::env::temp_dir().join(format!(
+        "nzw-cli-markdown-store-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let invalid_dir = tmp.join("not-a-directory");
+    std::fs::write(&invalid_dir, "fixture").unwrap();
+    let report_path = tmp.join("report.md");
+    let output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &format!("http://{address}/"),
+            "--allow-private",
+            "--max-pages",
+            "1",
+            "--max-depth",
+            "0",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--format",
+            "markdown",
+            "--output",
+        ])
+        .arg(&report_path)
+        .arg("--evidence-dir")
+        .arg(&invalid_dir)
+        .output()
+        .expect("run scan with invalid evidence directory");
+    assert_eq!(output.status.code(), Some(2));
+    let markdown = std::fs::read_to_string(report_path).unwrap();
+    assert!(markdown.contains("Evidence was not stored:"));
+    assert!(markdown.contains("evidence persistence failed"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_json_keeps_all_page_findings_and_text_reports_the_omitted_count() {
+    let address = spawn_gate_fixture().await;
+    let tmp = std::env::temp_dir().join(format!(
+        "nzw-cli-page-findings-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let target = format!("http://{address}/many");
+    let json_output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &target,
+            "--allow-private",
+            "--max-pages",
+            "20",
+            "--max-depth",
+            "1",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--strategy",
+            "http",
+            "--format",
+            "json",
+            "--evidence-dir",
+        ])
+        .arg(&tmp)
+        .output()
+        .expect("run JSON page-finding scan");
+    let report: serde_json::Value =
+        serde_json::from_slice(&json_output.stdout).expect("scan should emit JSON");
+    let page_diagnostics = report["page_diagnostics"]
+        .as_array()
+        .expect("scan JSON should expose page-level diagnostics");
+    let finding_count: usize = page_diagnostics
+        .iter()
+        .map(|page| page["findings"].as_array().map_or(0, Vec::len))
+        .sum();
+    assert!(
+        finding_count > 10,
+        "fixture should exercise the text summary cap; got {finding_count}"
+    );
+
+    let text_output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            &target,
+            "--allow-private",
+            "--max-pages",
+            "20",
+            "--max-depth",
+            "1",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--strategy",
+            "http",
+            "--format",
+            "text",
+            "--evidence-dir",
+        ])
+        .arg(&tmp)
+        .output()
+        .expect("run text page-finding scan");
+    let text_report = String::from_utf8_lossy(&text_output.stdout);
+    assert!(text_report.contains(&format!("PAGE FINDINGS: {finding_count}")));
+    assert!(text_report.contains(&format!(
+        "{} more page finding(s) omitted from text; use --format json for all.",
+        finding_count - 10
+    )));
+
+    assert_markdown_report(&target, &tmp, page_diagnostics, finding_count);
+}
+
+fn assert_markdown_report(
+    target: &str,
+    tmp: &std::path::Path,
+    page_diagnostics: &[serde_json::Value],
+    finding_count: usize,
+) {
+    let report_path = tmp.join("report.md");
+    let markdown_output = Command::new(nzw_bin())
+        .args([
+            "scan",
+            target,
+            "--allow-private",
+            "--max-pages",
+            "20",
+            "--max-depth",
+            "1",
+            "--no-cache",
+            "--no-auto-instruments",
+            "--strategy",
+            "http",
+            "--format",
+            "markdown",
+            "--output",
+        ])
+        .arg(&report_path)
+        .arg("--evidence-dir")
+        .arg(tmp)
+        .output()
+        .expect("run Markdown page-finding scan");
+    assert_eq!(markdown_output.status.code(), Some(1));
+    let markdown = std::fs::read_to_string(report_path).expect("Markdown report written on fail");
+    assert!(markdown.contains("# Reconnaissance report"));
+    assert!(markdown.contains("## Acceptance"));
+    assert!(markdown.contains("## Coverage"));
+    assert!(markdown.contains("## Page findings"));
+    assert!(markdown.contains(&format!("Total page findings: {finding_count}")));
+    for page in page_diagnostics {
+        let url = page["url"].as_str().unwrap();
+        let expected = page["findings"].as_array().unwrap().len();
+        assert_eq!(
+            markdown.matches(&format!("**Page:** {url}")).count(),
+            expected,
+            "all occurrences for {url} should be included"
+        );
+        for finding in page["findings"].as_array().unwrap() {
+            assert!(markdown.contains(url), "missing page {url}");
+            let rule = finding["rule_id"].as_str().unwrap();
+            assert!(
+                markdown.contains(&rule.replace('_', "\\_")),
+                "missing rule {rule}"
+            );
+        }
+    }
+    assert!(markdown.contains("**Evidence references:**"));
+    assert!(!markdown.contains("more page finding(s) omitted"));
 }

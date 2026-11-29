@@ -1,5 +1,7 @@
 //! `NetzZwergenWacht` CLI entry point (`DokumentationsZwerg` presentation).
 
+mod scan_markdown;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -522,6 +524,7 @@ struct ScanReport {
     application: String,
     seed_url: String,
     coverage: netzzwergenwacht::discovery::CrawlCoverage,
+    page_diagnostics: Vec<netzzwergenwacht::discovery::PageDiagnostics>,
     resources: Vec<netzzwergenwacht::discovery::ResourceObservation>,
     systemic_issues: Vec<netzzwergenwacht::discovery::SystemicIssue>,
     graph_results: Vec<netzzwergenwacht::domain::AnalyserResult>,
@@ -647,6 +650,36 @@ impl ScanReport {
             lines.push(format!(
                 "    [{:?}] {}: {}",
                 finding.severity, finding.rule_id.0, finding.title
+            ));
+        }
+        let mut page_findings: Vec<_> = self
+            .page_diagnostics
+            .iter()
+            .flat_map(|page| {
+                page.findings
+                    .iter()
+                    .map(move |finding| (page.url.as_str(), finding))
+            })
+            .collect();
+        page_findings.sort_by(|(left_url, left), (right_url, right)| {
+            right
+                .severity
+                .cmp(&left.severity)
+                .then_with(|| left_url.cmp(right_url))
+                .then_with(|| left.rule_id.0.cmp(&right.rule_id.0))
+        });
+        lines.push(format!("PAGE FINDINGS: {}", page_findings.len()));
+        for (url, finding) in page_findings.iter().take(10) {
+            lines.push(format!(
+                "  [{:?}] {} on {}: {}",
+                finding.severity, finding.rule_id.0, url, finding.title
+            ));
+            lines.push(format!("    {}", finding.summary));
+        }
+        let omitted = page_findings.len().saturating_sub(10);
+        if omitted > 0 {
+            lines.push(format!(
+                "  {omitted} more page finding(s) omitted from text; use --format json for all."
             ));
         }
     }
@@ -899,6 +932,7 @@ async fn main() -> ExitCode {
                 application: target.as_str().to_owned(),
                 seed_url: summary.seed.as_str().to_owned(),
                 coverage: summary.coverage,
+                page_diagnostics: summary.page_diagnostics.clone(),
                 resources: summary.resources.clone(),
                 systemic_issues: summary.systemic_issues.clone(),
                 graph_results: summary.graph_results.clone(),
@@ -920,8 +954,14 @@ async fn main() -> ExitCode {
                         return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
                     }
                 },
-                OutputFormat::Text | OutputFormat::Markdown => {
+                OutputFormat::Text => {
                     let rendered = report.render_lines().join("\n");
+                    if let Err(code) = write_output_or_stdout(output.as_deref(), &rendered) {
+                        return code;
+                    }
+                }
+                OutputFormat::Markdown => {
+                    let rendered = scan_markdown::render(&report);
                     if let Err(code) = write_output_or_stdout(output.as_deref(), &rendered) {
                         return code;
                     }

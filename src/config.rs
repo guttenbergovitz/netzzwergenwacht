@@ -506,6 +506,14 @@ pub fn evaluate_crawl_policy_at(
         execution_error = true;
         violations.push("seed acquisition failed; zero pages analysed".to_owned());
     }
+    if summary.coverage.analysed_urls == 0 && !execution_error {
+        coverage_insufficient = true;
+        violations.push("no pages were analysed; acceptance cannot pass".to_owned());
+    }
+    if deadline_exceeded {
+        coverage_insufficient = true;
+        violations.push("audit deadline exceeded; results are incomplete".to_owned());
+    }
 
     let (active_waivers, expired_waivers) = partition_waivers(
         &policy.waivers,
