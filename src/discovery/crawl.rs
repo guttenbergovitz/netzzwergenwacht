@@ -923,9 +923,15 @@ pub(super) async fn crawl_concurrently_with_cache(
         Some(&origin_probes),
     );
     if !resource_observations.is_empty() {
-        graph_results.push(resources::analyse_resource_observations(
+        let resource_coverage_complete = complete
+            && resource_coverage.skipped_resources == 0
+            && resource_coverage.cancelled_resources == 0
+            && resource_coverage.failed_resources == 0
+            && resource_coverage.truncated_resources == 0;
+        graph_results.push(resources::analyse_resource_observations_with_coverage(
             &resource_observations,
             &page_resources,
+            resource_coverage_complete,
         ));
     }
     let analysis_totals = aggregate_analysis_totals_with_graph(&page_reports, &graph_results);

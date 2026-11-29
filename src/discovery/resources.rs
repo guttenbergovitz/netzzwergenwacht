@@ -349,14 +349,31 @@ pub fn analyse_resource_observations(
     resources: &[ResourceObservation],
     page_resources: &[PageResourceEdge],
 ) -> crate::domain::AnalyserResult {
+    analyse_resource_observations_with_coverage(resources, page_resources, true)
+}
+
+/// Evaluates fetched JS, CSS, image, and font [`ResourceObservation`] records
+/// while respecting resource acquisition completeness (`coverage_complete`).
+///
+/// When `coverage_complete` is `false` or any observation failed, was truncated,
+/// or was skipped, rules without observed violations emit [`crate::domain::CheckStatus::Skipped`]
+/// instead of [`crate::domain::CheckStatus::Passed`] ("absence of evidence is not evidence of absence").
+#[must_use]
+pub fn analyse_resource_observations_with_coverage(
+    resources: &[ResourceObservation],
+    page_resources: &[PageResourceEdge],
+    coverage_complete: bool,
+) -> crate::domain::AnalyserResult {
     use crate::brigade::DwarfId;
-    use crate::domain::{
-        AnalyserResult, CheckStatus, Confidence, EvidenceLevel, EvidenceRef, EvidenceSource,
-        Finding, FindingCategory, FindingFingerprint, FindingKind, RuleId, Severity,
-    };
+    use crate::domain::{AnalyserResult, Severity};
 
     let mut findings = Vec::new();
     let mut checks = Vec::new();
+
+    let all_observations_complete = coverage_complete
+        && resources
+            .iter()
+            .all(|r| r.status == ResourceStatus::Fetched && !r.truncated);
 
     let fetched: Vec<&ResourceObservation> = resources
         .iter()
@@ -413,38 +430,18 @@ pub fn analyse_resource_observations(
     ];
 
     for (rule_id, severity, title, summary_prefix, remediation, items) in specs {
-        if items.is_empty() {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId(rule_id.to_owned()),
-                evidence_level: EvidenceLevel::Source,
-            });
-        } else {
-            let sample = items.iter().take(5).cloned().collect::<Vec<_>>().join("; ");
-            let pages_impacted = referenced_page_count(items, page_resources);
-            findings.push(Finding {
-                fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(rule_id.to_owned()),
-                category: FindingCategory::Performance,
-                evidence_level: EvidenceLevel::Source,
-                kind: FindingKind::Deterministic,
-                severity,
-                confidence: Confidence::High,
-                title: format!("{title} ({})", items.len()),
-                summary: format!(
-                    "{summary_prefix} across {} asset(s) (referenced by {pages_impacted} page(s)): {sample}.",
-                    items.len()
-                ),
-                evidence_refs: vec![EvidenceRef::new(
-                    EvidenceSource::HttpHeaders,
-                    format!("count={}; sample={sample}", items.len()),
-                )],
-                remediation: Some(remediation.to_owned()),
-            });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId(rule_id.to_owned()),
-                evidence_level: EvidenceLevel::Source,
-            });
-        }
+        emit_resource_rule(
+            rule_id,
+            severity,
+            title,
+            summary_prefix,
+            remediation,
+            items,
+            page_resources,
+            all_observations_complete,
+            &mut findings,
+            &mut checks,
+        );
     }
 
     AnalyserResult {
@@ -452,6 +449,67 @@ pub fn analyse_resource_observations(
         findings,
         checks,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_resource_rule(
+    rule_id: &str,
+    severity: crate::domain::Severity,
+    title: &str,
+    summary_prefix: &str,
+    remediation: &str,
+    items: &[String],
+    page_resources: &[PageResourceEdge],
+    all_observations_complete: bool,
+    findings: &mut Vec<crate::domain::Finding>,
+    checks: &mut Vec<crate::domain::CheckStatus>,
+) {
+    use crate::domain::{
+        CheckStatus, Confidence, EvidenceLevel, EvidenceRef, EvidenceSource, Finding,
+        FindingCategory, FindingFingerprint, FindingKind, RuleId,
+    };
+
+    if items.is_empty() {
+        if all_observations_complete {
+            checks.push(CheckStatus::Passed {
+                rule_id: RuleId(rule_id.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+            });
+        } else {
+            checks.push(CheckStatus::Skipped {
+                rule_id: RuleId(rule_id.to_owned()),
+                evidence_level: EvidenceLevel::Source,
+                reason: "resource acquisition incomplete; cannot assert full pass".to_owned(),
+            });
+        }
+        return;
+    }
+
+    let sample = items.iter().take(5).cloned().collect::<Vec<_>>().join("; ");
+    let pages_impacted = referenced_page_count(items, page_resources);
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId(rule_id.to_owned()),
+        category: FindingCategory::Performance,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity,
+        confidence: Confidence::High,
+        title: format!("{title} ({})", items.len()),
+        summary: format!(
+            "{summary_prefix} across {} asset(s) (referenced by {pages_impacted} page(s)): {sample}.",
+            items.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpHeaders,
+            format!("count={}; sample={sample}", items.len()),
+        )],
+        remediation: Some(remediation.to_owned()),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId(rule_id.to_owned()),
+        evidence_level: EvidenceLevel::Source,
+    });
 }
 
 fn content_type_matches_kind(kind: ResourceKind, ct: &str) -> bool {
@@ -611,5 +669,40 @@ mod tests {
         assert!(ids.contains(&RULE_RESOURCE_OVERSIZED), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_LEGACY_FORMAT), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_WEAK_CACHING), "{ids:?}");
+    }
+
+    #[test]
+    fn incomplete_resource_coverage_does_not_emit_passed() {
+        let clean = ResourceObservation {
+            url: "https://example.org/app.js".to_owned(),
+            kind: ResourceKind::Script,
+            status: ResourceStatus::Fetched,
+            http_status: Some(200),
+            content_type: Some("application/javascript".to_owned()),
+            content_encoding: Some("br".to_owned()),
+            byte_len: Some(20_000),
+            cache_control: Some("public, max-age=31536000".to_owned()),
+            etag_present: Some(true),
+            last_modified_present: Some(false),
+            truncated: false,
+            error: None,
+        };
+        let skipped = ResourceObservation::skipped(
+            &ResourceRef {
+                url: target("https://example.org/other.css"),
+                kind: ResourceKind::Stylesheet,
+            },
+            ResourceStatus::SkippedBudget,
+        );
+
+        let res = analyse_resource_observations_with_coverage(&[clean, skipped], &[], false);
+        assert_eq!(res.findings.len(), 0);
+        assert!(
+            res.checks
+                .iter()
+                .all(|c| matches!(c, crate::domain::CheckStatus::Skipped { .. })),
+            "incomplete coverage must never emit Passed: {:?}",
+            res.checks
+        );
     }
 }
