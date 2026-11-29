@@ -633,8 +633,7 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
         let declared_ct = res
             .content_type
             .as_deref()
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_default();
+            .map_or_default(str::to_ascii_lowercase);
         let effective_ct = res
             .sniffed_mime
             .as_deref()

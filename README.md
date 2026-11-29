@@ -85,7 +85,7 @@ cargo run --locked -- check https://example.org
 
 Requirements:
 
-- Rust 1.88 or newer (the crate uses edition 2024).
+- Rust 1.100 or newer (the crate uses edition 2024).
 - Node.js 22 or newer **only** for browser-backed collectors. Node 22 provides the built-in
   `WebSocket` and `fetch` used by the Chrome DevTools Protocol harness, so no npm packages are
   required.

@@ -2029,7 +2029,7 @@ fn extract_tls_evidence(
                 .subject_alternative_name()
                 .ok()
                 .flatten()
-                .map(|ext| {
+                .map_or_default(|ext| {
                     ext.value
                         .general_names
                         .iter()
@@ -2044,8 +2044,7 @@ fn extract_tls_evidence(
                         })
                         .take(32)
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             let signature_algorithm = Some(cert.signature_algorithm.algorithm.to_id_string());
             let spki = cert.public_key();
             let public_key_algorithm = Some(spki.algorithm.algorithm.to_id_string());

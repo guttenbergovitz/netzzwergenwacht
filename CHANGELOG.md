@@ -12,6 +12,11 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Changed
+
+- Raised the minimum supported Rust version to 1.100 and pinned the toolchain in `rust-toolchain.toml`. CI builds on the pinned toolchain and runs a non-blocking `stable` canary job.
+- Adopted `Option::map_or_default` and `Result::map_or_default` in place of `map(..).unwrap_or_default()` (new clippy `map_unwrap_or` findings under the 1.100 MSRV).
+
 ## [0.2.0-alpha.1] - 2026-11-27
 
 ### `cargo`-Style Source Excerpts (`EvidenceExcerpt`)

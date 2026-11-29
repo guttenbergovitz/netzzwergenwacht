@@ -828,9 +828,7 @@ fn path_has_segment(path: &str, keyword: &str) -> bool {
 #[must_use]
 pub fn prioritise_representative_urls(mut urls: Vec<AuditTarget>) -> Vec<AuditTarget> {
     urls.sort_by_key(|u| {
-        let p = Url::parse(u.as_str())
-            .map(|parsed| parsed.path().to_ascii_lowercase())
-            .unwrap_or_default();
+        let p = Url::parse(u.as_str()).map_or_default(|parsed| parsed.path().to_ascii_lowercase());
         if p == "/" || p.is_empty() {
             0
         } else if path_has_segment(&p, "checkout")

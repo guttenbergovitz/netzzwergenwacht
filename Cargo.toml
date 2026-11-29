@@ -2,7 +2,7 @@
 name = "netzzwergenwacht"
 version = "0.2.0-alpha.1"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.100"
 description = "Evidence-driven external web quality and reliability auditing engine with optional AI-assisted analysis."
 license = "MIT"
 repository = "https://github.com/guttenbergovitz/netzzwergenwacht"

@@ -474,16 +474,12 @@ async fn acquire_resource(
     )
     .await;
     let subresource_deps = match reference.kind {
-        super::ResourceKind::Stylesheet => fetch
-            .body_sample
-            .as_deref()
-            .map(|sample| resources::discover_css_dependencies(&reference.url, sample, policy))
-            .unwrap_or_default(),
-        super::ResourceKind::Script => fetch
-            .body_sample
-            .as_deref()
-            .map(|sample| resources::discover_js_dependencies(&reference.url, sample, policy))
-            .unwrap_or_default(),
+        super::ResourceKind::Stylesheet => fetch.body_sample.as_deref().map_or_default(|sample| {
+            resources::discover_css_dependencies(&reference.url, sample, policy)
+        }),
+        super::ResourceKind::Script => fetch.body_sample.as_deref().map_or_default(|sample| {
+            resources::discover_js_dependencies(&reference.url, sample, policy)
+        }),
         _ => Vec::new(),
     };
     let mut content_signals = fetch.body_sample.as_deref().map(|sample| {

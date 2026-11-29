@@ -794,9 +794,7 @@ impl RuleSelection {
         if self.ignored_url_patterns.is_empty() {
             return false;
         }
-        let path = url::Url::parse(url)
-            .map(|u| u.path().to_owned())
-            .unwrap_or_default();
+        let path = url::Url::parse(url).map_or_default(|u| u.path().to_owned());
         self.ignored_url_patterns.iter().any(|pat| {
             if pat.starts_with('/') {
                 wildcard_match(pat, &path)

@@ -182,7 +182,7 @@ fn match_block(
     if baseline.get(&key).is_some_and(|blocks| blocks.len() > 1) {
         return ElementMatch::Ambiguous;
     }
-    match current.get(&key).map(Vec::as_slice).unwrap_or_default() {
+    match current.get(&key).map_or_default(Vec::as_slice) {
         [] => ElementMatch::NoCandidate,
         [candidate] => {
             let candidate_id = candidate.identity.as_ref().map(|identity| &identity.id);

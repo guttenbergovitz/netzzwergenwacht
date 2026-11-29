@@ -685,15 +685,14 @@ pub async fn run_patrol_with_router(
                 let page_findings: Vec<String> = page_reports
                     .iter()
                     .find(|(sel, _, _, _)| sel.url.as_str() == a.affected_url)
-                    .map(|(_, rep, _, _)| {
+                    .map_or_default(|(_, rep, _, _)| {
                         rep.analysers
                             .iter()
                             .flat_map(|an| an.findings.iter())
                             .take(10)
                             .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.0, f.title))
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 let contract = prompts::specialist_prompt(a.suggested_competency, &a.summary);
                 let user_msg = format!(
                     "Anomaly `{}` on `{}` ({:?}): {}\nObserved deterministic findings on page: {}\nSource content evidence: {}",

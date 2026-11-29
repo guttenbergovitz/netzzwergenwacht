@@ -2243,17 +2243,14 @@ fn evaluate_unused_coverage(
         return;
     }
     let tag = label.to_ascii_lowercase();
-    let top_detail = top_resources
-        .first()
-        .map(|r| {
-            format!(
-                " Top contributor: `{}` ({} / {} source bytes unused).",
-                r.url,
-                r.total_bytes.saturating_sub(r.used_bytes),
-                r.total_bytes
-            )
-        })
-        .unwrap_or_default();
+    let top_detail = top_resources.first().map_or_default(|r| {
+        format!(
+            " Top contributor: `{}` ({} / {} source bytes unused).",
+            r.url,
+            r.total_bytes.saturating_sub(r.used_bytes),
+            r.total_bytes
+        )
+    });
     let mut evidence_refs = vec![EvidenceRef::new(
         EvidenceSource::BrowserRuntime,
         format!("{tag}_used={used_bytes};{tag}_total={total_bytes}"),
@@ -2314,8 +2311,7 @@ fn check_runtime_cpu_profile(
         let top_note = cpu
             .top_cpu_scripts
             .first()
-            .map(|s| format!(" Top script: `{}` ({} ms).", s.url, s.self_ms))
-            .unwrap_or_default();
+            .map_or_default(|s| format!(" Top script: `{}` ({} ms).", s.url, s.self_ms));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId(RULE_JS_CPU_BUDGET.to_owned()),

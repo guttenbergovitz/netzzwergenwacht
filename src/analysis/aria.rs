@@ -507,8 +507,7 @@ fn compute_name_inner(
             let input_type = el
                 .value()
                 .attr("type")
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
+                .map_or_default(str::to_ascii_lowercase);
             if matches!(input_type.as_str(), "submit" | "reset" | "button")
                 && let Some(val) = el.value().attr("value")
             {
@@ -525,10 +524,7 @@ fn compute_name_inner(
         return subtree;
     }
 
-    el.value()
-        .attr("title")
-        .map(normalise_ws)
-        .unwrap_or_default()
+    el.value().attr("title").map_or_default(normalise_ws)
 }
 
 fn find_element_by_id<'a>(doc: &'a Html, id: &str) -> Option<ElementRef<'a>> {

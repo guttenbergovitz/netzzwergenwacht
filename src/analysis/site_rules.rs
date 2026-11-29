@@ -237,9 +237,7 @@ pub fn classify_page_features(
     features: &PageFeatures,
     has_form_controls: bool,
 ) -> PageTypeClassification {
-    let path = url::Url::parse(&features.url)
-        .map(|u| u.path().to_ascii_lowercase())
-        .unwrap_or_default();
+    let path = url::Url::parse(&features.url).map_or_default(|u| u.path().to_ascii_lowercase());
 
     if path == "/" || path.is_empty() {
         return PageTypeClassification {

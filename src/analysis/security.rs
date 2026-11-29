@@ -1520,9 +1520,7 @@ fn check_sensitive_cache(
         return;
     }
 
-    let cc = header_value(http, "cache-control")
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
+    let cc = header_value(http, "cache-control").map_or_default(str::to_ascii_lowercase);
     if cc.contains("no-store") {
         checks.push(CheckStatus::Passed {
             rule_id: RuleId(RULE_SENSITIVE_CACHE.to_owned()),

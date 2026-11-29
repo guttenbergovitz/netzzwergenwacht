@@ -68,9 +68,7 @@ pub struct SamplingPlan {
 }
 
 fn is_journey_critical(target: &AuditTarget) -> bool {
-    let p = Url::parse(target.as_str())
-        .map(|u| u.path().to_ascii_lowercase())
-        .unwrap_or_default();
+    let p = Url::parse(target.as_str()).map_or_default(|u| u.path().to_ascii_lowercase());
     p.contains("checkout")
         || p.contains("cart")
         || p.contains("product")

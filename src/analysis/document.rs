@@ -705,9 +705,7 @@ fn extract_scripts_and_styles(doc: &Html, obs: &mut DocumentObservations) {
 
     if let Ok(font_sel) = Selector::parse(r#"link[as="font"][href]"#) {
         for el in doc.select(&font_sel) {
-            let rel = non_empty_attr(&el, "rel")
-                .map(|v| v.to_ascii_lowercase())
-                .unwrap_or_default();
+            let rel = non_empty_attr(&el, "rel").map_or_default(|v| v.to_ascii_lowercase());
             if (rel.contains("preload") || rel.contains("prefetch"))
                 && let Some(href) = non_empty_attr(&el, "href")
             {
@@ -1059,8 +1057,7 @@ fn extract_visible_text_stats(doc: &Html, obs: &mut DocumentObservations) {
     let main_sel = Selector::parse("main, [role=\"main\"], article").ok();
     let main_roots: Vec<ElementRef<'_>> = main_sel
         .as_ref()
-        .map(|sel| doc.select(sel).collect())
-        .unwrap_or_default();
+        .map_or_default(|sel| doc.select(sel).collect());
 
     let append_filtered_text = |root: ElementRef<'_>, out: &mut String| {
         for node in root.descendants() {
