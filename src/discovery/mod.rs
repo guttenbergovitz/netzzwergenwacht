@@ -383,6 +383,19 @@ pub enum CrawlProgressEvent {
     },
 }
 
+/// Crawling strategy governing how page discovery acquires DOM links and routes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrawlStrategy {
+    /// Fast source-level HTTP reconnaissance only.
+    #[default]
+    Http,
+    /// HTTP crawl with automatic headless browser rendering when SPA or thin-source signals justify it.
+    Adaptive,
+    /// Headless Chromium rendering for every eligible HTML page in the frontier.
+    Rendered,
+}
+
 /// Callback receiving [`CrawlProgressEvent`]s while a crawl is in flight.
 pub type CrawlObserver<'a> = &'a (dyn Fn(CrawlProgressEvent) + Send + Sync);
 
@@ -1126,7 +1139,30 @@ pub async fn crawl_and_cluster_with_cache(
     known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
     prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
 ) -> CrawlSummary {
-    crawl::crawl_concurrently_with_cache(
+    crawl_and_cluster_with_strategy(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        known_validators,
+        prior_cache,
+        CrawlStrategy::Http,
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl with an explicit [`CrawlStrategy`]
+/// (`Http`, `Adaptive`, or `Rendered`), persisted HTTP validators, and prior page cache.
+pub async fn crawl_and_cluster_with_strategy(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, CachedPageEvidence>,
+    strategy: CrawlStrategy,
+) -> CrawlSummary {
+    crawl::crawl_concurrently_with_strategy(
         seed,
         crawl_budget,
         exec_budget,
@@ -1134,6 +1170,7 @@ pub async fn crawl_and_cluster_with_cache(
         &|_event| {},
         known_validators,
         prior_cache,
+        strategy,
     )
     .await
 }

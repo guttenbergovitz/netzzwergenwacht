@@ -60,6 +60,7 @@ struct PageSchedule {
     exec_budget: ExecutionBudget,
     policy: TargetPolicy,
     max_depth: usize,
+    strategy: super::CrawlStrategy,
 }
 
 fn origin_key(target: &AuditTarget) -> String {
@@ -168,8 +169,146 @@ async fn acquire_page(
             }),
         };
     }
-    let snapshot = collection::collect_http_cached(&target, &per_page_budget, policy, &cache).await;
-    outcome_from_snapshot(target, depth, max_depth, in_sitemap, policy, &snapshot)
+    let mut snapshot =
+        collection::collect_http_cached(&target, &per_page_budget, policy, &cache).await;
+    let should_render = match &snapshot.http {
+        CollectorOutcome::Captured { data } => {
+            let obs = DocumentObservations::from_html(&data.body_text);
+            should_render_page(schedule.strategy, &obs, &data.body_text)
+        }
+        _ => false,
+    };
+    if should_render && remaining > std::time::Duration::from_secs(5) {
+        let render_target = match &snapshot.http {
+            CollectorOutcome::Captured { data } => {
+                AuditTarget::parse(&data.final_url, policy).unwrap_or_else(|_| target.clone())
+            }
+            _ => target.clone(),
+        };
+        snapshot.browser = crate::adapters::browser::run_browser_with_policy(
+            &render_target,
+            remaining.min(std::time::Duration::from_secs(20)),
+            policy,
+        )
+        .await;
+    }
+    let mut outcome =
+        outcome_from_snapshot(target, depth, max_depth, in_sitemap, policy, &snapshot);
+    if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
+        &snapshot.browser
+    {
+        let base = outcome.final_target.as_ref().unwrap_or(&outcome.target);
+        let mut seen_links: HashSet<String> = outcome
+            .links
+            .iter()
+            .map(|l| l.as_str().to_owned())
+            .collect();
+        for link in extract_rendered_same_origin_links(base, data, policy) {
+            if seen_links.insert(link.as_str().to_owned()) {
+                outcome.links.push(link);
+            }
+        }
+        let mut seen_res: HashSet<String> = outcome
+            .resources
+            .iter()
+            .map(|r| r.url.as_str().to_owned())
+            .collect();
+        for res in extract_rendered_resources(base, data, policy) {
+            if seen_res.insert(res.url.as_str().to_owned()) {
+                outcome.resources.push(res);
+            }
+        }
+    }
+    outcome
+}
+
+fn should_render_page(
+    strategy: super::CrawlStrategy,
+    obs: &DocumentObservations,
+    body_text: &str,
+) -> bool {
+    match strategy {
+        super::CrawlStrategy::Http => false,
+        super::CrawlStrategy::Rendered => true,
+        super::CrawlStrategy::Adaptive => {
+            let lower = body_text.to_ascii_lowercase();
+            let spa_marker = lower.contains("id=\"root\"")
+                || lower.contains("id=\"app\"")
+                || lower.contains("id=\"__next\"")
+                || lower.contains("data-reactroot")
+                || lower.contains("<script type=\"module\"");
+            spa_marker || (obs.content.paragraphs.is_empty() && !obs.scripts.is_empty())
+        }
+    }
+}
+
+fn extract_rendered_same_origin_links(
+    base: &AuditTarget,
+    browser: &crate::domain::BrowserEvidence,
+    policy: TargetPolicy,
+) -> Vec<AuditTarget> {
+    let Some(inventory) = &browser.interactive_inventory else {
+        return Vec::new();
+    };
+    let base_origin = super::Origin::from_target(base);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for el in &inventory.elements {
+        let Some(link) = &el.target_link else {
+            continue;
+        };
+        if !link.same_origin || link.fragment_only {
+            continue;
+        }
+        let Some(origin) = &link.href_origin else {
+            continue;
+        };
+        let path = link.href_path.as_deref().unwrap_or("/");
+        let candidate = format!("{origin}{path}");
+        let Ok(parsed) = AuditTarget::parse(&candidate, policy) else {
+            continue;
+        };
+        if super::Origin::from_target(&parsed) != base_origin {
+            continue;
+        }
+        if seen.insert(parsed.as_str().to_owned()) {
+            out.push(parsed);
+        }
+    }
+    out
+}
+
+fn extract_rendered_resources(
+    base: &AuditTarget,
+    browser: &crate::domain::BrowserEvidence,
+    policy: TargetPolicy,
+) -> Vec<ResourceRef> {
+    let base_origin = super::Origin::from_target(base);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for res in &browser.resources {
+        let kind = match res.resource_type.to_ascii_lowercase().as_str() {
+            "script" => super::ResourceKind::Script,
+            "stylesheet" => super::ResourceKind::Stylesheet,
+            "image" | "img" => super::ResourceKind::Image,
+            "font" => super::ResourceKind::Font,
+            _ => continue,
+        };
+        let Ok(mut parsed) = Url::parse(&res.url) else {
+            continue;
+        };
+        parsed.set_fragment(None);
+        let Ok(target) = AuditTarget::parse(parsed.as_str(), policy) else {
+            continue;
+        };
+        if super::Origin::from_target(&target) != base_origin {
+            continue;
+        }
+        if seen.insert(target.as_str().to_owned()) {
+            out.push(ResourceRef { url: target, kind });
+        }
+    }
+    out
 }
 
 fn outcome_from_snapshot(
@@ -485,7 +624,6 @@ pub(super) async fn crawl_concurrently_with_validators(
 
 /// Performs a bounded, concurrent, same-origin crawl with optional persisted HTTP validators
 /// and cached page evidence for `304 Not Modified` rehydration.
-#[allow(clippy::too_many_lines)] // The scheduler loop is one state machine; splitting it hides invariants.
 pub(super) async fn crawl_concurrently_with_cache(
     seed: AuditTarget,
     crawl_budget: CrawlBudget,
@@ -494,6 +632,32 @@ pub(super) async fn crawl_concurrently_with_cache(
     observer: super::CrawlObserver<'_>,
     known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
     prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
+) -> CrawlSummary {
+    crawl_concurrently_with_strategy(
+        seed,
+        crawl_budget,
+        exec_budget,
+        policy,
+        observer,
+        known_validators,
+        prior_cache,
+        super::CrawlStrategy::Http,
+    )
+    .await
+}
+
+/// Performs a bounded, concurrent, same-origin crawl with an explicit [`super::CrawlStrategy`]
+/// (`Http`, `Adaptive`, or `Rendered`), persisted HTTP validators, and prior page cache.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The scheduler loop is one state machine; splitting it hides invariants.
+pub(super) async fn crawl_concurrently_with_strategy(
+    seed: AuditTarget,
+    crawl_budget: CrawlBudget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    observer: super::CrawlObserver<'_>,
+    known_validators: &std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    prior_cache: &std::collections::BTreeMap<String, super::CachedPageEvidence>,
+    strategy: super::CrawlStrategy,
 ) -> CrawlSummary {
     let started = Instant::now();
     let global_limit = exec_budget.max_concurrency.max(1);
@@ -624,6 +788,7 @@ pub(super) async fn crawl_concurrently_with_cache(
                 exec_budget,
                 policy,
                 max_depth: crawl_budget.max_depth,
+                strategy,
             };
             let target_for_task = entry.target.clone();
             let depth_for_task = entry.depth;
@@ -1932,5 +2097,78 @@ mod tests {
         assert_eq!(warm.page_resources, cold.page_resources);
         assert_eq!(warm.analysis_totals, cold.analysis_totals);
         assert_eq!(warm.systemic_issues.len(), cold.systemic_issues.len());
+    }
+
+    #[test]
+    fn adaptive_strategy_triggers_on_spa_shell_and_extracts_rendered_links_and_resources() {
+        let static_html = format!("<html><body><p>{}</p></body></html>", "word ".repeat(80));
+        let static_obs = DocumentObservations::from_html(&static_html);
+        assert!(!should_render_page(
+            super::super::CrawlStrategy::Http,
+            &static_obs,
+            &static_html
+        ));
+        assert!(!should_render_page(
+            super::super::CrawlStrategy::Adaptive,
+            &static_obs,
+            &static_html
+        ));
+        assert!(should_render_page(
+            super::super::CrawlStrategy::Rendered,
+            &static_obs,
+            &static_html
+        ));
+
+        let spa_html =
+            r#"<html><body><div id="root"></div><script src="/app.js"></script></body></html>"#;
+        let spa_obs = DocumentObservations::from_html(spa_html);
+        assert!(should_render_page(
+            super::super::CrawlStrategy::Adaptive,
+            &spa_obs,
+            spa_html
+        ));
+
+        let base = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let browser = crate::domain::BrowserEvidence {
+            interactive_inventory: Some(
+                serde_json::from_value(serde_json::json!({
+                    "elements": [
+                        {
+                            "node": 1,
+                            "identity": { "path": null, "id": { "status": "absent" } },
+                            "tag": "a",
+                            "target_link": { "href_origin": "https://example.org", "href_path": "/dashboard", "same_origin": true, "fragment_only": false },
+                            "safety_class": "read_only_ui_toggle",
+                            "functional_kind": "navigation_menu"
+                        },
+                        {
+                            "node": 2,
+                            "identity": { "path": null, "id": { "status": "absent" } },
+                            "tag": "a",
+                            "target_link": { "href_origin": "https://other.example", "href_path": "/out", "same_origin": false, "fragment_only": false },
+                            "safety_class": "read_only_ui_toggle",
+                            "functional_kind": "navigation_menu"
+                        }
+                    ],
+                    "limits": { "max_elements": 256, "discovered_elements": 2, "elements_truncated": false }
+                }))
+                .expect("valid inventory JSON"),
+            ),
+            resources: vec![crate::domain::ResourceTimingObs {
+                url: "https://example.org/chunk-lazy.js".to_owned(),
+                resource_type: "script".to_owned(),
+                ..crate::domain::ResourceTimingObs::default()
+            }],
+            ..crate::domain::BrowserEvidence::default()
+        };
+
+        let links = extract_rendered_same_origin_links(&base, &browser, TargetPolicy::PublicOnly);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].as_str(), "https://example.org/dashboard");
+
+        let res = extract_rendered_resources(&base, &browser, TargetPolicy::PublicOnly);
+        assert_eq!(res.len(), 1);
+        assert_eq!(res[0].url.as_str(), "https://example.org/chunk-lazy.js");
+        assert_eq!(res[0].kind, super::super::ResourceKind::Script);
     }
 }

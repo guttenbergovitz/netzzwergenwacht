@@ -201,6 +201,9 @@ enum Command {
         /// Disable automatic diagnostic instrument selection (`browser` sampling, `testssl.sh`).
         #[arg(long)]
         no_auto_instruments: bool,
+        /// Crawling strategy for page discovery (`http`, `adaptive`, or `rendered`).
+        #[arg(long, value_enum, default_value_t = CrawlStrategyArg::Adaptive)]
+        strategy: CrawlStrategyArg,
     },
     /// Compare a baseline and current audit report (JSON or JSONL) for regressions.
     Diff {
@@ -419,6 +422,23 @@ impl ScanLevelArg {
             Self::Quick => netzzwergenwacht::analysis::AuditLevel::Quick,
             Self::Surface => netzzwergenwacht::analysis::AuditLevel::Surface,
             Self::Full => netzzwergenwacht::analysis::AuditLevel::Full,
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, clap::ValueEnum)]
+enum CrawlStrategyArg {
+    Http,
+    Adaptive,
+    Rendered,
+}
+
+impl CrawlStrategyArg {
+    const fn into_crawl_strategy(self) -> netzzwergenwacht::discovery::CrawlStrategy {
+        match self {
+            Self::Http => netzzwergenwacht::discovery::CrawlStrategy::Http,
+            Self::Adaptive => netzzwergenwacht::discovery::CrawlStrategy::Adaptive,
+            Self::Rendered => netzzwergenwacht::discovery::CrawlStrategy::Rendered,
         }
     }
 }
@@ -751,9 +771,15 @@ async fn main() -> ExitCode {
             no_cache,
             auto_instruments: _auto_instruments,
             no_auto_instruments,
+            strategy,
         } => {
             let use_cache = !no_cache;
             let use_auto_instruments = !no_auto_instruments;
+            let crawl_strategy = if no_auto_instruments {
+                netzzwergenwacht::discovery::CrawlStrategy::Http
+            } else {
+                strategy.into_crawl_strategy()
+            };
             let mut selection = if let Some(ref path) = ignore_file {
                 match netzzwergenwacht::analysis::RuleSelection::from_ignore_file(path) {
                     Ok(sel) => sel,
@@ -838,13 +864,14 @@ async fn main() -> ExitCode {
                 )
             };
             let scan_started = std::time::Instant::now();
-            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_cache(
+            let mut summary = netzzwergenwacht::discovery::crawl_and_cluster_with_strategy(
                 target.clone(),
                 crawl_budget,
                 exec_budget,
                 policy,
                 &known_validators,
                 &prior_cache,
+                crawl_strategy,
             )
             .await;
             let auto_plan = if use_auto_instruments
