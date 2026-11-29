@@ -2,6 +2,14 @@
 
 All notable changes to NetzZwergenWacht are documented in this file.
 
+## Versioning
+
+This project follows [Semantic Versioning](https://semver.org). While the major version is `0`,
+the public contract — the CLI surface, the `AuditReport` JSON schema, the evidence store format,
+and the TOML configuration model — may still change incompatibly between minor versions. Such
+changes are recorded under a `### Breaking Changes` heading in the relevant release section.
+Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empirical validation.
+
 ## [Unreleased] - `develop`
 
 ## [0.2.0-alpha.1] - 2026-11-27

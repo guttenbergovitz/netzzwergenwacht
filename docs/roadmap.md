@@ -87,7 +87,7 @@ The following are **not implemented**. They remain candidates for a later operat
 
 ## Phase II: External Technical Quality Assurance
 
-Phase II transitions NetzZwergenWacht from an evidence-rich diagnostic prototype into an independent, defensible black-box technical QA system. See [phase-2-external-technical-qa.md](file:///Users/krzys/github.com/guttenbergovitz/netzzwergenwacht/docs/product/phase-2-external-technical-qa.md) for the full specification.
+Phase II transitions NetzZwergenWacht from an evidence-rich diagnostic prototype into an independent, defensible black-box technical QA system. See [phase-2-external-technical-qa.md](product/phase-2-external-technical-qa.md) for the full specification.
 
 - **P0 — Stabilisation and credibility**: Chromium CI launch stability, live browser test reliability, unified `EvidenceStore` persistence, rule verification, empirical validation baseline, unified multi-dimensional quality assessment (`compute_release_readiness` + `evaluate_policy`), and explicit coverage/`INSUFFICIENT EVIDENCE` semantics.
 - **P1 — Genuine black-box QA**: Controlled interaction engine, functional assertions, user journey testing, Application Quality Profiles, persistent finding lifecycle, visual regression, cross-run evidence comparison, and extended runtime/accessibility analysis.
