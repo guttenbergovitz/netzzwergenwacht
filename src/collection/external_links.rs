@@ -1,4 +1,4 @@
-//! Opt-in third-party external link reachability checks (ADR 0033).
+//! Opt-in third-party external link reachability checks (ADR 0040).
 //!
 //! Invoked only when the operator enables `external_link_checks` in policy.
 //! External links are verified with HEAD (bounded GET fallback), classified as

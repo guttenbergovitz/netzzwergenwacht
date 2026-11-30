@@ -283,7 +283,7 @@ pub struct PolicyConfig {
     pub max_high: Option<usize>,
     /// Permit private/loopback targets (for local testing only).
     pub allow_private: bool,
-    /// Verify external (third-party) link reachability during `check` (ADR 0033).
+    /// Verify external (third-party) link reachability during `check` (ADR 0040).
     /// Off by default: enabling contacts third-party hosts from the auditor.
     #[serde(default)]
     pub external_link_checks: bool,

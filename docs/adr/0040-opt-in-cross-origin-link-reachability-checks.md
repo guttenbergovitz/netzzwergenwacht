@@ -1,4 +1,4 @@
-# 0033. Opt-in cross-origin link reachability checks
+# 0040. Opt-in cross-origin link reachability checks
 
 ## Status
 

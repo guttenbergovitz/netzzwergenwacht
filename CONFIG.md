@@ -203,7 +203,7 @@ file you did not intend to use.
 `external_link_checks` verifies the reachability of external (`http(s)`, different-host) links found
 on the audited page: bounded HEAD requests (GET fallback when HEAD is unsupported), a dedicated
 small budget, per-host and global caps, no cookies, no recursion into third-party content. It is off
-by default because enabling it contacts third-party hosts from the auditor (ADR 0033); results are
+by default because enabling it contacts third-party hosts from the auditor (ADR 0040); results are
 recorded as third-party reachability evidence, and the `netz.links.external_reachability` rule
 reports failures as "failed when observed", never as a claim that the target itself is defective.
 Currently wired into `nzw check` only.
