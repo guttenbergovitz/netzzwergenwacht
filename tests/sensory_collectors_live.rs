@@ -17,7 +17,7 @@ use netzzwergenwacht::investigation::{
     query_interaction_trace, query_interactive_elements, query_link_graph, query_media_and_fonts,
     query_performance_attribution, query_responsive_comparison, query_security_challenge,
     query_security_posture, query_service_worker_lifecycle, query_storage_and_cookies,
-    query_structured_data, query_visual_artifacts,
+    query_structured_data, query_visual_artefacts,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -499,9 +499,9 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
     assert_eq!(links.forms[0].method, "POST");
     assert_eq!(links.forms[0].required_field_count, 1);
 
-    // 12. Visual Artifacts & Service Worker
+    // 12. Visual Artefacts & Service Worker
     let vis = evidence
-        .visual_artifacts
+        .visual_artefacts
         .as_ref()
         .expect("visual_artifacts populated");
     assert!(vis.viewport_screenshot_sha256.is_some());
@@ -604,7 +604,7 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
         EvidenceQueryStatus::Captured
     );
     assert_eq!(
-        query_visual_artifacts(&snapshot).status,
+        query_visual_artefacts(&snapshot).status,
         EvidenceQueryStatus::Captured
     );
     assert_eq!(

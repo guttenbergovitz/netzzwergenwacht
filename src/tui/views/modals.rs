@@ -9,12 +9,12 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use super::chrome::centered_rect;
+use super::chrome::centred_rect;
 use super::evidence::lines::push_cargo_diagnostic_lines;
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let modal_area = centered_rect(78, 24, area);
+    let modal_area = centred_rect(78, 24, area);
     frame.render_widget(Clear, modal_area);
 
     let focus_marker = |field: LauncherField| -> &'static str {
@@ -205,7 +205,7 @@ pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &A
 }
 
 pub(super) fn render_review_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let modal_area = centered_rect(84, 24, area);
+    let modal_area = centred_rect(84, 24, area);
     frame.render_widget(Clear, modal_area);
 
     let mut lines = vec![
@@ -388,7 +388,7 @@ pub(super) fn render_overview_brief_modal(frame: &mut Frame<'_>, area: Rect, sta
         state.theme.title_style(),
     )));
 
-    let modal_area = centered_rect(96, 26, area);
+    let modal_area = centred_rect(96, 26, area);
     frame.render_widget(Clear, modal_area);
     frame.render_widget(
         Paragraph::new(lines)
@@ -407,7 +407,7 @@ pub(super) fn render_overview_brief_modal(frame: &mut Frame<'_>, area: Rect, sta
 }
 
 pub(super) fn render_help_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let modal_area = centered_rect(70, 22, area);
+    let modal_area = centred_rect(70, 22, area);
     frame.render_widget(Clear, modal_area);
 
     let lines = vec![

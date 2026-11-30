@@ -52,7 +52,7 @@ pub use self::evidence_query::{
     SecurityPostureQueryPage, ServiceWorkerQueryPage, SourceRenderedDiffFilter,
     SourceVsRenderedQueryPage, SourceVsRenderedRoleEntry, StructuredDataFilter,
     StructuredEntitiesQueryPage, ThirdPartyOriginFilter, ThirdPartyOriginsQueryPage,
-    TlsAndCaaQueryPage, VisualArtifactsQueryPage, cited_rendered_block_refs,
+    TlsAndCaaQueryPage, VisualArtefactsQueryPage, cited_rendered_block_refs,
     compare_source_and_rendered, query_accessibility_nodes, query_application_state,
     query_browser_evidence_from_snapshot, query_cookies_and_storage, query_element_geometry,
     query_indexability_and_authority, query_indexability_authority, query_interaction_trace,
@@ -63,7 +63,7 @@ pub use self::evidence_query::{
     query_security_posture, query_service_worker_lifecycle, query_service_workers,
     query_source_vs_rendered, query_storage_and_cookies, query_structured_data,
     query_structured_entities, query_third_party_origins, query_tls_and_caa,
-    query_visual_artifacts, rendered_content_context,
+    query_visual_artefacts, rendered_content_context,
 };
 use self::followups::execute_rig_tool;
 pub use self::followups::run_specialist_tool_on_snapshot;

@@ -9,51 +9,51 @@ use serde::Serialize;
 use super::EvidenceQueryStatus;
 use super::browser::extract_browser_with_status;
 use super::browser::serialize_prompt_context;
-use super::structure::VisualArtifactsQueryPage;
+use super::structure::VisualArtefactsQueryPage;
 
 /// Queries the viewport screenshot SHA-256 digest and landmark region coverage from [`EvidenceSnapshot`].
 #[must_use]
-pub fn query_visual_artifacts(snapshot: &EvidenceSnapshot) -> VisualArtifactsQueryPage<'_> {
+pub fn query_visual_artefacts(snapshot: &EvidenceSnapshot) -> VisualArtefactsQueryPage<'_> {
     let (browser, status) = match extract_browser_with_status(snapshot) {
         Ok(pair) => pair,
         Err(status) => {
-            return VisualArtifactsQueryPage {
+            return VisualArtefactsQueryPage {
                 status,
-                artifacts: None,
+                artefacts: None,
             };
         }
     };
-    let Some(artifacts) = browser.visual_artifacts.as_ref() else {
-        return VisualArtifactsQueryPage {
+    let Some(artefacts) = browser.visual_artefacts.as_ref() else {
+        return VisualArtefactsQueryPage {
             status: EvidenceQueryStatus::Unavailable {
                 reason: "visual artifacts evidence was not captured".to_owned(),
             },
-            artifacts: None,
+            artefacts: None,
         };
     };
-    VisualArtifactsQueryPage {
+    VisualArtefactsQueryPage {
         status,
-        artifacts: Some(artifacts),
+        artefacts: Some(artefacts),
     }
 }
 
-pub(crate) fn visual_artifacts_context(snapshot: Option<&EvidenceSnapshot>) -> String {
+pub(crate) fn visual_artefacts_context(snapshot: Option<&EvidenceSnapshot>) -> String {
     let Some(snapshot) = snapshot else {
         return "visual artifacts unavailable".to_owned();
     };
-    let page = query_visual_artifacts(snapshot);
+    let page = query_visual_artefacts(snapshot);
     serialize_prompt_context(&page, "visual artifacts unavailable")
 }
 
-pub(crate) fn cited_visual_artifact_refs(
+pub(crate) fn cited_visual_artefact_refs(
     snapshot: &EvidenceSnapshot,
     cited: bool,
 ) -> Vec<EvidenceRef> {
     if !cited {
         return Vec::new();
     }
-    let page = query_visual_artifacts(snapshot);
-    let Some(v) = page.artifacts else {
+    let page = query_visual_artefacts(snapshot);
+    let Some(v) = page.artefacts else {
         return Vec::new();
     };
     vec![EvidenceRef::new(

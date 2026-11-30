@@ -598,7 +598,7 @@ pub(super) fn build_offline_query_context(
         "query_structured_data" => evidence_query::structured_entities_context(Some(snapshot)),
         "query_responsive_comparison" => evidence_query::responsive_layout_context(Some(snapshot)),
         "query_link_graph" => evidence_query::link_graph_context(Some(snapshot)),
-        "query_visual_artifacts" => evidence_query::visual_artifacts_context(Some(snapshot)),
+        "query_visual_artifacts" => evidence_query::visual_artefacts_context(Some(snapshot)),
         "query_service_worker_lifecycle" => evidence_query::service_worker_context(Some(snapshot)),
         "query_tls_and_caa" => evidence_query::tls_and_caa_context(Some(snapshot)),
         _ => "not requested".to_owned(),
@@ -665,7 +665,7 @@ pub(super) fn collect_offline_query_citations(
             evidence_query::cited_link_or_form_refs(snapshot, &raw.link_or_form_indices)
         }
         "query_visual_artifacts" => {
-            evidence_query::cited_visual_artifact_refs(snapshot, raw.visual_artifacts_cited)
+            evidence_query::cited_visual_artefact_refs(snapshot, raw.visual_artefacts_cited)
         }
         "query_service_worker_lifecycle" => {
             evidence_query::cited_service_worker_refs(snapshot, raw.service_worker_cited)

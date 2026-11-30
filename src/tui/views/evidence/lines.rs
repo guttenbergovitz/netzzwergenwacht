@@ -13,7 +13,7 @@ use crate::investigation::evidence_query::{
     query_interactive_elements, query_link_graph, query_media_and_fonts,
     query_performance_attribution, query_responsive_comparison, query_security_challenge,
     query_security_posture, query_service_worker_lifecycle, query_storage_and_cookies,
-    query_structured_data, query_third_party_origins, query_tls_and_caa, query_visual_artifacts,
+    query_structured_data, query_third_party_origins, query_tls_and_caa, query_visual_artefacts,
 };
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 use crate::tui::state::{AppState, EvidenceCategory};
@@ -682,7 +682,7 @@ pub(super) fn build_responsive_and_links_lines(
 pub(super) fn build_visual_sw_and_tls_caa_lines(
     snapshot: &crate::domain::EvidenceSnapshot,
 ) -> Vec<Line<'static>> {
-    let vis = query_visual_artifacts(snapshot);
+    let vis = query_visual_artefacts(snapshot);
     let sw = query_service_worker_lifecycle(snapshot);
     let tls_caa = query_tls_and_caa(snapshot);
     let mut out = vec![Line::from(format!(
@@ -691,7 +691,7 @@ pub(super) fn build_visual_sw_and_tls_caa_lines(
         format_query_status(&sw.status),
         format_query_status(&tls_caa.status)
     ))];
-    if let Some(v) = vis.artifacts {
+    if let Some(v) = vis.artefacts {
         out.push(Line::from(format!(
             " Screenshot SHA-256: {} ({} B) | Estimated retained-rect coverage: {}‰ ({}x{} grid, {}/{} rects{}) | Landmarks: {}",
             sanitize_line(

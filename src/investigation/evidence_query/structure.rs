@@ -4,7 +4,7 @@ use crate::domain::{
     EvidenceRef, EvidenceSnapshot, EvidenceSource, LinkClusterSummary, LinkPlacementRegion,
     RenderedFormEndpointObs, RenderedLinkObs, ResponsiveAnomalyKind, ResponsiveAnomalyObs,
     SocialPreviewCardCompleteness, StructuredDataSyntax, StructuredEntitySummary,
-    VisualArtifactEvidence,
+    VisualArtefactEvidence,
 };
 use serde::Serialize;
 
@@ -493,11 +493,12 @@ pub(crate) fn cited_link_or_form_refs(
 // Wave IV-H: Visual Screenshot Digest, Service Worker & Extended TLS/CAA
 // ============================================================================
 
-/// Offline view over [`crate::domain::BrowserEvidence::visual_artifacts`].
+/// Offline view over [`crate::domain::BrowserEvidence::visual_artefacts`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct VisualArtifactsQueryPage<'a> {
-    /// Availability status of the visual artifact collector.
+pub struct VisualArtefactsQueryPage<'a> {
+    /// Availability status of the visual artefact collector.
     pub status: EvidenceQueryStatus,
     /// Captured viewport screenshot SHA-256 digest and landmark boxes, if available.
-    pub artifacts: Option<&'a VisualArtifactEvidence>,
+    #[serde(rename = "artifacts")]
+    pub artefacts: Option<&'a VisualArtefactEvidence>,
 }

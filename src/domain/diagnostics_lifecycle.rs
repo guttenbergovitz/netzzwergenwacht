@@ -18,10 +18,10 @@ pub struct VisualRegionLandmarkObs {
     pub above_the_fold: bool,
 }
 
-/// Visual artifact evidence including a deterministic SHA-256 viewport screenshot digest.
+/// Visual artefact evidence including a deterministic SHA-256 viewport screenshot digest.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
-pub struct VisualArtifactEvidence {
+pub struct VisualArtefactEvidence {
     /// Lowercase hex SHA-256 digest of the captured viewport PNG screenshot bytes, if captured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewport_screenshot_sha256: Option<String>,

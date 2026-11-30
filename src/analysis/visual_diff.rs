@@ -1,6 +1,6 @@
 //! Deterministic cross-run visual evidence comparison (Phase II §5.7 & §9).
 //!
-//! Compares [`VisualArtifactEvidence`] between a baseline and current
+//! Compares [`VisualArtefactEvidence`] between a baseline and current
 //! [`EvidenceSnapshot`] without relying on subjective LLM vision judgments.
 //! Viewport mismatches or missing artefacts are reported as `NonComparable`,
 //! never as `Unchanged`, and minor screenshot digest changes with stable
@@ -9,7 +9,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::diagnostics_lifecycle::VisualArtifactEvidence;
+use crate::domain::diagnostics_lifecycle::VisualArtefactEvidence;
 use crate::domain::{CollectorOutcome, EvidenceRef, EvidenceSnapshot, EvidenceSource};
 
 /// Tolerance policy for deterministic visual comparisons.
@@ -71,7 +71,7 @@ pub fn compare_browser_visuals(
 ) -> VisualComparisonReport {
     let base_visual = match &baseline.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
-            data.visual_artifacts.as_ref()
+            data.visual_artefacts.as_ref()
         }
         CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
             return non_comparable(format!("baseline browser unavailable: {reason}"));
@@ -79,21 +79,21 @@ pub fn compare_browser_visuals(
     };
     let curr_visual = match &current.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
-            data.visual_artifacts.as_ref()
+            data.visual_artefacts.as_ref()
         }
         CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
             return non_comparable(format!("current browser unavailable: {reason}"));
         }
     };
 
-    compare_visual_artifacts(base_visual, curr_visual, policy)
+    compare_visual_artefacts(base_visual, curr_visual, policy)
 }
 
-/// Compares two optional [`VisualArtifactEvidence`] records under `policy`.
+/// Compares two optional [`VisualArtefactEvidence`] records under `policy`.
 #[must_use]
-pub fn compare_visual_artifacts(
-    baseline: Option<&VisualArtifactEvidence>,
-    current: Option<&VisualArtifactEvidence>,
+pub fn compare_visual_artefacts(
+    baseline: Option<&VisualArtefactEvidence>,
+    current: Option<&VisualArtefactEvidence>,
     policy: VisualComparisonPolicy,
 ) -> VisualComparisonReport {
     let (Some(base), Some(curr)) = (baseline, current) else {
@@ -171,7 +171,7 @@ pub fn compare_visual_artifacts(
     }
 }
 
-fn diff_landmarks(base: &VisualArtifactEvidence, curr: &VisualArtifactEvidence) -> Vec<String> {
+fn diff_landmarks(base: &VisualArtefactEvidence, curr: &VisualArtefactEvidence) -> Vec<String> {
     let mut changed = Vec::new();
     for b in &base.landmarks {
         match curr
@@ -213,8 +213,8 @@ mod tests {
     use crate::domain::diagnostics_lifecycle::VisualRegionLandmarkObs;
     use crate::domain::functional_intelligence::ElementBoundingBox;
 
-    fn visual(sha: Option<&str>, w: u32, h: u32, cov: u32) -> VisualArtifactEvidence {
-        VisualArtifactEvidence {
+    fn visual(sha: Option<&str>, w: u32, h: u32, cov: u32) -> VisualArtefactEvidence {
+        VisualArtefactEvidence {
             viewport_screenshot_sha256: sha.map(ToOwned::to_owned),
             screenshot_byte_len: sha.map(|_| 1024),
             viewport_width: Some(w),
@@ -244,7 +244,7 @@ mod tests {
         let base = visual(Some("aaa"), 1280, 800, 500);
         let curr = visual(Some("aaa"), 390, 844, 500);
         let res =
-            compare_visual_artifacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
+            compare_visual_artefacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
         assert!(matches!(
             res.outcome,
             VisualComparisonOutcome::NonComparable { .. }
@@ -256,7 +256,7 @@ mod tests {
         let base = visual(Some("aaa"), 1280, 800, 500);
         let curr = visual(Some("bbb"), 1280, 800, 540);
         let res =
-            compare_visual_artifacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
+            compare_visual_artefacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
         assert_eq!(
             res.outcome,
             VisualComparisonOutcome::DynamicVarianceWithinTolerance
@@ -271,7 +271,7 @@ mod tests {
         curr.landmarks[0].above_the_fold = false;
 
         let res =
-            compare_visual_artifacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
+            compare_visual_artefacts(Some(&base), Some(&curr), VisualComparisonPolicy::default());
         assert_eq!(res.outcome, VisualComparisonOutcome::LayoutRegression);
         assert_eq!(res.coverage_delta_milli, Some(300));
         assert_eq!(res.changed_landmarks, vec!["main(fold_changed)"]);

@@ -124,7 +124,7 @@ pub(super) fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState)
     frame.render_widget(Paragraph::new(vec![line1, line2]), area);
 }
 
-pub(super) fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+pub(super) fn centred_rect(width: u16, height: u16, area: Rect) -> Rect {
     let w = width.min(area.width.saturating_sub(2));
     let h = height.min(area.height.saturating_sub(2));
     let x = area.x + (area.width.saturating_sub(w)) / 2;

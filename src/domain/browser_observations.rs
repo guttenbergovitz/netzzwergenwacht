@@ -10,7 +10,7 @@ use super::{
     RenderedContentSegmentation, RenderedSeoSignals, ResponsiveComparisonEvidence,
     SecurityChallengeEvidence, SecurityPostureSummary, ServiceWorkerLifecycleEvidence,
     StructuredDataInventory, ThirdPartyInventory, TimelineCacheSource, TimelinePhaseTimings,
-    TlsAndCaaDiagnostics, UserJourneyTrace, VisualArtifactEvidence, VisualGeometryInventory,
+    TlsAndCaaDiagnostics, UserJourneyTrace, VisualArtefactEvidence, VisualGeometryInventory,
 };
 
 /// JavaScript console error or runtime exception observed during Level 2 browser execution.
@@ -435,8 +435,12 @@ pub struct BrowserEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_graph: Option<LinkGraphInventory>,
     /// Wave IV-H: Viewport screenshot SHA-256 digest and visual landmark coverage.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub visual_artifacts: Option<VisualArtifactEvidence>,
+    #[serde(
+        default,
+        rename = "visual_artifacts",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub visual_artefacts: Option<VisualArtefactEvidence>,
     /// Wave IV-H: Service Worker registration, Cache Storage, and manifest lifecycle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_worker: Option<ServiceWorkerLifecycleEvidence>,

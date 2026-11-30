@@ -302,8 +302,8 @@ pub(super) struct RawEvaluationDecision {
     pub(super) responsive_anomaly_nodes: Vec<u32>,
     #[serde(default)]
     pub(super) link_or_form_indices: Vec<u32>,
-    #[serde(default)]
-    pub(super) visual_artifacts_cited: bool,
+    #[serde(default, rename = "visual_artifacts_cited")]
+    pub(super) visual_artefacts_cited: bool,
     #[serde(default)]
     pub(super) service_worker_cited: bool,
     #[serde(default)]

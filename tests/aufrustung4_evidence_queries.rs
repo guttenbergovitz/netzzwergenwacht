@@ -39,7 +39,7 @@ use netzzwergenwacht::domain::{
     ServiceWorkerRegistrationState, Severity, SocialPreviewCardCompleteness, StackingContextObs,
     StorageKeyObs, StructuredDataInventory, StructuredDataSyntax, StructuredEntitySummary,
     TargetPolicy, ThirdPartyCapabilitySummary, ThirdPartyInventory, ThirdPartyOriginObs,
-    TimelineEnd, TlsAndCaaDiagnostics, TlsEvidence, UserJourneyTrace, VisualArtifactEvidence,
+    TimelineEnd, TlsAndCaaDiagnostics, TlsEvidence, UserJourneyTrace, VisualArtefactEvidence,
     VisualGeometryInventory, VisualGeometryLimits, VisualRegionLandmarkObs, WebStorageArea,
 };
 use netzzwergenwacht::events::DiagnosticRunMode;
@@ -59,7 +59,7 @@ use netzzwergenwacht::investigation::{
     query_responsive_comparison, query_runtime_errors, query_security_challenge,
     query_security_posture, query_service_worker_lifecycle, query_source_vs_rendered,
     query_storage_and_cookies, query_structured_data, query_third_party_origins, query_tls_and_caa,
-    query_visual_artifacts, run_investigation,
+    query_visual_artefacts, run_investigation,
 };
 use netzzwergenwacht::patrol::memory::{
     ApplicationId, ApplicationMemory, CatalogAnomalyFilter, EvidenceFreshness, RememberedPage,
@@ -648,8 +648,8 @@ fn link_graph() -> LinkGraphInventory {
     }
 }
 
-fn visual_artifacts() -> VisualArtifactEvidence {
-    VisualArtifactEvidence {
+fn visual_artefacts() -> VisualArtefactEvidence {
+    VisualArtefactEvidence {
         viewport_screenshot_sha256: Some("f".repeat(64)),
         screenshot_byte_len: Some(20_480),
         viewport_width: Some(1280),
@@ -751,7 +751,7 @@ fn browser_evidence() -> BrowserEvidence {
         structured_data: Some(structured_data()),
         responsive_comparison: Some(responsive()),
         link_graph: Some(link_graph()),
-        visual_artifacts: Some(visual_artifacts()),
+        visual_artefacts: Some(visual_artefacts()),
         service_worker: Some(service_worker()),
         tls_and_caa: Some(tls_and_caa()),
         ..BrowserEvidence::default()
@@ -883,9 +883,9 @@ fn every_offline_query_reports_captured_evidence_with_populated_data() {
     assert_eq!(links.links.len(), 1);
     assert_eq!(links.forms.len(), 1);
 
-    let artifacts = query_visual_artifacts(&snapshot);
-    assert_eq!(artifacts.status, EvidenceQueryStatus::Captured);
-    assert!(artifacts.artifacts.is_some());
+    let artefacts = query_visual_artefacts(&snapshot);
+    assert_eq!(artefacts.status, EvidenceQueryStatus::Captured);
+    assert!(artefacts.artefacts.is_some());
 
     let worker = query_service_worker_lifecycle(&snapshot);
     assert_eq!(worker.status, EvidenceQueryStatus::Captured);

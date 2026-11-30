@@ -308,7 +308,7 @@ fn operational_performance_handles_thousand_findings_and_rapid_events_under_budg
                 structured_data: None,
                 responsive_comparison: None,
                 link_graph: None,
-                visual_artifacts: None,
+                visual_artefacts: None,
                 service_worker: None,
                 tls_and_caa: None,
             },

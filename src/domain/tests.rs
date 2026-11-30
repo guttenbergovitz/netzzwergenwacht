@@ -182,3 +182,17 @@ fn findings_without_an_executed_check_are_reported() {
         vec![&RuleId::new("a.b.none"), &RuleId::new("a.b.skipped")]
     );
 }
+
+#[test]
+fn renamed_visual_artefact_fields_keep_their_wire_names() {
+    let evidence = BrowserEvidence {
+        visual_artefacts: Some(VisualArtefactEvidence::default()),
+        ..BrowserEvidence::default()
+    };
+    let json = serde_json::to_value(&evidence).unwrap();
+    assert!(json.get("visual_artifacts").is_some());
+    assert!(json.get("visual_artefacts").is_none());
+
+    let back: BrowserEvidence = serde_json::from_value(json).unwrap();
+    assert!(back.visual_artefacts.is_some());
+}

@@ -357,7 +357,7 @@ pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, Tui
 /// # Errors
 ///
 /// Returns an error string if an explicitly requested `--report`, `--history`, or startup URL fails validation.
-pub fn initialize_state(
+pub fn initialise_state(
     options: &TuiStartupOptions,
 ) -> Result<(AppState, Vec<AppEffect>), TuiError> {
     let theme_mode = options
@@ -508,7 +508,7 @@ fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(),
 /// into a diagnostic message.
 #[allow(clippy::too_many_lines)]
 pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
-    let (mut state, initial_effects) = initialize_state(&options)
+    let (mut state, initial_effects) = initialise_state(&options)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
 
     let mut session = TerminalSession::enter()?;
