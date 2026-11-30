@@ -1,0 +1,193 @@
+//! `nzw scan`: bounded crawl with retained evidence.
+
+use netzzwergenwacht::config::{self};
+use netzzwergenwacht::domain::AuditTarget;
+use netzzwergenwacht::scan_report::{ScanReport, scan_run_id, unix_now_secs};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use super::args::{EXIT_COLLECTION_OR_INPUT_ERROR, ScanArgs, ScanLevelArg, target_policy};
+use super::check::{budget_with_overrides, merge_policy};
+use super::exit::exit_code_for_acceptance;
+use super::output::{render_scan, write_output_or_stdout};
+
+pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
+    let use_cache = !args.no_cache;
+    let use_auto_instruments = !args.no_auto_instruments;
+    let crawl_strategy = effective_strategy(&args);
+    let selection = match load_rule_selection(
+        args.ignore_file.as_deref(),
+        args.rule_include,
+        args.rule_exclude,
+    ) {
+        Ok(selection) => selection,
+        Err(code) => return code,
+    };
+
+    let (effective_max_pages, effective_max_depth) =
+        effective_bounds(args.level, args.max_pages, args.max_depth);
+    let discovery = config::ConfigDiscovery {
+        explicit: args.config,
+        ..config::ConfigDiscovery::from_process()
+    };
+    let loaded = match discovery.resolve() {
+        Ok(loaded) => loaded,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+    let policy = target_policy(args.allow_private || loaded.config.policy.allow_private);
+    let target = match AuditTarget::parse(&args.url, policy) {
+        Ok(target) => target,
+        Err(err) => {
+            eprintln!("invalid target: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+    let exec_budget = budget_with_overrides(&loaded.config, None, args.audit_timeout_secs, None);
+    let crawl_budget = netzzwergenwacht::discovery::CrawlBudget {
+        max_pages: effective_max_pages,
+        max_depth: effective_max_depth,
+        max_duration: exec_budget.audit_timeout,
+    };
+    let directory = args
+        .evidence_dir
+        .unwrap_or_else(|| PathBuf::from(".nzw/evidence"));
+    let exec_result = netzzwergenwacht::orchestration::execute_scan(
+        &netzzwergenwacht::orchestration::ScanExecutionRequest {
+            target: target.clone(),
+            crawl_budget,
+            exec_budget,
+            policy,
+            strategy: crawl_strategy,
+            rule_selection: selection,
+            use_cache,
+            auto_instruments: use_auto_instruments,
+            browser_sample: args.browser_sample,
+            check_external: args.check_external,
+            evidence_dir: directory.clone(),
+        },
+    )
+    .await;
+    let audit_deadline = exec_result.audit_deadline;
+    let summary = exec_result.summary;
+    let external_link_checks = exec_result.external_link_checks;
+    let quality_assessment = exec_result.quality_assessment;
+
+    let run_id = scan_run_id(&target);
+    let (stored_at, store_error) =
+        retain_evidence(&directory, &run_id, &target, &summary, audit_deadline).await;
+
+    let policy_cfg = merge_policy(&loaded.config.policy, args.allow_private, args.fail_on);
+    let acceptance = config::evaluate_crawl_policy(
+        &summary,
+        &policy_cfg,
+        exec_result.deadline_exceeded,
+        store_error.as_deref(),
+    );
+
+    let report = ScanReport {
+        run_id: run_id.clone(),
+        application: target.as_str().to_owned(),
+        seed_url: summary.seed.as_str().to_owned(),
+        coverage: summary.coverage,
+        page_diagnostics: summary.page_diagnostics.clone(),
+        resources: summary.resources.clone(),
+        systemic_issues: summary.systemic_issues.clone(),
+        graph_results: summary.graph_results.clone(),
+        quality_assessment,
+        acceptance,
+        external_link_checks,
+        stored_at,
+        store_error,
+    };
+    let rendered = match render_scan(&report, &summary, args.format) {
+        Ok(rendered) => rendered,
+        Err(err) => {
+            eprintln!("scan error: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+    if let Err(code) = write_output_or_stdout(args.output.as_deref(), &rendered) {
+        return code;
+    }
+    exit_code_for_acceptance(report.acceptance.outcome)
+}
+
+/// Builds the rule selection from the ignore file (or a local `.nzwignore`) plus CLI overrides.
+fn load_rule_selection(
+    ignore_file: Option<&std::path::Path>,
+    include: Vec<String>,
+    exclude: Vec<String>,
+) -> Result<netzzwergenwacht::analysis::RuleSelection, ExitCode> {
+    let mut selection = if let Some(path) = ignore_file {
+        match netzzwergenwacht::analysis::RuleSelection::from_ignore_file(path) {
+            Ok(selection) => selection,
+            Err(err) => {
+                eprintln!("scan error: {err}");
+                return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+            }
+        }
+    } else {
+        let default_ignore = PathBuf::from(".nzwignore");
+        if default_ignore.exists() {
+            netzzwergenwacht::analysis::RuleSelection::from_ignore_file(&default_ignore)
+                .unwrap_or_default()
+        } else {
+            netzzwergenwacht::analysis::RuleSelection::default()
+        }
+    };
+    selection.include.extend(include);
+    selection.exclude.extend(exclude);
+    Ok(selection)
+}
+
+/// Persists the crawl run and returns where it was stored, or why it could not be.
+///
+/// A storage failure never aborts the scan: the report still reaches the operator and says
+/// plainly that its evidence was not retained.
+async fn retain_evidence(
+    directory: &std::path::Path,
+    run_id: &str,
+    target: &AuditTarget,
+    summary: &netzzwergenwacht::discovery::CrawlSummary,
+    audit_deadline: tokio::time::Instant,
+) -> (Option<String>, Option<String>) {
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(Some(directory));
+    match netzzwergenwacht::orchestration::persist_crawl_run(
+        &store_path,
+        run_id,
+        target.as_str(),
+        summary,
+        unix_now_secs(),
+        Some(audit_deadline),
+    )
+    .await
+    {
+        Ok(()) => (Some(store_path.display().to_string()), None),
+        Err(err) => (None, Some(err)),
+    }
+}
+
+/// Disabling instruments forces the HTTP-only strategy; otherwise the chosen strategy applies.
+fn effective_strategy(args: &ScanArgs) -> netzzwergenwacht::discovery::CrawlStrategy {
+    if args.no_auto_instruments {
+        netzzwergenwacht::discovery::CrawlStrategy::Http
+    } else {
+        args.strategy.into_crawl_strategy()
+    }
+}
+
+/// Explicit page and depth limits override the audit level's defaults; at least one page is crawled.
+fn effective_bounds(
+    level: ScanLevelArg,
+    max_pages: Option<usize>,
+    max_depth: Option<usize>,
+) -> (usize, usize) {
+    let (level_pages, level_depth) = level.into_audit_level().default_crawl_bounds();
+    (
+        max_pages.unwrap_or(level_pages).max(1),
+        max_depth.unwrap_or(level_depth),
+    )
+}

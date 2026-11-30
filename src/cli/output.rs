@@ -1,0 +1,585 @@
+//! Rendering of reports to the terminal and to files.
+
+use netzzwergenwacht::analysis::{self, AuditReport};
+use netzzwergenwacht::brigade::{self, DwarfId, MOTTO};
+use netzzwergenwacht::config::{self, PolicyEvaluation};
+use netzzwergenwacht::domain::{
+    AnalyserResult, CheckStatus, CollectorOutcome, Measurement, Severity,
+};
+use netzzwergenwacht::persistence::{RegressionReport, RenderedTextDiff};
+use netzzwergenwacht::scan_report::{self, ScanReport, format_fix_first_table};
+use std::path::Path;
+use std::process::ExitCode;
+
+use super::args::{EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat};
+use super::batch::BatchReport;
+
+pub(crate) fn render_stored_patrol(
+    patrol: &netzzwergenwacht::patrol::PatrolReport,
+    raw: &str,
+    format: OutputFormat,
+    role: netzzwergenwacht::investigation::RolePerspective,
+) {
+    match format {
+        OutputFormat::Json => println!("{raw}"),
+        OutputFormat::Markdown | OutputFormat::Llm => {
+            println!(
+                "{}",
+                netzzwergenwacht::patrol::render_patrol_markdown(patrol, role)
+            );
+        }
+        OutputFormat::Text => {
+            println!(
+                "NETZZWERGENWACHT — Stored Patrol #{} ({MOTTO})",
+                patrol.patrol_number
+            );
+            println!("Target: {}", patrol.target.as_str());
+            println!("Summary: {}", patrol.executive_summary);
+            println!("Coverage: {}", patrol.coverage_summary);
+        }
+        OutputFormat::Html => {
+            let md = netzzwergenwacht::patrol::render_patrol_markdown(patrol, role);
+            println!(
+                "{}",
+                netzzwergenwacht::report_html::wrap_preformatted_html(
+                    &format!("Stored Patrol #{}", patrol.patrol_number),
+                    &md,
+                )
+            );
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
+            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+        }
+    }
+}
+
+pub(crate) fn render_portfolio_patrol(
+    portfolio: &netzzwergenwacht::patrol::portfolio::PortfolioPatrolReport,
+    format: OutputFormat,
+) -> ExitCode {
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(portfolio) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise portfolio report: {err}");
+                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+            }
+        },
+        OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
+            println!(
+                "NETZZWERGENWACHT — Portfolio Patrol ({MOTTO}) | Apps: {} | Succeeded: {} | Quiet: {} | Escalated: {}",
+                portfolio.total_applications,
+                portfolio.succeeded_count,
+                portfolio.quiet_count,
+                portfolio.escalated_count
+            );
+            for o in &portfolio.outcomes {
+                if let Some(r) = &o.report {
+                    println!(
+                        "  - [{}] ({:?}) {}",
+                        o.id, o.criticality, r.executive_summary
+                    );
+                } else if let Some(err) = &o.error {
+                    println!("  - [{}] ({:?}) ERROR: {err}", o.id, o.criticality);
+                }
+            }
+        }
+        OutputFormat::Html => {
+            let summary = format!(
+                "Apps: {} | Succeeded: {} | Quiet: {} | Escalated: {}",
+                portfolio.total_applications,
+                portfolio.succeeded_count,
+                portfolio.quiet_count,
+                portfolio.escalated_count
+            );
+            println!(
+                "{}",
+                netzzwergenwacht::report_html::wrap_preformatted_html("Portfolio Patrol", &summary)
+            );
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
+            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+        }
+    }
+    if portfolio.succeeded_count < portfolio.total_applications {
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+    } else if portfolio.quiet_count == portfolio.total_applications {
+        ExitCode::from(EXIT_OK)
+    } else {
+        ExitCode::from(EXIT_FINDINGS)
+    }
+}
+
+pub(crate) fn print_investigation_text(
+    report: &netzzwergenwacht::investigation::InvestigationReport,
+    show_events: bool,
+) {
+    println!(
+        "NETZZWERGENWACHT — KommandantZwerg Investigation [{}] ({MOTTO})",
+        report.id.0
+    );
+    println!(
+        "Target: {} | State: {:?} | Readiness: {:?} | Tools: {}/{} | LLM turns: {}/{}",
+        report.target.as_str(),
+        report.state,
+        report.release_readiness.state,
+        report.ledger.tool_calls_used,
+        report.ledger.budget.max_tool_calls,
+        report.ledger.llm_turns_used,
+        report.ledger.budget.max_llm_turns,
+    );
+    println!("\nExecutive Brief:");
+    println!("  Assessment: {}", report.executive_brief.assessment);
+    println!("  Coverage: {}", report.executive_brief.coverage_summary);
+    println!("  Confidence: {}", report.executive_brief.confidence_note);
+    for hyp in &report.hypotheses {
+        println!(
+            "\nHypothesis [{}] ({:?}): {} -> tool `{}`",
+            hyp.id, hyp.status, hyp.proposed_explanation, hyp.requested_tool
+        );
+        if let Some(summary) = &hyp.evaluation_summary {
+            println!("  Evaluation: {summary}");
+        }
+    }
+    if !report.remediation_tasks.is_empty() {
+        println!("\nBacklog Remediation Tasks:");
+        for task in &report.remediation_tasks {
+            println!("  - [{}] ({:?}) {}", task.id, task.priority, task.title);
+        }
+    }
+    if show_events && !report.events.is_empty() {
+        println!("\nExecution Events:");
+        for ev in &report.events {
+            println!("  - {ev:?}");
+        }
+    }
+    println!("\nConclusion: {}", report.conclusion);
+}
+
+/// Renders a scan result in the requested format.
+///
+/// Pure with respect to the process: it returns the text instead of printing it, so every
+/// format can be tested without spawning the binary.
+pub(crate) fn render_scan(
+    report: &ScanReport,
+    summary: &netzzwergenwacht::discovery::CrawlSummary,
+    format: OutputFormat,
+) -> Result<String, serde_json::Error> {
+    Ok(match format {
+        OutputFormat::Json => serde_json::to_string_pretty(report)?,
+        OutputFormat::Text => report.render_lines().join("\n"),
+        OutputFormat::Markdown => scan_report::markdown::render(report),
+        OutputFormat::Html => netzzwergenwacht::report_html::render_scan_html(
+            &netzzwergenwacht::report_html::ScanHtmlInput {
+                run_id: &report.run_id,
+                application: &report.application,
+                seed_url: &report.seed_url,
+                coverage: &report.coverage,
+                resources: &report.resources,
+                systemic_issues: &report.systemic_issues,
+                graph_results: &report.graph_results,
+                quality_assessment: &report.quality_assessment,
+                stored_at: report.stored_at.as_deref(),
+            },
+        ),
+        OutputFormat::Sarif => netzzwergenwacht::report_sarif::render_scan_sarif_with_graph(
+            &report.seed_url,
+            &report.systemic_issues,
+            &report.graph_results,
+        ),
+        OutputFormat::Llm => netzzwergenwacht::report_llm::render_scan_llm(
+            &report.seed_url,
+            summary,
+            &report.quality_assessment,
+        ),
+        OutputFormat::Junit => netzzwergenwacht::report_ci::render_scan_junit(summary),
+        OutputFormat::Github => {
+            netzzwergenwacht::report_ci::render_scan_github_annotations(summary)
+        }
+        OutputFormat::Sitemap => netzzwergenwacht::report_ci::render_scan_sitemap_xml(summary),
+        OutputFormat::Llms => netzzwergenwacht::report_ci::render_scan_llms_txt(summary),
+    })
+}
+
+pub(crate) fn write_output_or_stdout(output: Option<&Path>, content: &str) -> Result<(), ExitCode> {
+    if let Some(path) = output {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(err) = std::fs::create_dir_all(parent)
+        {
+            eprintln!("failed to create directory {}: {err}", parent.display());
+            return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+        }
+        if let Err(err) = std::fs::write(path, content) {
+            eprintln!("failed to write {}: {err}", path.display());
+            return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+        }
+        eprintln!("wrote report to {}", path.display());
+        Ok(())
+    } else {
+        println!("{content}");
+        Ok(())
+    }
+}
+
+pub(crate) fn emit_audit_output(
+    report: &analysis::AuditReport,
+    eval: &config::PolicyEvaluation,
+    assessment: &analysis::assessment::QualityAssessment,
+    format: OutputFormat,
+    output: Option<&Path>,
+    code: ExitCode,
+) -> ExitCode {
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(report) {
+            Ok(json) => match write_output_or_stdout(output, &json) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            },
+            Err(err) => {
+                eprintln!("failed to serialise JSON report: {err}");
+                ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+            }
+        },
+        OutputFormat::Text | OutputFormat::Markdown => {
+            print_text_report(report, eval, assessment);
+            if let Some(syn) = &report.ai_synthesis {
+                print_ai_synthesis(syn);
+            }
+            code
+        }
+        OutputFormat::Llm | OutputFormat::Sitemap | OutputFormat::Llms => {
+            let llm = netzzwergenwacht::report_llm::render_audit_llm(report, assessment);
+            match write_output_or_stdout(output, &llm) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Html => {
+            let html = netzzwergenwacht::report_html::render_audit_html(report, assessment);
+            match write_output_or_stdout(output, &html) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Sarif => {
+            let sarif = netzzwergenwacht::report_sarif::render_audit_sarif(report);
+            match write_output_or_stdout(output, &sarif) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Junit => {
+            let xml = netzzwergenwacht::report_ci::render_audit_junit(report);
+            match write_output_or_stdout(output, &xml) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Github => {
+            let ann = netzzwergenwacht::report_ci::render_audit_github_annotations(report);
+            match write_output_or_stdout(output, &ann) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+    }
+}
+
+pub(crate) fn render_audit_ci_or_llm(audit: &AuditReport, format: OutputFormat) -> String {
+    match format {
+        OutputFormat::Junit => netzzwergenwacht::report_ci::render_audit_junit(audit),
+        OutputFormat::Github => netzzwergenwacht::report_ci::render_audit_github_annotations(audit),
+        _ => {
+            let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(audit);
+            netzzwergenwacht::report_llm::render_audit_llm(audit, &assessment)
+        }
+    }
+}
+
+pub(crate) fn print_ai_synthesis(syn: &netzzwergenwacht::intelligence::AiSynthesis) {
+    println!(
+        "\nKommandantZwerg (advisory AI synthesis, model={}):",
+        syn.model
+    );
+    println!("  {}", syn.executive_summary);
+    for (idx, action) in syn.prioritised_actions.iter().enumerate() {
+        println!("  {}. {action}", idx + 1);
+    }
+    for corr in &syn.correlations {
+        println!("  - [AI] {}: {}", corr.title, corr.summary);
+    }
+}
+
+pub(crate) fn render_batch_report(
+    batch_report: &BatchReport,
+    format: OutputFormat,
+    output: Option<&Path>,
+    code: ExitCode,
+) -> ExitCode {
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(batch_report) {
+            Ok(json) => match write_output_or_stdout(output, &json) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            },
+            Err(err) => {
+                eprintln!("failed to serialise batch JSON: {err}");
+                ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+            }
+        },
+        OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
+            println!("NETZZWERGENWACHT BATCH AUDIT");
+            println!(
+                "Targets: {} total, {} completed, {} invalid\n",
+                batch_report.total_targets, batch_report.completed, batch_report.failed_targets
+            );
+            for err in &batch_report.target_errors {
+                println!("  [INVALID] {} -> {}", err.raw_target, err.error);
+            }
+            for item in &batch_report.items {
+                let status = if item.policy.passed { "PASS" } else { "FAIL" };
+                println!(
+                    "  [{}] {} (C:{} H:{} M:{} L:{})",
+                    status,
+                    item.report.target.as_str(),
+                    item.report.summary.critical_findings,
+                    item.report.summary.high_findings,
+                    item.report.summary.medium_findings,
+                    item.report.summary.low_findings,
+                );
+            }
+            code
+        }
+        OutputFormat::Html => {
+            let errors: Vec<netzzwergenwacht::report_html::BatchHtmlError<'_>> = batch_report
+                .target_errors
+                .iter()
+                .map(|e| netzzwergenwacht::report_html::BatchHtmlError {
+                    raw_target: &e.raw_target,
+                    error: &e.error,
+                })
+                .collect();
+            let items: Vec<netzzwergenwacht::report_html::BatchHtmlItem<'_>> = batch_report
+                .items
+                .iter()
+                .map(|i| netzzwergenwacht::report_html::BatchHtmlItem {
+                    report: &i.report,
+                    passed: i.policy.passed,
+                })
+                .collect();
+            let html = netzzwergenwacht::report_html::render_batch_html(
+                batch_report.total_targets,
+                batch_report.completed,
+                batch_report.failed_targets,
+                &errors,
+                &items,
+            );
+            match write_output_or_stdout(output, &html) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
+            let reports: Vec<&AuditReport> = batch_report.items.iter().map(|i| &i.report).collect();
+            let sarif = netzzwergenwacht::report_sarif::render_batch_sarif(&reports);
+            match write_output_or_stdout(output, &sarif) {
+                Ok(()) => code,
+                Err(err_code) => err_code,
+            }
+        }
+    }
+}
+
+pub(crate) fn print_diff_report(diff: &RegressionReport) {
+    println!("NETZZWERGENWACHT REGRESSION DIFF");
+    println!("Baseline: {}", diff.baseline_target);
+    println!("Current:  {}", diff.current_target);
+    println!(
+        "Summary:  {} new, {} persisting, {} resolved",
+        diff.summary.new_count, diff.summary.persisting_count, diff.summary.resolved_count
+    );
+
+    if let Some(rendered) = &diff.rendered_text {
+        match rendered {
+            RenderedTextDiff::Compared {
+                changed_count,
+                unchanged_count,
+                not_comparable_count,
+                reasons,
+                ..
+            } => {
+                println!(
+                    "Rendered text: {changed_count} changed, {unchanged_count} unchanged, {not_comparable_count} not comparable"
+                );
+                for (reason, count) in reasons {
+                    println!("  {reason}: {count}");
+                }
+            }
+            RenderedTextDiff::Unavailable { reason } => {
+                println!("Rendered text unavailable: {reason}");
+            }
+        }
+    }
+
+    if !diff.new_findings.is_empty() {
+        println!("\nNew findings:");
+        for f in &diff.new_findings {
+            println!("  + [{:?}] ({}) {}", f.severity, f.rule_id.0, f.title);
+        }
+    }
+    if !diff.resolved_findings.is_empty() {
+        println!("\nResolved findings:");
+        for f in &diff.resolved_findings {
+            println!("  - [{:?}] ({}) {}", f.severity, f.rule_id.0, f.title);
+        }
+    }
+}
+
+pub(crate) fn print_text_report(
+    report: &AuditReport,
+    eval: &PolicyEvaluation,
+    assessment: &netzzwergenwacht::analysis::assessment::QualityAssessment,
+) {
+    println!("NETZZWERGENWACHT");
+    println!("Die Zwergenbrigade\n");
+    println!("Target: {}", report.target.as_str());
+
+    if let CollectorOutcome::Failed { error } = &report.http {
+        println!("Collection: FAILED ({error})");
+    } else if let CollectorOutcome::Partial { warnings, .. } = &report.http {
+        println!("Collection: PARTIAL ({})", warnings.join("; "));
+    }
+
+    println!();
+    for analyser in &report.analysers {
+        let profile = brigade::profile(analyser.dwarf_id);
+        let (badge, headline) = summarise_analyser(report, analyser);
+        println!("[{:<20}]  {:<4}  {}", profile.display_name, badge, headline);
+    }
+
+    println!(
+        "\nChecks: {} passed, {} failed, {} skipped, {} unavailable",
+        report.summary.passed_checks,
+        report.summary.failed_checks,
+        report.summary.skipped_checks,
+        report.summary.unavailable_checks,
+    );
+    println!(
+        "Findings: {} critical, {} high, {} medium, {} low, {} info",
+        report.summary.critical_findings,
+        report.summary.high_findings,
+        report.summary.medium_findings,
+        report.summary.low_findings,
+        report.summary.info_findings,
+    );
+    if !eval.passed {
+        println!("Policy Gate: FAILED ({})", eval.violations.join("; "));
+    }
+    println!("Quality Assessment: {}", assessment.overall_verdict.badge());
+    for dom in &assessment.domains {
+        if dom.verdict != netzzwergenwacht::analysis::assessment::DomainVerdict::NotApplicable {
+            println!(
+                "  - {:<20} {:<6} {}",
+                dom.domain.label(),
+                dom.verdict.badge(),
+                dom.rationale
+            );
+        }
+    }
+    if !assessment.fix_first.is_empty() {
+        println!();
+        for line in format_fix_first_table(&assessment.fix_first) {
+            println!("{line}");
+        }
+    }
+
+    for analyser in &report.analysers {
+        if analyser.findings.is_empty() {
+            continue;
+        }
+        let profile = brigade::profile(analyser.dwarf_id);
+        println!("\n[{}]", profile.display_name);
+        for finding in &analyser.findings {
+            println!(
+                "  - [{:?}] ({}) {}",
+                finding.severity, finding.rule_id.0, finding.title
+            );
+            if finding.severity >= Severity::High
+                && let Some(fix) = &finding.remediation
+            {
+                println!("      Fix: {fix}");
+            }
+        }
+    }
+
+    println!("\nThe dwarfs have spoken. Evidence attached.\n");
+    println!("{MOTTO}");
+}
+
+pub(crate) fn summarise_analyser(
+    report: &AuditReport,
+    analyser: &AnalyserResult,
+) -> (&'static str, String) {
+    let all_skipped = analyser.checks.iter().all(|c| {
+        matches!(
+            c,
+            CheckStatus::Skipped { .. } | CheckStatus::Unavailable { .. }
+        )
+    });
+    if all_skipped && analyser.findings.is_empty() {
+        let reason = analyser
+            .checks
+            .first()
+            .and_then(|c| match c {
+                CheckStatus::Skipped { reason, .. } | CheckStatus::Unavailable { reason, .. } => {
+                    Some(reason.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "Checks skipped".to_owned());
+        return ("SKIP", reason);
+    }
+
+    if let Some(worst) = analyser.findings.iter().max_by_key(|f| f.severity) {
+        let badge = match worst.severity {
+            Severity::Critical | Severity::High => "FAIL",
+            Severity::Medium | Severity::Low => "WARN",
+            Severity::Info => "INFO",
+        };
+        return (badge, worst.title.clone());
+    }
+
+    let detail = match analyser.dwarf_id {
+        DwarfId::Netz => match &report.http {
+            CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
+                format!("HTTP {}", data.status_code)
+            }
+            _ => "Checks passed".to_owned(),
+        },
+        DwarfId::Leistungs => match &report.http {
+            CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
+                if let Measurement::Measured { value, .. } = data.elapsed_ms {
+                    format!("HTTP exchange: {value} ms")
+                } else {
+                    "HTTP checks passed".to_owned()
+                }
+            }
+            _ => "Checks passed".to_owned(),
+        },
+        _ => "Checks passed".to_owned(),
+    };
+    ("PASS", detail)
+}

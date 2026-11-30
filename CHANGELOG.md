@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Split the 2,700-line `main.rs` into `cli::{args, output, exit, admin, scan, check, batch, patrol, investigate, report, tui}`. Subcommands are now clap `Args` structs and `main` only parses and dispatches. Command-line grammar, output and exit codes are unchanged (help text verified identical for every subcommand). Scan rendering is a pure function (`cli::output::render_scan`).
+
 - Persisted page validators are exposed as `discovery::HttpValidators { etag, last_modified }` instead of an unnamed `(Option<String>, Option<String>)` tuple.
 
 - Replaced the `crawl_and_cluster_with_*` entry-point ladder with `discovery::CrawlRequest` and `discovery::crawl`. `crawl_and_cluster` remains as shorthand; the unused `_with_validators`, `_with_cache`, `_with_strategy`, `_with_persistence` and `_with_progress` variants are removed.

@@ -1,0 +1,250 @@
+//! `nzw investigate` and `nzw verify`: agentic investigation and re-verification.
+
+use netzzwergenwacht::analysis::{self};
+use netzzwergenwacht::brigade::MOTTO;
+use netzzwergenwacht::collection;
+use netzzwergenwacht::domain::{AuditTarget, CollectorOutcome, TargetPolicy};
+use netzzwergenwacht::events::DiagnosticRunMode;
+use netzzwergenwacht::persistence::{self};
+use netzzwergenwacht::tui::TuiStartupOptions;
+use std::path::Path;
+use std::process::ExitCode;
+
+use super::args::{
+    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, InvestigateArgs,
+    OutputFormat, VerifyArgs, target_policy,
+};
+use super::output::{print_investigation_text, write_output_or_stdout};
+use super::tui::{load_tui_config, run_tui_cmd};
+
+pub(crate) async fn run_verify(
+    baseline_path: &Path,
+    url: &str,
+    allow_private: bool,
+    format: OutputFormat,
+    output: Option<&Path>,
+) -> ExitCode {
+    let policy = target_policy(allow_private);
+    let target = match AuditTarget::parse(url, policy) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("invalid target: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+    let baseline = match persistence::load_latest_or_single(baseline_path) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("failed to load baseline {}: {err}", baseline_path.display());
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+
+    let budget = netzzwergenwacht::domain::ExecutionBudget::default();
+    let snap = collection::collect_http(&target, &budget, policy).await;
+    let current = analysis::run_all(&snap);
+    let diff = persistence::diff_reports(&baseline, &current);
+
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(&diff) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise verification report: {err}");
+                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+            }
+        },
+        OutputFormat::Text => {
+            println!("NETZZWERGENWACHT — Remediation Verification ({MOTTO})");
+            println!(
+                "Target: {} | Resolved: {} | Persisting: {} | Unverified: {} | New: {}",
+                diff.current_target,
+                diff.summary.resolved_count,
+                diff.summary.persisting_count,
+                diff.summary.unverified_count,
+                diff.summary.new_count
+            );
+        }
+        OutputFormat::Markdown | OutputFormat::Llm => {
+            println!("# NetzZwergenWacht Verification Report\n");
+            println!("- **Target**: {}", diff.current_target);
+            println!("- **Resolved**: {}", diff.summary.resolved_count);
+            println!("- **Persisting**: {}", diff.summary.persisting_count);
+            println!("- **Unverified**: {}", diff.summary.unverified_count);
+            println!("- **New**: {}", diff.summary.new_count);
+        }
+        OutputFormat::Html => {
+            let html = netzzwergenwacht::report_html::render_diff_html(&diff);
+            if let Err(code) = write_output_or_stdout(output, &html) {
+                return code;
+            }
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
+            let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
+            if let Err(code) = write_output_or_stdout(output, &sarif) {
+                return code;
+            }
+        }
+    }
+
+    if matches!(current.http, CollectorOutcome::Failed { .. }) {
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+    } else if diff.summary.persisting_count > 0
+        || diff.summary.new_count > 0
+        || diff.summary.unverified_count > 0
+    {
+        ExitCode::from(EXIT_FINDINGS)
+    } else {
+        ExitCode::from(EXIT_OK)
+    }
+}
+
+pub(crate) async fn run_investigate(
+    url: &str,
+    objective: String,
+    allow_private: bool,
+    format: OutputFormat,
+    audience: AudienceArg,
+    show_events: bool,
+) -> ExitCode {
+    let policy = target_policy(allow_private);
+    let target = match AuditTarget::parse(url, policy) {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("invalid target: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+    let llm = match netzzwergenwacht::intelligence::OpenAiCompatibleProvider::from_env() {
+        Ok(p) => p,
+        Err(err) => {
+            eprintln!("KommandantZwerg unavailable: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
+
+    let backend = std::sync::Arc::new(netzzwergenwacht::investigation::LiveDiagnosticBackend);
+    let report = netzzwergenwacht::investigation::run_investigation(
+        target,
+        objective,
+        policy,
+        netzzwergenwacht::investigation::InvestigationBudget::default(),
+        backend,
+        &llm,
+    )
+    .await;
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let _ = netzzwergenwacht::orchestration::persist_investigation_run(&store_path, &report).await;
+
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise investigation report: {err}");
+                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+            }
+        },
+        OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
+            if matches!(format, OutputFormat::Markdown | OutputFormat::Llm) {
+                println!(
+                    "{}",
+                    netzzwergenwacht::investigation::render_role_perspective_markdown(
+                        &report,
+                        audience.into()
+                    )
+                );
+            } else {
+                print_investigation_text(&report, show_events);
+            }
+        }
+        OutputFormat::Html => {
+            let md = netzzwergenwacht::investigation::render_role_perspective_markdown(
+                &report,
+                audience.into(),
+            );
+            println!(
+                "{}",
+                netzzwergenwacht::report_html::wrap_preformatted_html("Investigation Report", &md)
+            );
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => {
+            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+        }
+    }
+    match report.state {
+        netzzwergenwacht::investigation::InvestigationState::Failed
+        | netzzwergenwacht::investigation::InvestigationState::Cancelled => {
+            ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+        }
+        netzzwergenwacht::investigation::InvestigationState::PartiallyCompleted
+        | netzzwergenwacht::investigation::InvestigationState::BudgetExhausted => {
+            ExitCode::from(EXIT_FINDINGS)
+        }
+        _ => match report.release_readiness.state {
+            netzzwergenwacht::investigation::ReleaseReadinessState::NoBlockingFindingsWithinScope => {
+                ExitCode::from(EXIT_OK)
+            }
+            _ => ExitCode::from(EXIT_FINDINGS),
+        },
+    }
+}
+
+pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
+    let InvestigateArgs {
+        url,
+        objective,
+        allow_private,
+        format,
+        audience,
+        events,
+        tui: use_tui,
+        config,
+    } = args;
+    if use_tui {
+        let Some(loaded) = load_tui_config(config) else {
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        };
+        let options = TuiStartupOptions {
+            target: Some(url),
+            config: Some(loaded.config.clone()),
+            config_source: Some(loaded.source.label()),
+            budget: loaded.config.execution_budget(),
+            policy: if allow_private {
+                TargetPolicy::AllowPrivate
+            } else {
+                loaded.config.target_policy()
+            },
+            mode: DiagnosticRunMode::AgenticInvestigation,
+            objective,
+            ..TuiStartupOptions::default()
+        };
+        return run_tui_cmd(options).await;
+    }
+    Box::pin(run_investigate(
+        &url,
+        objective,
+        allow_private,
+        format,
+        audience,
+        events,
+    ))
+    .await
+}
+
+pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
+    let VerifyArgs {
+        baseline,
+        url,
+        allow_private,
+        format,
+        output,
+    } = args;
+    run_verify(&baseline, &url, allow_private, format, output.as_deref()).await
+}
