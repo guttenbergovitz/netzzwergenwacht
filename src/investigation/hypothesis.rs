@@ -134,7 +134,65 @@ pub(super) async fn propose_hypothesis(
     })
 }
 
-#[allow(clippy::too_many_lines)]
+/// Which extra evidence contexts a follow-up tool needs in the evaluation prompt and which
+/// citations it may therefore be held to.
+struct ToolContexts {
+    timeline_requested: bool,
+    chains_requested: bool,
+    rendered_content_requested: bool,
+}
+
+impl ToolContexts {
+    fn for_tool(tool: &str) -> Self {
+        Self {
+            timeline_requested: matches!(
+                tool,
+                "query_browser_timeline" | "inspect_browser_runtime"
+            ),
+            chains_requested: tool == "query_request_chains",
+            rendered_content_requested: matches!(
+                tool,
+                "query_rendered_content" | "inspect_browser_runtime"
+            ),
+        }
+    }
+}
+
+/// Collects the evidence the model's decision may rely on: finding evidence plus the
+/// timeline, rendered-block and offline-query citations that resolve against the snapshot.
+fn cited_refs(
+    new_results: &[AnalyserResult],
+    tool: &str,
+    snapshot: &EvidenceSnapshot,
+    eval: &RawEvaluationDecision,
+) -> Vec<EvidenceRef> {
+    let contexts = ToolContexts::for_tool(tool);
+    let mut refs: Vec<EvidenceRef> = new_results
+        .iter()
+        .flat_map(|r| r.findings.iter())
+        .flat_map(|f| f.evidence_refs.iter().cloned())
+        .collect();
+    if contexts.chains_requested {
+        refs.extend(browser_timeline::cited_chain_event_refs(
+            snapshot,
+            &eval.timeline_sequences,
+        ));
+    } else if contexts.timeline_requested {
+        refs.extend(browser_timeline::cited_event_refs(
+            snapshot,
+            &eval.timeline_sequences,
+        ));
+    }
+    if contexts.rendered_content_requested {
+        refs.extend(evidence_query::cited_rendered_block_refs(
+            snapshot,
+            &eval.rendered_block_nodes,
+        ));
+    }
+    refs.extend(collect_offline_query_citations(tool, snapshot, eval));
+    refs
+}
+
 pub(super) async fn evaluate_hypothesis(
     new_results: &[AnalyserResult],
     tool_succeeded: bool,
@@ -163,11 +221,11 @@ pub(super) async fn evaluate_hypothesis(
         .map(|f| format!("{}: {}", f.rule_id.as_str(), f.title))
         .collect();
 
-    let timeline_requested = matches!(
-        hypothesis.requested_tool.as_str(),
-        "query_browser_timeline" | "inspect_browser_runtime"
-    );
-    let chains_requested = hypothesis.requested_tool == "query_request_chains";
+    let ToolContexts {
+        timeline_requested,
+        chains_requested,
+        rendered_content_requested,
+    } = ToolContexts::for_tool(&hypothesis.requested_tool);
     let timeline = if chains_requested {
         browser_timeline::request_chains_context(Some(snapshot))
     } else if timeline_requested {
@@ -175,10 +233,6 @@ pub(super) async fn evaluate_hypothesis(
     } else {
         "not requested".to_owned()
     };
-    let rendered_content_requested = matches!(
-        hypothesis.requested_tool.as_str(),
-        "query_rendered_content" | "inspect_browser_runtime"
-    );
     let rendered_content = if rendered_content_requested {
         evidence_query::rendered_content_context(Some(snapshot))
     } else {
@@ -208,33 +262,7 @@ pub(super) async fn evaluate_hypothesis(
             source,
         })?;
 
-    let mut refs: Vec<EvidenceRef> = new_results
-        .iter()
-        .flat_map(|r| r.findings.iter())
-        .flat_map(|f| f.evidence_refs.iter().cloned())
-        .collect();
-    if chains_requested {
-        refs.extend(browser_timeline::cited_chain_event_refs(
-            snapshot,
-            &eval.timeline_sequences,
-        ));
-    } else if timeline_requested {
-        refs.extend(browser_timeline::cited_event_refs(
-            snapshot,
-            &eval.timeline_sequences,
-        ));
-    }
-    if rendered_content_requested {
-        refs.extend(evidence_query::cited_rendered_block_refs(
-            snapshot,
-            &eval.rendered_block_nodes,
-        ));
-    }
-    refs.extend(collect_offline_query_citations(
-        &hypothesis.requested_tool,
-        snapshot,
-        &eval,
-    ));
+    let refs = cited_refs(new_results, &hypothesis.requested_tool, snapshot, &eval);
     if let Some(missing_citation) =
         uncited_query_reason(&hypothesis.requested_tool, eval.status, refs.is_empty())
     {
