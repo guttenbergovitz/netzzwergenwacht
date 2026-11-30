@@ -539,6 +539,48 @@ impl std::fmt::Debug for DiagnosticEventSink {
     }
 }
 
+/// Maps the four tool lifecycle events of an investigation, or `None` for any other event.
+fn tool_event(
+    base_ctx: &EventContext,
+    event: &InvestigationEvent,
+) -> Option<(EventContext, DiagnosticEventPayload)> {
+    let (tool_id, payload) = match event {
+        InvestigationEvent::ToolRequested { tool_id } => (
+            tool_id,
+            DiagnosticEventPayload::ToolRequested {
+                tool_id: tool_id.clone(),
+            },
+        ),
+        InvestigationEvent::ToolAuthorised { tool_id } => (
+            tool_id,
+            DiagnosticEventPayload::ToolAuthorised {
+                tool_id: tool_id.clone(),
+            },
+        ),
+        InvestigationEvent::ToolRejected { tool_id, reason } => (
+            tool_id,
+            DiagnosticEventPayload::ToolRejected {
+                tool_id: tool_id.clone(),
+                reason: reason.clone(),
+            },
+        ),
+        InvestigationEvent::ToolCompleted { tool_id, succeeded } => (
+            tool_id,
+            DiagnosticEventPayload::ToolCompleted {
+                tool_id: tool_id.clone(),
+                succeeded: *succeeded,
+                summary: if *succeeded {
+                    "Tool execution completed".to_owned()
+                } else {
+                    "Tool execution failed".to_owned()
+                },
+            },
+        ),
+        _ => return None,
+    };
+    Some((base_ctx.clone().with_operation(tool_id.clone()), payload))
+}
+
 impl DiagnosticEventSink {
     /// Creates a bounded event channel pair `(sink, receiver)` with the specified capacity.
     #[must_use]
@@ -663,9 +705,12 @@ impl DiagnosticEventSink {
     }
 
     /// Bridges an existing [`InvestigationEvent`] into the unified diagnostic event stream.
-    #[allow(clippy::too_many_lines)]
     pub fn emit_investigation_event(&self, target: &str, event: &InvestigationEvent) {
         let base_ctx = EventContext::new().with_target(target);
+        if let Some((context, payload)) = tool_event(&base_ctx, event) {
+            self.emit(context, payload);
+            return;
+        }
         match event {
             InvestigationEvent::InvestigationStarted {
                 target: t,
@@ -679,7 +724,6 @@ impl DiagnosticEventSink {
                     },
                 );
             }
-            InvestigationEvent::ScopeEstablished { .. } => {}
             InvestigationEvent::SpecialistActivated { dwarf_id, focus } => {
                 self.emit(
                     base_ctx.with_dwarf(*dwarf_id),
@@ -689,45 +733,12 @@ impl DiagnosticEventSink {
                     },
                 );
             }
-            InvestigationEvent::ToolRequested { tool_id } => {
-                self.emit(
-                    base_ctx.with_operation(tool_id.clone()),
-                    DiagnosticEventPayload::ToolRequested {
-                        tool_id: tool_id.clone(),
-                    },
-                );
-            }
-            InvestigationEvent::ToolAuthorised { tool_id } => {
-                self.emit(
-                    base_ctx.with_operation(tool_id.clone()),
-                    DiagnosticEventPayload::ToolAuthorised {
-                        tool_id: tool_id.clone(),
-                    },
-                );
-            }
-            InvestigationEvent::ToolRejected { tool_id, reason } => {
-                self.emit(
-                    base_ctx.with_operation(tool_id.clone()),
-                    DiagnosticEventPayload::ToolRejected {
-                        tool_id: tool_id.clone(),
-                        reason: reason.clone(),
-                    },
-                );
-            }
-            InvestigationEvent::ToolCompleted { tool_id, succeeded } => {
-                self.emit(
-                    base_ctx.with_operation(tool_id.clone()),
-                    DiagnosticEventPayload::ToolCompleted {
-                        tool_id: tool_id.clone(),
-                        succeeded: *succeeded,
-                        summary: if *succeeded {
-                            "Tool execution completed".to_owned()
-                        } else {
-                            "Tool execution failed".to_owned()
-                        },
-                    },
-                );
-            }
+            // Tool events were bridged above; scope has no diagnostic counterpart.
+            InvestigationEvent::ScopeEstablished { .. }
+            | InvestigationEvent::ToolRequested { .. }
+            | InvestigationEvent::ToolAuthorised { .. }
+            | InvestigationEvent::ToolRejected { .. }
+            | InvestigationEvent::ToolCompleted { .. } => {}
             InvestigationEvent::HypothesisProposed {
                 hypothesis_id,
                 originating_rule,
