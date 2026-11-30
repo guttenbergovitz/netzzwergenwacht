@@ -3,6 +3,7 @@ use crate::discovery::{
     CrawlCoverage, CrawlSummary, DiscoveredPage, DwarfAnalysisTotal, PageCrawlStatus,
     PageDiagnostics, PageFinding, PageType, SystemicClassification, SystemicIssue,
 };
+use crate::domain::TargetPolicy;
 use crate::domain::{AuditTarget, Confidence, EvidenceRef, EvidenceSource, RuleId, Severity};
 
 fn issue(severity: Severity, dwarf_id: DwarfId) -> SystemicIssue {
