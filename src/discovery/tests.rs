@@ -219,6 +219,7 @@ fn groups_fixes_by_component_signature_and_site_wide_scope() {
         summary: "s".to_owned(),
         remediation: None,
         evidence_refs: refs,
+        fingerprint: crate::domain::FindingFingerprint::default(),
     };
     let summary = CrawlSummary {
         seed,

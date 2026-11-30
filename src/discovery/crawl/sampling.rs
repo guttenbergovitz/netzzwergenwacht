@@ -57,7 +57,13 @@ pub async fn sample_browser_on_crawl(
         };
         let browser_res = crate::analysis::browser::analyse(&snapshot);
         let func_res = crate::analysis::journeys::analyse_functional_behaviour(&snapshot);
-        let merged = merge_browser_analyser_results(&page.url, browser_res, func_res);
+        let mut merged = merge_browser_analyser_results(&page.url, browser_res, func_res);
+        // Browser-sampled findings did not pass through `analysis::run_all`, so they still
+        // need their page-scoped identity before they reach the acceptance gate.
+        crate::analysis::populate_fingerprints(
+            page.url.as_str(),
+            std::slice::from_mut(&mut merged),
+        );
         merge_into_crawl_summary(summary, &page.url, &merged);
         browser_reports.push((
             page.url.clone(),
@@ -161,6 +167,7 @@ pub(super) fn merge_into_crawl_summary(
                 summary: f.summary.clone(),
                 remediation: f.remediation.clone(),
                 evidence_refs: f.evidence_refs.clone(),
+                fingerprint: f.fingerprint.clone(),
             });
         }
     }

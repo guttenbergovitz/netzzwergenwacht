@@ -166,6 +166,7 @@ fn summary() -> CrawlSummary {
                     ),
                     EvidenceRef::new(EvidenceSource::HttpStatus, "status=200"),
                 ],
+                fingerprint: crate::domain::FindingFingerprint::default(),
             }],
             external_links: Vec::new(),
         }],

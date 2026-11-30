@@ -391,7 +391,9 @@ fn analyse_browser_and_functional(
     res
 }
 
-fn populate_fingerprints(page_scope: &str, analysers: &mut [AnalyserResult]) {
+/// Gives every finding a stable identity scoped to `page_scope` (a page URL, or the seed for
+/// application-level findings), so waivers and history can refer to one finding instance.
+pub(crate) fn populate_fingerprints(page_scope: &str, analysers: &mut [AnalyserResult]) {
     for analyser in analysers {
         // Rules emitting at most one finding per page keep the historical
         // (page, rule) fingerprint. A rule emitting several findings (for example

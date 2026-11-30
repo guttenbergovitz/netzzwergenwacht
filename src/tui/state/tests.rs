@@ -77,6 +77,7 @@ fn a_crawl_exposes_per_page_findings_and_target_observations() {
                     summary: String::from("The page returned 404 Not Found."),
                     remediation: Some(String::from("Publish the page or remove the link.")),
                     evidence_refs: vec![EvidenceRef::new(EvidenceSource::HttpStatus, "status=404")],
+                    fingerprint: crate::domain::FindingFingerprint::default(),
                 }],
                 external_links: Vec::new(),
             }],

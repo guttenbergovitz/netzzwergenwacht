@@ -349,6 +349,23 @@ async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
 
     let cold = execute_scan(&req).await;
     assert_eq!(cold.summary.pages.len(), 2);
+    // Every gate-eligible finding needs a stable identity for scoped waivers.
+    let page_fps = cold
+        .summary
+        .page_diagnostics
+        .iter()
+        .flat_map(|d| d.findings.iter().map(|f| &f.fingerprint.0));
+    let graph_fps = cold
+        .summary
+        .graph_results
+        .iter()
+        .flat_map(|a| a.findings.iter().map(|f| &f.fingerprint.0));
+    let mut fps = page_fps.chain(graph_fps).peekable();
+    assert!(fps.peek().is_some(), "fixture should produce findings");
+    assert!(
+        fps.all(|fp| !fp.is_empty()),
+        "page and graph findings must carry fingerprints"
+    );
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

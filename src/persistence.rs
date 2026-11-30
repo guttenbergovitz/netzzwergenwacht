@@ -593,6 +593,7 @@ mod tests {
             summary: "summary".to_owned(),
             remediation: None,
             evidence_refs: Vec::new(),
+            fingerprint: crate::domain::FindingFingerprint::default(),
         };
         let make_page = |url: &str, status: u16, findings: Vec<PageFinding>| PageDiagnostics {
             url: url.to_owned(),

@@ -217,6 +217,9 @@ pub struct PageFinding {
     pub remediation: Option<String>,
     /// References into the captured evidence for the page that produced the finding.
     pub evidence_refs: Vec<EvidenceRef>,
+    /// Stable identity of this finding on this page, used by scoped waivers.
+    #[serde(default)]
+    pub fingerprint: crate::domain::FindingFingerprint,
 }
 
 /// Deterministic diagnostics retained for one crawled page.
@@ -305,6 +308,7 @@ impl PageDiagnostics {
                     summary: finding.summary.clone(),
                     remediation: finding.remediation.clone(),
                     evidence_refs: finding.evidence_refs.clone(),
+                    fingerprint: finding.fingerprint.clone(),
                 });
             }
         }

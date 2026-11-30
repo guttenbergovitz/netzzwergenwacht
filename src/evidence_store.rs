@@ -405,6 +405,7 @@ fn collect_analyser_totals(
                 summary: f.summary.clone(),
                 remediation: f.remediation.clone(),
                 evidence_refs: f.evidence_refs.clone(),
+                fingerprint: f.fingerprint.clone(),
             });
         }
     }

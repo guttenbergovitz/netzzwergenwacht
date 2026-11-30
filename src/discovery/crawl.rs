@@ -1065,6 +1065,8 @@ impl<'a> CrawlRun<'a> {
                 resource_coverage_complete,
             ));
         }
+        // Application-level findings are identified against the seed, the scope they describe.
+        crate::analysis::populate_fingerprints(self.seed.as_str(), &mut graph_results);
         graph_results
     }
 }

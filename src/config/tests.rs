@@ -261,3 +261,180 @@ fn lost_evidence_is_an_execution_error() {
         eval.violations
     );
 }
+
+const SEED: &str = "https://example.org/";
+
+fn page_finding(rule: &str, page: &str) -> crate::discovery::PageFinding {
+    let rule_id = crate::domain::RuleId::new(rule.to_owned());
+    crate::discovery::PageFinding {
+        fingerprint: crate::domain::FindingFingerprint::compute(page, &rule_id, ""),
+        rule_id,
+        dwarf_id: crate::brigade::DwarfId::Sicherheits,
+        severity: Severity::High,
+        confidence: crate::domain::Confidence::High,
+        title: format!("{rule} on {page}"),
+        summary: String::new(),
+        remediation: None,
+        evidence_refs: Vec::new(),
+    }
+}
+
+fn page(
+    url: &str,
+    findings: Vec<crate::discovery::PageFinding>,
+) -> crate::discovery::PageDiagnostics {
+    crate::discovery::PageDiagnostics {
+        url: url.to_owned(),
+        http_status: Some(200),
+        page_type: crate::discovery::PageType::Unknown,
+        status: crate::discovery::PageCrawlStatus::Investigated,
+        checks_passed: 0,
+        checks_failed: findings.len(),
+        checks_skipped: 0,
+        checks_unavailable: 0,
+        findings,
+        external_links: Vec::new(),
+    }
+}
+
+/// A complete two-page crawl with one High finding per page and one application-level
+/// (graph) High finding, all with the same rule id so only scope tells them apart.
+fn crawl_with_page_and_graph_findings() -> crate::discovery::CrawlSummary {
+    const RULE: &str = "sec.transport.https";
+    let about = "https://example.org/about";
+    let rule_id = crate::domain::RuleId::new(RULE.to_owned());
+    let graph_finding = crate::domain::Finding {
+        fingerprint: crate::domain::FindingFingerprint::compute(SEED, &rule_id, "graph"),
+        rule_id,
+        category: crate::domain::FindingCategory::Security,
+        evidence_level: crate::domain::EvidenceLevel::Source,
+        kind: crate::domain::FindingKind::Deterministic,
+        severity: Severity::High,
+        confidence: crate::domain::Confidence::High,
+        title: "site-wide".to_owned(),
+        summary: String::new(),
+        evidence_refs: Vec::new(),
+        remediation: None,
+    };
+    crate::discovery::CrawlSummary {
+        seed: AuditTarget::parse(SEED, TargetPolicy::PublicOnly).unwrap(),
+        pages: Vec::new(),
+        systemic_issues: Vec::new(),
+        budget_exhausted: false,
+        graph_results: vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Sicherheits,
+            findings: vec![graph_finding],
+            checks: Vec::new(),
+        }],
+        coverage: crate::discovery::CrawlCoverage {
+            discovered_urls: 2,
+            fetched_urls: 2,
+            analysed_urls: 2,
+            complete: true,
+            ..crate::discovery::CrawlCoverage::default()
+        },
+        resources: Vec::new(),
+        page_resources: Vec::new(),
+        analysis_totals: Vec::new(),
+        page_diagnostics: vec![
+            page(SEED, vec![page_finding(RULE, SEED)]),
+            page(about, vec![page_finding(RULE, about)]),
+        ],
+        page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
+    }
+}
+
+fn waiver(fingerprint: Option<String>, page_url: Option<&str>) -> FindingWaiver {
+    FindingWaiver {
+        rule_id: "sec.transport.https".to_owned(),
+        fingerprint,
+        application: None,
+        page_url: page_url.map(str::to_owned),
+        reason: "accepted risk".to_owned(),
+        expires_at_unix_secs: i64::MAX,
+    }
+}
+
+fn crawl_eval(waivers: Vec<FindingWaiver>) -> PolicyEvaluation {
+    let policy = PolicyConfig {
+        fail_on_severity: Some(Severity::High),
+        waivers,
+        ..PolicyConfig::default()
+    };
+    evaluate_crawl_policy_at(
+        &crawl_with_page_and_graph_findings(),
+        &policy,
+        false,
+        None,
+        0,
+    )
+}
+
+#[test]
+fn fingerprint_waiver_covers_exactly_one_page_finding() {
+    let summary = crawl_with_page_and_graph_findings();
+    let about_fp = summary.page_diagnostics[1].findings[0]
+        .fingerprint
+        .0
+        .clone();
+    assert!(!about_fp.is_empty(), "page findings must carry an identity");
+    let eval = crawl_eval(vec![waiver(Some(about_fp), None)]);
+    assert_eq!(eval.waived_findings, 1);
+    assert_eq!(eval.outcome, AcceptanceOutcome::Fail);
+}
+
+#[test]
+fn page_scoped_waiver_for_the_seed_does_not_cover_application_findings() {
+    // Before graph findings had their own scope they were attributed to the seed URL, so a
+    // waiver for the seed page silently waived site-wide findings too.
+    let eval = crawl_eval(vec![waiver(None, Some(SEED))]);
+    assert_eq!(eval.waived_findings, 1, "only the seed page finding");
+    assert_eq!(eval.outcome, AcceptanceOutcome::Fail);
+}
+
+#[test]
+fn graph_findings_can_be_waived_by_their_own_fingerprint() {
+    let summary = crawl_with_page_and_graph_findings();
+    let graph_fp = summary.graph_results[0].findings[0].fingerprint.0.clone();
+    let about_fp = summary.page_diagnostics[1].findings[0]
+        .fingerprint
+        .0
+        .clone();
+    let eval = crawl_eval(vec![
+        waiver(Some(graph_fp), None),
+        waiver(Some(about_fp), None),
+        waiver(None, Some(SEED)),
+    ]);
+    assert_eq!(eval.waived_findings, 3);
+    assert_eq!(
+        eval.outcome,
+        AcceptanceOutcome::Pass,
+        "{:?}",
+        eval.violations
+    );
+}
+
+#[test]
+fn outcome_precedence_is_error_then_fail_then_insufficient_evidence() {
+    let policy = PolicyConfig {
+        fail_on_severity: Some(Severity::High),
+        ..PolicyConfig::default()
+    };
+    let summary = crawl_with_page_and_graph_findings();
+    // Findings plus a lost store: the run cannot vouch for anything.
+    let lost = evaluate_crawl_policy_at(&summary, &policy, false, Some("disk full"), 0);
+    assert_eq!(lost.outcome, AcceptanceOutcome::Error);
+    // Findings plus a deadline: confirmed defects outrank missing coverage.
+    let late = evaluate_crawl_policy_at(&summary, &policy, true, None, 0);
+    assert_eq!(late.outcome, AcceptanceOutcome::Fail);
+    // No findings but a deadline: incomplete evidence never passes.
+    let mut clean = summary;
+    clean
+        .page_diagnostics
+        .iter_mut()
+        .for_each(|p| p.findings.clear());
+    clean.graph_results.clear();
+    let clean_late = evaluate_crawl_policy_at(&clean, &policy, true, None, 0);
+    assert_eq!(clean_late.outcome, AcceptanceOutcome::InsufficientEvidence);
+}

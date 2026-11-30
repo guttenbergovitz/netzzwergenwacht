@@ -419,7 +419,7 @@ pub fn evaluate_policy_at(
                 rule_id: f.rule_id.as_str(),
                 fingerprint: &f.fingerprint.0,
                 severity: f.severity,
-                page_url: report.target.as_str(),
+                page_url: Some(report.target.as_str()),
             }),
         &active_waivers,
         report.target.as_str(),
@@ -526,12 +526,18 @@ pub fn evaluate_crawl_policy_at(
         now_unix_secs,
     );
 
+    // Gate-eligible findings, each counted once:
+    // - page findings, including browser-sampled ones, scoped to their page;
+    // - application-level graph results, including the resource analyser, scoped to the
+    //   application (no page), so a page-scoped waiver cannot reach them.
+    // Systemic issues are excluded because they cluster page findings already counted.
+    // External link checks are opt-in observations about third parties, not findings.
     let page_findings = summary.page_diagnostics.iter().flat_map(|d| {
         d.findings.iter().map(move |f| FindingGateInput {
             rule_id: f.rule_id.as_str(),
-            fingerprint: "",
+            fingerprint: &f.fingerprint.0,
             severity: f.severity,
-            page_url: d.url.as_str(),
+            page_url: Some(d.url.as_str()),
         })
     });
     let graph_findings = summary.graph_results.iter().flat_map(|a| {
@@ -539,7 +545,7 @@ pub fn evaluate_crawl_policy_at(
             rule_id: f.rule_id.as_str(),
             fingerprint: &f.fingerprint.0,
             severity: f.severity,
-            page_url: summary.seed.as_str(),
+            page_url: None,
         })
     });
     let finding_stats = count_unwaived_findings(
@@ -600,7 +606,9 @@ struct FindingGateInput<'a> {
     rule_id: &'a str,
     fingerprint: &'a str,
     severity: Severity,
-    page_url: &'a str,
+    /// Page the finding was raised on; `None` for application-level (graph) findings, which a
+    /// page-scoped waiver must not match.
+    page_url: Option<&'a str>,
 }
 
 #[derive(Default)]
@@ -716,7 +724,7 @@ fn waiver_matches(
     rule_id: &str,
     fingerprint: &str,
     application: &str,
-    page_url: &str,
+    page_url: Option<&str>,
 ) -> bool {
     if waiver.reason.trim().is_empty() || waiver.rule_id.trim() != rule_id {
         return false;
@@ -732,7 +740,7 @@ fn waiver_matches(
         return false;
     }
     if let Some(page) = waiver.page_url.as_deref()
-        && page.trim() != page_url
+        && page_url.is_none_or(|url| page.trim() != url)
     {
         return false;
     }
