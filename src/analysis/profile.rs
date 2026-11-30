@@ -266,10 +266,9 @@ fn check_required_collectors(
         if name.is_empty() || name == "http" {
             continue;
         }
-        let captured = report
-            .level2_collectors
-            .iter()
-            .any(|c| c.collector == name && c.state == "captured");
+        let captured = report.level2_collectors.iter().any(|c| {
+            c.collector.as_str() == name && c.state == crate::domain::CollectorState::Captured
+        });
         if !captured {
             assessment.limitations.push(format!(
                 "Profile `{}` requires collector `{name}`, which did not capture evidence.",

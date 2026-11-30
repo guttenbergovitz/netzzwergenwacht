@@ -237,7 +237,7 @@ pub fn assess_audit_report(report: &AuditReport) -> QualityAssessment {
         ));
     }
     for l2 in &report.level2_collectors {
-        if l2.state != "captured" {
+        if l2.state != crate::domain::CollectorState::Captured {
             let detail = l2.detail.as_deref().unwrap_or("not captured");
             limitations.push(format!(
                 "Collector `{}` is {} ({detail}).",

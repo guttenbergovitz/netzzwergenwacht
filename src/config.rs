@@ -783,9 +783,9 @@ fn check_required_collectors(
         match report
             .level2_collectors
             .iter()
-            .find(|c| c.collector == name)
+            .find(|c| c.collector.as_str() == name)
         {
-            Some(status) if status.state == "captured" => {}
+            Some(status) if status.state == crate::domain::CollectorState::Captured => {}
             Some(status) => {
                 let detail = status.detail.as_deref().unwrap_or("no detail");
                 violations.push(format!(

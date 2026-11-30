@@ -1033,15 +1033,48 @@ impl<T> Default for CollectorOutcome<T> {
     }
 }
 
+/// Outcome class of a collector, without its payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CollectorState {
+    /// Evidence was captured completely.
+    Captured,
+    /// Evidence was captured with warnings.
+    Partial,
+    /// Collection failed.
+    Failed,
+    /// Collection was skipped.
+    Skipped,
+}
+
+impl CollectorState {
+    /// Stable lower-case label, identical to the serialised form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Captured => "captured",
+            Self::Partial => "partial",
+            Self::Failed => "failed",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+impl std::fmt::Display for CollectorState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 impl<T> CollectorOutcome<T> {
     /// Returns a compact `(state, detail)` summary without cloning the payload.
     #[must_use]
-    pub fn status_summary(&self) -> (&'static str, Option<String>) {
+    pub fn status_summary(&self) -> (CollectorState, Option<String>) {
         match self {
-            Self::Captured { .. } => ("captured", None),
-            Self::Partial { warnings, .. } => ("partial", Some(warnings.join("; "))),
-            Self::Failed { error } => ("failed", Some(error.clone())),
-            Self::Skipped { reason } => ("skipped", Some(reason.clone())),
+            Self::Captured { .. } => (CollectorState::Captured, None),
+            Self::Partial { warnings, .. } => (CollectorState::Partial, Some(warnings.join("; "))),
+            Self::Failed { error } => (CollectorState::Failed, Some(error.clone())),
+            Self::Skipped { reason } => (CollectorState::Skipped, Some(reason.clone())),
         }
     }
 }

@@ -68,13 +68,43 @@ pub struct AuditSummary {
     pub unavailable_checks: usize,
 }
 
-/// Compact status summary for an optional Level 2 collector (`browser`, `lighthouse`, `axe`).
+/// Optional Level 2 collector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Level2Collector {
+    /// Headless Chromium runtime capture.
+    Browser,
+    /// Lighthouse performance audit.
+    Lighthouse,
+    /// `axe-core` rendered accessibility audit.
+    Axe,
+}
+
+impl Level2Collector {
+    /// Stable lower-case label, identical to the serialised form and to configuration names.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Browser => "browser",
+            Self::Lighthouse => "lighthouse",
+            Self::Axe => "axe",
+        }
+    }
+}
+
+impl std::fmt::Display for Level2Collector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Compact status summary for an optional Level 2 collector.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Level2CollectorStatus {
-    /// Collector identifier (`"browser"`, `"lighthouse"`, or `"axe"`).
-    pub collector: String,
-    /// Outcome state (`"captured"`, `"partial"`, `"failed"`, or `"skipped"`).
-    pub state: String,
+    /// Which collector this status describes.
+    pub collector: Level2Collector,
+    /// Outcome class of the collector.
+    pub state: crate::domain::CollectorState,
     /// Optional failure, skip, or partial-capture detail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
@@ -268,14 +298,17 @@ pub fn run_all_with_events_and_probes(
 
     let summary = summarise(&analysers);
     let level2_collectors = [
-        ("browser", snapshot.browser.status_summary()),
-        ("lighthouse", snapshot.lighthouse.status_summary()),
-        ("axe", snapshot.axe.status_summary()),
+        (Level2Collector::Browser, snapshot.browser.status_summary()),
+        (
+            Level2Collector::Lighthouse,
+            snapshot.lighthouse.status_summary(),
+        ),
+        (Level2Collector::Axe, snapshot.axe.status_summary()),
     ]
     .into_iter()
-    .map(|(name, (state, detail))| Level2CollectorStatus {
-        collector: name.to_owned(),
-        state: state.to_owned(),
+    .map(|(collector, (state, detail))| Level2CollectorStatus {
+        collector,
+        state,
         detail,
     })
     .collect();
@@ -487,6 +520,24 @@ pub(crate) fn header_value<'a>(http: &'a HttpEvidence, name: &str) -> Option<&'a
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn level2_status_keeps_its_serialised_form() {
+        let status = Level2CollectorStatus {
+            collector: Level2Collector::Lighthouse,
+            state: crate::domain::CollectorState::Partial,
+            detail: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            r#"{"collector":"lighthouse","state":"partial"}"#
+        );
+        let old: Level2CollectorStatus =
+            serde_json::from_str(r#"{"collector":"axe","state":"skipped","detail":"off"}"#)
+                .unwrap();
+        assert_eq!(old.collector, Level2Collector::Axe);
+        assert_eq!(old.state, crate::domain::CollectorState::Skipped);
+    }
+
     use super::*;
     use crate::domain::{HttpHeader, Measurement, MeasurementUnit, TargetPolicy};
 

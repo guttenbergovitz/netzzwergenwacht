@@ -620,13 +620,25 @@ pub struct VerifyFindingArgs {
     pub rule_id: String,
 }
 
+/// Outcome of re-checking one rule against the live target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerificationStatus {
+    /// The rule was evaluated and no longer produces a finding.
+    Resolved,
+    /// The rule still produces a finding.
+    Persisting,
+    /// The rule could not be evaluated, so nothing can be concluded.
+    Unverified,
+}
+
 /// Result returned by [`VerifyFindingTool`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerifyFindingOutput {
     /// Verified rule identifier.
     pub rule_id: String,
-    /// Verification outcome (`"resolved"`, `"persisting"`, or `"unverified"`).
-    pub status: String,
+    /// Verification outcome.
+    pub status: VerificationStatus,
 }
 
 /// `rig-core` [`PortableTool`] re-checking a specific `rule_id` against the authorised URL.
@@ -718,16 +730,16 @@ impl PortableTool for VerifyFindingTool {
             });
 
         let status = if still_present {
-            "persisting"
+            VerificationStatus::Persisting
         } else if unverified {
-            "unverified"
+            VerificationStatus::Unverified
         } else {
-            "resolved"
+            VerificationStatus::Resolved
         };
 
         Ok(VerifyFindingOutput {
             rule_id: arguments.rule_id,
-            status: status.to_owned(),
+            status,
         })
     }
 }

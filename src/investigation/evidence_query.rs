@@ -558,7 +558,7 @@ pub fn summarise_browser_outcome(
         CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
     }) else {
         return QueryBrowserEvidenceOutput {
-            collection_status: status.to_owned(),
+            collection_status: status.as_str().to_owned(),
             warnings,
             resource_count: 0,
             resources_truncated: false,
@@ -603,7 +603,7 @@ pub fn summarise_browser_outcome(
     slowest.truncate(10);
 
     QueryBrowserEvidenceOutput {
-        collection_status: status.to_owned(),
+        collection_status: status.as_str().to_owned(),
         warnings,
         resource_count: data.resources.len(),
         resources_truncated: data.resources_truncated,

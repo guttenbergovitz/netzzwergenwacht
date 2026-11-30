@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Collector status in `AuditReport.level2_collectors` is typed (`Level2Collector`, `CollectorState`) and `VerifyFindingOutput.status` is `VerificationStatus`. Serialised JSON is unchanged (`snake_case` strings) and a test pins it.
+
 - `RuleId` now hides its representation: construct it with `RuleId::new` and read it with `as_str()`. Constants are stored without allocating. The serialised form is still the plain string.
 
 - Added `deny.toml`, `task deny` and a `supply-chain` CI job (advisories, licences, bans, sources), documented the dependency policy in `docs/conventions.md`, and pinned `turso` with `=` because it is a pre-release behind the evidence store.

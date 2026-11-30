@@ -394,9 +394,9 @@ fn upsert_memory_into_catalog(catalog: &mut PatrolIndexCatalog, memory: &Applica
             };
             for col in &r.level2_collectors {
                 tot += 1;
-                if col.state == "captured" {
+                if col.state == crate::domain::CollectorState::Captured {
                     comp += 1;
-                } else if col.state == "partial" {
+                } else if col.state == crate::domain::CollectorState::Partial {
                     trunc = true;
                 }
             }

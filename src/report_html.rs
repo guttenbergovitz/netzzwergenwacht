@@ -627,8 +627,8 @@ fn render_collectors_section(out: &mut String, report: &AuditReport) {
         let _ = writeln!(
             out,
             "<tr><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
-            escape_html(&c.collector),
-            escape_html(&c.state),
+            escape_html(c.collector.as_str()),
+            escape_html(c.state.as_str()),
             escape_html(c.detail.as_deref().unwrap_or("—")),
         );
     }
