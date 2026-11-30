@@ -170,9 +170,85 @@ pub fn run_all_with_events(
     run_all_with_events_and_probes(snapshot, None, sink)
 }
 
+/// Runs one analyser, bracketing it with started, finding and completed events.
+fn emit_analysis(
+    sink: &crate::events::DiagnosticEventSink,
+    target_url: &str,
+    dwarf: DwarfId,
+    f: &mut dyn FnMut() -> AnalyserResult,
+) -> AnalyserResult {
+    let ctx = crate::events::EventContext::new()
+        .with_target(target_url)
+        .with_dwarf(dwarf);
+    sink.emit(
+        ctx.clone(),
+        crate::events::DiagnosticEventPayload::AnalysisStarted { dwarf },
+    );
+    let result = f();
+    debug_assert!(
+        result.findings_without_executed_check().is_empty(),
+        "{dwarf:?} emitted findings without an executed check: {:?}",
+        result.findings_without_executed_check()
+    );
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut skipped = 0usize;
+    let mut inconclusive = 0usize;
+    for check in &result.checks {
+        match check {
+            CheckStatus::Passed { .. } => passed += 1,
+            CheckStatus::Failed { .. } => failed += 1,
+            CheckStatus::Skipped { .. } => skipped += 1,
+            CheckStatus::Unavailable { .. } => inconclusive += 1,
+        }
+    }
+    for finding in &result.findings {
+        sink.emit(
+            ctx.clone(),
+            crate::events::DiagnosticEventPayload::FindingRecorded {
+                dwarf,
+                rule_id: finding.rule_id.to_string(),
+                title: finding.title.clone(),
+                severity: finding.severity,
+                confidence: finding.confidence,
+            },
+        );
+    }
+    sink.emit(
+        ctx,
+        crate::events::DiagnosticEventPayload::AnalysisCompleted {
+            dwarf,
+            checks_total: result.checks.len(),
+            checks_passed: passed,
+            checks_failed: failed,
+            checks_skipped: skipped,
+            checks_inconclusive: inconclusive,
+        },
+    );
+    result
+}
+
+/// Status of each Level 2 collector as recorded in the snapshot.
+fn level2_collector_statuses(snapshot: &EvidenceSnapshot) -> Vec<Level2CollectorStatus> {
+    [
+        (Level2Collector::Browser, snapshot.browser.status_summary()),
+        (
+            Level2Collector::Lighthouse,
+            snapshot.lighthouse.status_summary(),
+        ),
+        (Level2Collector::Axe, snapshot.axe.status_summary()),
+    ]
+    .into_iter()
+    .map(|(collector, (state, detail))| Level2CollectorStatus {
+        collector,
+        state,
+        detail,
+    })
+    .collect()
+}
+
 /// Runs all deterministic Zwerg analysers against `snapshot` with optional
 /// [`crate::collection::OriginProbes`] while emitting lifecycle and finding events to `sink`.
-#[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn run_all_with_events_and_probes(
     snapshot: &EvidenceSnapshot,
@@ -183,54 +259,7 @@ pub fn run_all_with_events_and_probes(
     let target_url = snapshot.target.as_str();
 
     let mut run_analyser = |dwarf: DwarfId, f: &mut dyn FnMut() -> AnalyserResult| {
-        let ctx = crate::events::EventContext::new()
-            .with_target(target_url)
-            .with_dwarf(dwarf);
-        sink.emit(
-            ctx.clone(),
-            crate::events::DiagnosticEventPayload::AnalysisStarted { dwarf },
-        );
-        let result = f();
-        debug_assert!(
-            result.findings_without_executed_check().is_empty(),
-            "{dwarf:?} emitted findings without an executed check: {:?}",
-            result.findings_without_executed_check()
-        );
-        let mut passed = 0usize;
-        let mut failed = 0usize;
-        let mut skipped = 0usize;
-        let mut inconclusive = 0usize;
-        for check in &result.checks {
-            match check {
-                CheckStatus::Passed { .. } => passed += 1,
-                CheckStatus::Failed { .. } => failed += 1,
-                CheckStatus::Skipped { .. } => skipped += 1,
-                CheckStatus::Unavailable { .. } => inconclusive += 1,
-            }
-        }
-        for finding in &result.findings {
-            sink.emit(
-                ctx.clone(),
-                crate::events::DiagnosticEventPayload::FindingRecorded {
-                    dwarf,
-                    rule_id: finding.rule_id.to_string(),
-                    title: finding.title.clone(),
-                    severity: finding.severity,
-                    confidence: finding.confidence,
-                },
-            );
-        }
-        sink.emit(
-            ctx,
-            crate::events::DiagnosticEventPayload::AnalysisCompleted {
-                dwarf,
-                checks_total: result.checks.len(),
-                checks_passed: passed,
-                checks_failed: failed,
-                checks_skipped: skipped,
-                checks_inconclusive: inconclusive,
-            },
-        );
+        let result = emit_analysis(sink, target_url, dwarf, f);
         analysers.push(result);
     };
 
@@ -302,21 +331,7 @@ pub fn run_all_with_events_and_probes(
     excerpt::enrich_evidence_excerpts(snapshot, &mut analysers);
 
     let summary = summarise(&analysers);
-    let level2_collectors = [
-        (Level2Collector::Browser, snapshot.browser.status_summary()),
-        (
-            Level2Collector::Lighthouse,
-            snapshot.lighthouse.status_summary(),
-        ),
-        (Level2Collector::Axe, snapshot.axe.status_summary()),
-    ]
-    .into_iter()
-    .map(|(collector, (state, detail))| Level2CollectorStatus {
-        collector,
-        state,
-        detail,
-    })
-    .collect();
+    let level2_collectors = level2_collector_statuses(snapshot);
 
     AuditReport {
         schema_version: REPORT_SCHEMA_VERSION.to_owned(),
