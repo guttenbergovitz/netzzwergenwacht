@@ -127,17 +127,27 @@ pub(crate) async fn run_investigate(
     };
 
     let backend = std::sync::Arc::new(netzzwergenwacht::investigation::LiveDiagnosticBackend);
+    let mut budget = netzzwergenwacht::investigation::InvestigationBudget::default();
+    // One absolute deadline covers the investigation and its evidence persistence; the
+    // investigation gets the budget minus a small reserve so persistence still fits.
+    let deadline = tokio::time::Instant::now() + budget.max_duration;
+    budget.max_duration =
+        budget
+            .max_duration
+            .saturating_sub(netzzwergenwacht::orchestration::finalisation_headroom(
+                budget.max_duration,
+            ));
     let report = netzzwergenwacht::investigation::run_investigation(
-        target,
-        objective,
-        policy,
-        netzzwergenwacht::investigation::InvestigationBudget::default(),
-        backend,
-        &llm,
+        target, objective, policy, budget, backend, &llm,
     )
     .await;
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
-    let _ = netzzwergenwacht::orchestration::persist_investigation_run(&store_path, &report).await;
+    if let Err(err) =
+        netzzwergenwacht::orchestration::persist_investigation_run(&store_path, &report, deadline)
+            .await
+    {
+        eprintln!("warning: investigation evidence was not retained: {err}");
+    }
 
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&report) {

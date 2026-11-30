@@ -95,6 +95,16 @@ fn remaining_until(deadline: Instant) -> Option<Duration> {
     if rem.is_zero() { None } else { Some(rem) }
 }
 
+/// Share of a run's budget kept back for persisting its evidence: a tenth, at most 150 ms.
+///
+/// Runs are given `total - headroom` for their own work, while persistence is bounded by the
+/// absolute deadline `start + total`. The run can therefore use its whole slice and still
+/// leave time to record what it found, without the audit outliving its budget.
+#[must_use]
+pub fn finalisation_headroom(total: Duration) -> Duration {
+    (total / 10).min(Duration::from_millis(150))
+}
+
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
@@ -111,7 +121,7 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
     };
 
     let crawl_rem = remaining_until(deadline).unwrap_or(Duration::from_millis(1));
-    let finalisation_headroom = (crawl_rem / 10).min(Duration::from_millis(150));
+    let finalisation_headroom = finalisation_headroom(crawl_rem);
     let crawl_cap = crawl_rem
         .saturating_sub(finalisation_headroom)
         .max(Duration::from_millis(1));
@@ -699,38 +709,47 @@ pub async fn persist_crawl_run(
 ///
 /// # Errors
 ///
-/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
+/// Returns a [`PersistError`] if the store cannot be opened, the report write fails, or
+/// `deadline` passes first.
 pub async fn persist_audit_run(
     db_path: &Path,
     run_id: &str,
     report: &AuditReport,
+    deadline: Instant,
 ) -> Result<(), PersistError> {
-    let store = EvidenceStore::open(db_path).await?;
-    store
-        .record_audit_report(
-            run_id,
-            report.target.as_str(),
-            report,
-            report.captured_at_unix_secs,
-        )
+    let persistence = async {
+        let store = EvidenceStore::open(db_path).await?;
+        store
+            .record_audit_report(
+                run_id,
+                report.target.as_str(),
+                report,
+                report.captured_at_unix_secs,
+            )
+            .await
+            .map_err(PersistError::from)
+    };
+    tokio::time::timeout_at(deadline, persistence)
         .await
-        .map_err(PersistError::from)
+        .unwrap_or(Err(PersistError::TimedOut))
 }
 
 /// Persists an `investigate` run's initial report (when captured) into [`EvidenceStore`].
 ///
 /// # Errors
 ///
-/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
+/// Returns a [`PersistError`] if the store cannot be opened, the report write fails, or
+/// `deadline` passes first.
 pub async fn persist_investigation_run(
     db_path: &Path,
     report: &InvestigationReport,
+    deadline: Instant,
 ) -> Result<(), PersistError> {
     let Some(initial) = &report.initial_report else {
         return Ok(());
     };
     let run_id = format!("investigate-{}", report.id.0);
-    persist_audit_run(db_path, &run_id, initial).await
+    persist_audit_run(db_path, &run_id, initial, deadline).await
 }
 
 /// Persists a `patrol` run's embedded investigation report (when present) or
@@ -738,15 +757,20 @@ pub async fn persist_investigation_run(
 ///
 /// # Errors
 ///
-/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
-pub async fn persist_patrol_run(db_path: &Path, report: &PatrolReport) -> Result<(), PersistError> {
+/// Returns a [`PersistError`] if the store cannot be opened, the report write fails, or
+/// `deadline` passes first.
+pub async fn persist_patrol_run(
+    db_path: &Path,
+    report: &PatrolReport,
+    deadline: Instant,
+) -> Result<(), PersistError> {
     if let Some(initial) = report
         .investigation
         .as_ref()
         .and_then(|inv| inv.initial_report.as_ref())
     {
         let run_id = format!("patrol-{}", report.patrol_id);
-        return persist_audit_run(db_path, &run_id, initial).await;
+        return persist_audit_run(db_path, &run_id, initial, deadline).await;
     }
     if report.graph_results.is_empty() {
         return Ok(());
@@ -782,7 +806,7 @@ pub async fn persist_patrol_run(db_path: &Path, report: &PatrolReport) -> Result
     let mut audit = analysis::run_all(&snapshot);
     audit.analysers = report.graph_results.clone();
     let run_id = format!("patrol-{}", report.patrol_id);
-    persist_audit_run(db_path, &run_id, &audit).await
+    persist_audit_run(db_path, &run_id, &audit, deadline).await
 }
 
 #[cfg(test)]

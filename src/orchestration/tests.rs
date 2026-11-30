@@ -94,9 +94,14 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
     };
     let report = analysis::run_all(&snap);
 
-    persist_audit_run(&db_path, "check-1700000000", &report)
-        .await
-        .expect("persist check");
+    persist_audit_run(
+        &db_path,
+        "check-1700000000",
+        &report,
+        tokio::time::Instant::now() + Duration::from_secs(10),
+    )
+    .await
+    .expect("persist check");
 
     let summary = CrawlSummary {
         seed: target.clone(),
@@ -462,5 +467,17 @@ async fn deadline_expiry_preserves_already_collected_partial_crawl_evidence() {
     assert!(
         !result.summary.page_diagnostics.is_empty(),
         "expected preserved page diagnostics"
+    );
+}
+
+#[test]
+fn finalisation_headroom_is_a_tenth_capped_at_150_ms() {
+    assert_eq!(
+        finalisation_headroom(Duration::from_millis(500)),
+        Duration::from_millis(50)
+    );
+    assert_eq!(
+        finalisation_headroom(Duration::from_secs(60)),
+        Duration::from_millis(150)
     );
 }

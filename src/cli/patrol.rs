@@ -71,6 +71,15 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
             return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     };
+    // One absolute deadline covers the patrol and its evidence persistence; the patrol gets
+    // the budget minus a small reserve so persistence still fits inside it.
+    let deadline = tokio::time::Instant::now() + exec_budget.audit_timeout;
+    let exec_budget = netzzwergenwacht::domain::ExecutionBudget {
+        audit_timeout: exec_budget.audit_timeout.saturating_sub(
+            netzzwergenwacht::orchestration::finalisation_headroom(exec_budget.audit_timeout),
+        ),
+        ..exec_budget
+    };
     let report = Box::pin(netzzwergenwacht::patrol::run_patrol_with_router(
         target,
         policy,
@@ -82,7 +91,11 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
     ))
     .await;
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
-    let _ = netzzwergenwacht::orchestration::persist_patrol_run(&store_path, &report).await;
+    if let Err(err) =
+        netzzwergenwacht::orchestration::persist_patrol_run(&store_path, &report, deadline).await
+    {
+        eprintln!("warning: patrol evidence was not retained: {err}");
+    }
 
     match render_patrol(&report, format, audience) {
         Ok(rendered) => println!("{rendered}"),

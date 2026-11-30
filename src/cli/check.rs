@@ -101,7 +101,14 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
         }
     };
 
-    let budget = budget_with_overrides(&app_cfg, timeout_secs, audit_timeout_secs, max_redirects);
+    let mut budget =
+        budget_with_overrides(&app_cfg, timeout_secs, audit_timeout_secs, max_redirects);
+    // One absolute deadline covers collection and evidence persistence; collection gets the
+    // budget minus a small reserve so persistence still fits inside it.
+    let audit_deadline = tokio::time::Instant::now() + budget.audit_timeout;
+    budget.audit_timeout = budget.audit_timeout.saturating_sub(
+        netzzwergenwacht::orchestration::finalisation_headroom(budget.audit_timeout),
+    );
 
     let mut report = netzzwergenwacht::orchestration::execute_check(
         &netzzwergenwacht::orchestration::CheckExecutionRequest {
@@ -118,9 +125,16 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
 
     let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let check_run_id = format!("check-{}", report.captured_at_unix_secs);
-    let _ =
-        netzzwergenwacht::orchestration::persist_audit_run(&default_store, &check_run_id, &report)
-            .await;
+    if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
+        &default_store,
+        &check_run_id,
+        &report,
+        audit_deadline,
+    )
+    .await
+    {
+        eprintln!("warning: check evidence was not retained: {err}");
+    }
 
     if let Some(history_path) = history
         && let Err(code) = persist_check_history(history_path, &report).await
