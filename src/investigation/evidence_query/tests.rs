@@ -1,5 +1,10 @@
 use super::*;
-use crate::domain::{AuditTarget, RenderedBlockId, RenderedContentSegmentation, TargetPolicy};
+
+use crate::domain::{
+    AuditTarget, BrowserEvidence, CollectorOutcome, EvidenceRef, EvidenceSnapshot, EvidenceSource,
+    RenderedBlockId, RenderedBlockIdentity, RenderedContentLimits, RenderedContentSegmentation,
+    RenderedTextFingerprint, TargetPolicy,
+};
 
 fn base_snapshot() -> EvidenceSnapshot {
     EvidenceSnapshot {
