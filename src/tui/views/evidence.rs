@@ -333,7 +333,6 @@ fn category_bar(state: &AppState, width: u16) -> Paragraph<'_> {
     Paragraph::new(Line::from(cat_spans)).block(cat_block)
 }
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn render_offline_report_evidence_fallback(state: &AppState) -> Vec<Line<'static>> {
     if state.crawl_summary.is_none()
         && state.audit_report.is_none()
@@ -372,172 +371,21 @@ pub(super) fn render_offline_report_evidence_fallback(state: &AppState) -> Vec<L
     }
 
     match state.evidence_category {
-        EvidenceCategory::Http => {
-            if let Some(ref crawl) = state.crawl_summary {
-                let cov = &crawl.coverage;
-                lines.push(Line::from(format!(
-                    " HTTP Crawl Coverage: discovered={} fetched={} analysed={} failed={} skipped_budget={}",
-                    cov.discovered_urls,
-                    cov.fetched_urls,
-                    cov.analysed_urls,
-                    cov.failed_urls,
-                    cov.skipped_budget_urls
-                )));
-                let err_targets: Vec<_> = state
-                    .target_rows
-                    .iter()
-                    .filter(|t| t.http_status.is_none_or(|s| s >= 400))
-                    .take(12)
-                    .collect();
-                if err_targets.is_empty() {
-                    lines.push(Line::from(
-                        " Sampled HTTP targets: no 4xx/5xx or failed target rows recorded.",
-                    ));
-                } else {
-                    lines.push(Line::from(format!(
-                        " Targets with HTTP errors / failures ({} shown):",
-                        err_targets.len()
-                    )));
-                    for t in err_targets {
-                        let st = t
-                            .http_status
-                            .map_or_else(|| "ERR".to_owned(), |c| c.to_string());
-                        lines.push(Line::from(format!(
-                            "   - [{st}] {} ({} findings)",
-                            sanitize_url_for_display(&t.display_url, 72),
-                            t.findings_count.unwrap_or(0)
-                        )));
-                    }
-                }
-            } else if let Some(ref report) = state.audit_report {
-                match &report.http {
-                    CollectorOutcome::Captured { data: value }
-                    | CollectorOutcome::Partial { data: value, .. } => {
-                        lines.push(Line::from(format!(
-                            " HTTP Summary: status={} final_url={} redirects={} elapsed={:?}",
-                            value.status_code,
-                            sanitize_url_for_display(&value.final_url, 80),
-                            value.redirect_chain.len(),
-                            value.elapsed_ms
-                        )));
-                    }
-                    other => {
-                        lines.push(Line::from(format!(" HTTP Summary: {other:?}")));
-                    }
-                }
-            }
-        }
+        EvidenceCategory::Http => offline_http_lines(&mut lines, state),
         EvidenceCategory::Tls | EvidenceCategory::VisualSwAndTlsCaa => {
-            let https_count = state
-                .target_rows
-                .iter()
-                .filter(|t| t.display_url.starts_with("https://"))
-                .count();
-            let plaintext_count = state.target_rows.len().saturating_sub(https_count);
-            lines.push(Line::from(format!(
-                " Transport Scheme Coverage: https={https_count} http={plaintext_count}"
-            )));
-            push_matching_category_findings(
-                &mut lines,
-                state,
-                &[EvidenceCategory::Tls, EvidenceCategory::VisualSwAndTlsCaa],
-                "No TLS/Service-Worker findings recorded; run single-target `check` for full X.509 certificate details.",
-            );
+            offline_tls_lines(&mut lines, state);
         }
         EvidenceCategory::NetworkResources | EvidenceCategory::RequestChainsAndFailures => {
-            if let Some(ref crawl) = state.crawl_summary {
-                let payload = crate::report_html::summarise_resources(&crawl.resources);
-                lines.push(Line::from(format!(
-                    " Subresources: {} observed | Measured payload: {} (JS: {}, CSS: {}, Img: {})",
-                    crawl.resources.len(),
-                    crate::report_html::format_bytes(payload.total_bytes),
-                    crate::report_html::format_bytes(payload.script_bytes),
-                    crate::report_html::format_bytes(payload.stylesheet_bytes),
-                    crate::report_html::format_bytes(payload.image_bytes),
-                )));
-                for res in crate::report_html::prioritise_resources(&crawl.resources)
-                    .into_iter()
-                    .take(15)
-                {
-                    let size = res.byte_len.map_or_else(
-                        || res.error.as_deref().unwrap_or("—").to_owned(),
-                        crate::report_html::format_bytes,
-                    );
-                    let enc = res.content_encoding.as_deref().unwrap_or("none");
-                    lines.push(Line::from(format!(
-                        "   - [{:?}] {} ({}, enc={})",
-                        res.status,
-                        sanitize_url_for_display(&res.url, 66),
-                        size,
-                        enc
-                    )));
-                }
-            } else {
-                push_matching_category_findings(
-                    &mut lines,
-                    state,
-                    &[
-                        EvidenceCategory::NetworkResources,
-                        EvidenceCategory::RequestChainsAndFailures,
-                    ],
-                    "No subresource waterfall or request-chain failures recorded without a live browser snapshot.",
-                );
-            }
+            offline_network_lines(&mut lines, state);
         }
         EvidenceCategory::RenderedContent | EvidenceCategory::SourceRenderedDiff => {
-            if let Some(ref report) = state.audit_report {
-                lines.push(Line::from(if report.rendered_history.is_some() {
-                    " Saved Rendered Content History: Present"
-                } else {
-                    " Saved Rendered Content History: Not present"
-                }));
-            }
-            push_matching_category_findings(
-                &mut lines,
-                state,
-                &[
-                    EvidenceCategory::RenderedContent,
-                    EvidenceCategory::SourceRenderedDiff,
-                ],
-                "No rendered-content or SSR/CSR divergence findings in this view (enable `--browser` / `--browser-sample` for live DOM blocks).",
-            );
+            offline_rendered_lines(&mut lines, state);
         }
         EvidenceCategory::Performance | EvidenceCategory::PerformanceAndMedia => {
-            if let Some(ref crawl) = state.crawl_summary {
-                let payload = crate::report_html::summarise_resources(&crawl.resources);
-                lines.push(Line::from(format!(
-                    " Payload Budget: total={} | uncompressed >=20KB JS/CSS={}",
-                    crate::report_html::format_bytes(payload.total_bytes),
-                    payload.uncompressed_heavy_count
-                )));
-            }
-            push_matching_category_findings(
-                &mut lines,
-                state,
-                &[
-                    EvidenceCategory::Performance,
-                    EvidenceCategory::PerformanceAndMedia,
-                ],
-                "No performance or media findings recorded in this family.",
-            );
+            offline_performance_lines(&mut lines, state);
         }
         EvidenceCategory::SeoAndStructuredData | EvidenceCategory::ResponsiveAndLinks => {
-            if let Some(ref crawl) = state.crawl_summary {
-                lines.push(Line::from(format!(
-                    " Crawl Indexability: robots={:?} | systemic_clusters={}",
-                    crawl.coverage.robots,
-                    crawl.systemic_issues.len()
-                )));
-            }
-            push_matching_category_findings(
-                &mut lines,
-                state,
-                &[
-                    EvidenceCategory::SeoAndStructuredData,
-                    EvidenceCategory::ResponsiveAndLinks,
-                ],
-                "No SEO, structured-data, or link-graph findings recorded in this family.",
-            );
+            offline_seo_lines(&mut lines, state);
         }
         other => {
             push_matching_category_findings(
@@ -549,4 +397,183 @@ pub(super) fn render_offline_report_evidence_fallback(state: &AppState) -> Vec<L
         }
     }
     lines
+}
+
+/// Offline fallback lines for HTTP crawl coverage and error targets, or the audit report HTTP summary.
+fn offline_http_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    if let Some(ref crawl) = state.crawl_summary {
+        let cov = &crawl.coverage;
+        lines.push(Line::from(format!(
+            " HTTP Crawl Coverage: discovered={} fetched={} analysed={} failed={} skipped_budget={}",
+            cov.discovered_urls,
+            cov.fetched_urls,
+            cov.analysed_urls,
+            cov.failed_urls,
+            cov.skipped_budget_urls
+        )));
+        let err_targets: Vec<_> = state
+            .target_rows
+            .iter()
+            .filter(|t| t.http_status.is_none_or(|s| s >= 400))
+            .take(12)
+            .collect();
+        if err_targets.is_empty() {
+            lines.push(Line::from(
+                " Sampled HTTP targets: no 4xx/5xx or failed target rows recorded.",
+            ));
+        } else {
+            lines.push(Line::from(format!(
+                " Targets with HTTP errors / failures ({} shown):",
+                err_targets.len()
+            )));
+            for t in err_targets {
+                let st = t
+                    .http_status
+                    .map_or_else(|| "ERR".to_owned(), |c| c.to_string());
+                lines.push(Line::from(format!(
+                    "   - [{st}] {} ({} findings)",
+                    sanitize_url_for_display(&t.display_url, 72),
+                    t.findings_count.unwrap_or(0)
+                )));
+            }
+        }
+    } else if let Some(ref report) = state.audit_report {
+        match &report.http {
+            CollectorOutcome::Captured { data: value }
+            | CollectorOutcome::Partial { data: value, .. } => {
+                lines.push(Line::from(format!(
+                    " HTTP Summary: status={} final_url={} redirects={} elapsed={:?}",
+                    value.status_code,
+                    sanitize_url_for_display(&value.final_url, 80),
+                    value.redirect_chain.len(),
+                    value.elapsed_ms
+                )));
+            }
+            other => {
+                lines.push(Line::from(format!(" HTTP Summary: {other:?}")));
+            }
+        }
+    }
+}
+
+/// Offline fallback lines for transport scheme coverage and TLS findings.
+fn offline_tls_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    let https_count = state
+        .target_rows
+        .iter()
+        .filter(|t| t.display_url.starts_with("https://"))
+        .count();
+    let plaintext_count = state.target_rows.len().saturating_sub(https_count);
+    lines.push(Line::from(format!(
+        " Transport Scheme Coverage: https={https_count} http={plaintext_count}"
+    )));
+    push_matching_category_findings(
+        lines,
+        state,
+        &[EvidenceCategory::Tls, EvidenceCategory::VisualSwAndTlsCaa],
+        "No TLS/Service-Worker findings recorded; run single-target `check` for full X.509 certificate details.",
+    );
+}
+
+/// Offline fallback lines for subresource payload or request-chain findings.
+fn offline_network_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    if let Some(ref crawl) = state.crawl_summary {
+        let payload = crate::report_html::summarise_resources(&crawl.resources);
+        lines.push(Line::from(format!(
+            " Subresources: {} observed | Measured payload: {} (JS: {}, CSS: {}, Img: {})",
+            crawl.resources.len(),
+            crate::report_html::format_bytes(payload.total_bytes),
+            crate::report_html::format_bytes(payload.script_bytes),
+            crate::report_html::format_bytes(payload.stylesheet_bytes),
+            crate::report_html::format_bytes(payload.image_bytes),
+        )));
+        for res in crate::report_html::prioritise_resources(&crawl.resources)
+            .into_iter()
+            .take(15)
+        {
+            let size = res.byte_len.map_or_else(
+                || res.error.as_deref().unwrap_or("—").to_owned(),
+                crate::report_html::format_bytes,
+            );
+            let enc = res.content_encoding.as_deref().unwrap_or("none");
+            lines.push(Line::from(format!(
+                "   - [{:?}] {} ({}, enc={})",
+                res.status,
+                sanitize_url_for_display(&res.url, 66),
+                size,
+                enc
+            )));
+        }
+    } else {
+        push_matching_category_findings(
+            lines,
+            state,
+            &[
+                EvidenceCategory::NetworkResources,
+                EvidenceCategory::RequestChainsAndFailures,
+            ],
+            "No subresource waterfall or request-chain failures recorded without a live browser snapshot.",
+        );
+    }
+}
+
+/// Offline fallback lines for saved rendered-content history and divergence findings.
+fn offline_rendered_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    if let Some(ref report) = state.audit_report {
+        lines.push(Line::from(if report.rendered_history.is_some() {
+            " Saved Rendered Content History: Present"
+        } else {
+            " Saved Rendered Content History: Not present"
+        }));
+    }
+    push_matching_category_findings(
+        lines,
+        state,
+        &[
+            EvidenceCategory::RenderedContent,
+            EvidenceCategory::SourceRenderedDiff,
+        ],
+        "No rendered-content or SSR/CSR divergence findings in this view (enable `--browser` / `--browser-sample` for live DOM blocks).",
+    );
+}
+
+/// Offline fallback lines for payload budget and performance findings.
+fn offline_performance_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    if let Some(ref crawl) = state.crawl_summary {
+        let payload = crate::report_html::summarise_resources(&crawl.resources);
+        lines.push(Line::from(format!(
+            " Payload Budget: total={} | uncompressed >=20KB JS/CSS={}",
+            crate::report_html::format_bytes(payload.total_bytes),
+            payload.uncompressed_heavy_count
+        )));
+    }
+    push_matching_category_findings(
+        lines,
+        state,
+        &[
+            EvidenceCategory::Performance,
+            EvidenceCategory::PerformanceAndMedia,
+        ],
+        "No performance or media findings recorded in this family.",
+    );
+}
+
+/// Offline fallback lines for crawl indexability and SEO findings.
+fn offline_seo_lines(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    if let Some(ref crawl) = state.crawl_summary {
+        lines.push(Line::from(format!(
+            " Crawl Indexability: robots={:?} | systemic_clusters={}",
+            crawl.coverage.robots,
+            crawl.systemic_issues.len()
+        )));
+    }
+    push_matching_category_findings(
+        lines,
+        state,
+        &[
+            EvidenceCategory::SeoAndStructuredData,
+            EvidenceCategory::ResponsiveAndLinks,
+        ],
+        "No SEO, structured-data, or link-graph findings recorded in this family.",
+    );
 }
