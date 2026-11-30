@@ -89,3 +89,59 @@ fn evidence_family_bar_keeps_the_selected_family_visible() {
         "the bar must state which family of how many is selected"
     );
 }
+
+fn finding_row(index: usize, severity: crate::domain::Severity) -> crate::tui::state::FindingRow {
+    crate::tui::state::FindingRow {
+        index,
+        dwarf_id: crate::brigade::DwarfId::Sicherheits,
+        rule_id: format!("sec.rule.{index}"),
+        severity,
+        confidence: crate::domain::Confidence::High,
+        evidence_level: crate::domain::EvidenceLevel::Source,
+        target_url: String::from("https://example.org/"),
+        title: format!("Finding number {index}"),
+        description: String::new(),
+        recommendation: String::new(),
+        evidence_refs: Vec::new(),
+        primary_evidence_category: EvidenceCategory::Http,
+    }
+}
+
+/// Renders the overview with blockers, activity and targets so panel content is characterised.
+fn overview_text(width: u16, height: u16, with_data: bool) -> String {
+    let mut state = AppState::default();
+    state.launcher.open = false;
+    state.active_view = WorkbenchView::Overview;
+    if with_data {
+        state.target_rows = (0..4).map(target_row).collect();
+        state.findings = vec![
+            finding_row(0, crate::domain::Severity::Critical),
+            finding_row(1, crate::domain::Severity::High),
+            finding_row(2, crate::domain::Severity::Low),
+        ];
+        state.push_activity("first event");
+        state.push_activity("second event");
+    }
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    terminal.draw(|frame| render(frame, &state)).expect("draw");
+    buffer_text(&terminal)
+}
+
+#[test]
+fn overview_shows_blockers_gate_and_activity() {
+    let text = overview_text(160, 50, true);
+    assert!(text.contains("Release Gate: BLOCKED (1 Critical, 1 High)"));
+    assert!(text.contains("Top Blockers"));
+    assert!(text.contains("Finding number 0"));
+    assert!(text.contains("Pages: 4/4 inspected"));
+    assert!(text.contains("second event"));
+    assert!(text.contains("EAA / WCAG 2.1 AA (Automated Signals"));
+}
+
+#[test]
+fn empty_overview_is_honest_about_missing_data() {
+    let text = overview_text(160, 50, false);
+    assert!(text.contains("Release Gate: CLEAR within observed scope"));
+    assert!(text.contains("No diagnostic events recorded yet"));
+    assert!(text.contains("Scope: Single-target inspection"));
+}
