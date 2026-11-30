@@ -54,18 +54,35 @@ pub struct PortfolioConfig {
     pub max_concurrency: Option<usize>,
 }
 
+/// A portfolio configuration could not be loaded.
+#[derive(Debug, thiserror::Error)]
+pub enum PortfolioError {
+    /// The file could not be read.
+    #[error("failed to read {}: {source}", path.display())]
+    Read {
+        /// File that was requested.
+        path: std::path::PathBuf,
+        /// Operating-system error.
+        source: std::io::Error,
+    },
+    /// The text is not valid portfolio TOML.
+    #[error("invalid portfolio TOML: {0}")]
+    InvalidToml(#[from] toml::de::Error),
+    /// The portfolio names no applications.
+    #[error("portfolio TOML must define at least one [[applications]] entry")]
+    NoApplications,
+}
+
 impl PortfolioConfig {
     /// Parses a TOML portfolio configuration string.
     ///
     /// # Errors
     ///
-    /// Returns an error string if the TOML is invalid or `applications` is empty.
-    pub fn from_toml_str(raw: &str) -> Result<Self, String> {
-        let cfg: Self = toml::from_str(raw).map_err(|e| format!("invalid portfolio TOML: {e}"))?;
+    /// Returns a [`PortfolioError`] if the TOML is invalid or `applications` is empty.
+    pub fn from_toml_str(raw: &str) -> Result<Self, PortfolioError> {
+        let cfg: Self = toml::from_str(raw)?;
         if cfg.applications.is_empty() {
-            return Err(
-                "portfolio TOML must define at least one [[applications]] entry".to_owned(),
-            );
+            return Err(PortfolioError::NoApplications);
         }
         Ok(cfg)
     }
@@ -74,10 +91,12 @@ impl PortfolioConfig {
     ///
     /// # Errors
     ///
-    /// Returns an error string if the file cannot be read or parsed.
-    pub fn from_toml_file(path: &Path) -> Result<Self, String> {
-        let raw = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    /// Returns a [`PortfolioError`] if the file cannot be read or parsed.
+    pub fn from_toml_file(path: &Path) -> Result<Self, PortfolioError> {
+        let raw = fs::read_to_string(path).map_err(|source| PortfolioError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Self::from_toml_str(&raw)
     }
 }
