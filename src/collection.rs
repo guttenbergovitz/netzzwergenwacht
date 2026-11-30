@@ -3,27 +3,53 @@
 //! Only the collection engine performs network I/O. It produces an immutable
 //! [`EvidenceSnapshot`] governed by [`ExecutionBudget`] and [`TargetPolicy`].
 
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-use reqwest::StatusCode;
-use reqwest::redirect::Policy;
-use reqwest::tls::TlsInfo;
-
-pub mod external_links;
-use tokio::net::lookup_host;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
-use url::Url;
-use x509_parser::prelude::{FromDer, X509Certificate};
+mod crawl_cache;
+mod decoding;
+mod probes;
+mod sniff;
+mod tls;
 
 use crate::domain::{
     AuditTarget, CaaLookupOutcome, CollectorOutcome, EvidenceSnapshot, ExecutionBudget,
     HttpEvidence, HttpHeader, Measurement, MeasurementUnit, RedirectHop, TargetPolicy,
     TargetScheme, TlsEvidence, is_forbidden_ip,
 };
+use reqwest::StatusCode;
+use reqwest::redirect::Policy;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tokio::net::lookup_host;
+use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
+use url::Url;
+
+pub use self::crawl_cache::CrawlHttpCache;
+pub use self::crawl_cache::classify_http_refusal;
+pub use self::crawl_cache::collect_batch;
+pub use self::crawl_cache::parse_retry_after_secs;
+use self::decoding::{
+    decode_body_encoding, extract_charset_param, is_non_textual_content_type,
+    sniff_html_meta_charset,
+};
+use self::probes::ClientSource;
+pub use self::probes::DEFAULT_WELL_KNOWN_PROBE_PATHS;
+pub use self::probes::OriginProbes;
+pub use self::probes::ProbeCollector;
+pub use self::probes::WellKnownPathProbe;
+pub use self::probes::WellKnownProbeObservation;
+pub use self::probes::check_archive_indexing;
+pub use self::sniff::sniff_image_dimensions;
+use self::sniff::{fold_fnv1a, header_text};
+pub use self::tls::ConditionalCheckOutcome;
+pub use self::tls::hydrate_browser_tls_and_caa;
+pub use self::tls::parse_server_hello;
+use self::tls::{
+    build_client_hello, captured_now_i64, enrich_tls_evidence, extract_tls_evidence,
+    lookup_dns_caa_records,
+};
+
+pub mod external_links;
 
 const USER_AGENT: &str = concat!("NetzZwergenWacht/", env!("CARGO_PKG_VERSION"));
 
@@ -264,119 +290,6 @@ pub fn sniff_binary_mime(head: &[u8]) -> Option<&'static str> {
     None
 }
 
-fn fold_fnv1a(mut hash: u64, bytes: &[u8]) -> u64 {
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
-}
-
-/// Parses intrinsic `(width, height)` pixel dimensions from PNG, GIF, WebP, or
-/// JPEG binary headers without decoding pixel data.
-#[must_use]
-pub fn sniff_image_dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    if head.len() >= 24
-        && head[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
-        && &head[12..16] == b"IHDR"
-    {
-        let w = u32::from_be_bytes([head[16], head[17], head[18], head[19]]);
-        let h = u32::from_be_bytes([head[20], head[21], head[22], head[23]]);
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    if head.len() >= 10 && (head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a")) {
-        let w = u32::from(u16::from_le_bytes([head[6], head[7]]));
-        let h = u32::from(u16::from_le_bytes([head[8], head[9]]));
-        return (w > 0 && h > 0).then_some((w, h));
-    }
-    if head.len() >= 16 && head.starts_with(b"RIFF") && &head[8..12] == b"WEBP" {
-        return sniff_webp_dimensions(head);
-    }
-    if head.len() >= 4 && head[..2] == [0xFF, 0xD8] {
-        return sniff_jpeg_dimensions(head);
-    }
-    None
-}
-
-fn sniff_webp_dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    match &head[12..16] {
-        b"VP8 " if head.len() >= 30 => {
-            let w = u32::from(u16::from_le_bytes([head[26], head[27]]) & 0x3FFF);
-            let h = u32::from(u16::from_le_bytes([head[28], head[29]]) & 0x3FFF);
-            (w > 0 && h > 0).then_some((w, h))
-        }
-        b"VP8L" if head.len() >= 25 => {
-            let bits = u32::from_le_bytes([head[21], head[22], head[23], head[24]]);
-            let w = (bits & 0x3FFF) + 1;
-            let h = ((bits >> 14) & 0x3FFF) + 1;
-            Some((w, h))
-        }
-        b"VP8X" if head.len() >= 30 => {
-            let w =
-                (u32::from(head[24]) | (u32::from(head[25]) << 8) | (u32::from(head[26]) << 16))
-                    + 1;
-            let h =
-                (u32::from(head[27]) | (u32::from(head[28]) << 8) | (u32::from(head[29]) << 16))
-                    + 1;
-            Some((w, h))
-        }
-        _ => None,
-    }
-}
-
-fn sniff_jpeg_dimensions(head: &[u8]) -> Option<(u32, u32)> {
-    let mut pos = 2usize;
-    while pos + 3 < head.len() {
-        if head[pos] != 0xFF {
-            pos += 1;
-            continue;
-        }
-        while pos < head.len() && head[pos] == 0xFF {
-            pos += 1;
-        }
-        if pos >= head.len() {
-            break;
-        }
-        let marker = head[pos];
-        pos += 1;
-        if marker == 0x00 || marker == 0x01 || (0xD0..=0xD9).contains(&marker) {
-            continue;
-        }
-        if pos + 1 >= head.len() {
-            break;
-        }
-        let seg_len = usize::from(u16::from_be_bytes([head[pos], head[pos + 1]]));
-        if seg_len < 2 || pos + seg_len > head.len() {
-            break;
-        }
-        let is_sof = matches!(
-            marker,
-            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
-        );
-        if is_sof && seg_len >= 7 && pos + 6 < head.len() {
-            let h = u32::from(u16::from_be_bytes([head[pos + 3], head[pos + 4]]));
-            let w = u32::from(u16::from_be_bytes([head[pos + 5], head[pos + 6]]));
-            return (w > 0 && h > 0).then_some((w, h));
-        }
-        pos += seg_len;
-    }
-    None
-}
-
-/// Reads a response header as bounded text, dropping control characters and capping the length.
-fn header_text(
-    headers: &reqwest::header::HeaderMap,
-    name: reqwest::header::HeaderName,
-) -> Option<String> {
-    let value = headers.get(name)?.to_str().ok()?;
-    let cleaned: String = value
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(256)
-        .collect();
-    (!cleaned.is_empty()).then_some(cleaned)
-}
-
 /// Probes a synthetic non-existent URL on the target origin to establish a soft-404 baseline,
 /// performing a confirmation re-fetch on a second synthetic path if the first probe returns HTTP 200.
 pub async fn probe_soft_404_baseline(
@@ -441,59 +354,6 @@ pub async fn probe_soft_404_baseline(
         confirmation_status,
         confirmation_simhash,
     })
-}
-
-/// Default well-known origin paths inspected by [`ProbeCollector`].
-pub const DEFAULT_WELL_KNOWN_PROBE_PATHS: &[&str] = &[
-    "/.well-known/security.txt",
-    "/llms.txt",
-    "/humans.txt",
-    "/ads.txt",
-    "/.well-known/assetlinks.json",
-];
-
-/// Captured response metadata for a single well-known origin path probe.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WellKnownProbeObservation {
-    /// Final resolved URL after redirects.
-    pub final_url: String,
-    /// HTTP status code returned by the origin.
-    pub status_code: u16,
-    /// `Content-Type` header value, if present.
-    pub content_type: Option<String>,
-    /// Observed response body byte length.
-    pub body_bytes: usize,
-    /// Bounded UTF-8 preview (up to 4096 bytes) for downstream deterministic checks.
-    pub body_preview: String,
-}
-
-/// Outcome for one path probed by [`ProbeCollector`].
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WellKnownPathProbe {
-    /// Origin-relative path probed (for example `"/.well-known/security.txt"`).
-    pub path: String,
-    /// Explicit probe outcome (`Captured`, `Failed`, or `Skipped`).
-    pub outcome: CollectorOutcome<WellKnownProbeObservation>,
-}
-
-/// Aggregated origin-level probe evidence (custom-404 baseline + well-known files).
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct OriginProbes {
-    /// Normalised origin URL (`scheme://host[:port]`).
-    pub origin: String,
-    /// Random-URL baseline + confirmation re-fetch used for soft-404 verification.
-    pub soft_404_baseline: Option<crate::analysis::network::Soft404Baseline>,
-    /// Bounded well-known path probe outcomes.
-    pub well_known: Vec<WellKnownPathProbe>,
-}
-
-/// Bounded origin probe collector enforcing request-count and payload-size caps.
-#[derive(Debug, Clone, Copy)]
-pub struct ProbeCollector {
-    /// Maximum number of well-known paths probed per origin.
-    pub max_well_known_probes: usize,
-    /// Maximum response bytes retained in [`WellKnownProbeObservation::body_preview`].
-    pub max_preview_bytes: usize,
 }
 
 impl Default for ProbeCollector {
@@ -619,17 +479,6 @@ impl ProbeCollector {
             },
         }
     }
-}
-
-/// Where the HTTP client for one request comes from.
-#[derive(Clone, Copy)]
-enum ClientSource<'a> {
-    /// A dedicated client, as used by single-page collection.
-    Fresh,
-    /// A dedicated client configured with an explicit `User-Agent` header.
-    FreshWithUserAgent(&'a str),
-    /// A client reused for the crawl, keyed by host and pinned address set.
-    Cached(&'a CrawlHttpCache),
 }
 
 /// Predefined `User-Agent` profiles for agent-access and cloaking comparisons.
@@ -890,75 +739,6 @@ pub struct ArchiveIndexingEvidence {
     pub latest_timestamp: Option<String>,
 }
 
-/// Opt-in check (`such.ax.archive_indexing`) querying a Wayback-compatible CDX endpoint
-/// for archived captures of `target_url`.
-///
-/// Returns [`CollectorOutcome::Skipped`] when `cdx_endpoint` is `None` (default local-first mode).
-pub async fn check_archive_indexing(
-    target_url: &str,
-    cdx_endpoint: Option<&str>,
-    budget: &ExecutionBudget,
-    policy: TargetPolicy,
-) -> CollectorOutcome<ArchiveIndexingEvidence> {
-    let Some(endpoint) = cdx_endpoint.map(str::trim).filter(|s| !s.is_empty()) else {
-        return CollectorOutcome::Skipped {
-            reason: "archive-indexing opt-in endpoint not configured".to_owned(),
-        };
-    };
-
-    let Ok(mut cdx_url) = Url::parse(endpoint) else {
-        return CollectorOutcome::Failed {
-            error: "invalid CDX endpoint URL".to_owned(),
-        };
-    };
-    cdx_url
-        .query_pairs_mut()
-        .append_pair("url", target_url)
-        .append_pair("output", "json")
-        .append_pair("limit", "5");
-
-    let Ok(cdx_target) = AuditTarget::parse(cdx_url.as_str(), policy) else {
-        return CollectorOutcome::Skipped {
-            reason: "CDX endpoint blocked by target policy".to_owned(),
-        };
-    };
-
-    match tokio::time::timeout(
-        budget.http_timeout,
-        execute_bounded_get(&cdx_target, budget, policy, ClientSource::Fresh),
-    )
-    .await
-    {
-        Ok(Ok((http, _))) if http.status_code == 200 => {
-            let parsed: Vec<Vec<String>> =
-                serde_json::from_str(&http.body_text).unwrap_or_default();
-            // Wayback CDX JSON includes a header row at index 0.
-            let rows = parsed.len().saturating_sub(1);
-            let latest_timestamp = parsed
-                .last()
-                .filter(|_| parsed.len() > 1)
-                .and_then(|row| row.get(1).cloned());
-            CollectorOutcome::Captured {
-                data: ArchiveIndexingEvidence {
-                    queried_url: target_url.to_owned(),
-                    snapshot_count: rows,
-                    latest_timestamp,
-                },
-            }
-        }
-        Ok(Ok((http, _))) => CollectorOutcome::Failed {
-            error: format!("CDX endpoint returned HTTP {}", http.status_code),
-        },
-        Ok(Err(err)) => CollectorOutcome::Failed { error: err.error },
-        Err(_) => CollectorOutcome::Failed {
-            error: format!(
-                "CDX lookup timed out after {} ms",
-                budget.http_timeout.as_millis()
-            ),
-        },
-    }
-}
-
 async fn collect_http_with_source(
     target: &AuditTarget,
     budget: &ExecutionBudget,
@@ -1090,153 +870,6 @@ const fn caa_outcome_for_dns_status(status: Option<u64>) -> CaaLookupOutcome {
     }
 }
 
-async fn lookup_dns_caa_records(
-    endpoint: Option<&str>,
-    host: &str,
-    remaining: std::time::Duration,
-) -> (Vec<String>, CaaLookupOutcome) {
-    let Some(endpoint) = endpoint else {
-        return (Vec::new(), CaaLookupOutcome::NotAttempted);
-    };
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    }
-    let lower = host.trim_end_matches('.').to_ascii_lowercase();
-    if lower.is_empty() {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    }
-    if ["localhost", "local", "invalid"].iter().any(|suffix| {
-        lower == *suffix
-            || lower
-                .strip_suffix(suffix)
-                .is_some_and(|prefix| prefix.ends_with('.'))
-    }) {
-        return (Vec::new(), CaaLookupOutcome::PolicyBlocked);
-    }
-    if remaining.is_zero() {
-        return (Vec::new(), CaaLookupOutcome::Timeout);
-    }
-    let Ok(mut url) = Url::parse(endpoint) else {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    };
-    if url.scheme() != "https" {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    }
-    url.query_pairs_mut()
-        .append_pair("name", &lower)
-        .append_pair("type", "CAA");
-    let Ok(client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(remaining.min(std::time::Duration::from_secs(3)))
-        .user_agent(USER_AGENT)
-        .build()
-    else {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    };
-
-    let query = async {
-        let response = client
-            .get(url)
-            .header("Accept", "application/dns-json")
-            .send()
-            .await
-            .ok()?;
-        if !response.status().is_success() {
-            return None;
-        }
-        let body = response.bytes().await.ok()?;
-        if body.len() > 64 * 1024 {
-            return None;
-        }
-        let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
-        Some(value)
-    };
-
-    let Some(body) = tokio::time::timeout(remaining, query).await.ok().flatten() else {
-        return (Vec::new(), CaaLookupOutcome::Timeout);
-    };
-
-    let outcome =
-        caa_outcome_for_dns_status(body.get("Status").and_then(serde_json::Value::as_u64));
-    if !matches!(outcome, CaaLookupOutcome::NoRecordsObserved) {
-        return (Vec::new(), outcome);
-    }
-    let Some(answers) = body.get("Answer").and_then(serde_json::Value::as_array) else {
-        // A successful answer without an `Answer` section is an empty observation.
-        return (Vec::new(), outcome);
-    };
-    let mut records = Vec::new();
-    for answer in answers {
-        if answer.get("type").and_then(serde_json::Value::as_u64) != Some(257) {
-            continue;
-        }
-        let Some(data) = answer.get("data").and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        let sanitized: String = data.chars().filter(|c| !c.is_control()).take(256).collect();
-        let sanitized = sanitized.trim();
-        if sanitized.is_empty() {
-            continue;
-        }
-        records.push(sanitized.to_owned());
-        if records.len() >= 16 {
-            break;
-        }
-    }
-    if records.is_empty() {
-        (records, CaaLookupOutcome::NoRecordsObserved)
-    } else {
-        (records, CaaLookupOutcome::RecordsObserved)
-    }
-}
-
-/// Copies DNS CAA observations into the browser evidence so runtime views never need a
-/// second lookup. Only observed values are copied; unobserved browser security state
-/// stays `None`.
-pub fn hydrate_browser_tls_and_caa(snapshot: &mut EvidenceSnapshot) {
-    let tls = match &snapshot.tls {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => return,
-    };
-    // Certificate metadata comes from the completed TLS handshake; negotiated protocol,
-    // cipher suite and browser security state are not observed by this collector and stay
-    // absent rather than being inferred from the certificate.
-    let leaf_certificate = crate::domain::TlsLeafCertificateDiagnostics {
-        san_count: u32::try_from(tls.san_entries.len()).unwrap_or(u32::MAX),
-        san_entries: tls.san_entries.clone(),
-        not_before_unix_secs: tls.not_before_unix_secs,
-        not_after_unix_secs: tls.not_after_unix_secs,
-        public_key_algorithm: tls.public_key_algorithm.clone(),
-        signature_algorithm: tls.signature_algorithm.clone(),
-        self_signed: tls.self_signed,
-        certificate_transparency_status: crate::domain::CertificateTransparencyStatus::Unknown,
-        signed_certificate_timestamp_count: 0,
-    };
-    let diagnostics = crate::domain::TlsAndCaaDiagnostics {
-        protocol_version: None,
-        cipher_suite: None,
-        browser_security_state: None,
-        leaf_certificate: Some(leaf_certificate),
-        caa_records: tls.caa_records.clone(),
-        caa_query_succeeded: tls.caa_query_succeeded,
-        caa_lookup_outcome: tls.caa_lookup_outcome,
-    };
-    if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
-        &mut snapshot.browser
-    {
-        data.tls_and_caa = Some(diagnostics);
-    }
-}
-
-/// Outcome of a conditional HTTP revalidation check (`If-None-Match` / `If-Modified-Since`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConditionalCheckOutcome {
-    /// Server confirmed `304 Not Modified` or an identical `ETag` on the target URL.
-    Unchanged,
-    /// Resource changed, redirected, failed, or lacked verifiable validator headers.
-    ChangedOrUnverifiable,
-}
-
 /// Performs a bounded conditional `GET` using `etag` / `last_modified` without
 /// following redirects or downloading a full body on `304`.
 pub async fn check_if_unchanged(
@@ -1308,246 +941,6 @@ pub enum RefusalKind {
     BotBlocked,
     /// Temporary upstream overload / maintenance (`503`).
     UpstreamUnavailable,
-}
-
-#[derive(Debug, Clone)]
-struct HostBackoffState {
-    consecutive_throttles: u32,
-    next_allowed_at: Option<Instant>,
-    last_refusal: Option<RefusalKind>,
-}
-
-/// Parses an integer-seconds `Retry-After` header value, capped at 30 seconds.
-#[must_use]
-pub fn parse_retry_after_secs(raw: &str) -> Option<u64> {
-    let secs = raw.trim().parse::<u64>().ok()?;
-    Some(secs.min(30))
-}
-
-/// Classifies an HTTP response as rate-limited, WAF-challenged, bot-blocked, or upstream-unavailable.
-#[must_use]
-pub fn classify_http_refusal(
-    status: u16,
-    headers: &[HttpHeader],
-    body_text: &str,
-) -> Option<RefusalKind> {
-    let has_header = |name: &str, needle: Option<&str>| -> bool {
-        headers.iter().any(|h| {
-            h.name == name && needle.is_none_or(|n| h.value.to_ascii_lowercase().contains(n))
-        })
-    };
-
-    if status == 429 || has_header("x-ratelimit-remaining", Some("0")) {
-        return Some(RefusalKind::RateLimited);
-    }
-
-    let body_lower = body_text
-        .chars()
-        .take(4096)
-        .collect::<String>()
-        .to_ascii_lowercase();
-    let waf_challenge = has_header("cf-mitigated", Some("challenge"))
-        || body_lower.contains("just a moment...")
-        || body_lower.contains("attention required!")
-        || body_lower.contains("checking your browser before accessing");
-    if waf_challenge && matches!(status, 403 | 429 | 503) {
-        return Some(RefusalKind::WafChallenge);
-    }
-
-    let bot_markers = has_header("x-sucuri-id", None)
-        || has_header("x-datadome", None)
-        || has_header("x-px-vid", None)
-        || (has_header("server", Some("cloudflare")) && status == 403)
-        || body_lower.contains("access denied")
-        || body_lower.contains("request blocked");
-    if status == 403 && bot_markers {
-        return Some(RefusalKind::BotBlocked);
-    }
-
-    if status == 503 {
-        return if has_header("retry-after", None) {
-            Some(RefusalKind::RateLimited)
-        } else {
-            Some(RefusalKind::UpstreamUnavailable)
-        };
-    }
-
-    None
-}
-
-/// Locks `mutex`, recovering the guard if a previous holder panicked.
-///
-/// Both maps guarded in [`CrawlHttpCache`] are only mutated by single, self-contained
-/// operations (insert, remove, clear), so a poisoned lock never exposes a torn invariant.
-/// Treating poisoning as "no data" would silently disable per-host overload protection,
-/// which is a worse failure than reusing the last consistent state.
-fn lock_recovering<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Reusable per-crawl pool of pinned HTTP clients plus per-host rate-limit backoff state.
-///
-/// Reuses resolved and SSRF-validated clients across crawl requests without weakening
-/// DNS pinning, and coordinates per-host `Retry-After` / exponential backoff across concurrent workers.
-pub struct CrawlHttpCache {
-    capacity: usize,
-    clients: Mutex<HashMap<String, reqwest::Client>>,
-    host_backoff: Mutex<HashMap<String, HostBackoffState>>,
-}
-
-impl CrawlHttpCache {
-    /// Creates a cache holding at most `capacity` clients.
-    ///
-    /// When the cache is full a new host evicts the whole set rather than growing without bound;
-    /// eviction costs a rebuild and never affects results.
-    #[must_use]
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            capacity: capacity.max(1),
-            clients: Mutex::new(HashMap::new()),
-            host_backoff: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Sleeps briefly if `host` currently has an active rate-limit backoff window,
-    /// bounded by `max_wait` so [`ExecutionBudget`] deadlines are respected.
-    pub async fn wait_if_backed_off(&self, host: &str, max_wait: std::time::Duration) {
-        let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        let remaining = lock_recovering(&self.host_backoff)
-            .get(&key)
-            .and_then(|state| state.next_allowed_at)
-            .and_then(|until| until.checked_duration_since(Instant::now()));
-        if let Some(delay) = remaining
-            && !delay.is_zero()
-        {
-            tokio::time::sleep(delay.min(max_wait)).await;
-        }
-    }
-
-    /// Updates per-host backoff and refusal classification from an observed HTTP response.
-    pub fn record_response_outcome(
-        &self,
-        host: &str,
-        status: u16,
-        retry_after: Option<&str>,
-        refusal: Option<RefusalKind>,
-    ) {
-        let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        let mut map = lock_recovering(&self.host_backoff);
-        if (200..400).contains(&status) {
-            map.remove(&key);
-            return;
-        }
-
-        let entry = map.entry(key).or_insert(HostBackoffState {
-            consecutive_throttles: 0,
-            next_allowed_at: None,
-            last_refusal: None,
-        });
-        entry.last_refusal = refusal;
-
-        if matches!(
-            refusal,
-            Some(RefusalKind::RateLimited | RefusalKind::UpstreamUnavailable)
-        ) {
-            entry.consecutive_throttles = entry.consecutive_throttles.saturating_add(1);
-            let delay = retry_after.and_then(parse_retry_after_secs).map_or_else(
-                || {
-                    let shift = entry.consecutive_throttles.saturating_sub(1).min(5);
-                    std::time::Duration::from_millis(500 * (1_u64 << shift))
-                        .min(std::time::Duration::from_secs(30))
-                },
-                std::time::Duration::from_secs,
-            );
-            entry.next_allowed_at = Some(Instant::now() + delay);
-        } else if matches!(
-            refusal,
-            Some(RefusalKind::WafChallenge | RefusalKind::BotBlocked)
-        ) {
-            entry.next_allowed_at = Some(Instant::now() + std::time::Duration::from_secs(1));
-        }
-    }
-
-    /// Returns the most recent refusal/WAF classification observed for `host`, if any.
-    #[must_use]
-    pub fn last_refusal_for_host(&self, host: &str) -> Option<RefusalKind> {
-        let key = strip_ipv6_brackets(host).to_ascii_lowercase();
-        lock_recovering(&self.host_backoff)
-            .get(&key)
-            .and_then(|state| state.last_refusal)
-    }
-
-    /// Number of clients currently cached.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        lock_recovering(&self.clients).len()
-    }
-
-    /// `true` when no client is cached yet.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    async fn client_for(
-        &self,
-        target: &AuditTarget,
-        http_timeout: std::time::Duration,
-        policy: TargetPolicy,
-    ) -> Result<reqwest::Client, CollectionError> {
-        let pinned_addrs = resolve_and_validate(target, policy).await?;
-        let host_for_pin = strip_ipv6_brackets(target.host());
-        let key = format!(
-            "{host_for_pin}|{pinned_addrs:?}|{}",
-            http_timeout.as_millis()
-        );
-
-        if let Some(client) = lock_recovering(&self.clients).get(&key) {
-            return Ok(client.clone());
-        }
-
-        let client = build_pinned_client(host_for_pin, &pinned_addrs, http_timeout)?;
-
-        let mut clients = lock_recovering(&self.clients);
-        if clients.len() >= self.capacity {
-            clients.clear();
-        }
-        clients.insert(key, client.clone());
-        Ok(client)
-    }
-}
-
-/// Collects HTTP and TLS evidence for multiple targets with concurrency bounded
-/// by `budget.max_concurrency`, preserving input target order.
-pub async fn collect_batch(
-    targets: Vec<AuditTarget>,
-    budget: &ExecutionBudget,
-    policy: TargetPolicy,
-) -> Vec<EvidenceSnapshot> {
-    let limit = budget.max_concurrency.max(1);
-    let semaphore = Arc::new(Semaphore::new(limit));
-    let budget = *budget;
-    let mut join_set = JoinSet::new();
-
-    for (idx, target) in targets.into_iter().enumerate() {
-        let sem = Arc::clone(&semaphore);
-        join_set.spawn(async move {
-            let _permit = sem.acquire_owned().await;
-            let snapshot = collect_http(&target, &budget, policy).await;
-            (idx, snapshot)
-        });
-    }
-
-    let mut ordered: Vec<(usize, EvidenceSnapshot)> = Vec::new();
-    while let Some(res) = join_set.join_next().await {
-        if let Ok(pair) = res {
-            ordered.push(pair);
-        }
-    }
-    ordered.sort_by_key(|(idx, _)| *idx);
-    ordered.into_iter().map(|(_, snap)| snap).collect()
 }
 
 /// Why a pinned HTTP request could not even be attempted or its body could not be read.
@@ -1867,120 +1260,6 @@ fn decode_body_text(body: &[u8], headers: &[HttpHeader]) -> String {
     String::from_utf8_lossy(body).into_owned()
 }
 
-fn extract_charset_param(value: &str) -> Option<String> {
-    let lower = value.to_ascii_lowercase();
-    let idx = lower.find("charset=")?;
-    let rest = value[idx + 8..].trim_start();
-    let raw = if let Some(quoted) = rest.strip_prefix('"') {
-        quoted.split('"').next().unwrap_or_default()
-    } else if let Some(quoted) = rest.strip_prefix('\'') {
-        quoted.split('\'').next().unwrap_or_default()
-    } else {
-        rest.split([';', ' ', '\t', '\r', '\n', '>'])
-            .next()
-            .unwrap_or_default()
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
-}
-
-fn sniff_html_meta_charset(body: &[u8]) -> Option<String> {
-    let head = &body[..body.len().min(2048)];
-    let ascii = String::from_utf8_lossy(head);
-    let lower = ascii.to_ascii_lowercase();
-    let meta_pos = lower.find("<meta")?;
-    let rest = &ascii[meta_pos..];
-    extract_charset_param(rest)
-}
-
-/// Returns `true` when `content-type` is clearly binary/non-HTML (PDF, archive, media, font)
-/// so page acquisition avoids downloading up to 10 MiB of non-document bytes.
-fn is_non_textual_content_type(headers: &[HttpHeader]) -> bool {
-    let Some(ct) = headers
-        .iter()
-        .find(|h| h.name == "content-type")
-        .map(|h| h.value.to_ascii_lowercase())
-    else {
-        return false;
-    };
-    ct.starts_with("image/")
-        || ct.starts_with("audio/")
-        || ct.starts_with("video/")
-        || ct.starts_with("font/")
-        || ct.contains("application/pdf")
-        || ct.contains("application/zip")
-        || ct.contains("application/octet-stream")
-}
-
-/// Decompresses `raw_body` when `content-encoding` specifies `gzip`, `br`, `zstd`, or `deflate`
-/// (or when a `.gz` / `application/gzip` payload starts with the gzip magic header), bounding
-/// output to `max_bytes` to prevent decompression bombs.
-fn decode_body_encoding(
-    raw_body: &[u8],
-    headers: &[HttpHeader],
-    url: &str,
-    max_bytes: usize,
-) -> (Vec<u8>, bool) {
-    use std::io::Read as _;
-
-    let encoding = headers
-        .iter()
-        .find(|h| h.name == "content-encoding")
-        .map(|h| h.value.to_ascii_lowercase());
-    let is_gzip_payload = encoding.as_deref().is_some_and(|e| e.contains("gzip"))
-        || (encoding.is_none()
-            && raw_body.starts_with(&[0x1f, 0x8b])
-            && (url.to_ascii_lowercase().ends_with(".gz")
-                || headers.iter().any(|h| {
-                    h.name == "content-type" && h.value.to_ascii_lowercase().contains("gzip")
-                })));
-
-    let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-    let mut out = Vec::new();
-    let res = if is_gzip_payload {
-        let decoder = flate2::read::GzDecoder::new(raw_body);
-        decoder.take(cap.saturating_add(1)).read_to_end(&mut out)
-    } else if let Some(ref enc) = encoding {
-        if enc.contains("br") {
-            let decoder = brotli::Decompressor::new(raw_body, 4096);
-            decoder.take(cap.saturating_add(1)).read_to_end(&mut out)
-        } else if enc.contains("zstd") {
-            match zstd::stream::read::Decoder::new(raw_body) {
-                Ok(decoder) => decoder.take(cap.saturating_add(1)).read_to_end(&mut out),
-                Err(e) => Err(e),
-            }
-        } else if enc.contains("deflate") {
-            let decoder = flate2::read::ZlibDecoder::new(raw_body);
-            decoder.take(cap.saturating_add(1)).read_to_end(&mut out)
-        } else {
-            return (raw_body.to_vec(), false);
-        }
-    } else {
-        return (raw_body.to_vec(), false);
-    };
-
-    match res {
-        Ok(_) => {
-            let truncated = out.len() > max_bytes;
-            if truncated {
-                out.truncate(max_bytes);
-            }
-            (out, truncated)
-        }
-        Err(_) if !out.is_empty() => {
-            if out.len() > max_bytes {
-                out.truncate(max_bytes);
-            }
-            (out, true)
-        }
-        Err(_) => (raw_body.to_vec(), false),
-    }
-}
-
 fn format_error_chain(err: &dyn std::error::Error) -> String {
     let mut parts = vec![err.to_string()];
     let mut current = err.source();
@@ -2029,119 +1308,6 @@ async fn probe_tls_certificate_unverified(
             })
         }
         other => Some(other),
-    }
-}
-
-fn captured_now_i64() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-}
-
-async fn enrich_tls_evidence(
-    target: &AuditTarget,
-    response: &reqwest::Response,
-    dns_elapsed_ms: Option<u64>,
-    pinned_addr: Option<SocketAddr>,
-    http_timeout: std::time::Duration,
-) -> CollectorOutcome<TlsEvidence> {
-    let mut tls = extract_tls_evidence(target, response, captured_now_i64());
-    if let CollectorOutcome::Captured { data } = &mut tls {
-        data.dns_elapsed_ms = dns_elapsed_ms;
-        if let Some(addr) = pinned_addr {
-            let probe_timeout = http_timeout.min(std::time::Duration::from_secs(2));
-            if let Some((proto, cipher)) =
-                probe_tls_handshake(addr, strip_ipv6_brackets(target.host()), probe_timeout).await
-            {
-                data.protocol_version = Some(proto);
-                data.negotiated_cipher = Some(cipher);
-                data.handshake_completed = false;
-                data.probe_provenance = Some("independent_tcp_server_hello_probe".to_owned());
-            }
-        }
-    }
-    tls
-}
-
-fn extract_tls_evidence(
-    target: &AuditTarget,
-    response: &reqwest::Response,
-    now_unix_secs: i64,
-) -> CollectorOutcome<TlsEvidence> {
-    if target.scheme() != TargetScheme::Https {
-        return CollectorOutcome::Skipped {
-            reason: "target did not use HTTPS".to_owned(),
-        };
-    }
-
-    let Some(tls_info) = response.extensions().get::<TlsInfo>() else {
-        return CollectorOutcome::Failed {
-            error: "TLS handshake info unavailable from HTTP client".to_owned(),
-        };
-    };
-
-    let Some(der) = tls_info.peer_certificate() else {
-        return CollectorOutcome::Failed {
-            error: "no peer certificate presented during TLS handshake".to_owned(),
-        };
-    };
-
-    match X509Certificate::from_der(der) {
-        Ok((_, cert)) => {
-            let not_before = Some(cert.validity().not_before.timestamp());
-            let not_after = cert.validity().not_after.timestamp();
-            let days_until_expiry = (not_after - now_unix_secs).div_euclid(86_400);
-            let subject_alt_names = cert
-                .subject_alternative_name()
-                .ok()
-                .flatten()
-                .map_or_default(|ext| {
-                    ext.value
-                        .general_names
-                        .iter()
-                        .filter_map(|gn| match gn {
-                            x509_parser::extensions::GeneralName::DNSName(dns) => {
-                                Some((*dns).to_owned())
-                            }
-                            x509_parser::extensions::GeneralName::IPAddress(ip) => {
-                                Some(format!("{ip:?}"))
-                            }
-                            _ => None,
-                        })
-                        .take(32)
-                        .collect()
-                });
-            let signature_algorithm = Some(cert.signature_algorithm.algorithm.to_id_string());
-            let spki = cert.public_key();
-            let public_key_algorithm = Some(spki.algorithm.algorithm.to_id_string());
-            let subject = cert.subject().to_string();
-            let issuer = cert.issuer().to_string();
-            let self_signed = subject == issuer;
-            CollectorOutcome::Captured {
-                data: TlsEvidence {
-                    subject,
-                    issuer,
-                    not_before_unix_secs: not_before,
-                    not_after_unix_secs: not_after,
-                    days_until_expiry,
-                    san_entries: subject_alt_names,
-                    signature_algorithm,
-                    public_key_algorithm,
-                    self_signed,
-                    caa_records: Vec::new(),
-                    caa_query_succeeded: false,
-                    caa_lookup_outcome: CaaLookupOutcome::NotAttempted,
-                    protocol_version: None,
-                    negotiated_cipher: None,
-                    dns_elapsed_ms: None,
-                    handshake_completed: false,
-                    probe_provenance: None,
-                },
-            }
-        }
-        Err(err) => CollectorOutcome::Failed {
-            error: format!("failed to parse X.509 peer certificate: {err}"),
-        },
     }
 }
 
@@ -2219,126 +1385,6 @@ async fn probe_tls_handshake(
         }
     }
     parse_server_hello(&buf)
-}
-
-fn build_client_hello(sni_host: &str) -> Vec<u8> {
-    let mut exts = Vec::new();
-    // SNI extension (0x0000) when host is a DNS name.
-    if !sni_host.is_empty() && sni_host.parse::<std::net::IpAddr>().is_err() {
-        let host_bytes = sni_host.as_bytes();
-        let entry_len = u16::try_from(host_bytes.len()).unwrap_or(0);
-        let list_len = entry_len + 3;
-        let ext_len = list_len + 2;
-        exts.extend_from_slice(&0x0000_u16.to_be_bytes());
-        exts.extend_from_slice(&ext_len.to_be_bytes());
-        exts.extend_from_slice(&list_len.to_be_bytes());
-        exts.push(0x00); // host_name
-        exts.extend_from_slice(&entry_len.to_be_bytes());
-        exts.extend_from_slice(host_bytes);
-    }
-    // supported_versions extension (0x002b): TLS 1.3 (0x0304), TLS 1.2 (0x0303).
-    exts.extend_from_slice(&[0x00, 0x2b, 0x00, 0x05, 0x04, 0x03, 0x04, 0x03, 0x03]);
-    // signature_algorithms extension (0x000d)
-    exts.extend_from_slice(&[
-        0x00, 0x0d, 0x00, 0x0a, 0x00, 0x08, 0x04, 0x03, 0x08, 0x04, 0x04, 0x01, 0x05, 0x01,
-    ]);
-    // supported_groups extension (0x000a): x25519, secp256r1
-    exts.extend_from_slice(&[0x00, 0x0a, 0x00, 0x06, 0x00, 0x04, 0x00, 0x1d, 0x00, 0x17]);
-
-    let ciphers: &[u16] = &[
-        0x1301, // TLS_AES_128_GCM_SHA256
-        0x1302, // TLS_AES_256_GCM_SHA384
-        0x1303, // TLS_CHACHA20_POLY1305_SHA256
-        0xc02b, // TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
-        0xc02f, // TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
-        0xc02c, // TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
-        0xc030, // TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
-        0xcca8, // TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
-        0xcca9, // TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
-    ];
-
-    let mut body = Vec::new();
-    body.extend_from_slice(&[0x03, 0x03]); // legacy_version TLS 1.2
-    body.extend_from_slice(&[0x11; 32]); // random
-    body.push(0x00); // session_id len
-    let cipher_bytes_len = u16::try_from(ciphers.len() * 2).unwrap_or(0);
-    body.extend_from_slice(&cipher_bytes_len.to_be_bytes());
-    for c in ciphers {
-        body.extend_from_slice(&c.to_be_bytes());
-    }
-    body.extend_from_slice(&[0x01, 0x00]); // compression_methods: null
-    let ext_total = u16::try_from(exts.len()).unwrap_or(0);
-    body.extend_from_slice(&ext_total.to_be_bytes());
-    body.extend_from_slice(&exts);
-
-    let body_len = u32::try_from(body.len()).unwrap_or(0);
-    let mut handshake = Vec::with_capacity(4 + body.len());
-    handshake.push(0x01); // ClientHello
-    handshake.extend_from_slice(&body_len.to_be_bytes()[1..4]);
-    handshake.extend_from_slice(&body);
-
-    let rec_len = u16::try_from(handshake.len()).unwrap_or(0);
-    let mut record = Vec::with_capacity(5 + handshake.len());
-    record.extend_from_slice(&[0x16, 0x03, 0x01]); // Handshake, TLS 1.0 record layer
-    record.extend_from_slice(&rec_len.to_be_bytes());
-    record.extend_from_slice(&handshake);
-    record
-}
-
-/// Parses a TLS `ServerHello` record into `(protocol_version, cipher_suite_name)`.
-#[must_use]
-pub fn parse_server_hello(record: &[u8]) -> Option<(String, String)> {
-    if record.len() < 44 || record[0] != 0x16 || record[5] != 0x02 {
-        return None;
-    }
-    // Skip record header (5) + handshake header (4) = 9
-    let mut pos = 9usize;
-    let legacy_version = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
-    pos += 2 + 32; // legacy_version + random
-    let sid_len = usize::from(*record.get(pos)?);
-    pos += 1 + sid_len;
-    let cipher_id = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
-    pos += 2 + 1; // cipher_suite + compression_method
-
-    let mut negotiated_version = legacy_version;
-    if pos + 2 <= record.len() {
-        let ext_len = usize::from(u16::from_be_bytes([record[pos], record[pos + 1]]));
-        pos += 2;
-        let ext_end = (pos + ext_len).min(record.len());
-        while pos + 4 <= ext_end {
-            let ext_type = u16::from_be_bytes([record[pos], record[pos + 1]]);
-            let elen = usize::from(u16::from_be_bytes([record[pos + 2], record[pos + 3]]));
-            pos += 4;
-            if ext_type == 0x002b && elen >= 2 && pos + 2 <= ext_end {
-                negotiated_version = u16::from_be_bytes([record[pos], record[pos + 1]]);
-            }
-            pos += elen;
-        }
-    }
-
-    let proto = match negotiated_version {
-        0x0304 => "TLSv1.3".to_owned(),
-        0x0303 => "TLSv1.2".to_owned(),
-        0x0302 => "TLSv1.1".to_owned(),
-        0x0301 => "TLSv1.0".to_owned(),
-        other => format!("0x{other:04x}"),
-    };
-    Some((proto, cipher_suite_name(cipher_id)))
-}
-
-fn cipher_suite_name(id: u16) -> String {
-    match id {
-        0x1301 => "TLS_AES_128_GCM_SHA256".to_owned(),
-        0x1302 => "TLS_AES_256_GCM_SHA384".to_owned(),
-        0x1303 => "TLS_CHACHA20_POLY1305_SHA256".to_owned(),
-        0xc02b => "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256".to_owned(),
-        0xc02c => "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384".to_owned(),
-        0xc02f => "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256".to_owned(),
-        0xc030 => "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384".to_owned(),
-        0xcca8 => "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
-        0xcca9 => "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
-        other => format!("0x{other:04x}"),
-    }
 }
 
 const fn is_redirect_status(status: StatusCode) -> bool {

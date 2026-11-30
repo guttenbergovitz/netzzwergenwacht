@@ -1,0 +1,140 @@
+//! Origin-level probes: soft-404 baseline, well-known paths and archive indexing.
+
+use crate::domain::{AuditTarget, CollectorOutcome, ExecutionBudget, TargetPolicy};
+use url::Url;
+
+use super::crawl_cache::CrawlHttpCache;
+use super::{ArchiveIndexingEvidence, execute_bounded_get};
+
+/// Default well-known origin paths inspected by [`ProbeCollector`].
+pub const DEFAULT_WELL_KNOWN_PROBE_PATHS: &[&str] = &[
+    "/.well-known/security.txt",
+    "/llms.txt",
+    "/humans.txt",
+    "/ads.txt",
+    "/.well-known/assetlinks.json",
+];
+
+/// Captured response metadata for a single well-known origin path probe.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WellKnownProbeObservation {
+    /// Final resolved URL after redirects.
+    pub final_url: String,
+    /// HTTP status code returned by the origin.
+    pub status_code: u16,
+    /// `Content-Type` header value, if present.
+    pub content_type: Option<String>,
+    /// Observed response body byte length.
+    pub body_bytes: usize,
+    /// Bounded UTF-8 preview (up to 4096 bytes) for downstream deterministic checks.
+    pub body_preview: String,
+}
+
+/// Outcome for one path probed by [`ProbeCollector`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WellKnownPathProbe {
+    /// Origin-relative path probed (for example `"/.well-known/security.txt"`).
+    pub path: String,
+    /// Explicit probe outcome (`Captured`, `Failed`, or `Skipped`).
+    pub outcome: CollectorOutcome<WellKnownProbeObservation>,
+}
+
+/// Aggregated origin-level probe evidence (custom-404 baseline + well-known files).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OriginProbes {
+    /// Normalised origin URL (`scheme://host[:port]`).
+    pub origin: String,
+    /// Random-URL baseline + confirmation re-fetch used for soft-404 verification.
+    pub soft_404_baseline: Option<crate::analysis::network::Soft404Baseline>,
+    /// Bounded well-known path probe outcomes.
+    pub well_known: Vec<WellKnownPathProbe>,
+}
+
+/// Bounded origin probe collector enforcing request-count and payload-size caps.
+#[derive(Debug, Clone, Copy)]
+pub struct ProbeCollector {
+    /// Maximum number of well-known paths probed per origin.
+    pub max_well_known_probes: usize,
+    /// Maximum response bytes retained in [`WellKnownProbeObservation::body_preview`].
+    pub max_preview_bytes: usize,
+}
+
+/// Where the HTTP client for one request comes from.
+#[derive(Clone, Copy)]
+pub(super) enum ClientSource<'a> {
+    /// A dedicated client, as used by single-page collection.
+    Fresh,
+    /// A dedicated client configured with an explicit `User-Agent` header.
+    FreshWithUserAgent(&'a str),
+    /// A client reused for the crawl, keyed by host and pinned address set.
+    Cached(&'a CrawlHttpCache),
+}
+
+/// Opt-in check (`such.ax.archive_indexing`) querying a Wayback-compatible CDX endpoint
+/// for archived captures of `target_url`.
+///
+/// Returns [`CollectorOutcome::Skipped`] when `cdx_endpoint` is `None` (default local-first mode).
+pub async fn check_archive_indexing(
+    target_url: &str,
+    cdx_endpoint: Option<&str>,
+    budget: &ExecutionBudget,
+    policy: TargetPolicy,
+) -> CollectorOutcome<ArchiveIndexingEvidence> {
+    let Some(endpoint) = cdx_endpoint.map(str::trim).filter(|s| !s.is_empty()) else {
+        return CollectorOutcome::Skipped {
+            reason: "archive-indexing opt-in endpoint not configured".to_owned(),
+        };
+    };
+
+    let Ok(mut cdx_url) = Url::parse(endpoint) else {
+        return CollectorOutcome::Failed {
+            error: "invalid CDX endpoint URL".to_owned(),
+        };
+    };
+    cdx_url
+        .query_pairs_mut()
+        .append_pair("url", target_url)
+        .append_pair("output", "json")
+        .append_pair("limit", "5");
+
+    let Ok(cdx_target) = AuditTarget::parse(cdx_url.as_str(), policy) else {
+        return CollectorOutcome::Skipped {
+            reason: "CDX endpoint blocked by target policy".to_owned(),
+        };
+    };
+
+    match tokio::time::timeout(
+        budget.http_timeout,
+        execute_bounded_get(&cdx_target, budget, policy, ClientSource::Fresh),
+    )
+    .await
+    {
+        Ok(Ok((http, _))) if http.status_code == 200 => {
+            let parsed: Vec<Vec<String>> =
+                serde_json::from_str(&http.body_text).unwrap_or_default();
+            // Wayback CDX JSON includes a header row at index 0.
+            let rows = parsed.len().saturating_sub(1);
+            let latest_timestamp = parsed
+                .last()
+                .filter(|_| parsed.len() > 1)
+                .and_then(|row| row.get(1).cloned());
+            CollectorOutcome::Captured {
+                data: ArchiveIndexingEvidence {
+                    queried_url: target_url.to_owned(),
+                    snapshot_count: rows,
+                    latest_timestamp,
+                },
+            }
+        }
+        Ok(Ok((http, _))) => CollectorOutcome::Failed {
+            error: format!("CDX endpoint returned HTTP {}", http.status_code),
+        },
+        Ok(Err(err)) => CollectorOutcome::Failed { error: err.error },
+        Err(_) => CollectorOutcome::Failed {
+            error: format!(
+                "CDX lookup timed out after {} ms",
+                budget.http_timeout.as_millis()
+            ),
+        },
+    }
+}
