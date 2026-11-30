@@ -41,7 +41,7 @@ pub struct HreflangAlternateObs {
 }
 
 /// Consolidated indexability, canonical, and internationalisation authority evidence.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct IndexabilityAuthorityEvidence {
@@ -107,7 +107,7 @@ pub struct StructuredEntitySummary {
 }
 
 /// Completeness of `OpenGraph` (`og:*`) and Twitter/X (`twitter:*`) social preview card metadata.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct SocialPreviewCardCompleteness {

@@ -38,7 +38,7 @@ static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const CANCELLATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Startup configuration passed from the CLI (`nzw tui` or `--tui`) into the workbench runtime.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent launch switches, not a state machine.
 #[derive(Debug, Clone)]
 pub struct TuiStartupOptions {
     /// Optional initial target URL. If `Some` and no report/history path is provided, starts immediately.

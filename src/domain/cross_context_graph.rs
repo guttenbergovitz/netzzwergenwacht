@@ -84,7 +84,7 @@ pub enum LinkPlacementRegion {
 }
 
 /// Single rendered hyperlink observation in the page link graph.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RenderedLinkObs {
     /// Zero-based link index (`0..256`).

@@ -82,7 +82,7 @@ pub enum ServiceWorkerRegistrationState {
 }
 
 /// Service Worker, Cache Storage, and Web App Manifest lifecycle evidence.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ServiceWorkerLifecycleEvidence {

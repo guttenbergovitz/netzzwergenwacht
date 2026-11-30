@@ -152,7 +152,7 @@ pub enum MediaLoadingStrategy {
 }
 
 /// Single rendered media or image asset diagnostic observation.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MediaAssetObs {
     /// Zero-based media asset index (`0..128`).

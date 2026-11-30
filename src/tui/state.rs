@@ -82,7 +82,7 @@ impl From<&DiagnosticHypothesis> for HypothesisRow {
 
 /// Complete application state owned by the Zwergenleitstand TUI loop.
 #[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Overlay and quit flags can be set independently; overlays layer on the main view.
 pub struct AppState {
     /// Currently active workbench view (`1`–`9`).
     pub active_view: WorkbenchView,

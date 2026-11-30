@@ -150,7 +150,7 @@ pub enum AxNameSourceKind {
 }
 
 /// Per-node observation from the Chromium Accessibility (`AX`) tree.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct AccessibilityNodeObs {

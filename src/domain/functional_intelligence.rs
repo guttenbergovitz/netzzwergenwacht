@@ -99,7 +99,7 @@ pub struct InteractiveTargetLink {
 }
 
 /// Single interactive element observation in the rendered DOM.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InteractiveElementObs {
     /// Pre-order traversal node index within the interactive inventory.
@@ -188,7 +188,7 @@ pub struct InteractiveElementInventory {
 }
 
 /// Structured application state snapshot captured from the live browser runtime.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ApplicationStateSnapshot {
@@ -325,7 +325,7 @@ pub enum InteractionProbePolicy {
 }
 
 /// Single step recorded in a bounded read-only interaction trace.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InteractionTraceStep {
     /// Zero-based sequential step index (`0..16`).

@@ -21,7 +21,7 @@ pub enum CookieSameSiteMode {
 }
 
 /// Sanitized runtime cookie observation from CDP `Network.getCookies`.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RuntimeCookieObs {
     /// Cookie name (sanitized, max 128 chars). Never the value.
@@ -115,7 +115,7 @@ pub struct CookieAndStorageInventory {
 }
 
 /// Execution and privilege capabilities granted to a third-party origin.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ThirdPartyCapabilitySummary {
     /// Whether a `<script>` element pointing at this origin was present in the
@@ -167,7 +167,7 @@ pub struct ThirdPartyInventory {
 }
 
 /// Consolidated HTTP and browser security posture summary.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct SecurityPostureSummary {

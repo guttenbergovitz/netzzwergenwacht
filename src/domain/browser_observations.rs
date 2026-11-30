@@ -171,7 +171,7 @@ pub struct AccessibilityTreeSummary {
 }
 
 /// Level 2 navigation timing, LCP, CLS, INP, and Long Task telemetry from the browser runtime.
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct PerformanceRuntimeObs {

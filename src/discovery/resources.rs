@@ -288,7 +288,7 @@ fn push_css_dep(
 
 /// Compact content-level signals extracted from a bounded JS/CSS body sample
 /// during acquisition (the raw payload is discarded immediately).
-#[allow(clippy::struct_excessive_bools)]
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceContentSignals {
     /// True when a >= 10 KiB JS/CSS sample appears unminified (multiline / low density).
