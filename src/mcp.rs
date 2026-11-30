@@ -320,12 +320,18 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
             }),
         ),
         "nzw_audit_url" => {
-            let budget = ExecutionBudget::default();
-            let snap = crate::collection::collect_http(&target, &budget, policy).await;
-            let origin_probes = crate::collection::ProbeCollector::default()
-                .collect_origin_probes(&target, policy, &budget, &[])
+            // Same audit engine and deadline as `nzw check`, without optional instruments.
+            let report =
+                crate::orchestration::execute_check(&crate::orchestration::CheckExecutionRequest {
+                    target: target.clone(),
+                    budget: ExecutionBudget::default(),
+                    policy,
+                    caa_doh_endpoint: None,
+                    requested_instruments: std::collections::BTreeSet::new(),
+                    auto_instruments: false,
+                    check_external: false,
+                })
                 .await;
-            let report = crate::analysis::run_all_with_origin_probes(&snap, Some(&origin_probes));
             let http_ok = matches!(
                 report.http,
                 CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. }

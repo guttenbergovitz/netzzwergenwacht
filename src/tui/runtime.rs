@@ -1,9 +1,8 @@
 //! Asynchronous event loop, background diagnostic runner, and file loader for Zwergenleitstand.
 
-mod collect;
 mod crawl;
 
-use crate::analysis::{self, AuditReport};
+use crate::analysis::AuditReport;
 use crate::domain::{AuditTarget, ExecutionBudget, TargetError, TargetPolicy};
 use crate::events::{
     CollectorId, DiagnosticEventPayload, DiagnosticEventReceiver, DiagnosticEventSink,
@@ -29,7 +28,6 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use self::collect::collect_snapshot_with_events;
 use self::crawl::{CrawlRequest, run_reconnaissance_crawl};
 
 static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -996,12 +994,39 @@ async fn run_deterministic_check(
             stage: "acquisition",
         });
     }
-    let snapshot = collect_snapshot_with_events(target, spec, &budget, policy, sink).await;
-
+    // The workbench runs the same audit as `nzw check`: one deadline across collection,
+    // instruments, origin probes and analysis.
+    let requested_instruments = [
+        (
+            spec.enable_browser,
+            crate::adapters::DiagnosticInstrument::Browser,
+        ),
+        (
+            spec.enable_lighthouse,
+            crate::adapters::DiagnosticInstrument::Lighthouse,
+        ),
+        (spec.enable_axe, crate::adapters::DiagnosticInstrument::Axe),
+    ]
+    .into_iter()
+    .filter_map(|(enabled, instrument)| enabled.then_some(instrument))
+    .collect();
+    let crate::orchestration::CheckExecution { snapshot, report } =
+        crate::orchestration::execute_check_observed(
+            &crate::orchestration::CheckExecutionRequest {
+                target: target.clone(),
+                budget,
+                policy,
+                caa_doh_endpoint: None,
+                requested_instruments,
+                auto_instruments: false,
+                check_external: false,
+            },
+            sink,
+        )
+        .await;
     if *cancel.borrow() {
         return Err(TuiError::Cancelled { stage: "analysis" });
     }
-    let report = analysis::run_all_with_events(&snapshot, sink);
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let total_findings = report.summary.critical_findings
         + report.summary.high_findings

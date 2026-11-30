@@ -603,6 +603,55 @@ impl DiagnosticEventSink {
         (sink, rx)
     }
 
+    /// Announces that `collector` started acquiring evidence for `target`.
+    pub fn emit_collection_started(&self, target: &str, collector: CollectorId) {
+        self.emit(
+            EventContext::new()
+                .with_target(target)
+                .with_collector(collector),
+            DiagnosticEventPayload::CollectionStarted { collector },
+        );
+    }
+
+    /// Reports how `collector` ended: completed (possibly partial), failed or skipped.
+    ///
+    /// The event mirrors the [`crate::domain::CollectorOutcome`] exactly, so a skipped or
+    /// failed collector can never appear as a completed one in a live view.
+    pub fn emit_collector_outcome<T>(
+        &self,
+        target: &str,
+        collector: CollectorId,
+        outcome: &crate::domain::CollectorOutcome<T>,
+    ) {
+        use crate::domain::CollectorOutcome;
+        let ctx = EventContext::new()
+            .with_target(target)
+            .with_collector(collector);
+        let payload = match outcome {
+            CollectorOutcome::Captured { .. } => DiagnosticEventPayload::CollectionCompleted {
+                collector,
+                partial: false,
+                warnings: Vec::new(),
+            },
+            CollectorOutcome::Partial { warnings, .. } => {
+                DiagnosticEventPayload::CollectionCompleted {
+                    collector,
+                    partial: true,
+                    warnings: warnings.clone(),
+                }
+            }
+            CollectorOutcome::Failed { error } => DiagnosticEventPayload::CollectionFailed {
+                collector,
+                error: error.clone(),
+            },
+            CollectorOutcome::Skipped { reason } => DiagnosticEventPayload::CollectionSkipped {
+                collector,
+                reason: reason.clone(),
+            },
+        };
+        self.emit(ctx, payload);
+    }
+
     /// Creates a no-op sink for headless executions that do not stream events.
     #[must_use]
     pub fn noop() -> Self {

@@ -493,3 +493,84 @@ fn finalisation_headroom_is_a_tenth_capped_at_150_ms() {
         Duration::from_millis(150)
     );
 }
+
+/// The workbench sees a check through the event stream, so the shared audit must report each
+/// collector it ran, and only those.
+#[tokio::test]
+async fn observed_check_reports_collectors_and_analysis_through_events() {
+    use crate::events::{CollectorId, DiagnosticEventPayload, RunId, diagnostic_event_channel};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+                let body = "<!doctype html><html lang=\"en\"><head><title>Check</title></head><body><h1>Check</h1></body></html>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    let (sink, mut rx) = diagnostic_event_channel(RunId::new("check-events"));
+    let req = CheckExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        caa_doh_endpoint: None,
+        requested_instruments: BTreeSet::new(),
+        auto_instruments: false,
+        check_external: false,
+    };
+    let execution = execute_check_observed(&req, &sink).await;
+    drop(sink);
+    let mut payloads = Vec::new();
+    while let Some(event) = rx.recv().await {
+        payloads.push(event.payload);
+    }
+
+    assert!(matches!(
+        execution.snapshot.http,
+        CollectorOutcome::Captured { .. }
+    ));
+    assert!(payloads.iter().any(|p| matches!(
+        p,
+        DiagnosticEventPayload::CollectionStarted {
+            collector: CollectorId::Http
+        }
+    )));
+    assert!(payloads.iter().any(|p| matches!(
+        p,
+        DiagnosticEventPayload::CollectionCompleted {
+            collector: CollectorId::Http,
+            partial: false,
+            ..
+        }
+    )));
+    assert!(
+        payloads
+            .iter()
+            .any(|p| matches!(p, DiagnosticEventPayload::AnalysisCompleted { .. })),
+        "analysis progress must reach the workbench"
+    );
+    assert!(
+        !payloads.iter().any(|p| matches!(
+            p,
+            DiagnosticEventPayload::CollectionStarted {
+                collector: CollectorId::Browser
+            }
+        )),
+        "an instrument that was not requested must not appear to run"
+    );
+}

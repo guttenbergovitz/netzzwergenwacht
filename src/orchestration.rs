@@ -426,7 +426,34 @@ async fn run_scan_external_links(
 /// Executes a bounded single-target audit (`nzw check`) under one strict
 /// end-to-end deadline (`budget.audit_timeout`).
 pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
+    execute_check_observed(req, &crate::events::DiagnosticEventSink::noop())
+        .await
+        .report
+}
+
+/// What a single-target audit collected and concluded.
+#[derive(Debug)]
+pub struct CheckExecution {
+    /// Evidence the audit collected; kept for interactive exploration.
+    pub snapshot: EvidenceSnapshot,
+    /// Analysis of that evidence.
+    pub report: AuditReport,
+}
+
+/// Same audit as [`execute_check`], streaming collector and analysis events to `sink` and
+/// returning the collected snapshot alongside the report. Every entry point that runs a
+/// single-target audit goes through here, so they share one deadline and one instrument plan.
+pub async fn execute_check_observed(
+    req: &CheckExecutionRequest,
+    sink: &crate::events::DiagnosticEventSink,
+) -> CheckExecution {
+    use crate::events::CollectorId;
+    let target_str = req.target.as_str();
     let deadline = Instant::now() + req.budget.audit_timeout;
+    sink.emit_collection_started(target_str, CollectorId::Http);
+    if target_str.starts_with("https://") {
+        sink.emit_collection_started(target_str, CollectorId::Tls);
+    }
     let mut snapshot = collection::collect_http_with_caa_endpoint(
         &req.target,
         &req.budget,
@@ -434,6 +461,8 @@ pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
         req.caa_doh_endpoint.as_deref(),
     )
     .await;
+    sink.emit_collector_outcome(target_str, CollectorId::Http, &snapshot.http);
+    sink.emit_collector_outcome(target_str, CollectorId::Tls, &snapshot.tls);
 
     let plan = if req.auto_instruments {
         if let Some(rem) = remaining_until(deadline) {
@@ -464,22 +493,28 @@ pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
     };
 
     if should_run(DiagnosticInstrument::Lighthouse) {
+        sink.emit_collection_started(target_str, CollectorId::Lighthouse);
         snapshot.lighthouse = run_bounded_adapter(deadline, |rem| {
             crate::adapters::lighthouse::run_lighthouse_with_policy(&req.target, rem, req.policy)
         })
         .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Lighthouse, &snapshot.lighthouse);
     }
     if should_run(DiagnosticInstrument::Browser) {
+        sink.emit_collection_started(target_str, CollectorId::Browser);
         snapshot.browser = run_bounded_adapter(deadline, |rem| {
             crate::adapters::browser::run_browser_with_policy(&req.target, rem, req.policy)
         })
         .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Browser, &snapshot.browser);
     }
     if should_run(DiagnosticInstrument::Axe) {
+        sink.emit_collection_started(target_str, CollectorId::Axe);
         snapshot.axe = run_bounded_adapter(deadline, |rem| {
             crate::adapters::axe::run_axe(&req.target, rem)
         })
         .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Axe, &snapshot.axe);
     }
 
     collection::hydrate_browser_tls_and_caa(&mut snapshot);
@@ -506,9 +541,10 @@ pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
 
     snapshot.external_links = collect_check_external_links(req, &snapshot, deadline).await;
 
-    let mut report = analysis::run_all_with_origin_probes(&snapshot, origin_probes.as_ref());
+    let mut report =
+        analysis::run_all_with_events_and_probes(&snapshot, origin_probes.as_ref(), sink);
     apply_check_vnu_and_testssl(req, &snapshot, plan.as_ref(), deadline, &mut report).await;
-    report
+    CheckExecution { snapshot, report }
 }
 
 async fn run_bounded_adapter<T, F, Fut>(deadline: Instant, f: F) -> CollectorOutcome<T>
