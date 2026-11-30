@@ -563,7 +563,6 @@ impl AppState {
     }
 
     /// Populates the workbench state from completed or offline [`DiagnosticArtefacts`].
-    #[allow(clippy::too_many_lines)]
     pub fn ingest_artefacts(&mut self, artefacts: DiagnosticArtefacts) {
         self.target_url = sanitize_url_for_display(&artefacts.target, 120);
         self.run_mode = artefacts.mode;

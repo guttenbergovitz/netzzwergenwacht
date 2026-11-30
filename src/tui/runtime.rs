@@ -477,7 +477,6 @@ impl ActiveBackgroundTask {
 /// # Errors
 ///
 /// Returns an `io::Error` if terminal setup, rendering, or startup report loading fails.
-#[allow(clippy::too_many_lines)]
 /// Renders one frame, converting a view-layer panic into an error instead of an
 /// abort so the operator sees which subsystem failed.
 fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(), TuiError> {

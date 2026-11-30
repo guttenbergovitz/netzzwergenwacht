@@ -85,7 +85,6 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 /// First row index to render so `selected` stays inside a viewport of `viewport` rows.
 ///
 /// The selection is kept at the bottom edge once it passes the viewport, which is how a
