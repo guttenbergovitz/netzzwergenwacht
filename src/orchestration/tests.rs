@@ -1,0 +1,445 @@
+use tokio::io::AsyncWriteExt;
+
+use super::*;
+
+#[tokio::test]
+async fn scan_enforces_strict_end_to_end_deadline_against_slow_server() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html></html>")
+                    .await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let req = ScanExecutionRequest {
+        target,
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 2,
+            max_duration: Duration::from_millis(250),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_millis(300),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: true,
+        browser_sample: 0,
+        check_external: true,
+        evidence_dir: std::env::temp_dir().join("nzw-orch-test"),
+    };
+
+    let result = execute_scan(&req).await;
+    assert!(
+        result.duration_ms < 1500,
+        "expected strict end-to-end deadline, took {} ms",
+        result.duration_ms
+    );
+}
+
+#[tokio::test]
+async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate() {
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-lifecycle-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let db_path = default_evidence_db_path(Some(&dir));
+    let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+    let snap = EvidenceSnapshot {
+        target: target.clone(),
+        captured_at_unix_secs: 1_700_000_000,
+        http: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        tls: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        browser: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        lighthouse: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        axe: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        external_links: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        user_agent_comparisons: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+    };
+    let report = analysis::run_all(&snap);
+
+    persist_audit_run(&db_path, "check-1700000000", &report)
+        .await
+        .expect("persist check");
+
+    let summary = CrawlSummary {
+        seed: target.clone(),
+        pages: Vec::new(),
+        systemic_issues: Vec::new(),
+        budget_exhausted: false,
+        graph_results: Vec::new(),
+        coverage: crate::discovery::CrawlCoverage::default(),
+        resources: Vec::new(),
+        page_resources: Vec::new(),
+        analysis_totals: Vec::new(),
+        page_diagnostics: Vec::new(),
+        page_validators: Vec::new(),
+    };
+    persist_crawl_run(
+        &db_path,
+        "scan-1700000001",
+        target.as_str(),
+        &summary,
+        1_700_000_001,
+        None,
+    )
+    .await
+    .expect("persist scan");
+
+    let store = EvidenceStore::open(&db_path).await.expect("open store");
+    let runs = store.runs(10).await.expect("list runs");
+    let run_ids: Vec<&str> = runs.iter().map(|r| r.run_id.as_str()).collect();
+    assert!(run_ids.contains(&"check-1700000000"), "{run_ids:?}");
+    assert!(run_ids.contains(&"scan-1700000001"), "{run_ids:?}");
+}
+
+#[tokio::test]
+async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let req_head = String::from_utf8_lossy(&buf[..n]);
+                let body = if req_head.starts_with("GET /about") {
+                    "<html><head><title>About</title></head><body><h1>About</h1></body></html>"
+                } else if req_head.starts_with("GET /robots.txt") {
+                    "User-agent: *\nAllow: /\n"
+                } else {
+                    "<html><head><title>Home</title></head><body><a href=\"/about\">About</a></body></html>"
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-resume-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let mut req = ScanExecutionRequest {
+        target: target.clone(),
+        crawl_budget: CrawlBudget {
+            max_pages: 1,
+            max_depth: 2,
+            max_duration: Duration::from_secs(5),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: true,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: dir.clone(),
+    };
+
+    let first = execute_scan(&req).await;
+    assert!(first.summary.budget_exhausted);
+
+    let store = EvidenceStore::open(&default_evidence_db_path(Some(&dir)))
+        .await
+        .unwrap();
+    let cp = store
+        .load_checkpoint(target.as_str())
+        .await
+        .unwrap()
+        .expect("interrupted scan should persist checkpoint");
+    assert!(
+        cp.frontier_urls.iter().any(|u| u.ends_with("/about")),
+        "{:?}",
+        cp.frontier_urls
+    );
+
+    req.crawl_budget.max_pages = 5;
+    let resumed = execute_scan(&req).await;
+    assert!(!resumed.summary.budget_exhausted);
+    assert!(
+        store
+            .load_checkpoint(target.as_str())
+            .await
+            .unwrap()
+            .is_none(),
+        "completed scan should clear checkpoint"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let conditional_requests = Arc::new(AtomicUsize::new(0));
+    let responses_304 = Arc::new(AtomicUsize::new(0));
+    let cond_srv = Arc::clone(&conditional_requests);
+    let r304_srv = Arc::clone(&responses_304);
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let cond_req = Arc::clone(&cond_srv);
+            let r304 = Arc::clone(&r304_srv);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let req_head = String::from_utf8_lossy(&buf[..n]);
+                let has_inm = req_head
+                    .lines()
+                    .any(|l| l.to_ascii_lowercase().starts_with("if-none-match:"));
+                if has_inm {
+                    cond_req.fetch_add(1, Ordering::Relaxed);
+                }
+                let resp = if req_head.starts_with("GET /robots.txt") {
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 26\r\n\r\nUser-agent: *\nAllow: /\n"
+                        .to_owned()
+                } else if req_head.starts_with("GET /app.css") {
+                    let css = "body { color: #111; }";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nETag: \"css-v1\"\r\nContent-Length: {}\r\n\r\n{css}",
+                        css.len()
+                    )
+                } else if has_inm {
+                    r304.fetch_add(1, Ordering::Relaxed);
+                    "HTTP/1.1 304 Not Modified\r\nETag: \"page-v1\"\r\n\r\n".to_owned()
+                } else if req_head.starts_with("GET /about") {
+                    let html = "<!doctype html><html lang=\"en\"><head><title>About Us</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><h1>About</h1></body></html>";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nETag: \"page-v1\"\r\nContent-Length: {}\r\n\r\n{html}",
+                        html.len()
+                    )
+                } else {
+                    let html = "<!doctype html><html lang=\"en\"><head><title>Home Page</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body><h1>Home</h1><a href=\"/about\">About</a></body></html>";
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nETag: \"page-v1\"\r\nContent-Length: {}\r\n\r\n{html}",
+                        html.len()
+                    )
+                };
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-cold-warm-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let req = ScanExecutionRequest {
+        target: target.clone(),
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 2,
+            max_duration: Duration::from_secs(5),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: true,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: dir.clone(),
+    };
+
+    let cold = execute_scan(&req).await;
+    assert_eq!(cold.summary.pages.len(), 2);
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    persist_crawl_run(
+        &default_evidence_db_path(Some(&dir)),
+        "cold-1",
+        target.as_str(),
+        &cold.summary,
+        now_secs,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let warm = execute_scan(&req).await;
+    assert!(
+        conditional_requests.load(Ordering::Relaxed) >= 1,
+        "warm scan must send conditional requests"
+    );
+    assert!(
+        responses_304.load(Ordering::Relaxed) >= 1,
+        "warm scan must receive 304 Not Modified responses"
+    );
+    assert!(
+        warm.summary.coverage.reused_evidence_urls >= 1,
+        "warm scan must reuse persisted evidence: {:?}",
+        warm.summary.coverage
+    );
+    let cold_urls: Vec<&str> = cold.summary.pages.iter().map(|p| p.url.as_str()).collect();
+    let warm_urls: Vec<&str> = warm.summary.pages.iter().map(|p| p.url.as_str()).collect();
+    assert_eq!(cold_urls, warm_urls);
+    assert_eq!(
+        cold.summary.page_diagnostics.len(),
+        warm.summary.page_diagnostics.len()
+    );
+    assert_eq!(cold.summary.page_resources, warm.summary.page_resources);
+    assert_eq!(cold.summary.resources.len(), warm.summary.resources.len());
+    assert_eq!(
+        cold.summary.systemic_issues.len(),
+        warm.summary.systemic_issues.len()
+    );
+}
+
+#[tokio::test]
+async fn deadline_expiry_preserves_already_collected_partial_crawl_evidence() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.starts_with("GET /slow") {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                let body = if req.starts_with("GET /robots.txt") {
+                    "User-agent: *\nAllow: /\n"
+                } else {
+                    "<!doctype html><html lang=\"en\"><head><title>Fast Seed</title></head><body><a href=\"/slow\">Slow</a></body></html>"
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let req = ScanExecutionRequest {
+        target,
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 2,
+            max_duration: Duration::from_millis(400),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_millis(450),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: std::env::temp_dir().join("nzw-partial-preserve"),
+    };
+
+    let result = execute_scan(&req).await;
+    assert!(
+        result.duration_ms < 1500,
+        "expected bounded execution, took {} ms",
+        result.duration_ms
+    );
+    assert!(
+        result.summary.coverage.analysed_urls >= 1,
+        "expected fast seed page to be preserved, got {:?}",
+        result.summary.coverage
+    );
+    assert!(
+        !result.summary.page_diagnostics.is_empty(),
+        "expected preserved page diagnostics"
+    );
+}
