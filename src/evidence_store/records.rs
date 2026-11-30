@@ -1,0 +1,178 @@
+//! Stored record types returned by evidence store queries.
+
+use crate::brigade::DwarfId;
+use crate::discovery::{CrawlSummary, PageCrawlStatus, PageType, ResourceKind, RobotsOutcome};
+use crate::domain::{Confidence, EvidenceRef, Severity};
+
+/// One crawl run offered to the store.
+#[derive(Debug, Clone, Copy)]
+pub struct CrawlRecord<'a> {
+    /// Stable run identifier, unique per recorded crawl.
+    pub run_id: &'a str,
+    /// Application identity the run belongs to, usually the seed origin.
+    pub application: &'a str,
+    /// Crawl output being persisted.
+    pub summary: &'a CrawlSummary,
+    /// When the observations were recorded, in Unix seconds.
+    pub recorded_at_unix_secs: u64,
+}
+
+/// Coverage counters read back from the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredCoverage {
+    /// URLs observed during discovery.
+    pub discovered_urls: usize,
+    /// URLs handed to an acquisition worker.
+    pub fetched_urls: usize,
+    /// URLs whose HTML was analysed.
+    pub analysed_urls: usize,
+    /// URLs whose acquisition failed.
+    pub failed_urls: usize,
+    /// URLs left unacquired because a bound was reached.
+    pub skipped_budget_urls: usize,
+    /// URLs whose acquisition was cancelled at the deadline.
+    pub cancelled_urls: usize,
+    /// URLs refused by robots exclusion rules.
+    pub robots_blocked_urls: usize,
+    /// Link discoveries rejected by a full frontier.
+    pub queue_rejections: usize,
+    /// Repeat discoveries of an already-known URL.
+    pub duplicate_offers: usize,
+    /// Whether the crawl acquired every URL it discovered.
+    pub complete: bool,
+    /// Whether the crawl terminated early on its budget.
+    pub budget_exhausted: bool,
+    /// How robots rules were obtained for the seed origin.
+    pub robots: RobotsOutcome,
+    /// Subresource accounting for the run.
+    pub resources: StoredResourceCoverage,
+}
+
+/// Subresource counters read back from the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredResourceCoverage {
+    /// Distinct subresources discovered.
+    pub discovered_resources: usize,
+    /// Subresources successfully acquired.
+    pub fetched_resources: usize,
+    /// Subresources that failed acquisition.
+    pub failed_resources: usize,
+    /// Subresources left unacquired because a bound was reached.
+    pub skipped_resources: usize,
+    /// Subresources cancelled at the deadline.
+    pub cancelled_resources: usize,
+    /// Subresources whose body was cut at the byte cap.
+    pub truncated_resources: usize,
+    /// Cross-origin references counted but not fetched.
+    pub external_refused: usize,
+    /// Configured subresource bound.
+    pub max_resources: usize,
+}
+
+/// One page that references a shared subresource.
+///
+/// The dependent relationship is a discovery fact. It survives a failed or skipped resource
+/// acquisition, because the page depends on the resource either way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDependent {
+    /// Page URL that references the resource.
+    pub page_url: String,
+    /// Resource family the page referenced.
+    pub kind: ResourceKind,
+}
+
+/// One finding retained for a crawled page, together with the evidence it cites.
+///
+/// The evidence references are read back as the same [`EvidenceRef`] values that
+/// produced them, so a stored finding can be navigated to its observation without
+/// a second acquisition.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct StoredFinding {
+    /// Page the finding was raised for.
+    pub page_url: String,
+    /// Position of the finding within its page, stable within the stored run.
+    pub finding_index: usize,
+    /// Stable rule identifier.
+    pub rule_id: String,
+    /// Specialist that raised the finding.
+    pub dwarf_id: DwarfId,
+    /// Impact severity reported by the rule.
+    pub severity: Severity,
+    /// Confidence reported by the rule.
+    pub confidence: Confidence,
+    /// Headline of the finding.
+    pub title: String,
+    /// Explanation grounded in the observed evidence.
+    pub summary: String,
+    /// Optional remediation guidance.
+    pub remediation: Option<String>,
+    /// Evidence references recorded with the finding.
+    pub evidence_refs: Vec<EvidenceRef>,
+}
+
+/// Verdict totals of one specialist for a run.
+///
+/// Each outcome is stored separately: a single total cannot distinguish a rule
+/// that passed from a rule that was never evaluated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredDwarfTotal {
+    /// Specialist that produced the verdicts.
+    pub dwarf_id: DwarfId,
+    /// Checks that produced any verdict.
+    pub checks_evaluated: usize,
+    /// Checks that passed.
+    pub checks_passed: usize,
+    /// Checks that failed.
+    pub checks_failed: usize,
+    /// Checks deliberately not evaluated.
+    pub checks_skipped: usize,
+    /// Checks that could not be evaluated for lack of evidence.
+    pub checks_unavailable: usize,
+    /// Findings raised by this specialist.
+    pub findings_count: usize,
+}
+
+/// Summary row for one recorded run.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct StoredRun {
+    /// Run identifier.
+    pub run_id: String,
+    /// Application identity.
+    pub application: String,
+    /// Seed URL of the crawl.
+    pub seed_url: String,
+    /// When the run was recorded, in Unix seconds.
+    pub recorded_at_unix_secs: u64,
+    /// Whether the crawl was complete.
+    pub complete: bool,
+    /// Discovered URL count, so a listing can state its own scale.
+    pub discovered_urls: usize,
+}
+
+/// Page row read back from the store.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct StoredPage {
+    /// Normalised page URL.
+    pub url: String,
+    /// Hop depth from the seed.
+    pub depth: usize,
+    /// Inferred page type.
+    pub page_type: PageType,
+    /// Explicit crawl outcome.
+    pub status: PageCrawlStatus,
+}
+
+/// Systemic cluster row read back from the store.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct StoredSystemicIssue {
+    /// Cluster identifier.
+    pub issue_id: String,
+    /// Recurring rule identifier.
+    pub rule_id: String,
+    /// Number of affected URLs in the cluster.
+    pub affected_urls: usize,
+    /// Classification label recorded by the crawler.
+    pub classification: String,
+    /// Human-readable cluster summary.
+    pub summary: String,
+}

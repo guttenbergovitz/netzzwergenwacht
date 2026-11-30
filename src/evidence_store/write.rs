@@ -1,0 +1,313 @@
+//! Write path: one recorded run and its observations.
+
+use super::{
+    CrawlRecord, EvidenceStore, WriteFailure, classify, confidence_label, count, epoch,
+    evidence_source_label, flag, insert_graph_results, insert_page_validators, page_status_label,
+    page_type_label, resource_kind_label, resource_status_label, robots_label, rollback,
+    severity_label, systemic_label,
+};
+
+impl EvidenceStore {
+    pub(super) async fn write_once(
+        &self,
+        connection: &turso::Connection,
+        record: CrawlRecord<'_>,
+    ) -> Result<(), WriteFailure> {
+        connection
+            .execute("BEGIN CONCURRENT", ())
+            .await
+            .map_err(classify)?;
+
+        let outcome = self.insert_run(connection, record).await;
+        match outcome {
+            Ok(()) => {}
+            Err(failure) => {
+                rollback(connection).await;
+                return Err(failure);
+            }
+        }
+
+        if let Err(failure) = self.insert_observations(connection, record).await {
+            rollback(connection).await;
+            return Err(failure);
+        }
+
+        match connection.execute("COMMIT", ()).await {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                rollback(connection).await;
+                Err(classify(error))
+            }
+        }
+    }
+
+    pub(super) async fn insert_run(
+        &self,
+        connection: &turso::Connection,
+        record: CrawlRecord<'_>,
+    ) -> Result<(), WriteFailure> {
+        let mut rows = connection
+            .query("SELECT 1 FROM runs WHERE run_id = ?1", (record.run_id,))
+            .await
+            .map_err(classify)?;
+        if rows.next().await.map_err(classify)?.is_some() {
+            return Err(WriteFailure::DuplicateRun);
+        }
+
+        let coverage = record.summary.coverage;
+        let resources = coverage.resources;
+        let statement = "INSERT INTO runs (
+                    run_id, application, seed_url, recorded_at_unix_secs, complete, budget_exhausted,
+                    robots, discovered_urls, fetched_urls, analysed_urls, failed_urls,
+                    skipped_budget_urls, cancelled_urls, robots_blocked_urls, queue_rejections,
+                    duplicate_offers, max_pages, max_depth, resources_discovered,
+                    resources_fetched, resources_failed, resources_skipped, resources_cancelled,
+                    resources_truncated, resources_external_refused, resources_max
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)";
+        connection
+            .execute(
+                statement,
+                turso::params![
+                    record.run_id,
+                    record.application,
+                    record.summary.seed.as_str(),
+                    epoch(record.recorded_at_unix_secs),
+                    flag(coverage.complete),
+                    flag(record.summary.budget_exhausted),
+                    robots_label(coverage.robots),
+                    count(coverage.discovered_urls),
+                    count(coverage.fetched_urls),
+                    count(coverage.analysed_urls),
+                    count(coverage.failed_urls),
+                    count(coverage.skipped_budget_urls),
+                    count(coverage.cancelled_urls),
+                    count(coverage.robots_blocked_urls),
+                    count(coverage.queue_rejections),
+                    count(coverage.duplicate_offers),
+                    count(coverage.max_pages),
+                    count(coverage.max_depth),
+                    count(resources.discovered_resources),
+                    count(resources.fetched_resources),
+                    count(resources.failed_resources),
+                    count(resources.skipped_resources),
+                    count(resources.cancelled_resources),
+                    count(resources.truncated_resources),
+                    count(resources.external_refused),
+                    count(resources.max_resources),
+                ],
+            )
+            .await
+            .map_err(classify)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) async fn insert_observations(
+        &self,
+        connection: &turso::Connection,
+        record: CrawlRecord<'_>,
+    ) -> Result<(), WriteFailure> {
+        for page in &record.summary.pages {
+            connection
+                .execute(
+                    "INSERT INTO pages (run_id, url, depth, page_type, status)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(run_id, url) DO NOTHING",
+                    (
+                        record.run_id,
+                        page.url.as_str(),
+                        count(page.depth),
+                        page_type_label(page.page_type),
+                        page_status_label(page.status),
+                    ),
+                )
+                .await
+                .map_err(classify)?;
+        }
+
+        for resource in &record.summary.resources {
+            let signals_json = resource
+                .content_signals
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok());
+            let content_hash_hex = resource.content_hash.map(|h| format!("{h:016x}"));
+            let image_width = resource.image_dimensions.map(|(w, _)| i64::from(w));
+            let image_height = resource.image_dimensions.map(|(_, h)| i64::from(h));
+            connection
+                .execute(
+                    "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
+                        byte_len, truncated, content_encoding, cache_control, etag_present,
+                        last_modified_present, error, content_signals_json, content_hash,
+                        sniffed_mime, image_width, image_height)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                     ON CONFLICT(run_id, url) DO NOTHING",
+                    turso::params![
+                        record.run_id,
+                        resource.url.as_str(),
+                        resource_kind_label(resource.kind),
+                        resource_status_label(resource.status),
+                        resource.http_status.map(i64::from),
+                        resource.content_type.clone(),
+                        resource.byte_len.map(epoch),
+                        flag(resource.truncated),
+                        resource.content_encoding.clone(),
+                        resource.cache_control.clone(),
+                        resource.etag_present.map(i64::from),
+                        resource.last_modified_present.map(i64::from),
+                        resource.error.clone(),
+                        signals_json,
+                        content_hash_hex,
+                        resource.sniffed_mime.clone(),
+                        image_width,
+                        image_height,
+                    ],
+                )
+                .await
+                .map_err(classify)?;
+        }
+
+        for issue in &record.summary.systemic_issues {
+            connection
+                .execute(
+                    "INSERT INTO systemic_issues
+                        (run_id, issue_id, rule_id, affected_urls, classification, summary)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(run_id, issue_id) DO NOTHING",
+                    (
+                        record.run_id,
+                        issue.id.as_str(),
+                        issue.rule_id.to_string(),
+                        count(issue.affected_urls.len()),
+                        systemic_label(issue.classification),
+                        issue.summary.clone(),
+                    ),
+                )
+                .await
+                .map_err(classify)?;
+        }
+
+        insert_graph_results(connection, record.run_id, &record.summary.graph_results).await?;
+        insert_page_validators(
+            connection,
+            record.application,
+            &record.summary.page_validators,
+            epoch(record.recorded_at_unix_secs),
+        )
+        .await?;
+
+        for edge in &record.summary.page_resources {
+            connection
+                .execute(
+                    "INSERT INTO page_resources (run_id, page_url, resource_url, kind)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(run_id, page_url, resource_url) DO NOTHING",
+                    (
+                        record.run_id,
+                        edge.page_url.as_str(),
+                        edge.resource_url.as_str(),
+                        resource_kind_label(edge.kind),
+                    ),
+                )
+                .await
+                .map_err(classify)?;
+        }
+
+        self.insert_page_findings(connection, record.run_id, &record.summary.page_diagnostics)
+            .await?;
+        self.insert_dwarf_totals(connection, record.run_id, &record.summary.analysis_totals)
+            .await?;
+        Ok(())
+    }
+
+    /// Writes per-page findings and the evidence references that raised them.
+    ///
+    /// Split from [`Self::insert_observations`] purely to keep each write routine
+    /// readable; both run inside the caller's transaction.
+    pub(super) async fn insert_page_findings(
+        &self,
+        connection: &turso::Connection,
+        run_id: &str,
+        pages: &[crate::discovery::PageDiagnostics],
+    ) -> Result<(), WriteFailure> {
+        for page in pages {
+            for (finding_index, finding) in page.findings.iter().enumerate() {
+                connection
+                    .execute(
+                        "INSERT INTO page_findings (run_id, page_url, finding_index, rule_id,
+                            dwarf, severity, confidence, title, summary, remediation)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                         ON CONFLICT(run_id, page_url, finding_index) DO NOTHING",
+                        (
+                            run_id,
+                            page.url.as_str(),
+                            count(finding_index),
+                            finding.rule_id.to_string(),
+                            finding.dwarf_id.config_key(),
+                            severity_label(finding.severity),
+                            confidence_label(finding.confidence),
+                            finding.title.clone(),
+                            finding.summary.clone(),
+                            finding.remediation.clone(),
+                        ),
+                    )
+                    .await
+                    .map_err(classify)?;
+
+                for (evidence_index, reference) in finding.evidence_refs.iter().enumerate() {
+                    connection
+                        .execute(
+                            "INSERT INTO finding_evidence (run_id, page_url, finding_index,
+                                evidence_index, source, detail)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                             ON CONFLICT(run_id, page_url, finding_index, evidence_index)
+                                 DO NOTHING",
+                            (
+                                run_id,
+                                page.url.as_str(),
+                                count(finding_index),
+                                count(evidence_index),
+                                evidence_source_label(reference.source),
+                                reference.detail.clone(),
+                            ),
+                        )
+                        .await
+                        .map_err(classify)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Writes the per-specialist verdict counts for one run.
+    pub(super) async fn insert_dwarf_totals(
+        &self,
+        connection: &turso::Connection,
+        run_id: &str,
+        totals: &[crate::discovery::DwarfAnalysisTotal],
+    ) -> Result<(), WriteFailure> {
+        for total in totals {
+            connection
+                .execute(
+                    "INSERT INTO dwarf_totals (run_id, dwarf, checks_evaluated, checks_passed,
+                        checks_failed, checks_skipped, checks_unavailable, findings_count)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(run_id, dwarf) DO NOTHING",
+                    (
+                        run_id,
+                        total.dwarf_id.config_key(),
+                        count(total.checks_evaluated),
+                        count(total.checks_passed),
+                        count(total.checks_failed),
+                        count(total.checks_skipped),
+                        count(total.checks_unavailable),
+                        count(total.findings_count),
+                    ),
+                )
+                .await
+                .map_err(classify)?;
+        }
+        Ok(())
+    }
+}

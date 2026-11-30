@@ -1,7 +1,5 @@
-use super::{
-    CrawlRecord, EvidenceStore, MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1,
-    SCHEMA_VERSION, StoreError,
-};
+use super::schema::{MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1};
+use super::{CrawlRecord, EvidenceStore, SCHEMA_VERSION, StoreError};
 use crate::brigade::DwarfId;
 use crate::discovery::{
     CrawlCoverage, CrawlSummary, DiscoveredPage, DwarfAnalysisTotal, PageCrawlStatus,
@@ -431,7 +429,7 @@ async fn a_version_one_store_is_migrated_without_inventing_header_observations()
         .expect("build legacy store");
     let connection = database.connect().expect("connection");
     connection
-        .execute_batch(super::SCHEMA_V1)
+        .execute_batch(SCHEMA_V1)
         .await
         .expect("legacy schema");
     connection
@@ -560,11 +558,11 @@ async fn a_version_two_store_gains_the_edge_table_without_losing_rows() {
         .expect("build legacy store");
     let connection = database.connect().expect("connection");
     connection
-        .execute_batch(super::SCHEMA_V1)
+        .execute_batch(SCHEMA_V1)
         .await
         .expect("legacy schema");
     connection
-        .execute_batch(super::MIGRATION_V2)
+        .execute_batch(MIGRATION_V2)
         .await
         .expect("version two schema");
     connection
