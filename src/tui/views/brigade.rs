@@ -10,13 +10,28 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, Wrap};
 use super::overview::reconnaissance_coverage_lines;
 use super::{fit_tail, window_start};
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn render_brigade(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(11), Constraint::Length(8)])
         .split(area);
 
+    frame.render_widget(specialist_table(state, chunks[0].height), chunks[0]);
+
+    if let Some(selected) = state.brigade_rows.get(state.selected_brigade_index) {
+        let detail_block = Block::default()
+            .title(format!(" SELECTED SPECIALIST: {} ", selected.display_name))
+            .borders(Borders::ALL)
+            .border_style(state.theme.border_style(false));
+        frame.render_widget(
+            Paragraph::new(specialist_detail_lines(state, selected)).block(detail_block),
+            chunks[1],
+        );
+    }
+}
+
+/// Windowed specialist registry table.
+fn specialist_table(state: &AppState, height: u16) -> Table<'_> {
     let header = Row::new(vec![
         "Specialist",
         "Status",
@@ -27,7 +42,7 @@ pub(super) fn render_brigade(frame: &mut Frame<'_>, area: Rect, state: &AppState
     ])
     .style(state.theme.title_style());
 
-    let window_size = usize::from(chunks[0].height.saturating_sub(4)).max(1);
+    let window_size = usize::from(height.saturating_sub(4)).max(1);
     let start = window_start(state.selected_brigade_index, window_size);
     let rows: Vec<Row<'_>> = state
         .brigade_rows
@@ -74,7 +89,7 @@ pub(super) fn render_brigade(frame: &mut Frame<'_>, area: Rect, state: &AppState
         })
         .collect();
 
-    let table = Table::new(
+    Table::new(
         rows,
         [
             Constraint::Length(24),
@@ -91,71 +106,58 @@ pub(super) fn render_brigade(frame: &mut Frame<'_>, area: Rect, state: &AppState
             .title(" DIE ZWERGENBRIGADE — SPECIALIST REGISTRY (Enter to filter findings) ")
             .borders(Borders::ALL)
             .border_style(state.theme.border_style(true)),
-    );
-    frame.render_widget(table, chunks[0]);
-
-    if let Some(selected) = state.brigade_rows.get(state.selected_brigade_index) {
-        let details = vec![
-            Line::from(vec![
-                Span::styled(" Specialist:     ", state.theme.muted_style()),
-                Span::styled(selected.dwarf_id.labelled_name(), state.theme.title_style()),
-                Span::styled("   Role: ", state.theme.muted_style()),
-                Span::styled(format!("{:?}", selected.role), state.theme.primary_style()),
-                Span::styled("   Evidence level: ", state.theme.muted_style()),
-                Span::styled(
-                    format!("{:?}", selected.required_evidence),
-                    state.theme.primary_style(),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled(" Responsibility: ", state.theme.muted_style()),
-                Span::styled(selected.responsibility, state.theme.primary_style()),
-            ]),
-            Line::from(format!(
-                " Checks:         {} total | {} passed | {} failed | {} skipped | {} inconclusive",
-                selected.checks_total,
-                selected.checks_passed,
-                selected.checks_failed,
-                selected.checks_skipped,
-                selected.checks_inconclusive
-            )),
-            Line::from(format!(
-                " Activity:       {} ({})",
-                selected.current_activity,
-                if selected.is_agent_activity {
-                    "LLM Specialist Reasoning"
-                } else {
-                    "Deterministic Analyser"
-                }
-            )),
-        ];
-        let detail_block = Block::default()
-            .title(format!(" SELECTED SPECIALIST: {} ", selected.display_name))
-            .borders(Borders::ALL)
-            .border_style(state.theme.border_style(false));
-        frame.render_widget(Paragraph::new(details).block(detail_block), chunks[1]);
-    }
+    )
 }
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn render_targets(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let cols = if area.width >= 100 {
-        Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
-            .split(area)
-    } else {
-        Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
-            .split(area)
-    };
+/// Detail rows of the selected specialist.
+fn specialist_detail_lines<'a>(
+    state: &AppState,
+    selected: &'a crate::tui::state::BrigadeActivityRow,
+) -> Vec<Line<'a>> {
+    vec![
+        Line::from(vec![
+            Span::styled(" Specialist:     ", state.theme.muted_style()),
+            Span::styled(selected.dwarf_id.labelled_name(), state.theme.title_style()),
+            Span::styled("   Role: ", state.theme.muted_style()),
+            Span::styled(format!("{:?}", selected.role), state.theme.primary_style()),
+            Span::styled("   Evidence level: ", state.theme.muted_style()),
+            Span::styled(
+                format!("{:?}", selected.required_evidence),
+                state.theme.primary_style(),
+            ),
+        ]),
+        Line::from(vec![
+            Span::styled(" Responsibility: ", state.theme.muted_style()),
+            Span::styled(selected.responsibility, state.theme.primary_style()),
+        ]),
+        Line::from(format!(
+            " Checks:         {} total | {} passed | {} failed | {} skipped | {} inconclusive",
+            selected.checks_total,
+            selected.checks_passed,
+            selected.checks_failed,
+            selected.checks_skipped,
+            selected.checks_inconclusive
+        )),
+        Line::from(format!(
+            " Activity:       {} ({})",
+            selected.current_activity,
+            if selected.is_agent_activity {
+                "LLM Specialist Reasoning"
+            } else {
+                "Deterministic Analyser"
+            }
+        )),
+    ]
+}
 
+/// Windowed target table; the URL column takes whatever width the fixed columns leave.
+fn target_table(state: &AppState, area: Rect) -> Table<'_> {
+    let (height, width) = (area.height, area.width);
     let header =
         Row::new(vec!["State", "HTTP", "Depth", "URL", "Issues"]).style(state.theme.title_style());
-    let window_size = usize::from(cols[0].height.saturating_sub(4)).max(1);
+    let window_size = usize::from(height.saturating_sub(4)).max(1);
     let start = window_start(state.selected_target_index, window_size);
-    let url_width = usize::from(cols[0].width.saturating_sub(2))
+    let url_width = usize::from(width.saturating_sub(2))
         .saturating_sub(10 + 6 + 6 + 8 + 4)
         .max(12);
     let rows: Vec<Row<'_>> = state
@@ -191,7 +193,7 @@ pub(super) fn render_targets(frame: &mut Frame<'_>, area: Rect, state: &AppState
         })
         .collect();
 
-    let table = Table::new(
+    Table::new(
         rows,
         [
             Constraint::Length(10),
@@ -210,42 +212,61 @@ pub(super) fn render_targets(frame: &mut Frame<'_>, area: Rect, state: &AppState
             ))
             .borders(Borders::ALL)
             .border_style(state.theme.border_style(true)),
-    );
-    frame.render_widget(table, cols[0]);
+    )
+}
 
-    let mut detail_lines =
-        if let Some(selected) = state.target_rows.get(state.selected_target_index) {
-            vec![
-                Line::from(vec![
-                    Span::styled(" URL:       ", state.theme.muted_style()),
-                    Span::styled(&selected.display_url, state.theme.title_style()),
-                ]),
-                Line::from(format!(" Status:    {}", selected.state.label())),
-                Line::from(format!(
-                    " HTTP Code: {}",
-                    selected
-                        .http_status
-                        .map_or_else(|| String::from("Not observed"), |c| c.to_string())
-                )),
-                Line::from(format!(" Source:    {}", selected.discovery_source)),
-                Line::from(format!(" Depth:     {}", selected.depth)),
-                Line::from(format!(" Page Type: {}", selected.page_type)),
-                Line::from(format!(" Evidence:  {}", selected.evidence_summary)),
-                Line::from(format!(
-                    " Findings:  {}",
-                    selected
-                        .findings_count
-                        .map_or_else(|| String::from("Not analysed"), |n| n.to_string())
-                )),
-            ]
-        } else {
-            vec![Line::from(Span::styled(
-                " No targets inspected yet.",
-                state.theme.muted_style(),
-            ))]
-        };
+/// Detail of the selected page followed by the reconnaissance coverage block.
+fn target_detail_lines(state: &AppState) -> Vec<Line<'_>> {
+    let mut lines = if let Some(selected) = state.target_rows.get(state.selected_target_index) {
+        vec![
+            Line::from(vec![
+                Span::styled(" URL:       ", state.theme.muted_style()),
+                Span::styled(&selected.display_url, state.theme.title_style()),
+            ]),
+            Line::from(format!(" Status:    {}", selected.state.label())),
+            Line::from(format!(
+                " HTTP Code: {}",
+                selected
+                    .http_status
+                    .map_or_else(|| String::from("Not observed"), |c| c.to_string())
+            )),
+            Line::from(format!(" Source:    {}", selected.discovery_source)),
+            Line::from(format!(" Depth:     {}", selected.depth)),
+            Line::from(format!(" Page Type: {}", selected.page_type)),
+            Line::from(format!(" Evidence:  {}", selected.evidence_summary)),
+            Line::from(format!(
+                " Findings:  {}",
+                selected
+                    .findings_count
+                    .map_or_else(|| String::from("Not analysed"), |n| n.to_string())
+            )),
+        ]
+    } else {
+        vec![Line::from(Span::styled(
+            " No targets inspected yet.",
+            state.theme.muted_style(),
+        ))]
+    };
+    lines.extend(reconnaissance_coverage_lines(state));
+    lines
+}
 
-    detail_lines.extend(reconnaissance_coverage_lines(state));
+pub(super) fn render_targets(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let cols = if area.width >= 100 {
+        Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(62), Constraint::Percentage(38)])
+            .split(area)
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+            .split(area)
+    };
+
+    frame.render_widget(target_table(state, cols[0]), cols[0]);
+
+    let detail_lines = target_detail_lines(state);
 
     let detail_block = Block::default()
         .title(" PAGE DETAILS ")
