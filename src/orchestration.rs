@@ -108,6 +108,16 @@ pub fn finalisation_headroom(total: Duration) -> Duration {
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
+    execute_scan_observed(req, &|_| {}).await
+}
+
+/// Same scan as [`execute_scan`], reporting crawl progress to `observer` as pages are admitted
+/// and completed. Every entry point that scans a site goes through here, so they share one
+/// deadline, cache, checkpoint and rule selection.
+pub async fn execute_scan_observed(
+    req: &ScanExecutionRequest,
+    observer: crate::discovery::CrawlObserver<'_>,
+) -> ScanExecutionResult {
     let started = Instant::now();
     let deadline = started + req.exec_budget.audit_timeout;
     let mut deadline_exceeded = false;
@@ -147,7 +157,8 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
             req.policy,
         )
         .with_cache(&known_validators, &prior_cache)
-        .with_strategy(req.strategy);
+        .with_strategy(req.strategy)
+        .with_observer(observer);
         match checkpoint_store.as_ref() {
             Some(store) => request.with_checkpoint(store, None),
             None => request,

@@ -189,8 +189,8 @@ pub enum TuiError {
     EvidenceNotStored {
         /// Store location.
         path: PathBuf,
-        /// Store error.
-        source: crate::evidence_store::StoreError,
+        /// Why the run could not be recorded.
+        source: crate::orchestration::PersistError,
     },
     /// Agentic investigation was requested without a model for `KommandantZwerg`.
     #[error(

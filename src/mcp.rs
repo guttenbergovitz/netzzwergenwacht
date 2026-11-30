@@ -354,18 +354,28 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
                 .unwrap_or(2)
                 .min(4);
             let exec_budget = ExecutionBudget::default();
-            let crawl_budget = CrawlBudget {
-                max_pages,
-                max_depth,
-                max_duration: exec_budget.audit_timeout,
-            };
-            let summary = crate::discovery::crawl_and_cluster(
-                target.clone(),
-                crawl_budget,
-                exec_budget,
-                policy,
-            )
-            .await;
+            // Same scan engine and deadline as `nzw scan`. Without the cache nothing is read
+            // from or written to disk, so the tool stays side-effect free.
+            let summary =
+                crate::orchestration::execute_scan(&crate::orchestration::ScanExecutionRequest {
+                    target: target.clone(),
+                    crawl_budget: CrawlBudget {
+                        max_pages,
+                        max_depth,
+                        max_duration: exec_budget.audit_timeout,
+                    },
+                    exec_budget,
+                    policy,
+                    strategy: crate::discovery::CrawlStrategy::Http,
+                    rule_selection: crate::analysis::RuleSelection::default(),
+                    use_cache: false,
+                    auto_instruments: false,
+                    browser_sample: 0,
+                    check_external: false,
+                    evidence_dir: std::path::PathBuf::new(),
+                })
+                .await
+                .summary;
             let assessment = assess_crawl_summary(&summary);
             let text = crate::report_llm::render_scan_llm(target.as_str(), &summary, &assessment);
             ok_response(id, json!({ "content": [{ "type": "text", "text": text }] }))

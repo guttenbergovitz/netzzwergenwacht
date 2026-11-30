@@ -10,20 +10,17 @@ use tokio::sync::watch;
 
 use super::{TuiError, status_label};
 
-/// Runs the crawl while translating scheduler progress into workbench events.
+/// Runs the shared scan while translating crawl progress into workbench events.
 ///
 /// The observer runs between acquisitions, so it reports work already done rather than
 /// an estimate of what is left: the discovery collector row shows completed pages against
 /// the configured bound, and each newly admitted URL appears in the target surface as queued.
-pub(super) async fn crawl_with_progress(
-    target: AuditTarget,
+pub(super) async fn scan_with_progress(
+    request: &crate::orchestration::ScanExecutionRequest,
     target_str: &str,
-    crawl_budget: crate::discovery::CrawlBudget,
-    budget: ExecutionBudget,
-    policy: TargetPolicy,
-    max_pages: usize,
     sink: &DiagnosticEventSink,
-) -> crate::discovery::CrawlSummary {
+) -> crate::orchestration::ScanExecutionResult {
+    let max_pages = request.crawl_budget.max_pages;
     let observer = |event: crate::discovery::CrawlProgressEvent| match event {
         crate::discovery::CrawlProgressEvent::Discovered { url, depth, source } => {
             sink.emit(
@@ -71,11 +68,7 @@ pub(super) async fn crawl_with_progress(
             );
         }
     };
-    crate::discovery::crawl(
-        crate::discovery::CrawlRequest::new(target, crawl_budget, budget, policy)
-            .with_observer(&observer),
-    )
-    .await
+    crate::orchestration::execute_scan_observed(request, &observer).await
 }
 
 /// Reports that the crawl finished, with the limitations it actually reached.
@@ -129,45 +122,41 @@ pub(super) fn emit_crawl_completion(
     }
 }
 
-/// Persists a completed crawl, reporting a failed write instead of hiding it.
+/// Persists a completed crawl within the audit deadline, reporting a failed write instead of
+/// hiding it.
 pub(super) async fn store_crawl_evidence(
     store_path: &std::path::Path,
     run_id: &str,
     application: &str,
     crawl: &crate::discovery::CrawlSummary,
+    deadline: tokio::time::Instant,
     sink: &DiagnosticEventSink,
 ) -> Result<(), TuiError> {
-    let record = crate::evidence_store::CrawlRecord {
+    let recorded_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    let stored = Box::pin(crate::orchestration::persist_crawl_run(
+        store_path,
         run_id,
         application,
-        summary: crawl,
-        recorded_at_unix_secs: std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs()),
-    };
-    let stored = Box::pin(async {
-        match crate::evidence_store::EvidenceStore::open(store_path).await {
-            Ok(store) => store.record_crawl(record).await,
-            Err(err) => Err(err),
-        }
-    })
+        crawl,
+        recorded_at,
+        Some(deadline),
+    ))
     .await;
-    match stored {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let error = TuiError::EvidenceNotStored {
-                path: store_path.to_path_buf(),
-                source: err,
-            };
-            sink.emit(
-                EventContext::new().with_target(application),
-                DiagnosticEventPayload::Warning {
-                    message: error.to_string(),
-                },
-            );
-            Err(error)
-        }
-    }
+    stored.map_err(|source| {
+        let error = TuiError::EvidenceNotStored {
+            path: store_path.to_path_buf(),
+            source,
+        };
+        sink.emit(
+            EventContext::new().with_target(application),
+            DiagnosticEventPayload::Warning {
+                message: error.to_string(),
+            },
+        );
+        error
+    })
 }
 
 /// Identifies one reconnaissance run by wall-clock instant, so two runs cannot collide.
@@ -225,25 +214,28 @@ pub(super) async fn run_reconnaissance_crawl(
             collector: CollectorId::Http,
         },
     );
-    let crawl_budget = crate::discovery::CrawlBudget {
-        max_pages: max_pages.max(1),
-        max_depth,
-        max_duration: budget.audit_timeout,
-    };
-    let mut crawl = crawl_with_progress(
+    // The workbench runs the same scan as `nzw scan`: shared deadline, conditional-request
+    // cache, crawl checkpoint and the optional browser sample.
+    let scan_request = crate::orchestration::ScanExecutionRequest {
         target,
-        &target_str,
-        crawl_budget,
-        budget,
+        crawl_budget: crate::discovery::CrawlBudget {
+            max_pages: max_pages.max(1),
+            max_depth,
+            max_duration: budget.audit_timeout,
+        },
+        exec_budget: budget,
         policy,
-        max_pages.max(1),
-        sink,
-    )
-    .await;
-
-    if enable_browser {
-        crate::discovery::sample_browser_on_crawl(&mut crawl, 3, budget, policy).await;
-    }
+        strategy: crate::discovery::CrawlStrategy::Http,
+        rule_selection: crate::analysis::RuleSelection::default(),
+        use_cache: true,
+        auto_instruments: false,
+        browser_sample: if enable_browser { 3 } else { 0 },
+        check_external: false,
+        evidence_dir: evidence_dir.clone(),
+    };
+    let scan = Box::pin(scan_with_progress(&scan_request, &target_str, sink)).await;
+    let audit_deadline = scan.audit_deadline;
+    let crawl = scan.summary;
 
     for page in &crawl.pages {
         sink.emit(
@@ -263,7 +255,15 @@ pub(super) async fn run_reconnaissance_crawl(
 
     let store_path = evidence_dir.join("evidence.db");
     let run_id = crawl_run_id();
-    let stored = store_crawl_evidence(&store_path, &run_id, &target_str, &crawl, sink).await;
+    let stored = store_crawl_evidence(
+        &store_path,
+        &run_id,
+        &target_str,
+        &crawl,
+        audit_deadline,
+        sink,
+    )
+    .await;
 
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let summary = format!(
