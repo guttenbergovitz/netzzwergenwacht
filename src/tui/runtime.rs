@@ -110,14 +110,116 @@ impl Default for TuiStartupOptions {
     }
 }
 
+/// Why a workbench operation failed.
+///
+/// The workbench shows these messages to the operator, so Display text is plain and names the
+/// file or stage involved. `Cancelled` is a distinct variant because an operator abort is not a
+/// failure of the diagnostic run.
+#[derive(Debug, thiserror::Error)]
+pub enum TuiError {
+    /// A report file could not be read.
+    #[error("failed to read report {}: {source}", path.display())]
+    ReadReport {
+        /// File that was requested.
+        path: PathBuf,
+        /// Operating-system error.
+        source: io::Error,
+    },
+    /// The file parsed as JSON but matches no known report schema.
+    #[error(
+        "{} is not a valid AuditReport, InvestigationReport, or PatrolReport JSON document",
+        path.display()
+    )]
+    UnrecognisedReport {
+        /// File that was requested.
+        path: PathBuf,
+    },
+    /// An audit history file could not be loaded.
+    #[error("failed to load history {}: {source}", path.display())]
+    LoadHistory {
+        /// File that was requested.
+        path: PathBuf,
+        /// Persistence error.
+        source: persistence::PersistenceError,
+    },
+    /// There is no completed audit report to save.
+    #[error("no completed audit report available to save")]
+    NoReportToSave,
+    /// The destination directory could not be created.
+    #[error("failed to create directory {}: {source}", path.display())]
+    CreateDirectory {
+        /// Directory that was requested.
+        path: PathBuf,
+        /// Operating-system error.
+        source: io::Error,
+    },
+    /// The HTML report could not be written.
+    #[error("failed to write HTML report to {}: {source}", path.display())]
+    WriteHtml {
+        /// File that was requested.
+        path: PathBuf,
+        /// Operating-system error.
+        source: io::Error,
+    },
+    /// The report could not be appended to the history file.
+    #[error("failed to save report to {}: {source}", path.display())]
+    SaveReport {
+        /// File that was requested.
+        path: PathBuf,
+        /// Persistence error.
+        source: persistence::PersistenceError,
+    },
+    /// The startup URL was rejected.
+    #[error("invalid target URL '{raw}': {source}")]
+    InvalidTarget {
+        /// URL as the operator typed it.
+        raw: String,
+        /// Validation error.
+        source: TargetError,
+    },
+    /// The target policy refused the run.
+    #[error("target blocked by policy: {0}")]
+    TargetBlocked(#[source] TargetError),
+    /// The operator cancelled the run.
+    #[error("cancelled by operator before {stage}")]
+    Cancelled {
+        /// Stage that had not started yet.
+        stage: &'static str,
+    },
+    /// Reconnaissance evidence could not be retained.
+    #[error("reconnaissance evidence not stored at {}: {source}", path.display())]
+    EvidenceNotStored {
+        /// Store location.
+        path: PathBuf,
+        /// Store error.
+        source: crate::evidence_store::StoreError,
+    },
+    /// Agentic investigation was requested without a model for `KommandantZwerg`.
+    #[error(
+        "agentic investigation needs a model configured for KommandantZwerg; set a provider and model in the Launcher, or provide a configuration file. No model was substituted."
+    )]
+    NoInvestigationModel,
+    /// Drawing a frame failed.
+    #[error("render failed: {0}")]
+    Render(#[source] io::Error),
+    /// A view panicked while drawing a frame.
+    #[error("render panicked: {message}")]
+    RenderPanicked {
+        /// Panic payload text.
+        message: String,
+    },
+}
+
 /// Loads an offline JSON report (`AuditReport`, `InvestigationReport`, or `PatrolReport`) into [`DiagnosticArtefacts`].
 ///
 /// # Errors
 ///
 /// Returns an error string if the file cannot be read or does not match any known report schema.
-pub fn load_offline_report(path: &Path) -> Result<DiagnosticArtefacts, String> {
-    let raw = std::fs::read_to_string(path)
-        .map_err(|err| format!("failed to read report {}: {err}", path.display()))?;
+pub fn load_offline_report(path: &Path) -> Result<DiagnosticArtefacts, TuiError> {
+    let raw = std::fs::read_to_string(path).map_err(|source| TuiError::ReadReport {
+        path: path.to_path_buf(),
+        source,
+    })?;
 
     if let Ok(audit_report) = serde_json::from_str::<AuditReport>(&raw) {
         return Ok(DiagnosticArtefacts {
@@ -170,10 +272,9 @@ pub fn load_offline_report(path: &Path) -> Result<DiagnosticArtefacts, String> {
         });
     }
 
-    Err(format!(
-        "{} is not a valid AuditReport, InvestigationReport, or PatrolReport JSON document",
-        path.display()
-    ))
+    Err(TuiError::UnrecognisedReport {
+        path: path.to_path_buf(),
+    })
 }
 
 /// Loads a JSONL audit history file into [`DiagnosticArtefacts`] and computes the latest regression diff.
@@ -181,9 +282,11 @@ pub fn load_offline_report(path: &Path) -> Result<DiagnosticArtefacts, String> {
 /// # Errors
 ///
 /// Returns an error string if the history file cannot be read or parsed.
-pub fn load_offline_history(path: &Path) -> Result<DiagnosticArtefacts, String> {
-    let reports = persistence::load_reports(path)
-        .map_err(|err| format!("failed to load history {}: {err}", path.display()))?;
+pub fn load_offline_history(path: &Path) -> Result<DiagnosticArtefacts, TuiError> {
+    let reports = persistence::load_reports(path).map_err(|source| TuiError::LoadHistory {
+        path: path.to_path_buf(),
+        source,
+    })?;
     let latest = reports.last().cloned();
     let target = latest.as_ref().map_or_else(
         || String::from("https://example.org"),
@@ -216,11 +319,11 @@ pub fn load_offline_history(path: &Path) -> Result<DiagnosticArtefacts, String> 
 /// # Errors
 ///
 /// Returns an error string if no report is available in state or if writing to disk fails.
-pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, String> {
+pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, TuiError> {
     let report = state
         .audit_report
         .as_ref()
-        .ok_or_else(|| String::from("no completed audit report available to save"))?;
+        .ok_or(TuiError::NoReportToSave)?;
     let is_html = path
         .extension()
         .and_then(|e| e.to_str())
@@ -229,16 +332,22 @@ pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, Str
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| format!("failed to create directory {}: {err}", parent.display()))?;
+            std::fs::create_dir_all(parent).map_err(|source| TuiError::CreateDirectory {
+                path: parent.to_path_buf(),
+                source,
+            })?;
         }
         let assessment = crate::analysis::assessment::assess_audit_report(report);
         let html = crate::report_html::render_audit_html(report, &assessment);
-        std::fs::write(path, html)
-            .map_err(|err| format!("failed to write HTML report to {}: {err}", path.display()))?;
+        std::fs::write(path, html).map_err(|source| TuiError::WriteHtml {
+            path: path.to_path_buf(),
+            source,
+        })?;
     } else {
-        persistence::append_report(path, report)
-            .map_err(|err| format!("failed to save report to {}: {err}", path.display()))?;
+        persistence::append_report(path, report).map_err(|source| TuiError::SaveReport {
+            path: path.to_path_buf(),
+            source,
+        })?;
     }
     Ok(path.to_path_buf())
 }
@@ -248,7 +357,9 @@ pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, Str
 /// # Errors
 ///
 /// Returns an error string if an explicitly requested `--report`, `--history`, or startup URL fails validation.
-pub fn initialize_state(options: &TuiStartupOptions) -> Result<(AppState, Vec<AppEffect>), String> {
+pub fn initialize_state(
+    options: &TuiStartupOptions,
+) -> Result<(AppState, Vec<AppEffect>), TuiError> {
     let theme_mode = options
         .theme_mode
         .unwrap_or_else(ThemeMode::detect_from_env);
@@ -306,8 +417,12 @@ pub fn initialize_state(options: &TuiStartupOptions) -> Result<(AppState, Vec<Ap
     }
 
     if let Some(raw_target) = &options.target {
-        let validated = parse_target_with_policy(raw_target, options.policy)
-            .map_err(|err| format!("invalid target URL '{raw_target}': {err}"))?;
+        let validated = parse_target_with_policy(raw_target, options.policy).map_err(|source| {
+            TuiError::InvalidTarget {
+                raw: raw_target.clone(),
+                source,
+            }
+        })?;
         state.launcher.open = false;
         state.lifecycle = RunLifecycleState::Running;
         validated.as_str().clone_into(&mut state.target_url);
@@ -337,7 +452,7 @@ fn parse_target_with_policy(raw: &str, policy: TargetPolicy) -> Result<AuditTarg
 struct ActiveBackgroundTask {
     handle: JoinHandle<()>,
     event_rx: DiagnosticEventReceiver,
-    result_rx: mpsc::Receiver<Result<DiagnosticArtefacts, String>>,
+    result_rx: mpsc::Receiver<Result<DiagnosticArtefacts, TuiError>>,
     /// Cooperative cancellation token observed by the background runner.
     cancel: watch::Sender<bool>,
     /// Deadline after which the runtime stops waiting for a cooperative shutdown.
@@ -365,7 +480,7 @@ impl ActiveBackgroundTask {
 #[allow(clippy::too_many_lines)]
 /// Renders one frame, converting a view-layer panic into an error instead of an
 /// abort so the operator sees which subsystem failed.
-fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(), String> {
+fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(), TuiError> {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         session
             .terminal_mut()
@@ -373,14 +488,14 @@ fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(),
             .map(|_| ())
     }));
     match outcome {
-        Ok(result) => result.map_err(|err| format!("render failed: {err}")),
+        Ok(result) => result.map_err(TuiError::Render),
         Err(payload) => {
             let message = payload
                 .downcast_ref::<&str>()
                 .map(|text| (*text).to_owned())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            Err(format!("render panicked: {message}"))
+            Err(TuiError::RenderPanicked { message })
         }
     }
 }
@@ -394,7 +509,7 @@ fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(),
 #[allow(clippy::too_many_lines)]
 pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
     let (mut state, initial_effects) = initialize_state(&options)
-        .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
 
     let mut session = TerminalSession::enter()?;
     if let Ok(size) = session.terminal_mut().size() {
@@ -492,7 +607,10 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
                 }
                 AppEffect::SaveReport(path) => {
                     let res = save_current_report(&state, &path);
-                    let follow_up = reduce(&mut state, AppAction::ReportSaved(res));
+                    let follow_up = reduce(
+                        &mut state,
+                        AppAction::ReportSaved(res.map_err(|err| err.to_string())),
+                    );
                     pending_effects.extend(follow_up);
                 }
                 AppEffect::Quit => {
@@ -582,7 +700,7 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
                     active_task = None;
                 }
                 Ok(Err(err_msg)) => {
-                    let effs = reduce(&mut state, AppAction::RunFailed(err_msg));
+                    let effs = reduce(&mut state, AppAction::RunFailed(err_msg.to_string()));
                     pending_effects.extend(effs);
                     active_task = None;
                 }
@@ -678,7 +796,7 @@ pub async fn execute_diagnostic_run(
     budget: ExecutionBudget,
     objective: String,
     sink: DiagnosticEventSink,
-) -> Result<DiagnosticArtefacts, String> {
+) -> Result<DiagnosticArtefacts, TuiError> {
     let (_cancel, cancel_rx) = watch::channel(false);
     let store = crate::credentials::SessionCredentialStore::new();
     let router: Arc<dyn crate::intelligence::ProviderRouter> = Arc::new(
@@ -776,11 +894,10 @@ pub async fn execute_diagnostic_run_cancellable(
     cancel: watch::Receiver<bool>,
     memory_dir: &Path,
     router: Arc<dyn crate::intelligence::ProviderRouter>,
-) -> Result<DiagnosticArtefacts, String> {
+) -> Result<DiagnosticArtefacts, TuiError> {
     let start = Instant::now();
     let target_str = spec.target.as_str().to_owned();
-    let target = AuditTarget::parse(&target_str, policy)
-        .map_err(|err| format!("target blocked by policy: {err}"))?;
+    let target = AuditTarget::parse(&target_str, policy).map_err(TuiError::TargetBlocked)?;
 
     sink.emit(
         EventContext::new().with_target(&target_str),
@@ -793,13 +910,15 @@ pub async fn execute_diagnostic_run_cancellable(
     match spec.mode {
         DiagnosticRunMode::DeterministicCheck | DiagnosticRunMode::OfflineExploration => {
             if *cancel.borrow() {
-                return Err(String::from("cancelled by operator before acquisition"));
+                return Err(TuiError::Cancelled {
+                    stage: "acquisition",
+                });
             }
             let snapshot =
                 collect_snapshot_with_events(&target, &spec, &budget, policy, &sink).await;
 
             if *cancel.borrow() {
-                return Err(String::from("cancelled by operator before analysis"));
+                return Err(TuiError::Cancelled { stage: "analysis" });
             }
             let report = analysis::run_all_with_events(&snapshot, &sink);
             let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -845,15 +964,15 @@ pub async fn execute_diagnostic_run_cancellable(
         }
         DiagnosticRunMode::AgenticInvestigation => {
             if *cancel.borrow() {
-                return Err(String::from("cancelled by operator before investigation"));
+                return Err(TuiError::Cancelled {
+                    stage: "investigation",
+                });
             }
             if router
                 .resolve_for_dwarf(crate::brigade::DwarfId::Kommandant)
                 .is_none()
             {
-                return Err(String::from(
-                    "agentic investigation needs a model configured for KommandantZwerg; set a provider and model in the Launcher, or provide a configuration file. No model was substituted.",
-                ));
+                return Err(TuiError::NoInvestigationModel);
             }
             let backend = Arc::new(LiveDiagnosticBackend);
             let inv_budget = InvestigationBudget::default();
@@ -885,7 +1004,7 @@ pub async fn execute_diagnostic_run_cancellable(
         }
         DiagnosticRunMode::AutonomousPatrol => {
             if *cancel.borrow() {
-                return Err(String::from("cancelled by operator before patrol"));
+                return Err(TuiError::Cancelled { stage: "patrol" });
             }
             sink.emit(
                 EventContext::new()
@@ -1125,7 +1244,7 @@ async fn store_crawl_evidence(
     application: &str,
     crawl: &crate::discovery::CrawlSummary,
     sink: &DiagnosticEventSink,
-) -> Result<(), String> {
+) -> Result<(), TuiError> {
     let record = crate::evidence_store::CrawlRecord {
         run_id,
         application,
@@ -1144,17 +1263,17 @@ async fn store_crawl_evidence(
     match stored {
         Ok(()) => Ok(()),
         Err(err) => {
-            let message = format!(
-                "reconnaissance evidence not stored at {}: {err}",
-                store_path.display()
-            );
+            let error = TuiError::EvidenceNotStored {
+                path: store_path.to_path_buf(),
+                source: err,
+            };
             sink.emit(
                 EventContext::new().with_target(application),
                 DiagnosticEventPayload::Warning {
-                    message: message.clone(),
+                    message: error.to_string(),
                 },
             );
-            Err(message)
+            Err(error)
         }
     }
 }
@@ -1192,7 +1311,7 @@ async fn run_reconnaissance_crawl(
     start: Instant,
     cancel: &watch::Receiver<bool>,
     sink: &DiagnosticEventSink,
-) -> Result<DiagnosticArtefacts, String> {
+) -> Result<DiagnosticArtefacts, TuiError> {
     let CrawlRequest {
         target,
         target_str,
@@ -1204,7 +1323,7 @@ async fn run_reconnaissance_crawl(
         enable_browser,
     } = request;
     if *cancel.borrow() {
-        return Err(String::from("cancelled by operator before crawl"));
+        return Err(TuiError::Cancelled { stage: "crawl" });
     }
     sink.emit(
         EventContext::new()

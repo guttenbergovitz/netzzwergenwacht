@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Replaced `Result<_, String>` with typed errors at module boundaries: `AdapterError`, `CollectionError`, `SourceUnavailable`, `IgnoreFileError`, `CredentialError`, `PersistError`, `ProviderError`, `SynthesisError`, `PortfolioError` and `TuiError`. Display text is unchanged. `TuiError::Cancelled` and `TuiError::NoInvestigationModel` let callers and tests match on the cause. Errors still cross the TUI action boundary as operator-visible text.
+
 - Split the 2,700-line `main.rs` into `cli::{args, output, exit, admin, scan, check, batch, patrol, investigate, report, tui}`. Subcommands are now clap `Args` structs and `main` only parses and dispatches. Command-line grammar, output and exit codes are unchanged (help text verified identical for every subcommand). Scan rendering is a pure function (`cli::output::render_scan`).
 
 - Persisted page validators are exposed as `discovery::HttpValidators { etag, last_modified }` instead of an unnamed `(Option<String>, Option<String>)` tuple.

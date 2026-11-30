@@ -114,8 +114,11 @@ pub enum AppAction {
     /// Background diagnostic run finished and delivered its authoritative artefacts.
     RunFinished(Box<crate::tui::state::DiagnosticArtefacts>),
     /// Background diagnostic run failed with a terminal error message.
+    ///
+    /// Actions are cloned, compared and logged by the reducer, so failures cross this boundary
+    /// as the operator-visible text of a `TuiError` rather than as the typed error itself.
     RunFailed(String),
-    /// Background report save completed.
+    /// Background report save completed; the error is operator-visible text (see `RunFailed`).
     ReportSaved(Result<PathBuf, String>),
     /// A connection test finished with an explicit outcome.
     ConnectionTested(crate::intelligence::ConnectionOutcome),

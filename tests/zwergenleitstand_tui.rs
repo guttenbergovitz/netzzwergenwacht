@@ -16,7 +16,7 @@ use netzzwergenwacht::events::{
 use netzzwergenwacht::persistence;
 use netzzwergenwacht::tui::{
     AppAction, AppEffect, AppState, DiagnosticArtefacts, EvidenceCategory, GlyphSet, RunLaunchSpec,
-    RunLifecycleState, ThemeMode, UserAction, WorkbenchView, execute_diagnostic_run,
+    RunLifecycleState, ThemeMode, TuiError, UserAction, WorkbenchView, execute_diagnostic_run,
     execute_diagnostic_run_cancellable, load_offline_history, load_offline_report, reduce, render,
     save_current_report,
 };
@@ -556,7 +556,7 @@ async fn cancelled_run_stops_before_acquisition() {
 
     let error = outcome.expect_err("a pre-cancelled run must not complete");
     assert!(
-        error.contains("cancelled by operator"),
+        matches!(error, TuiError::Cancelled { .. }),
         "unexpected cancellation error: {error}"
     );
 }
@@ -644,7 +644,7 @@ async fn agentic_investigation_without_a_kommandant_model_fails_explicitly() {
 
     let error = outcome.expect_err("an unconfigured agentic run must not start");
     assert!(
-        error.contains("needs a model configured for KommandantZwerg"),
+        matches!(error, TuiError::NoInvestigationModel),
         "unexpected error: {error}"
     );
 }
