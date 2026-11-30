@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- The security analyser no longer parses the HTML body a second time or lowercases a copy of it, which cuts bytes allocated by about 30 percent for a source-only audit (measured, see `docs/evaluation/allocation-profile.md`). The cross-origin refresh indicator now considers only the first `<meta http-equiv="refresh">`.
+
 - The MCP server rejects requests that declare a JSON-RPC version other than `2.0` (error `-32600`); requests that omit `jsonrpc` are still accepted. This removes the last `#[allow(dead_code)]` on the request type.
 
 - Aligned Rust identifiers and documentation with en-GB (`VisualArtefactEvidence`, `query_visual_artefacts`, `initialise_state`, `centred_rect`). Wire names are unchanged: the serialised field `visual_artifacts`, the agent tool name `query_visual_artifacts`, the model JSON key `visual_artifacts_cited` and the `artifacts` key of the query page keep their spelling through `#[serde(rename)]`, and a test pins the field.

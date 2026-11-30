@@ -734,3 +734,30 @@ fn testssl_outcome_maps_skipped_failed_passed_and_findings() {
     assert_eq!(findings[0].severity, Severity::High);
     assert!(matches!(checks[0], CheckStatus::Failed { .. }));
 }
+
+#[test]
+fn integrity_indicators_ignore_case_and_same_origin_refresh() {
+    let mut snap = snapshot_with_headers(
+        "https://example.com/",
+        vec![("content-type", "text/html; charset=utf-8")],
+    );
+    if let CollectorOutcome::Captured { data } = &mut snap.http {
+        data.body_text = r#"<html><head>
+            <meta http-equiv="Refresh" content="5; URL=https://example.com/next">
+        </head><body>
+            <iframe src="/pixel" width="0" height="0"></iframe>
+            <script>EVAL(ATOB("x"));</script>
+        </body></html>"#
+            .to_owned();
+        data.body_bytes = data.body_text.len();
+    }
+    let res = analyse(&snap);
+    let finding = res
+        .findings
+        .iter()
+        .find(|f| f.rule_id.as_str() == RULE_INLINE_INJECTION_INDICATORS)
+        .expect("expected inline indicator finding");
+    assert!(finding.summary.contains("obfuscated_inline_eval_decode"));
+    assert!(finding.summary.contains("hidden_or_zero_size_iframe"));
+    assert!(!finding.summary.contains("cross_origin_meta_refresh"));
+}

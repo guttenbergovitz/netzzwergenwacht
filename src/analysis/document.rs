@@ -361,6 +361,8 @@ pub struct DocumentObservations {
     pub author_or_date_signal: Option<&'static str>,
     /// Count of `<iframe>` elements lacking a `sandbox` attribute.
     pub iframes_without_sandbox: usize,
+    /// Count of `<iframe>` elements hidden by inline style or declared with zero width or height.
+    pub hidden_or_zero_size_iframes: usize,
     /// Count of RSS/Atom/JSON feed autodiscovery `<link rel="alternate">` elements.
     pub feed_links_count: usize,
     /// Count of non-background `<video>` elements lacking `controls` or `poster`.
@@ -432,6 +434,23 @@ impl DocumentObservations {
 
         obs
     }
+}
+
+/// `true` when an `<iframe>` is hidden by inline style or declared with zero width or height.
+fn is_hidden_or_zero_size_iframe(el: &scraper::ElementRef<'_>) -> bool {
+    let style = el
+        .value()
+        .attr("style")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .replace(' ', "");
+    let width = el.value().attr("width").unwrap_or_default().trim();
+    let height = el.value().attr("height").unwrap_or_default().trim();
+    style.contains("display:none")
+        || style.contains("visibility:hidden")
+        || style.contains("opacity:0")
+        || width == "0"
+        || height == "0"
 }
 
 fn first_meta_attr_ci(
@@ -617,6 +636,9 @@ fn extract_wave5_observations(doc: &Html, obs: &mut DocumentObservations) {
         for el in doc.select(&iframe_sel) {
             if el.value().attr("sandbox").is_none() {
                 obs.iframes_without_sandbox += 1;
+            }
+            if is_hidden_or_zero_size_iframe(&el) {
+                obs.hidden_or_zero_size_iframes += 1;
             }
         }
     }

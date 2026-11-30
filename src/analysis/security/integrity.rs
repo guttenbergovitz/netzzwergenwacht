@@ -1,5 +1,6 @@
 //! Site integrity indicators: user-agent divergence and inline injection.
 
+use crate::analysis::document::DocumentObservations;
 use crate::analysis::header_value;
 use crate::domain::{
     CheckStatus, CollectorOutcome, Confidence, EvidenceLevel, EvidenceRef, EvidenceSnapshot,
@@ -101,6 +102,7 @@ pub(super) fn check_site_integrity_ua_divergence(
 /// phishing, or malicious verdicts.
 pub(super) fn check_site_integrity_inline_indicators(
     http: &HttpEvidence,
+    obs: Option<&DocumentObservations>,
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
@@ -120,7 +122,16 @@ pub(super) fn check_site_integrity_inline_indicators(
         return;
     }
 
-    let indicators = collect_inline_integrity_indicators(http);
+    // The shared parse is reused when present; parsing the body again is only the fallback for
+    // callers that run the analyser without a document.
+    let owned;
+    let doc = if let Some(doc) = obs {
+        doc
+    } else {
+        owned = DocumentObservations::from_html(&http.body_text);
+        &owned
+    };
+    let indicators = collect_inline_integrity_indicators(http, doc);
     if indicators.is_empty() {
         checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
@@ -162,59 +173,55 @@ pub(super) fn check_site_integrity_inline_indicators(
     checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
-/// Collects passive site-integrity indicator labels from `http.body_text`.
-pub(super) fn collect_inline_integrity_indicators(http: &HttpEvidence) -> Vec<&'static str> {
-    let lower = http.body_text.to_ascii_lowercase();
+/// `true` when `haystack` contains `needle` (given in lower case), ignoring ASCII case.
+///
+/// Scans the bytes in place so a megabyte-sized body is not copied just to lowercase it.
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Collects passive site-integrity indicator labels from the response and its parsed document.
+///
+/// The document is the shared parse, not a second one. Only the first
+/// `<meta http-equiv="refresh">` is considered, which is the one a browser acts on.
+pub(super) fn collect_inline_integrity_indicators(
+    http: &HttpEvidence,
+    doc: &DocumentObservations,
+) -> Vec<&'static str> {
     let mut indicators = Vec::new();
 
-    if lower.contains("eval(atob(")
-        || lower.contains("function(atob(")
-        || lower.contains("eval(unescape(")
-        || lower.contains("document.write(unescape(")
+    if [
+        "eval(atob(",
+        "function(atob(",
+        "eval(unescape(",
+        "document.write(unescape(",
+    ]
+    .iter()
+    .any(|needle| contains_ignore_ascii_case(&http.body_text, needle))
     {
         indicators.push("obfuscated_inline_eval_decode");
     }
 
-    let doc = scraper::Html::parse_document(&http.body_text);
-    if let Ok(iframe_sel) = scraper::Selector::parse("iframe") {
-        let has_hidden_iframe = doc.select(&iframe_sel).any(|el| {
-            let style = el
-                .value()
-                .attr("style")
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .replace(' ', "");
-            let width = el.value().attr("width").unwrap_or_default().trim();
-            let height = el.value().attr("height").unwrap_or_default().trim();
-            style.contains("display:none")
-                || style.contains("visibility:hidden")
-                || style.contains("opacity:0")
-                || width == "0"
-                || height == "0"
-        });
-        if has_hidden_iframe {
-            indicators.push("hidden_or_zero_size_iframe");
-        }
+    if doc.hidden_or_zero_size_iframes > 0 {
+        indicators.push("hidden_or_zero_size_iframe");
     }
 
     let origin_host = url::Url::parse(&http.final_url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
-    if let Ok(meta_sel) = scraper::Selector::parse("meta[http-equiv]") {
-        let has_cross_origin_refresh = doc.select(&meta_sel).any(|el| {
-            let equiv = el.value().attr("http-equiv").unwrap_or_default();
-            if !equiv.eq_ignore_ascii_case("refresh") {
-                return false;
-            }
-            let content = el.value().attr("content").unwrap_or_default();
-            extract_meta_refresh_url(content)
-                .and_then(|u| url::Url::parse(&u).ok())
-                .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-                .is_some_and(|host| origin_host.as_deref() != Some(host.as_str()))
-        });
-        if has_cross_origin_refresh {
-            indicators.push("cross_origin_meta_refresh");
-        }
+    let has_cross_origin_refresh = doc
+        .meta_refresh
+        .as_deref()
+        .and_then(extract_meta_refresh_url)
+        .and_then(|u| url::Url::parse(&u).ok())
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| origin_host.as_deref() != Some(host.as_str()));
+    if has_cross_origin_refresh {
+        indicators.push("cross_origin_meta_refresh");
     }
 
     indicators

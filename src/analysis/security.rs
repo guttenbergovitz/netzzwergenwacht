@@ -370,7 +370,7 @@ pub fn analyse_with_document(
     check_debug_headers(http, &mut findings, &mut checks);
     check_source_map_exposure(http, &mut findings, &mut checks);
     check_site_integrity_ua_divergence(snapshot, &mut findings, &mut checks);
-    check_site_integrity_inline_indicators(http, &mut findings, &mut checks);
+    check_site_integrity_inline_indicators(http, obs, &mut findings, &mut checks);
 
     if let Some(doc) = obs {
         check_mixed_content(http, uses_https, doc, &mut findings, &mut checks);

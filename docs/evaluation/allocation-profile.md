@@ -51,3 +51,20 @@ Breakdown at 1 MiB:
    Decision: go, tracked as a separate bead.
 3. `.clone()` counts in source (about 550) are not a useful proxy. The only clone examined here is
    small, and the large costs come from parsing and string copies of the whole body.
+
+## After removing the second parse
+
+`security/integrity.rs` now reads the shared `DocumentObservations` (a new
+`hidden_or_zero_size_iframes` count and the existing `meta_refresh`) and scans the body for the
+decode patterns in place, without lowercasing a copy. Same page, same method:
+
+| Body | `run_all` | Allocations | Bytes allocated | Change in bytes |
+| --- | --- | --- | --- | --- |
+| 100 KiB | 7 ms | 16,069 | 5.8 MB | -31 % |
+| 1 MiB | 76 ms | 125,616 | 50.3 MB | -30 % |
+| 5 MiB | 360 ms | 622,354 | 312.5 MB | -34 % |
+
+`security::analyse_with_document` at 1 MiB went from 21.9 MB (34,649 allocations) to 0.1 MB
+(10,460). Times vary between runs and machines; the byte and allocation counts are the stable
+figures. One behavioural difference: only the first `<meta http-equiv="refresh">` is judged, the
+one a browser acts on, where the old code flagged any cross-origin refresh element.
