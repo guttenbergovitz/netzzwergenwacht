@@ -90,6 +90,7 @@ fn scan_html_renders_systemic_clusters_and_coverage() {
         max_pages: 50,
         max_depth: 3,
         complete: true,
+        deadline_reached: false,
         resources: ResourceCoverage {
             discovered_resources: 5,
             fetched_resources: 4,

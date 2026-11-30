@@ -111,6 +111,9 @@ pub enum StoreError {
     /// The store path could not be prepared.
     #[error("evidence store path is not usable: {0}")]
     Path(String),
+    /// The operation did not finish before the caller's deadline.
+    #[error("evidence store operation exceeded the audit deadline")]
+    TimedOut,
 }
 
 impl From<turso::Error> for StoreError {
@@ -344,6 +347,7 @@ fn audit_report_to_summary(
             max_pages: 1,
             max_depth: 0,
             complete: analysed_urls == 1,
+            deadline_reached: false,
             resources: ResourceCoverage::default(),
         },
         resources: Vec::new(),

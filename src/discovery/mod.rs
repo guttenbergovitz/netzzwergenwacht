@@ -355,6 +355,12 @@ pub struct CrawlCoverage {
     pub max_depth: usize,
     /// Whether the crawl acquired every URL it discovered.
     pub complete: bool,
+    /// Whether acquisition stopped because the crawl deadline expired.
+    ///
+    /// Kept apart from `complete` so a report can say *why* coverage is partial: a time
+    /// limit and a page bound call for different follow-ups.
+    #[serde(default)]
+    pub deadline_reached: bool,
     /// Subresource accounting for this crawl, kept separate because a page-level bound and a
     /// resource-level bound are different limitations.
     #[serde(default)]

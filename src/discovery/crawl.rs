@@ -53,6 +53,9 @@ struct CrawlRun<'a> {
     run_id: Option<&'a str>,
     started: Instant,
     crawl_deadline: tokio::time::Instant,
+    /// Last moment any crawl work, including checkpoint I/O after acquisition stopped, may run.
+    /// It is the later of the crawl deadline and the execution budget's audit timeout.
+    hard_deadline: tokio::time::Instant,
     global_limit: usize,
     per_origin_limit: usize,
     effective_limit: usize,
@@ -135,6 +138,8 @@ impl<'a> CrawlRun<'a> {
             run_id,
             started,
             crawl_deadline: tokio::time::Instant::from_std(started) + crawl_budget.max_duration,
+            hard_deadline: tokio::time::Instant::from_std(started)
+                + crawl_budget.max_duration.max(exec_budget.audit_timeout),
             global_limit,
             per_origin_limit: global_limit.clamp(1, MAX_PER_ORIGIN),
             effective_limit: global_limit,
@@ -178,7 +183,13 @@ impl<'a> CrawlRun<'a> {
         // would present a cold restart as if nothing had ever been saved.
         let restored_checkpoint = match self.store {
             Some(evidence_store) => {
-                match evidence_store.load_checkpoint(self.seed.as_str()).await {
+                let load = tokio::time::timeout_at(
+                    self.hard_deadline,
+                    evidence_store.load_checkpoint(self.seed.as_str()),
+                )
+                .await
+                .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut));
+                match load {
                     Ok(checkpoint) => checkpoint,
                     Err(error) => {
                         tracing::warn!(%error, self.seed = self.seed.as_str(), "crawl checkpoint unreadable; starting cold");
@@ -670,6 +681,21 @@ impl<'a> CrawlRun<'a> {
         self.recovery_errors.push(message);
     }
 
+    /// Saves a checkpoint, giving up at the hard deadline so a stalled database can never hold
+    /// the crawl, and with it the collected evidence, past the audit budget.
+    async fn save_checkpoint_bounded(
+        &self,
+        evidence_store: &crate::evidence_store::EvidenceStore,
+        checkpoint: &crate::evidence_store::CrawlCheckpoint,
+    ) -> Result<(), crate::evidence_store::StoreError> {
+        tokio::time::timeout_at(
+            self.hard_deadline,
+            evidence_store.save_checkpoint(checkpoint),
+        )
+        .await
+        .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut))
+    }
+
     /// Saves a progress checkpoint every tenth completed page.
     async fn checkpoint_progress(&mut self) {
         if let Some(evidence_store) = self.store
@@ -697,7 +723,7 @@ impl<'a> CrawlRun<'a> {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
             };
-            if let Err(error) = evidence_store.save_checkpoint(&cp).await {
+            if let Err(error) = self.save_checkpoint_bounded(evidence_store, &cp).await {
                 self.record_recovery_error(format!("failed to persist crawl checkpoint: {error}"));
             }
         }
@@ -763,7 +789,7 @@ impl<'a> CrawlRun<'a> {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
                 };
-                if let Err(error) = evidence_store.save_checkpoint(&cp).await {
+                if let Err(error) = self.save_checkpoint_bounded(evidence_store, &cp).await {
                     self.record_recovery_error(format!(
                         "failed to persist crawl checkpoint: {error}"
                     ));
@@ -981,6 +1007,7 @@ impl<'a> CrawlRun<'a> {
             max_pages: self.crawl_budget.max_pages,
             max_depth: self.crawl_budget.max_depth,
             complete,
+            deadline_reached: self.deadline_reached,
             resources: resource_coverage,
         }
     }
@@ -1005,16 +1032,26 @@ impl<'a> CrawlRun<'a> {
                 .min(std::time::Duration::from_secs(10)),
             ..self.exec_budget
         };
-        let origin_probes = crate::collection::ProbeCollector::default()
-            .collect_origin_probes(&self.seed, self.policy, &probe_budget, &[])
-            .await;
+        // The probes must not outlive the audit: past the hard deadline they are reported as
+        // not collected, and the site rules that need them mark themselves unavailable.
+        let origin_probes = tokio::time::timeout_at(
+            self.hard_deadline,
+            crate::collection::ProbeCollector::default().collect_origin_probes(
+                &self.seed,
+                self.policy,
+                &probe_budget,
+                &[],
+            ),
+        )
+        .await
+        .ok();
 
         let graph = ApplicationGraph::from_pages(&self.graph_inputs, complete);
         let mut graph_results = crate::analysis::graph::analyse_with_site_evidence(
             &graph,
             Some(&self.robots_evidence),
             &self.sitemap_evidences,
-            Some(&origin_probes),
+            origin_probes.as_ref(),
         );
         if !resource_observations.is_empty() {
             let resource_coverage_complete = complete

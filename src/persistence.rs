@@ -625,6 +625,7 @@ mod tests {
                 max_pages: 10,
                 max_depth: 2,
                 complete: true,
+                deadline_reached: false,
                 resources: crate::discovery::ResourceCoverage::default(),
             },
             budget_exhausted: false,

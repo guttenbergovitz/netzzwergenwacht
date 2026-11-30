@@ -95,27 +95,6 @@ fn remaining_until(deadline: Instant) -> Option<Duration> {
     if rem.is_zero() { None } else { Some(rem) }
 }
 
-/// Placeholder summary when the outer deadline fired before the crawl returned anything.
-///
-/// It is marked `budget_exhausted` and carries no pages, so it can never read as a complete
-/// result. Recovering committed partial evidence instead is tracked under the deadline work.
-fn empty_summary_after_deadline(seed: AuditTarget) -> CrawlSummary {
-    CrawlSummary {
-        seed,
-        pages: Vec::new(),
-        systemic_issues: Vec::new(),
-        budget_exhausted: true,
-        graph_results: Vec::new(),
-        coverage: crate::discovery::CrawlCoverage::default(),
-        resources: Vec::new(),
-        page_resources: Vec::new(),
-        analysis_totals: Vec::new(),
-        page_diagnostics: Vec::new(),
-        page_validators: Vec::new(),
-        recovery_errors: Vec::new(),
-    }
-}
-
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
@@ -145,30 +124,29 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
         http_timeout: req.exec_budget.http_timeout.min(crawl_cap),
         ..req.exec_budget
     };
-    let mut summary = if let Ok(summary) = timeout_at(
-        deadline,
-        crawl({
-            let request = CrawlRequest::new(
-                req.target.clone(),
-                bounded_crawl_budget,
-                bounded_exec_budget,
-                req.policy,
-            )
-            .with_cache(&known_validators, &prior_cache)
-            .with_strategy(req.strategy);
-            match checkpoint_store.as_ref() {
-                Some(store) => request.with_checkpoint(store, None),
-                None => request,
-            }
-        }),
-    )
-    .await
-    {
-        summary
-    } else {
+    // The crawl bounds itself: acquisition stops at its own deadline and checkpoint I/O at
+    // `bounded_exec_budget.audit_timeout`, both inside `deadline`. It is therefore not wrapped
+    // in an outer timeout, which would drop everything collected so far.
+    // ponytail: post-acquisition analysis is CPU work bounded by `max_pages`, not by the clock;
+    // if profiling shows it can overrun the headroom, give it an explicit time slice.
+    let mut summary = crawl({
+        let request = CrawlRequest::new(
+            req.target.clone(),
+            bounded_crawl_budget,
+            bounded_exec_budget,
+            req.policy,
+        )
+        .with_cache(&known_validators, &prior_cache)
+        .with_strategy(req.strategy);
+        match checkpoint_store.as_ref() {
+            Some(store) => request.with_checkpoint(store, None),
+            None => request,
+        }
+    })
+    .await;
+    if summary.coverage.deadline_reached || remaining_until(deadline).is_none() {
         deadline_exceeded = true;
-        empty_summary_after_deadline(req.target.clone())
-    };
+    }
 
     let auto_plan = select_scan_instruments(req, deadline, &mut deadline_exceeded).await;
     run_scan_browser_sampling(
