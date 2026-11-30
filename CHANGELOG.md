@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Split every production source file above 1,500 lines (the largest is now 1,467) into focused modules, moved 35 inline test modules into sibling files, and moved the 1,400-line browser CDP harness script into `cdp_harness.js`. Public paths are unchanged through re-exports; the unit test count (435) and all results are unchanged.
+
 - Collector status in `AuditReport.level2_collectors` is typed (`Level2Collector`, `CollectorState`) and `VerifyFindingOutput.status` is `VerificationStatus`. Serialised JSON is unchanged (`snake_case` strings) and a test pins it.
 
 - `RuleId` now hides its representation: construct it with `RuleId::new` and read it with `as_str()`. Constants are stored without allocating. The serialised form is still the plain string.
