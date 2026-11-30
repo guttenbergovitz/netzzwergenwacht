@@ -228,6 +228,7 @@ pub fn run_all_with_events_and_probes(
             });
         }
         Err(reason) => {
+            let reason = reason.to_string();
             run_analyser(DwarfId::Netz, &mut || network::analyse(snapshot));
             run_analyser(DwarfId::Sicherheits, &mut || security::analyse(snapshot));
             run_analyser(DwarfId::Leistungs, &mut || performance::analyse(snapshot));
@@ -391,35 +392,67 @@ fn summarise(analysers: &[AnalyserResult]) -> AuditSummary {
     summary
 }
 
+/// Why full-document source checks cannot run for a snapshot.
+///
+/// Analysers turn this into a skip reason rather than a finding: an unusable source is a gap
+/// in evidence, never proof that the page is fine.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SourceUnavailable {
+    /// HTTP collection failed, so there is no source to inspect.
+    #[error("HTTP collection failed: {error}")]
+    HttpFailed {
+        /// Collector failure detail.
+        error: String,
+    },
+    /// HTTP collection was skipped.
+    #[error("HTTP collection skipped: {reason}")]
+    HttpSkipped {
+        /// Why collection was skipped.
+        reason: String,
+    },
+    /// The body was cut at the byte budget, so absence checks would be unreliable.
+    #[error("HTTP response body truncated at budget; skipping full-document HTML checks")]
+    BodyTruncated,
+    /// The response is not an HTML document.
+    #[error("response is not HTML; skipping HTML document checks")]
+    NotHtml,
+}
+
 fn extract_complete_html(
     snapshot: &EvidenceSnapshot,
-) -> Result<(&HttpEvidence, DocumentObservations), String> {
+) -> Result<(&HttpEvidence, DocumentObservations), SourceUnavailable> {
     let http = require_complete_html(snapshot)?;
     Ok((http, DocumentObservations::from_html(&http.body_text)))
 }
 
-pub(crate) fn require_complete_html(snapshot: &EvidenceSnapshot) -> Result<&HttpEvidence, String> {
+pub(crate) fn require_complete_html(
+    snapshot: &EvidenceSnapshot,
+) -> Result<&HttpEvidence, SourceUnavailable> {
     let http = require_http(snapshot)?;
     if http.body_truncated {
-        return Err(
-            "HTTP response body truncated at budget; skipping full-document HTML checks".to_owned(),
-        );
+        return Err(SourceUnavailable::BodyTruncated);
     }
     let is_html = header_value(http, "content-type")
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"))
         || http.body_text.trim_start().starts_with('<');
     if !is_html {
-        return Err("response is not HTML; skipping HTML document checks".to_owned());
+        return Err(SourceUnavailable::NotHtml);
     }
     Ok(http)
 }
 
 /// Extracts [`HttpEvidence`] if available, or returns a human-readable skip reason.
-pub(crate) fn require_http(snapshot: &EvidenceSnapshot) -> Result<&HttpEvidence, String> {
+pub(crate) fn require_http(
+    snapshot: &EvidenceSnapshot,
+) -> Result<&HttpEvidence, SourceUnavailable> {
     match &snapshot.http {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => Ok(data),
-        CollectorOutcome::Failed { error } => Err(format!("HTTP collection failed: {error}")),
-        CollectorOutcome::Skipped { reason } => Err(format!("HTTP collection skipped: {reason}")),
+        CollectorOutcome::Failed { error } => Err(SourceUnavailable::HttpFailed {
+            error: error.clone(),
+        }),
+        CollectorOutcome::Skipped { reason } => Err(SourceUnavailable::HttpSkipped {
+            reason: reason.clone(),
+        }),
     }
 }
 
@@ -719,6 +752,16 @@ impl AuditLevel {
     }
 }
 
+/// An ignore file could not be read.
+#[derive(Debug, thiserror::Error)]
+#[error("failed to read ignore file `{}`: {source}", path.display())]
+pub struct IgnoreFileError {
+    /// File that was requested.
+    pub path: std::path::PathBuf,
+    /// Operating-system error.
+    pub source: std::io::Error,
+}
+
 /// Deterministic rule and URL ignore selection (`--rule-include`, `--rule-exclude`, `.nzwignore`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleSelection {
@@ -763,10 +806,12 @@ impl RuleSelection {
     ///
     /// # Errors
     ///
-    /// Returns an error string if the file cannot be read.
-    pub fn from_ignore_file(path: &std::path::Path) -> Result<Self, String> {
-        let raw = std::fs::read_to_string(path)
-            .map_err(|e| format!("failed to read ignore file `{}`: {e}", path.display()))?;
+    /// Returns an [`IgnoreFileError`] if the file cannot be read.
+    pub fn from_ignore_file(path: &std::path::Path) -> Result<Self, IgnoreFileError> {
+        let raw = std::fs::read_to_string(path).map_err(|source| IgnoreFileError {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Ok(Self::parse_ignore_str(&raw))
     }
 

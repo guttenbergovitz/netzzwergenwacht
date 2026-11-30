@@ -126,6 +126,7 @@ fn analyse_with_thresholds_and_document(
     let http = match require_http(snapshot) {
         Ok(http) => http,
         Err(reason) => {
+            let reason = reason.to_string();
             let mut res = skip_all(
                 DwarfId::Leistungs,
                 ALL_SOURCE_RULES,

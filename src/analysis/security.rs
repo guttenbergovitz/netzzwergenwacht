@@ -234,6 +234,7 @@ pub fn analyse_with_document(
     let http = match require_http(snapshot) {
         Ok(http) => http,
         Err(reason) => {
+            let reason = reason.to_string();
             if matches!(
                 snapshot.tls,
                 CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. }

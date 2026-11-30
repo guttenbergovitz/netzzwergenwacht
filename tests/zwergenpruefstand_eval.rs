@@ -431,10 +431,9 @@ async fn measures_source_segmentation_and_rejects_truncated_http() {
         );
     }
 
-    assert!(
-        query_content_evidence(&partial, 0)
-            .unwrap_err()
-            .contains("truncated")
+    assert_eq!(
+        query_content_evidence(&partial, 0).unwrap_err(),
+        netzzwergenwacht::analysis::SourceUnavailable::BodyTruncated
     );
     let report = analysis::run_all(&partial);
     assert!(report.analysers.iter().flat_map(|a| &a.checks).any(|check| {

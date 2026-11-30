@@ -35,7 +35,7 @@ pub struct ContentEvidencePage {
 pub fn query_content_evidence(
     snapshot: &crate::domain::EvidenceSnapshot,
     offset: usize,
-) -> Result<ContentEvidencePage, String> {
+) -> Result<ContentEvidencePage, crate::analysis::SourceUnavailable> {
     const PAGE_SIZE: usize = 16;
     let http = crate::analysis::require_complete_html(snapshot)?;
     let content = ContentSegmentation::extract(&Html::parse_document(&http.body_text));

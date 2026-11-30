@@ -137,6 +137,7 @@ pub fn analyse_with_baseline(
     let http = match require_http(snapshot) {
         Ok(http) => http,
         Err(reason) => {
+            let reason = reason.to_string();
             return skip_all(DwarfId::Netz, ALL_RULES, EvidenceLevel::Source, &reason);
         }
     };
