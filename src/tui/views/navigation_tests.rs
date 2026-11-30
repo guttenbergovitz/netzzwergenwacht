@@ -145,3 +145,16 @@ fn empty_overview_is_honest_about_missing_data() {
     assert!(text.contains("No diagnostic events recorded yet"));
     assert!(text.contains("Scope: Single-target inspection"));
 }
+
+#[test]
+fn launcher_shows_validation_error_instead_of_key_hints() {
+    let mut state = AppState::default();
+    state.launcher.open = true;
+    state.launcher.error_message = Some("bad url".to_owned());
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).expect("terminal");
+    terminal.draw(|frame| render(frame, &state)).expect("draw");
+    let text = buffer_text(&terminal);
+    assert!(text.contains("Validation error: bad url"));
+    assert!(!text.contains("Tab/Up/Down:Move"));
+    assert!(text.contains("Level 2 axe-core A11y:"));
+}

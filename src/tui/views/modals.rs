@@ -12,190 +12,184 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use super::chrome::centred_rect;
 use super::evidence::lines::push_cargo_diagnostic_lines;
 
-#[allow(clippy::too_many_lines)]
+/// Marker shown before a launcher field: the selection glyph when it has focus.
+fn focus_marker(state: &AppState, field: LauncherField) -> &'static str {
+    if state.launcher.focused_field == field {
+        state.theme.glyphs.selection_indicator()
+    } else {
+        "  "
+    }
+}
+
+fn field_style(state: &AppState, field: LauncherField) -> ratatui::style::Style {
+    if state.launcher.focused_field == field {
+        state.theme.selected_style()
+    } else {
+        state.theme.primary_style()
+    }
+}
+
+/// One focusable row: marker and label, then the value, all in the field style.
+fn row(state: &AppState, field: LauncherField, label: &str, value: String) -> Line<'static> {
+    let style = field_style(state, field);
+    Line::from(vec![
+        Span::styled(format!(" {}{label}", focus_marker(state, field)), style),
+        Span::styled(value, style),
+    ])
+}
+
+/// One focusable row that is a single piece of text, such as a button.
+fn action(state: &AppState, field: LauncherField, text: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        format!(" {}{text}", focus_marker(state, field)),
+        field_style(state, field),
+    ))
+}
+
+/// A Level 2 instrument toggle that also states whether the instrument was detected.
+fn toggle(
+    state: &AppState,
+    field: LauncherField,
+    label: &str,
+    enabled: bool,
+    available: bool,
+) -> Line<'static> {
+    action(
+        state,
+        field,
+        &format!(
+            "{label}[{}]  ({})",
+            if enabled { "x" } else { " " },
+            if available {
+                "Available"
+            } else {
+                "Not detected"
+            }
+        ),
+    )
+}
+
+/// Outcome of the last model discovery, stated honestly when it failed or was not requested.
+fn discovery_summary(launcher: &crate::tui::state::LauncherState) -> String {
+    if let Some(error) = &launcher.discovery_error {
+        format!("failed: {error}")
+    } else if launcher.discovered_models.is_empty() {
+        String::from("(not requested)")
+    } else {
+        format!("{} advertised", launcher.discovered_models.len())
+    }
+}
+
+fn model_summary(launcher: &crate::tui::state::LauncherState) -> String {
+    if launcher.model_input.is_empty() {
+        "(from configuration, if any)".to_owned()
+    } else {
+        launcher.model_input.clone()
+    }
+}
+
+/// Validation error when there is one, otherwise the key hints.
+fn launcher_footer(state: &AppState) -> Line<'static> {
+    match &state.launcher.error_message {
+        Some(err) => Line::from(Span::styled(
+            format!(" Validation error: {err}"),
+            state.theme.error_style(),
+        )),
+        None => Line::from(Span::styled(
+            " Tab/Up/Down:Move   Enter:Activate   r:Review   Esc:Close   q:Quit",
+            state.theme.muted_style(),
+        )),
+    }
+}
+
 pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let modal_area = centred_rect(78, 24, area);
     frame.render_widget(Clear, modal_area);
 
-    let focus_marker = |field: LauncherField| -> &'static str {
-        if state.launcher.focused_field == field {
-            state.theme.glyphs.selection_indicator()
-        } else {
-            "  "
-        }
-    };
-    let field_style = |field: LauncherField| {
-        if state.launcher.focused_field == field {
-            state.theme.selected_style()
-        } else {
-            state.theme.primary_style()
-        }
-    };
-
-    let credential_display = state.launcher.credential_input.masked();
-    let discovery_display = if let Some(error) = &state.launcher.discovery_error {
-        format!("failed: {error}")
-    } else if state.launcher.discovered_models.is_empty() {
-        String::from("(not requested)")
-    } else {
-        format!("{} advertised", state.launcher.discovered_models.len())
-    };
-    let model_display = if state.launcher.model_input.is_empty() {
-        "(from configuration, if any)".to_owned()
-    } else {
-        state.launcher.model_input.clone()
-    };
+    let launcher = &state.launcher;
     let mut lines = vec![
         Line::from(Span::styled(
             " Mission Control: target, mode, model route and Level 2 instruments:",
             state.theme.muted_style(),
         )),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!(" {}Target URL: ", focus_marker(LauncherField::TargetUrl)),
-                field_style(LauncherField::TargetUrl),
-            ),
-            Span::styled(
-                format!("[ {} ]", state.launcher.target_input),
-                field_style(LauncherField::TargetUrl),
-            ),
-        ]),
+        row(
+            state,
+            LauncherField::TargetUrl,
+            "Target URL: ",
+            format!("[ {} ]", launcher.target_input),
+        ),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!(
-                    " {}Mode (Space/Left/Right): ",
-                    focus_marker(LauncherField::Mode)
-                ),
-                field_style(LauncherField::Mode),
-            ),
-            Span::styled(
-                format!("( * ) {}", state.launcher.mode.label()),
-                field_style(LauncherField::Mode),
-            ),
-        ]),
+        row(
+            state,
+            LauncherField::Mode,
+            "Mode (Space/Left/Right): ",
+            format!("( * ) {}", launcher.mode.label()),
+        ),
         Line::from(""),
-        Line::from(vec![
-            Span::styled(
-                format!(
-                    " {}Provider (Space/Left/Right): ",
-                    focus_marker(LauncherField::Provider)
-                ),
-                field_style(LauncherField::Provider),
+        row(
+            state,
+            LauncherField::Provider,
+            "Provider (Space/Left/Right): ",
+            launcher.provider.as_str().to_owned(),
+        ),
+        row(
+            state,
+            LauncherField::Model,
+            "Model: ",
+            format!("[ {} ]", model_summary(launcher)),
+        ),
+        action(
+            state,
+            LauncherField::DiscoverModels,
+            &format!("[ Discover models ]  {}", discovery_summary(launcher)),
+        ),
+        row(
+            state,
+            LauncherField::Credential,
+            "Credential (session only): ",
+            launcher.credential_input.masked(),
+        ),
+        action(
+            state,
+            LauncherField::TestConnection,
+            &format!(
+                "[ Test connection ]  status: {}",
+                launcher.connection.label()
             ),
-            Span::styled(
-                state.launcher.provider.as_str().to_owned(),
-                field_style(LauncherField::Provider),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled(
-                format!(" {}Model: ", focus_marker(LauncherField::Model)),
-                field_style(LauncherField::Model),
-            ),
-            Span::styled(
-                format!("[ {model_display} ]"),
-                field_style(LauncherField::Model),
-            ),
-        ]),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}[ Discover models ]  {}",
-                focus_marker(LauncherField::DiscoverModels),
-                discovery_display
-            ),
-            field_style(LauncherField::DiscoverModels),
-        )]),
-        Line::from(vec![
-            Span::styled(
-                format!(
-                    " {}Credential (session only): ",
-                    focus_marker(LauncherField::Credential)
-                ),
-                field_style(LauncherField::Credential),
-            ),
-            Span::styled(credential_display, field_style(LauncherField::Credential)),
-        ]),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}[ Test connection ]  status: {}",
-                focus_marker(LauncherField::TestConnection),
-                state.launcher.connection.label()
-            ),
-            field_style(LauncherField::TestConnection),
-        )]),
+        ),
         Line::from(""),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}Level 2 Chromium Browser:   [{}]  ({})",
-                focus_marker(LauncherField::BrowserToggle),
-                if state.launcher.enable_browser {
-                    "x"
-                } else {
-                    " "
-                },
-                if state.instruments.chromium_available {
-                    "Available"
-                } else {
-                    "Not detected"
-                }
-            ),
-            field_style(LauncherField::BrowserToggle),
-        )]),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}Level 2 axe-core A11y:      [{}]  ({})",
-                focus_marker(LauncherField::AxeToggle),
-                if state.launcher.enable_axe { "x" } else { " " },
-                if state.instruments.axe_available {
-                    "Available"
-                } else {
-                    "Not detected"
-                }
-            ),
-            field_style(LauncherField::AxeToggle),
-        )]),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}Level 2 Lighthouse Perf:    [{}]  ({})",
-                focus_marker(LauncherField::LighthouseToggle),
-                if state.launcher.enable_lighthouse {
-                    "x"
-                } else {
-                    " "
-                },
-                if state.instruments.lighthouse_available {
-                    "Available"
-                } else {
-                    "Not detected"
-                }
-            ),
-            field_style(LauncherField::LighthouseToggle),
-        )]),
+        toggle(
+            state,
+            LauncherField::BrowserToggle,
+            "Level 2 Chromium Browser:   ",
+            launcher.enable_browser,
+            state.instruments.chromium_available,
+        ),
+        toggle(
+            state,
+            LauncherField::AxeToggle,
+            "Level 2 axe-core A11y:      ",
+            launcher.enable_axe,
+            state.instruments.axe_available,
+        ),
+        toggle(
+            state,
+            LauncherField::LighthouseToggle,
+            "Level 2 Lighthouse Perf:    ",
+            launcher.enable_lighthouse,
+            state.instruments.lighthouse_available,
+        ),
         Line::from(""),
-        Line::from(vec![Span::styled(
-            format!(
-                " {}[ START DIAGNOSTIC RUN (Enter) ]",
-                focus_marker(LauncherField::StartButton)
-            ),
-            field_style(LauncherField::StartButton),
-        )]),
+        action(
+            state,
+            LauncherField::StartButton,
+            "[ START DIAGNOSTIC RUN (Enter) ]",
+        ),
     ];
 
-    if let Some(ref err) = state.launcher.error_message {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!(" Validation error: {err}"),
-            state.theme.error_style(),
-        )));
-    } else {
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            " Tab/Up/Down:Move   Enter:Activate   r:Review   Esc:Close   q:Quit",
-            state.theme.muted_style(),
-        )));
-    }
+    lines.push(Line::from(""));
+    lines.push(launcher_footer(state));
 
     let block = Block::default()
         .title(" ZWERGENLEITSTAND LAUNCHER ")
