@@ -16,6 +16,11 @@
 //!   encoding, cache headers) are not compared. A resource is identified by URL, kind, status,
 //!   HTTP status and content hash.
 //!
+//! Findings of wall-clock measurements (see [`TIMING_MEASURED_RULES`]) are compared like any
+//! other, because a single run cannot tell noise from a real change. Callers that compare runs
+//! of the same unchanged site can remove them first with [`without_timing_findings`]; a repeated
+//! measurement with a distribution is the proper fix and is not implemented yet.
+//!
 //! Everything else that affects a decision is compared: rule identity, fingerprint, severity,
 //! affected page, evidence locators, resources and page-to-resource edges, systemic and graph
 //! findings, coverage, the quality verdict per domain and the default acceptance outcome.
@@ -23,6 +28,42 @@
 use std::collections::BTreeSet;
 
 use super::{CrawlCoverage, CrawlSummary, PageCrawlStatus};
+
+/// Rules whose verdict depends on wall-clock timing measured during the run (HTTP exchange
+/// time, long tasks, CPU, Web Vitals, animation frames, heap growth). Two runs of an unchanged
+/// site can legitimately disagree on them when a value sits near its threshold.
+pub const TIMING_MEASURED_RULES: &[&str] = &[
+    "perf.http.exchange_duration",
+    "perf.js.long_tasks",
+    "perf.js.cpu_execution_budget",
+    "perf.js.single_script_cpu_hotspot",
+    "perf.browser.core_web_vitals",
+    "perf.lcp.slow_ttfb",
+    "perf.lcp.slow_element_render",
+    "perf.cls.layout_shift_observed",
+    "perf.inp.slow_interaction",
+    "perf.runtime.long_animation_frames",
+    "perf.runtime.heap_and_dom_growth",
+];
+
+/// Returns `summary` without findings and systemic issues of [`TIMING_MEASURED_RULES`].
+///
+/// Only for comparing runs of the same site; the stripped summary is not an audit result.
+#[must_use]
+pub fn without_timing_findings(summary: &CrawlSummary) -> CrawlSummary {
+    let timing = |rule: &str| TIMING_MEASURED_RULES.contains(&rule);
+    let mut stripped = summary.clone();
+    for page in &mut stripped.page_diagnostics {
+        page.findings.retain(|f| !timing(f.rule_id.as_str()));
+    }
+    for analyser in &mut stripped.graph_results {
+        analyser.findings.retain(|f| !timing(f.rule_id.as_str()));
+    }
+    stripped
+        .systemic_issues
+        .retain(|issue| !timing(issue.rule_id.as_str()));
+    stripped
+}
 
 /// One finding as the gate and history see it. `page` is `None` for application-level findings.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -357,5 +398,20 @@ mod tests {
             base.differences(&CanonicalCrawl::of(&coverage)),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn timing_findings_are_stripped_and_others_kept() {
+        let mut with_timing = summary();
+        let mut long_tasks = with_timing.page_diagnostics[0].findings[0].clone();
+        long_tasks.rule_id = RuleId::new("perf.js.long_tasks");
+        with_timing.page_diagnostics[0].findings.push(long_tasks);
+        let stripped = without_timing_findings(&with_timing);
+        let rules: Vec<&str> = stripped.page_diagnostics[0]
+            .findings
+            .iter()
+            .map(|f| f.rule_id.as_str())
+            .collect();
+        assert_eq!(rules, vec!["sec.headers.csp"]);
     }
 }
