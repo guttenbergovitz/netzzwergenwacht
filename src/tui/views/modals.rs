@@ -279,7 +279,82 @@ pub(super) fn render_review_modal(frame: &mut Frame<'_>, area: Rect, state: &App
     frame.render_widget(Paragraph::new(lines).block(block), modal_area);
 }
 
-#[allow(clippy::too_many_lines)]
+/// EAA/WCAG signals for the accessibility specialist. They are automated signals, never
+/// proof of legal compliance.
+fn push_accessibility_signals(lines: &mut Vec<Line<'static>>, state: &AppState) {
+    lines.push(Line::from(Span::styled(
+        " EAA / WCAG 2.1 AA / EN 301 549 (Automated Signals — Not Proof of Legal Compliance):",
+        state.theme.title_style(),
+    )));
+    for sig in state.eaa_wcag_signals() {
+        let (badge, style) = match sig.status {
+            crate::tui::state::EaaSignalStatus::AutomatedFailure(n) => (
+                format!("FAIL ({n} automated finding(s))"),
+                state.theme.severity_style(Severity::High),
+            ),
+            crate::tui::state::EaaSignalStatus::NoAutomatedFailures => (
+                "NO AUTOMATED FAILURES (manual audit still required)".to_owned(),
+                state
+                    .theme
+                    .status_style(crate::tui::theme::OperationalStatus::Done),
+            ),
+            crate::tui::state::EaaSignalStatus::ManualOrUnverified => {
+                ("MANUAL / UNVERIFIED".to_owned(), state.theme.muted_style())
+            }
+        };
+        lines.push(Line::from(vec![
+            Span::raw(format!("   {:<9} {:<18} ", sig.criterion, sig.title)),
+            Span::styled(badge, style),
+        ]));
+    }
+    lines.push(Line::from(""));
+}
+
+/// Lists up to five of the specialist's findings, most severe first, with the total count.
+fn push_domain_findings(
+    lines: &mut Vec<Line<'static>>,
+    state: &AppState,
+    dwarf_id: crate::brigade::DwarfId,
+) {
+    let mut domain_findings: Vec<&crate::tui::state::FindingRow> = state
+        .findings
+        .iter()
+        .filter(|f| f.dwarf_id == dwarf_id)
+        .collect();
+    domain_findings.sort_by_key(|f| match f.severity {
+        Severity::Critical => 0_u8,
+        Severity::High => 1_u8,
+        Severity::Medium => 2_u8,
+        Severity::Low => 3_u8,
+        Severity::Info => 4_u8,
+    });
+
+    lines.push(Line::from(Span::styled(
+        format!(" Major Findings ({} total):", domain_findings.len()),
+        state.theme.title_style(),
+    )));
+    if domain_findings.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "   No findings recorded for this specialist in the current run.",
+            state.theme.muted_style(),
+        )));
+    } else {
+        for f in domain_findings.iter().take(5) {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("   [{}] ", Theme::severity_badge(f.severity)),
+                    state.theme.severity_style(f.severity),
+                ),
+                Span::styled(format!("{} — ", f.rule_id), state.theme.primary_style()),
+                Span::raw(sanitize_line(&f.title, 64)),
+            ]));
+            if let Some(excerpt) = f.evidence_refs.iter().find_map(|ev| ev.excerpt.as_ref()) {
+                push_cargo_diagnostic_lines(lines, excerpt, state.theme, "     ");
+            }
+        }
+    }
+}
+
 pub(super) fn render_overview_brief_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let Some(row) = state.brigade_rows.get(state.selected_brigade_index) else {
         return;
@@ -310,71 +385,9 @@ pub(super) fn render_overview_brief_modal(frame: &mut Frame<'_>, area: Rect, sta
     ];
 
     if row.dwarf_id == crate::brigade::DwarfId::Zugaenglichkeits {
-        lines.push(Line::from(Span::styled(
-            " EAA / WCAG 2.1 AA / EN 301 549 (Automated Signals — Not Proof of Legal Compliance):",
-            state.theme.title_style(),
-        )));
-        for sig in state.eaa_wcag_signals() {
-            let (badge, style) = match sig.status {
-                crate::tui::state::EaaSignalStatus::AutomatedFailure(n) => (
-                    format!("FAIL ({n} automated finding(s))"),
-                    state.theme.severity_style(Severity::High),
-                ),
-                crate::tui::state::EaaSignalStatus::NoAutomatedFailures => (
-                    "NO AUTOMATED FAILURES (manual audit still required)".to_owned(),
-                    state
-                        .theme
-                        .status_style(crate::tui::theme::OperationalStatus::Done),
-                ),
-                crate::tui::state::EaaSignalStatus::ManualOrUnverified => {
-                    ("MANUAL / UNVERIFIED".to_owned(), state.theme.muted_style())
-                }
-            };
-            lines.push(Line::from(vec![
-                Span::raw(format!("   {:<9} {:<18} ", sig.criterion, sig.title)),
-                Span::styled(badge, style),
-            ]));
-        }
-        lines.push(Line::from(""));
+        push_accessibility_signals(&mut lines, state);
     }
-
-    let mut domain_findings: Vec<&crate::tui::state::FindingRow> = state
-        .findings
-        .iter()
-        .filter(|f| f.dwarf_id == row.dwarf_id)
-        .collect();
-    domain_findings.sort_by_key(|f| match f.severity {
-        Severity::Critical => 0_u8,
-        Severity::High => 1_u8,
-        Severity::Medium => 2_u8,
-        Severity::Low => 3_u8,
-        Severity::Info => 4_u8,
-    });
-
-    lines.push(Line::from(Span::styled(
-        format!(" Major Findings ({} total):", domain_findings.len()),
-        state.theme.title_style(),
-    )));
-    if domain_findings.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "   No findings recorded for this specialist in the current run.",
-            state.theme.muted_style(),
-        )));
-    } else {
-        for f in domain_findings.iter().take(5) {
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("   [{}] ", Theme::severity_badge(f.severity)),
-                    state.theme.severity_style(f.severity),
-                ),
-                Span::styled(format!("{} — ", f.rule_id), state.theme.primary_style()),
-                Span::raw(sanitize_line(&f.title, 64)),
-            ]));
-            if let Some(excerpt) = f.evidence_refs.iter().find_map(|ev| ev.excerpt.as_ref()) {
-                push_cargo_diagnostic_lines(&mut lines, excerpt, state.theme, "     ");
-            }
-        }
-    }
+    push_domain_findings(&mut lines, state, row.dwarf_id);
 
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
