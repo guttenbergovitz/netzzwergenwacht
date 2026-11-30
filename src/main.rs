@@ -1,7 +1,5 @@
 //! `NetzZwergenWacht` CLI entry point (`DokumentationsZwerg` presentation).
 
-mod scan_markdown;
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -20,6 +18,9 @@ use netzzwergenwacht::domain::{
 };
 use netzzwergenwacht::events::DiagnosticRunMode;
 use netzzwergenwacht::persistence::{self, RegressionReport, RenderedTextDiff};
+use netzzwergenwacht::scan_report::{
+    self, ScanReport, format_fix_first_table, scan_run_id, unix_now_secs,
+};
 use netzzwergenwacht::tui::{self, ThemeMode, TuiStartupOptions};
 
 const EXIT_OK: u8 = 0;
@@ -517,193 +518,6 @@ struct BatchReport {
     items: Vec<BatchItem>,
 }
 
-/// Rendered reconnaissance result, including where its evidence was retained.
-#[derive(Debug, Serialize)]
-struct ScanReport {
-    run_id: String,
-    application: String,
-    seed_url: String,
-    coverage: netzzwergenwacht::discovery::CrawlCoverage,
-    page_diagnostics: Vec<netzzwergenwacht::discovery::PageDiagnostics>,
-    resources: Vec<netzzwergenwacht::discovery::ResourceObservation>,
-    systemic_issues: Vec<netzzwergenwacht::discovery::SystemicIssue>,
-    graph_results: Vec<netzzwergenwacht::domain::AnalyserResult>,
-    quality_assessment: netzzwergenwacht::analysis::assessment::QualityAssessment,
-    acceptance: PolicyEvaluation,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    external_link_checks: Vec<netzzwergenwacht::collection::ExternalLinkCheck>,
-    stored_at: Option<String>,
-    store_error: Option<String>,
-}
-
-impl ScanReport {
-    fn render_lines(&self) -> Vec<String> {
-        let coverage = &self.coverage;
-        let resources = &coverage.resources;
-        let mut lines = vec![
-            format!("Reconnaissance: {}", self.application),
-            format!("  Run:                 {}", self.run_id),
-            String::new(),
-            "COVERAGE".to_owned(),
-            format!("  Discovered URLs:     {}", coverage.discovered_urls),
-            format!("  Fetched:             {}", coverage.fetched_urls),
-            format!("  Analysed:            {}", coverage.analysed_urls),
-            format!("  Failed:              {}", coverage.failed_urls),
-            format!("  Skipped (budget):    {}", coverage.skipped_budget_urls),
-            format!("  Cancelled:           {}", coverage.cancelled_urls),
-            format!("  Robots blocked:      {}", coverage.robots_blocked_urls),
-            format!("  Robots file:         {}", coverage.robots.label()),
-            format!("  Queue rejections:    {}", coverage.queue_rejections),
-            format!("  Duplicate offers:    {}", coverage.duplicate_offers),
-            format!(
-                "  Bounds:              {} pages, depth {}",
-                coverage.max_pages, coverage.max_depth
-            ),
-            format!(
-                "  Complete:            {}",
-                if coverage.complete { "yes" } else { "no" }
-            ),
-            String::new(),
-            "RESOURCES".to_owned(),
-            format!("  Discovered:          {}", resources.discovered_resources),
-            format!("  Fetched:             {}", resources.fetched_resources),
-            format!("  Failed:              {}", resources.failed_resources),
-            format!("  Skipped (budget):    {}", resources.skipped_resources),
-            format!("  Truncated:           {}", resources.truncated_resources),
-            format!("  External refused:    {}", resources.external_refused),
-        ];
-        let payload = netzzwergenwacht::report_html::summarise_resources(&self.resources);
-        if payload.measured_count > 0 {
-            lines.push(format!(
-                "  Measured payload:    {} (JS: {}, CSS: {}, Img: {})",
-                netzzwergenwacht::report_html::format_bytes(payload.total_bytes),
-                netzzwergenwacht::report_html::format_bytes(payload.script_bytes),
-                netzzwergenwacht::report_html::format_bytes(payload.stylesheet_bytes),
-                netzzwergenwacht::report_html::format_bytes(payload.image_bytes),
-            ));
-        }
-        for res in netzzwergenwacht::report_html::prioritise_resources(&self.resources)
-            .into_iter()
-            .take(3)
-        {
-            let detail = res.byte_len.map_or_else(
-                || res.error.as_deref().unwrap_or("—").to_owned(),
-                netzzwergenwacht::report_html::format_bytes,
-            );
-            lines.push(format!("    [{:?}] {} ({detail})", res.status, res.url));
-        }
-        self.push_diagnostics_lines(&mut lines);
-        lines.push(String::new());
-        lines.push(format!(
-            "QUALITY ASSESSMENT: {}",
-            self.quality_assessment.overall_verdict.badge()
-        ));
-        for dom in &self.quality_assessment.domains {
-            if dom.verdict != netzzwergenwacht::analysis::assessment::DomainVerdict::NotApplicable {
-                lines.push(format!(
-                    "  {:<20} {:<6} {}",
-                    dom.domain.label(),
-                    dom.verdict.badge(),
-                    dom.rationale
-                ));
-            }
-        }
-        if !self.quality_assessment.fix_first.is_empty() {
-            lines.push(String::new());
-            lines.extend(format_fix_first_table(&self.quality_assessment.fix_first));
-        }
-        lines.push(String::new());
-        lines.push(format!("ACCEPTANCE: {:?}", self.acceptance.outcome));
-        for violation in &self.acceptance.violations {
-            lines.push(format!("  [Violation] {violation}"));
-        }
-        lines.push(String::new());
-        match (&self.stored_at, &self.store_error) {
-            (Some(path), _) => lines.push(format!("  Evidence retained:   {path}")),
-            (None, Some(error)) => lines.push(format!("  Evidence NOT stored: {error}")),
-            (None, None) => lines.push("  Evidence NOT stored: no store was opened".to_owned()),
-        }
-        lines
-    }
-
-    fn push_diagnostics_lines(&self, lines: &mut Vec<String>) {
-        lines.push(String::new());
-        lines.push("DIAGNOSTICS".to_owned());
-        lines.push(format!(
-            "  Systemic issues:     {}",
-            self.systemic_issues.len()
-        ));
-        for issue in self.systemic_issues.iter().take(10) {
-            lines.push(format!(
-                "    {} on {} page(s)",
-                issue.rule_id.0,
-                issue.affected_urls.len()
-            ));
-        }
-        let graph_findings: Vec<_> = self
-            .graph_results
-            .iter()
-            .flat_map(|a| a.findings.iter())
-            .collect();
-        lines.push(format!("  Graph findings:      {}", graph_findings.len()));
-        for finding in graph_findings.iter().take(15) {
-            lines.push(format!(
-                "    [{:?}] {}: {}",
-                finding.severity, finding.rule_id.0, finding.title
-            ));
-        }
-        let mut page_findings: Vec<_> = self
-            .page_diagnostics
-            .iter()
-            .flat_map(|page| {
-                page.findings
-                    .iter()
-                    .map(move |finding| (page.url.as_str(), finding))
-            })
-            .collect();
-        page_findings.sort_by(|(left_url, left), (right_url, right)| {
-            right
-                .severity
-                .cmp(&left.severity)
-                .then_with(|| left_url.cmp(right_url))
-                .then_with(|| left.rule_id.0.cmp(&right.rule_id.0))
-        });
-        lines.push(format!("PAGE FINDINGS: {}", page_findings.len()));
-        for (url, finding) in page_findings.iter().take(10) {
-            lines.push(format!(
-                "  [{:?}] {} on {}: {}",
-                finding.severity, finding.rule_id.0, url, finding.title
-            ));
-            lines.push(format!("    {}", finding.summary));
-        }
-        let omitted = page_findings.len().saturating_sub(10);
-        if omitted > 0 {
-            lines.push(format!(
-                "  {omitted} more page finding(s) omitted from text; use --format json for all."
-            ));
-        }
-    }
-}
-
-/// Builds a unique run identity from the seed origin, nanosecond timestamp, and process ID.
-fn scan_run_id(target: &AuditTarget) -> String {
-    use std::hash::{Hash, Hasher};
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    target.as_str().hash(&mut hasher);
-    nanos.hash(&mut hasher);
-    std::process::id().hash(&mut hasher);
-    format!("scan-{}-{:016x}", unix_now_secs(), hasher.finish())
-}
-
-fn unix_now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
 #[tokio::main]
 #[allow(clippy::too_many_lines)]
 async fn main() -> ExitCode {
@@ -961,7 +775,7 @@ async fn main() -> ExitCode {
                     }
                 }
                 OutputFormat::Markdown => {
-                    let rendered = scan_markdown::render(&report);
+                    let rendered = scan_report::markdown::render(&report);
                     if let Err(code) = write_output_or_stdout(output.as_deref(), &rendered) {
                         return code;
                     }
@@ -2626,29 +2440,6 @@ fn print_text_report(
 
     println!("\nThe dwarfs have spoken. Evidence attached.\n");
     println!("{MOTTO}");
-}
-
-fn format_fix_first_table(
-    items: &[netzzwergenwacht::analysis::assessment::RemediationPriorityItem],
-) -> Vec<String> {
-    let mut lines = vec![
-        "## Fix First".to_owned(),
-        "| # | Severity | Rule | Issue | Pages | Verification |".to_owned(),
-        "| --- | --- | --- | --- | --- | --- |".to_owned(),
-    ];
-    for item in items {
-        lines.push(format!(
-            "| {} | {:?} | `{}` | {} | {} ({}%) | {} |",
-            item.rank,
-            item.severity,
-            item.rule_id,
-            item.title.replace('|', "\\|"),
-            item.affected_pages,
-            item.affected_page_pct,
-            item.verification_hint.replace('|', "\\|"),
-        ));
-    }
-    lines
 }
 
 fn summarise_analyser(report: &AuditReport, analyser: &AnalyserResult) -> (&'static str, String) {

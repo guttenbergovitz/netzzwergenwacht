@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::ScanReport;
+use super::ScanReport;
 
 fn text(value: &str) -> String {
     let mut escaped = String::new();
@@ -25,7 +25,10 @@ fn text(value: &str) -> String {
     escaped
 }
 
-pub(super) fn render(report: &ScanReport) -> String {
+/// Renders a shareable Markdown report. Every untrusted string is escaped, so captured page
+/// content cannot create Markdown or HTML structure.
+#[must_use]
+pub fn render(report: &ScanReport) -> String {
     let mut out = String::new();
     render_overview(&mut out, report);
     render_assessment(&mut out, report);
