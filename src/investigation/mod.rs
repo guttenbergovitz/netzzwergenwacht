@@ -177,29 +177,59 @@ impl BudgetLedger {
         self.budget.max_duration.saturating_sub(started.elapsed())
     }
 
-    fn try_consume_tool(&mut self, started: Instant) -> Result<Duration, String> {
+    fn try_consume_tool(&mut self, started: Instant) -> Result<Duration, BudgetExhausted> {
         let rem = self.remaining_duration(started);
         if rem.is_zero() {
-            return Err("investigation max_duration budget exhausted".to_owned());
+            return Err(BudgetExhausted::Duration);
         }
         if self.tool_calls_used >= self.budget.max_tool_calls {
-            return Err("investigation max_tool_calls budget exhausted".to_owned());
+            return Err(BudgetExhausted::ToolCalls);
         }
         self.tool_calls_used += 1;
         Ok(rem)
     }
 
-    fn try_consume_llm(&mut self, started: Instant) -> Result<Duration, String> {
+    fn try_consume_llm(&mut self, started: Instant) -> Result<Duration, BudgetExhausted> {
         let rem = self.remaining_duration(started);
         if rem.is_zero() {
-            return Err("investigation max_duration budget exhausted".to_owned());
+            return Err(BudgetExhausted::Duration);
         }
         if self.llm_turns_used >= self.budget.max_llm_turns {
-            return Err("investigation max_llm_turns budget exhausted".to_owned());
+            return Err(BudgetExhausted::LlmTurns);
         }
         self.llm_turns_used += 1;
         Ok(rem)
     }
+}
+
+/// Which investigation budget ran out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum BudgetExhausted {
+    /// Wall-clock allowance spent.
+    #[error("investigation max_duration budget exhausted")]
+    Duration,
+    /// Diagnostic tool call allowance spent.
+    #[error("investigation max_tool_calls budget exhausted")]
+    ToolCalls,
+    /// LLM turn allowance spent.
+    #[error("investigation max_llm_turns budget exhausted")]
+    LlmTurns,
+}
+
+/// Why one LLM-assisted investigation step failed.
+#[derive(Debug, thiserror::Error)]
+enum StepError {
+    /// The provider could not answer.
+    #[error("{0}")]
+    Provider(#[from] crate::intelligence::ProviderError),
+    /// The provider answered with something other than the expected JSON.
+    #[error("{context}: {source}")]
+    InvalidOutput {
+        /// What was being parsed.
+        context: &'static str,
+        /// Parser error.
+        source: serde_json::Error,
+    },
 }
 
 /// Evaluation outcome of a [`DiagnosticHypothesis`].
@@ -782,7 +812,7 @@ pub async fn run_investigation_with_events_and_router(
                 ctx.events
                     .push(InvestigationEvent::InvestigationPartiallyCompleted {
                         investigation_id: ctx.id.0.clone(),
-                        reason: err.clone(),
+                        reason: err.to_string(),
                     });
                 return build_report(
                     ctx,
@@ -964,7 +994,7 @@ pub async fn run_investigation_with_events_and_router(
             }
             Err(err) => {
                 hypothesis.status = HypothesisStatus::Inconclusive;
-                hypothesis.evaluation_summary = Some(err.clone());
+                hypothesis.evaluation_summary = Some(err.to_string());
                 ctx.state = InvestigationState::PartiallyCompleted;
                 ctx.hypotheses.push(hypothesis);
                 return build_report(
@@ -1014,7 +1044,7 @@ async fn propose_hypothesis(
     llm: &dyn LlmProvider,
     budget: InvestigationBudget,
     timeout: Duration,
-) -> Result<RawHypothesisDecision, String> {
+) -> Result<RawHypothesisDecision, StepError> {
     let tool_defs = registered_tool_definitions(
         &ctx.target,
         TargetPolicy::AllowPrivate,
@@ -1112,7 +1142,10 @@ async fn propose_hypothesis(
             },
         )
         .await?;
-    serde_json::from_str(&raw).map_err(|e| format!("invalid hypothesis JSON: {e}"))
+    serde_json::from_str(&raw).map_err(|source| StepError::InvalidOutput {
+        context: "invalid hypothesis JSON",
+        source,
+    })
 }
 
 /// Executes a single authorised specialist diagnostic tool against `snapshot`.
@@ -1774,7 +1807,7 @@ async fn evaluate_hypothesis(
     llm: &dyn LlmProvider,
     budget: InvestigationBudget,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<String, StepError> {
     if !tool_succeeded {
         hypothesis.status = HypothesisStatus::Inconclusive;
         let msg = format!(
@@ -1834,7 +1867,10 @@ async fn evaluate_hypothesis(
         )
         .await?;
     let eval: RawEvaluationDecision =
-        serde_json::from_str(&raw).map_err(|e| format!("invalid evaluation JSON: {e}"))?;
+        serde_json::from_str(&raw).map_err(|source| StepError::InvalidOutput {
+            context: "invalid evaluation JSON",
+            source,
+        })?;
 
     let mut refs: Vec<EvidenceRef> = new_results
         .iter()

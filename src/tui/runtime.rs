@@ -477,11 +477,13 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
                         };
                         let result = match resolved {
                             Some(resolved) => {
-                                crate::intelligence::discover_models(&spec, &resolved).await
+                                crate::intelligence::discover_models(&spec, &resolved)
+                                    .await
+                                    .map_err(|err| err.to_string())
                             }
-                            None => Err(String::from(
-                                "no credential is available for model discovery",
-                            )),
+                            None => {
+                                Err("no credential is available for model discovery".to_owned())
+                            }
                         };
                         // The receiver is dropped when the launcher closes; the result is then moot.
                         let _ = tx.send(result).await;

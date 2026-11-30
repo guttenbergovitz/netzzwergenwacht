@@ -57,8 +57,112 @@ pub struct AiSynthesis {
     pub prioritised_actions: Vec<String>,
 }
 
+/// Failure to build, reach or read an LLM provider.
+///
+/// Display text is shown to operators and recorded as the reason AI assistance was skipped, so
+/// it names the provider step that failed without echoing credentials.
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    /// The configured model identifier was blank.
+    #[error("model identifier must not be empty")]
+    EmptyModelIdentifier,
+    /// A required API key variable is not set.
+    #[error("{variable} is not set")]
+    ApiKeyMissing {
+        /// Environment variable that was read.
+        variable: String,
+    },
+    /// No API key variable of the OpenAI-compatible fallback chain is set.
+    #[error("{variable} (or OPENCODE_API_KEY / OPENAI_API_KEY) is not set")]
+    ApiKeyMissingWithFallbacks {
+        /// Primary environment variable that was read.
+        variable: String,
+    },
+    /// The API key variable is set but blank.
+    #[error("{variable} is empty")]
+    ApiKeyEmpty {
+        /// Environment variable that was read.
+        variable: String,
+    },
+    /// The provider client could not be constructed.
+    #[error("failed to build Rig {provider} client: {source}")]
+    ClientBuild {
+        /// Provider name.
+        provider: &'static str,
+        /// Builder error.
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The completion request exceeded its time budget.
+    #[error("Rig LLM request timed out after {timeout_ms} ms")]
+    RequestTimedOut {
+        /// Budget that was exceeded, in milliseconds.
+        timeout_ms: u128,
+    },
+    /// The completion request failed.
+    #[error("Rig LLM request failed: {source}")]
+    RequestFailed {
+        /// Transport or provider error.
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The response exceeded the capture cap.
+    #[error("LLM response exceeded {limit} bytes cap")]
+    ResponseTooLarge {
+        /// Cap in bytes.
+        limit: usize,
+    },
+    /// The response held no text.
+    #[error("Rig LLM response contained no text content")]
+    EmptyResponse,
+    /// The HTTP client for model discovery could not be built.
+    #[error("failed to build HTTP client: {0}")]
+    HttpClientBuild(#[source] reqwest::Error),
+    /// The model discovery request failed.
+    #[error("model discovery request failed: {0}")]
+    DiscoveryRequest(#[source] reqwest::Error),
+    /// Model discovery answered with a non-success status.
+    #[error("model discovery returned HTTP {0}")]
+    DiscoveryStatus(u16),
+    /// The model listing exceeded the byte cap.
+    #[error("model listing exceeded the {limit} byte cap")]
+    ListingTooLarge {
+        /// Cap in bytes.
+        limit: usize,
+    },
+    /// Reading the model listing failed.
+    #[error("failed to read model listing: {0}")]
+    ListingRead(#[source] reqwest::Error),
+    /// The model listing was not UTF-8.
+    #[error("model listing was not valid UTF-8")]
+    ListingNotUtf8,
+    /// The model listing was not JSON.
+    #[error("model listing was not valid JSON: {0}")]
+    ListingNotJson(#[source] serde_json::Error),
+    /// The listing parsed but named no models.
+    #[error("the provider advertised no models")]
+    NoModelsAdvertised,
+}
+
+/// Failure of an optional AI synthesis or parity pass.
+#[derive(Debug, thiserror::Error)]
+pub enum SynthesisError {
+    /// The budget allows no requests or tokens, so nothing was attempted.
+    #[error("LLM budget permits zero requests or tokens")]
+    BudgetExhausted,
+    /// The provider failed.
+    #[error("{0}")]
+    Provider(#[from] ProviderError),
+    /// The provider output was not the expected JSON.
+    #[error("{context}: {source}")]
+    InvalidOutput {
+        /// What was being parsed.
+        context: &'static str,
+        /// Parser error.
+        source: serde_json::Error,
+    },
+}
+
 /// Boxed future returned by [`LlmProvider::complete`].
-pub type LlmFuture<'a> = Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
+pub type LlmFuture<'a> = Pin<Box<dyn Future<Output = Result<String, ProviderError>> + Send + 'a>>;
 
 /// Provider-independent completion interface for `KommandantZwerg`.
 pub trait LlmProvider: Send + Sync {
@@ -108,9 +212,9 @@ impl RigCompletionProvider {
     pub fn from_resolved_spec(
         spec: &crate::config::ModelSpec,
         resolved: &crate::credentials::ResolvedCredential,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ProviderError> {
         if spec.model.trim().is_empty() {
-            return Err("model identifier must not be empty".to_owned());
+            return Err(ProviderError::EmptyModelIdentifier);
         }
         let api_key = match resolved.source {
             crate::credentials::CredentialSource::NotRequired => None,
@@ -134,7 +238,7 @@ impl RigCompletionProvider {
     /// # Errors
     ///
     /// Returns an error if a required API key for OpenAI/Anthropic is missing or empty.
-    pub fn from_model_spec(spec: &crate::config::ModelSpec) -> Result<Self, String> {
+    pub fn from_model_spec(spec: &crate::config::ModelSpec) -> Result<Self, ProviderError> {
         let env_var = spec.api_key_env.as_deref().unwrap_or(match spec.provider {
             crate::config::ProviderKind::OpenAi => "NZW_LLM_API_KEY",
             crate::config::ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
@@ -146,17 +250,21 @@ impl RigCompletionProvider {
                 let key = if spec.api_key_env.is_some()
                     || spec.provider == crate::config::ProviderKind::Anthropic
                 {
-                    std::env::var(env_var).map_err(|_| format!("{env_var} is not set"))?
+                    std::env::var(env_var).map_err(|_| ProviderError::ApiKeyMissing {
+                        variable: env_var.to_owned(),
+                    })?
                 } else {
                     std::env::var(env_var)
                         .or_else(|_| std::env::var("OPENCODE_API_KEY"))
                         .or_else(|_| std::env::var("OPENAI_API_KEY"))
-                        .map_err(|_| {
-                            format!("{env_var} (or OPENCODE_API_KEY / OPENAI_API_KEY) is not set")
+                        .map_err(|_| ProviderError::ApiKeyMissingWithFallbacks {
+                            variable: env_var.to_owned(),
                         })?
                 };
                 if key.trim().is_empty() {
-                    return Err(format!("{env_var} is empty"));
+                    return Err(ProviderError::ApiKeyEmpty {
+                        variable: env_var.to_owned(),
+                    });
                 }
                 Some(key)
             }
@@ -180,7 +288,7 @@ impl RigCompletionProvider {
     /// # Errors
     ///
     /// Returns an error if no supported LLM API key environment variable is set.
-    pub fn from_env() -> Result<Self, String> {
+    pub fn from_env() -> Result<Self, ProviderError> {
         let non_empty = |var: &str| std::env::var(var).ok().filter(|s| !s.trim().is_empty());
         if non_empty("NZW_LLM_API_KEY").is_some() {
             let model = non_empty("NZW_LLM_MODEL").unwrap_or_else(|| "gpt-4o-mini".to_owned());
@@ -217,7 +325,7 @@ async fn execute_rig_completion<M: rig_core::completion::CompletionModel + Clone
     system_prompt: &str,
     user_prompt: &str,
     budget: LlmBudget,
-) -> Result<String, String> {
+) -> Result<String, ProviderError> {
     let req = model
         .completion_request(user_prompt)
         .preamble(system_prompt.to_owned())
@@ -226,13 +334,12 @@ async fn execute_rig_completion<M: rig_core::completion::CompletionModel + Clone
         .build();
     let resp = tokio::time::timeout(budget.timeout, model.completion(req))
         .await
-        .map_err(|_| {
-            format!(
-                "Rig LLM request timed out after {} ms",
-                budget.timeout.as_millis()
-            )
+        .map_err(|_| ProviderError::RequestTimedOut {
+            timeout_ms: budget.timeout.as_millis(),
         })?
-        .map_err(|e| format!("Rig LLM request failed: {e}"))?;
+        .map_err(|e| ProviderError::RequestFailed {
+            source: Box::new(e),
+        })?;
 
     let mut text = String::new();
     for item in resp.choice {
@@ -241,12 +348,12 @@ async fn execute_rig_completion<M: rig_core::completion::CompletionModel + Clone
         }
     }
     if text.len() > MAX_LLM_RESPONSE_BYTES {
-        return Err(format!(
-            "LLM response exceeded {MAX_LLM_RESPONSE_BYTES} bytes cap"
-        ));
+        return Err(ProviderError::ResponseTooLarge {
+            limit: MAX_LLM_RESPONSE_BYTES,
+        });
     }
     if text.trim().is_empty() {
-        return Err("Rig LLM response contained no text content".to_owned());
+        return Err(ProviderError::EmptyResponse);
     }
     Ok(text)
 }
@@ -285,9 +392,10 @@ impl LlmProvider for RigCompletionProvider {
                             builder = builder.http_headers(headers);
                         }
                     }
-                    let client = builder
-                        .build()
-                        .map_err(|e| format!("failed to build Rig OpenAI client: {e}"))?;
+                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
+                        provider: "OpenAI",
+                        source: Box::new(e),
+                    })?;
                     let model = client.completion_model(&self.model);
                     execute_rig_completion(&model, system_prompt, user_prompt, budget).await
                 }
@@ -298,9 +406,10 @@ impl LlmProvider for RigCompletionProvider {
                     if let Some(url) = &self.base_url {
                         builder = builder.base_url(url);
                     }
-                    let client = builder
-                        .build()
-                        .map_err(|e| format!("failed to build Rig Anthropic client: {e}"))?;
+                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
+                        provider: "Anthropic",
+                        source: Box::new(e),
+                    })?;
                     let model = client.completion_model(&self.model);
                     execute_rig_completion(&model, system_prompt, user_prompt, budget).await
                 }
@@ -310,9 +419,10 @@ impl LlmProvider for RigCompletionProvider {
                     if let Some(url) = &self.base_url {
                         builder = builder.base_url(url);
                     }
-                    let client = builder
-                        .build()
-                        .map_err(|e| format!("failed to build Rig Ollama client: {e}"))?;
+                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
+                        provider: "Ollama",
+                        source: Box::new(e),
+                    })?;
                     let model = client.completion_model(&self.model);
                     execute_rig_completion(&model, system_prompt, user_prompt, budget).await
                 }
@@ -345,7 +455,7 @@ impl RigProviderRouter {
     pub fn provider_for(
         &self,
         dwarf_id: crate::brigade::DwarfId,
-    ) -> Result<RigCompletionProvider, String> {
+    ) -> Result<RigCompletionProvider, ProviderError> {
         let spec = self.routing.resolve_for_dwarf(dwarf_id);
         RigCompletionProvider::from_model_spec(spec)
     }
@@ -404,6 +514,20 @@ impl ConnectionOutcome {
         }
     }
 
+    /// Classifies a provider failure.
+    ///
+    /// Typed variants are matched directly. Errors relayed from the remote provider arrive as
+    /// opaque text, so those still fall back to the message heuristic below.
+    fn from_provider_error(error: &ProviderError) -> Self {
+        match error {
+            ProviderError::RequestTimedOut { .. } => Self::TimedOut,
+            ProviderError::ApiKeyMissing { .. }
+            | ProviderError::ApiKeyMissingWithFallbacks { .. }
+            | ProviderError::ApiKeyEmpty { .. } => Self::AuthenticationRejected,
+            _ => Self::from_error(&error.to_string()),
+        }
+    }
+
     /// Classifies a provider error string.
     fn from_error(message: &str) -> Self {
         let lowered = message.to_ascii_lowercase();
@@ -445,7 +569,7 @@ pub async fn probe_connection(
 ) -> ConnectionOutcome {
     let provider = match RigCompletionProvider::from_resolved_spec(spec, resolved) {
         Ok(provider) => provider,
-        Err(err) => return ConnectionOutcome::ProviderError(truncate_message(&err)),
+        Err(err) => return ConnectionOutcome::ProviderError(truncate_message(&err.to_string())),
     };
     let budget = LlmBudget {
         max_tokens: 16,
@@ -461,7 +585,7 @@ pub async fn probe_connection(
         .await
     {
         Ok(_) => ConnectionOutcome::Reachable,
-        Err(err) => ConnectionOutcome::from_error(&err),
+        Err(err) => ConnectionOutcome::from_provider_error(&err),
     }
 }
 
@@ -487,7 +611,7 @@ const MAX_MODEL_LISTING_BYTES: usize = 256 * 1024;
 pub async fn discover_models(
     spec: &crate::config::ModelSpec,
     resolved: &crate::credentials::ResolvedCredential,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, ProviderError> {
     let base = spec
         .base_url
         .clone()
@@ -505,7 +629,7 @@ pub async fn discover_models(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
         .build()
-        .map_err(|err| format!("failed to build HTTP client: {err}"))?;
+        .map_err(ProviderError::HttpClientBuild)?;
     let mut request = client.get(&url);
     if spec.provider == crate::config::ProviderKind::Anthropic {
         // The Anthropic API authenticates with `x-api-key` plus a version header; a
@@ -519,39 +643,31 @@ pub async fn discover_models(
     let response = request
         .send()
         .await
-        .map_err(|err| format!("model discovery request failed: {err}"))?;
+        .map_err(ProviderError::DiscoveryRequest)?;
     if !response.status().is_success() {
-        return Err(format!(
-            "model discovery returned HTTP {}",
-            response.status().as_u16()
-        ));
+        return Err(ProviderError::DiscoveryStatus(response.status().as_u16()));
     }
     if response
         .content_length()
         .is_some_and(|length| length > MAX_MODEL_LISTING_BYTES as u64)
     {
-        return Err(format!(
-            "model listing exceeded the {MAX_MODEL_LISTING_BYTES} byte cap"
-        ));
+        return Err(ProviderError::ListingTooLarge {
+            limit: MAX_MODEL_LISTING_BYTES,
+        });
     }
     let mut body = Vec::new();
     let mut response = response;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|err| format!("failed to read model listing: {err}"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(ProviderError::ListingRead)? {
         if body.len() + chunk.len() > MAX_MODEL_LISTING_BYTES {
-            return Err(format!(
-                "model listing exceeded the {MAX_MODEL_LISTING_BYTES} byte cap"
-            ));
+            return Err(ProviderError::ListingTooLarge {
+                limit: MAX_MODEL_LISTING_BYTES,
+            });
         }
         body.extend_from_slice(&chunk);
     }
-    let body =
-        String::from_utf8(body).map_err(|_| "model listing was not valid UTF-8".to_owned())?;
-    let parsed: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|err| format!("model listing was not valid JSON: {err}"))?;
+    let body = String::from_utf8(body).map_err(|_| ProviderError::ListingNotUtf8)?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&body).map_err(ProviderError::ListingNotJson)?;
 
     let mut models = Vec::new();
     if let Some(items) = parsed.get("data").and_then(serde_json::Value::as_array) {
@@ -572,7 +688,7 @@ pub async fn discover_models(
     models.dedup();
     models.truncate(MAX_DISCOVERED_MODELS);
     if models.is_empty() {
-        return Err("the provider advertised no models".to_owned());
+        return Err(ProviderError::NoModelsAdvertised);
     }
     Ok(models)
 }
@@ -776,15 +892,15 @@ struct RawCorrelation {
 ///
 /// # Errors
 ///
-/// Returns an error string if the budget disallows requests, the provider fails,
+/// Returns a [`SynthesisError`] if the budget disallows requests, the provider fails,
 /// or the provider output cannot be parsed into structured JSON.
 pub async fn synthesise(
     report: &AuditReport,
     provider: &dyn LlmProvider,
     budget: &LlmBudget,
-) -> Result<AiSynthesis, String> {
+) -> Result<AiSynthesis, SynthesisError> {
     if budget.max_requests == 0 || budget.max_tokens == 0 {
-        return Err("LLM budget permits zero requests or tokens".to_owned());
+        return Err(SynthesisError::BudgetExhausted);
     }
 
     let (system_prompt, user_prompt) = build_sanitised_prompt(report, 30);
@@ -792,8 +908,11 @@ pub async fn synthesise(
         .complete(&system_prompt, &user_prompt, *budget)
         .await?;
 
-    let parsed: RawAiPayload = serde_json::from_str(&raw)
-        .map_err(|e| format!("failed to parse KommandantZwerg JSON output: {e}"))?;
+    let parsed: RawAiPayload =
+        serde_json::from_str(&raw).map_err(|source| SynthesisError::InvalidOutput {
+            context: "failed to parse KommandantZwerg JSON output",
+            source,
+        })?;
 
     let known_rules: std::collections::HashSet<&str> = report
         .analysers
@@ -877,7 +996,12 @@ mod tests {
             _user_prompt: &'a str,
             _budget: LlmBudget,
         ) -> LlmFuture<'a> {
-            let res = self.response.clone();
+            let res = self
+                .response
+                .clone()
+                .map_err(|message| ProviderError::RequestFailed {
+                    source: message.into(),
+                });
             Box::pin(async move { res })
         }
     }
@@ -1068,13 +1192,16 @@ struct CloudParityFindingItem {
 ///
 /// # Errors
 ///
-/// Returns an error string when `raw_json` is not valid JSON matching the envelope.
+/// Returns a [`SynthesisError`] when `raw_json` is not valid JSON matching the envelope.
 pub fn parse_cloud_parity_findings(
     raw_json: &str,
     report: &AuditReport,
-) -> Result<Vec<Finding>, String> {
-    let envelope: CloudParityFindingsEnvelope = serde_json::from_str(raw_json)
-        .map_err(|e| format!("invalid cloud-parity LLM JSON: {e}"))?;
+) -> Result<Vec<Finding>, SynthesisError> {
+    let envelope: CloudParityFindingsEnvelope =
+        serde_json::from_str(raw_json).map_err(|source| SynthesisError::InvalidOutput {
+            context: "invalid cloud-parity LLM JSON",
+            source,
+        })?;
 
     let mut out = Vec::new();
     for item in envelope.findings {
