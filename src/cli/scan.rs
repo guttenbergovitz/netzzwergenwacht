@@ -166,7 +166,7 @@ async fn retain_evidence(
     .await
     {
         Ok(()) => (Some(store_path.display().to_string()), None),
-        Err(err) => (None, Some(err)),
+        Err(err) => (None, Some(err.to_string())),
     }
 }
 

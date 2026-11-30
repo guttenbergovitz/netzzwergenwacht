@@ -54,6 +54,14 @@ impl CredentialSource {
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionSecret(Zeroizing<String>);
 
+/// A credential could not be accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    /// The value was empty or whitespace only.
+    #[error("credential must not be empty")]
+    Empty,
+}
+
 impl SessionSecret {
     /// Wraps `value`, rejecting empty input so an accidental blank entry cannot be
     /// mistaken for a working credential.
@@ -61,18 +69,18 @@ impl SessionSecret {
     /// # Errors
     ///
     /// Returns an error when `value` is empty or whitespace only.
-    pub fn new(value: impl Into<String>) -> Result<Self, String> {
+    pub fn new(value: impl Into<String>) -> Result<Self, CredentialError> {
         let value = value.into();
         if value.trim().is_empty() {
-            return Err("credential must not be empty".to_owned());
+            return Err(CredentialError::Empty);
         }
         Ok(Self(Zeroizing::new(value)))
     }
 
     /// Wraps an already zeroizing buffer, keeping the same emptiness rule.
-    fn from_zeroizing(value: Zeroizing<String>) -> Result<Self, String> {
+    fn from_zeroizing(value: Zeroizing<String>) -> Result<Self, CredentialError> {
         if value.trim().is_empty() {
-            return Err("credential must not be empty".to_owned());
+            return Err(CredentialError::Empty);
         }
         Ok(Self(value))
     }

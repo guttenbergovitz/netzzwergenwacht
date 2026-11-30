@@ -642,12 +642,23 @@ pub fn default_evidence_db_path(evidence_dir: Option<&Path>) -> PathBuf {
         .join("evidence.db")
 }
 
+/// Why a run could not be retained in the evidence store.
+#[derive(Debug, thiserror::Error)]
+pub enum PersistError {
+    /// The store could not be opened or written.
+    #[error("{0}")]
+    Store(#[from] crate::evidence_store::StoreError),
+    /// Persistence did not finish within its bounded finalisation window.
+    #[error("bounded evidence persistence timeout exceeded")]
+    TimedOut,
+}
+
 /// Persists a `scan` crawl summary into [`EvidenceStore`] within a bounded
 /// finalisation timeout so persistence never hangs past the run governor.
 ///
 /// # Errors
 ///
-/// Returns an error string if the store cannot be opened, the write fails, or
+/// Returns a [`PersistError`] if the store cannot be opened, the write fails, or
 /// the bounded finalisation timeout expires.
 pub async fn persist_crawl_run(
     db_path: &Path,
@@ -656,11 +667,9 @@ pub async fn persist_crawl_run(
     summary: &CrawlSummary,
     recorded_at_unix_secs: u64,
     deadline: Option<Instant>,
-) -> Result<(), String> {
+) -> Result<(), PersistError> {
     let persistence = async {
-        let store = EvidenceStore::open(db_path)
-            .await
-            .map_err(|err| err.to_string())?;
+        let store = EvidenceStore::open(db_path).await?;
         store
             .record_crawl(CrawlRecord {
                 run_id,
@@ -669,7 +678,7 @@ pub async fn persist_crawl_run(
                 recorded_at_unix_secs,
             })
             .await
-            .map_err(|err| err.to_string())
+            .map_err(PersistError::from)
     };
     let bounded = match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, persistence).await,
@@ -677,7 +686,7 @@ pub async fn persist_crawl_run(
     };
     match bounded {
         Ok(res) => res,
-        Err(_) => Err("bounded evidence persistence timeout exceeded".to_owned()),
+        Err(_) => Err(PersistError::TimedOut),
     }
 }
 
@@ -685,15 +694,13 @@ pub async fn persist_crawl_run(
 ///
 /// # Errors
 ///
-/// Returns an error string if the store cannot be opened or the report write fails.
+/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
 pub async fn persist_audit_run(
     db_path: &Path,
     run_id: &str,
     report: &AuditReport,
-) -> Result<(), String> {
-    let store = EvidenceStore::open(db_path)
-        .await
-        .map_err(|err| err.to_string())?;
+) -> Result<(), PersistError> {
+    let store = EvidenceStore::open(db_path).await?;
     store
         .record_audit_report(
             run_id,
@@ -702,18 +709,18 @@ pub async fn persist_audit_run(
             report.captured_at_unix_secs,
         )
         .await
-        .map_err(|err| err.to_string())
+        .map_err(PersistError::from)
 }
 
 /// Persists an `investigate` run's initial report (when captured) into [`EvidenceStore`].
 ///
 /// # Errors
 ///
-/// Returns an error string if the store cannot be opened or the report write fails.
+/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
 pub async fn persist_investigation_run(
     db_path: &Path,
     report: &InvestigationReport,
-) -> Result<(), String> {
+) -> Result<(), PersistError> {
     let Some(initial) = &report.initial_report else {
         return Ok(());
     };
@@ -726,8 +733,8 @@ pub async fn persist_investigation_run(
 ///
 /// # Errors
 ///
-/// Returns an error string if the store cannot be opened or the report write fails.
-pub async fn persist_patrol_run(db_path: &Path, report: &PatrolReport) -> Result<(), String> {
+/// Returns a [`PersistError`] if the store cannot be opened or the report write fails.
+pub async fn persist_patrol_run(db_path: &Path, report: &PatrolReport) -> Result<(), PersistError> {
     if let Some(initial) = report
         .investigation
         .as_ref()
