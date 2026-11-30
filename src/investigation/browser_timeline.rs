@@ -753,7 +753,104 @@ struct RequestContext<'a> {
     initiator_type: Option<&'a str>,
 }
 
-#[allow(clippy::too_many_lines)]
+impl<'a> RequestContext<'a> {
+    /// Remembers the latest origin, path, resource type and initiator seen for a request, so
+    /// a later failure event that omits them can still be attributed.
+    fn learn(&mut self, detail: &'a BrowserEventDetail) {
+        let (origin, endpoint_path) = match detail {
+            BrowserEventDetail::RequestStarted {
+                origin,
+                endpoint_path,
+                resource_type,
+                initiator_type,
+                ..
+            } => {
+                if resource_type.is_some() {
+                    self.resource_type = resource_type.as_deref();
+                }
+                if initiator_type.is_some() {
+                    self.initiator_type = initiator_type.as_deref();
+                }
+                (origin, endpoint_path)
+            }
+            BrowserEventDetail::Redirect {
+                origin,
+                endpoint_path,
+                ..
+            }
+            | BrowserEventDetail::Response {
+                origin,
+                endpoint_path,
+                ..
+            }
+            | BrowserEventDetail::PolicyBlocked {
+                origin,
+                endpoint_path,
+            } => (origin, endpoint_path),
+            _ => return,
+        };
+        if origin.is_some() {
+            self.origin = origin.as_deref();
+        }
+        if endpoint_path.is_some() {
+            self.endpoint_path = endpoint_path.as_deref();
+        }
+    }
+}
+
+/// A failure event reduced to what it states itself, before request context is merged in.
+struct Failure<'a> {
+    category: FailedDependencyCategory,
+    status_code: Option<u16>,
+    origin: Option<&'a str>,
+    endpoint_path: Option<&'a str>,
+}
+
+impl<'a> Failure<'a> {
+    fn bare(category: FailedDependencyCategory) -> Self {
+        Self {
+            category,
+            status_code: None,
+            origin: None,
+            endpoint_path: None,
+        }
+    }
+
+    /// Classifies a failure event, or returns `None` for events that are not failures.
+    fn of(detail: &'a BrowserEventDetail) -> Option<Self> {
+        match detail {
+            BrowserEventDetail::Response {
+                status: Some(code),
+                origin,
+                endpoint_path,
+                ..
+            } if *code >= 400 => Some(Self {
+                category: FailedDependencyCategory::HttpStatusError,
+                status_code: Some(*code),
+                origin: origin.as_deref(),
+                endpoint_path: endpoint_path.as_deref(),
+            }),
+            BrowserEventDetail::NetworkFailure => {
+                Some(Self::bare(FailedDependencyCategory::NetworkFailure))
+            }
+            BrowserEventDetail::Cancelled => Some(Self::bare(FailedDependencyCategory::Cancelled)),
+            BrowserEventDetail::BrowserBlocked => {
+                Some(Self::bare(FailedDependencyCategory::BrowserBlocked))
+            }
+            BrowserEventDetail::PolicyBlocked {
+                origin,
+                endpoint_path,
+            } => Some(Self {
+                category: FailedDependencyCategory::PolicyBlocked,
+                status_code: None,
+                origin: origin.as_deref(),
+                endpoint_path: endpoint_path.as_deref(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 fn extract_failed_dependencies(timeline: &BrowserTimeline) -> Vec<FailedDependencyEntry<'_>> {
     let mut contexts: std::collections::BTreeMap<&str, RequestContext<'_>> =
         std::collections::BTreeMap::new();
@@ -762,133 +859,23 @@ fn extract_failed_dependencies(timeline: &BrowserTimeline) -> Vec<FailedDependen
     for event in &timeline.events {
         let req_id = event.request.as_ref().map(|r| r.id.as_str());
         if let Some(id) = req_id {
-            let ctx = contexts.entry(id).or_default();
-            match &event.detail {
-                BrowserEventDetail::RequestStarted {
-                    origin,
-                    endpoint_path,
-                    resource_type,
-                    initiator_type,
-                    ..
-                } => {
-                    if origin.is_some() {
-                        ctx.origin = origin.as_deref();
-                    }
-                    if endpoint_path.is_some() {
-                        ctx.endpoint_path = endpoint_path.as_deref();
-                    }
-                    if resource_type.is_some() {
-                        ctx.resource_type = resource_type.as_deref();
-                    }
-                    if initiator_type.is_some() {
-                        ctx.initiator_type = initiator_type.as_deref();
-                    }
-                }
-                BrowserEventDetail::Redirect {
-                    origin,
-                    endpoint_path,
-                    ..
-                }
-                | BrowserEventDetail::Response {
-                    origin,
-                    endpoint_path,
-                    ..
-                }
-                | BrowserEventDetail::PolicyBlocked {
-                    origin,
-                    endpoint_path,
-                } => {
-                    if origin.is_some() {
-                        ctx.origin = origin.as_deref();
-                    }
-                    if endpoint_path.is_some() {
-                        ctx.endpoint_path = endpoint_path.as_deref();
-                    }
-                }
-                _ => {}
-            }
+            contexts.entry(id).or_default().learn(&event.detail);
         }
-
         let ctx = req_id.and_then(|id| contexts.get(id));
-        match &event.detail {
-            BrowserEventDetail::Response {
-                status: Some(code),
-                origin,
-                endpoint_path,
-                ..
-            } if *code >= 400 => {
-                failed.push(FailedDependencyEntry {
-                    sequence: event.sequence,
-                    request_id: req_id,
-                    category: FailedDependencyCategory::HttpStatusError,
-                    status_code: Some(*code),
-                    origin: origin.as_deref().or_else(|| ctx.and_then(|c| c.origin)),
-                    endpoint_path: endpoint_path
-                        .as_deref()
-                        .or_else(|| ctx.and_then(|c| c.endpoint_path)),
-                    resource_type: ctx.and_then(|c| c.resource_type),
-                    initiator_type: ctx.and_then(|c| c.initiator_type),
-                    policy_reason: None,
-                });
-            }
-            BrowserEventDetail::NetworkFailure => {
-                failed.push(FailedDependencyEntry {
-                    sequence: event.sequence,
-                    request_id: req_id,
-                    category: FailedDependencyCategory::NetworkFailure,
-                    status_code: None,
-                    origin: ctx.and_then(|c| c.origin),
-                    endpoint_path: ctx.and_then(|c| c.endpoint_path),
-                    resource_type: ctx.and_then(|c| c.resource_type),
-                    initiator_type: ctx.and_then(|c| c.initiator_type),
-                    policy_reason: None,
-                });
-            }
-            BrowserEventDetail::Cancelled => {
-                failed.push(FailedDependencyEntry {
-                    sequence: event.sequence,
-                    request_id: req_id,
-                    category: FailedDependencyCategory::Cancelled,
-                    status_code: None,
-                    origin: ctx.and_then(|c| c.origin),
-                    endpoint_path: ctx.and_then(|c| c.endpoint_path),
-                    resource_type: ctx.and_then(|c| c.resource_type),
-                    initiator_type: ctx.and_then(|c| c.initiator_type),
-                    policy_reason: None,
-                });
-            }
-            BrowserEventDetail::BrowserBlocked => {
-                failed.push(FailedDependencyEntry {
-                    sequence: event.sequence,
-                    request_id: req_id,
-                    category: FailedDependencyCategory::BrowserBlocked,
-                    status_code: None,
-                    origin: ctx.and_then(|c| c.origin),
-                    endpoint_path: ctx.and_then(|c| c.endpoint_path),
-                    resource_type: ctx.and_then(|c| c.resource_type),
-                    initiator_type: ctx.and_then(|c| c.initiator_type),
-                    policy_reason: None,
-                });
-            }
-            BrowserEventDetail::PolicyBlocked {
-                origin,
-                endpoint_path,
-            } => {
-                failed.push(FailedDependencyEntry {
-                    sequence: event.sequence,
-                    request_id: req_id,
-                    category: FailedDependencyCategory::PolicyBlocked,
-                    status_code: None,
-                    origin: origin.as_deref().or_else(|| ctx.and_then(|c| c.origin)),
-                    endpoint_path: endpoint_path
-                        .as_deref()
-                        .or_else(|| ctx.and_then(|c| c.endpoint_path)),
-                    resource_type: ctx.and_then(|c| c.resource_type),
-                    initiator_type: ctx.and_then(|c| c.initiator_type),
-                    policy_reason: None,
-                });
-            }
-            _ => {}
+        if let Some(failure) = Failure::of(&event.detail) {
+            failed.push(FailedDependencyEntry {
+                sequence: event.sequence,
+                request_id: req_id,
+                category: failure.category,
+                status_code: failure.status_code,
+                origin: failure.origin.or_else(|| ctx.and_then(|c| c.origin)),
+                endpoint_path: failure
+                    .endpoint_path
+                    .or_else(|| ctx.and_then(|c| c.endpoint_path)),
+                resource_type: ctx.and_then(|c| c.resource_type),
+                initiator_type: ctx.and_then(|c| c.initiator_type),
+                policy_reason: None,
+            });
         }
     }
 
