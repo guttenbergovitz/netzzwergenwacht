@@ -343,13 +343,13 @@ fn check_broken_internal_links(
 
     if broken.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_BROKEN_INTERNAL_LINKS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_BROKEN_INTERNAL_LINKS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -375,7 +375,7 @@ fn check_broken_internal_links(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_BROKEN_INTERNAL_LINKS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -397,13 +397,13 @@ fn check_links_to_redirects(
 
     if redirected_links.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_LINKS_TO_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_LINKS_TO_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -427,7 +427,7 @@ fn check_links_to_redirects(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_LINKS_TO_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -446,7 +446,7 @@ fn check_orphan_candidates(
 
     if sitemap_pages.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_ORPHAN_CANDIDATES.to_owned()),
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
             evidence_level: EvidenceLevel::Source,
             reason: "no non-seed sitemap pages in graph".to_owned(),
         });
@@ -467,12 +467,12 @@ fn check_orphan_candidates(
     if orphans.is_empty() {
         if graph.coverage_complete {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_ORPHAN_CANDIDATES.to_owned()),
+                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_ORPHAN_CANDIDATES.to_owned()),
+                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
                 evidence_level: EvidenceLevel::Source,
                 reason: "incomplete crawl coverage; absence of orphans cannot be verified"
                     .to_owned(),
@@ -486,7 +486,7 @@ fn check_orphan_candidates(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ORPHAN_CANDIDATES.to_owned()),
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -508,7 +508,7 @@ fn check_orphan_candidates(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ORPHAN_CANDIDATES.to_owned()),
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -534,13 +534,13 @@ fn check_links_to_non_indexable(
 
     if hits.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_LINKS_TO_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_LINKS_TO_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -561,7 +561,7 @@ fn check_links_to_non_indexable(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_LINKS_TO_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -603,13 +603,13 @@ fn check_canonical_graph(
 
     if issues.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CANONICAL_GRAPH.to_owned()),
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CANONICAL_GRAPH.to_owned()),
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -627,7 +627,7 @@ fn check_canonical_graph(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CANONICAL_GRAPH.to_owned()),
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -646,7 +646,7 @@ fn check_hreflang_reciprocity(
 
     if pages_with_hreflang.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_HREFLANG_RECIPROCITY.to_owned()),
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
             evidence_level: EvidenceLevel::Source,
             reason: "no pages with hreflang declarations in graph".to_owned(),
         });
@@ -677,13 +677,13 @@ fn check_hreflang_reciprocity(
 
     if issues.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HREFLANG_RECIPROCITY.to_owned()),
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HREFLANG_RECIPROCITY.to_owned()),
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -709,7 +709,7 @@ fn check_hreflang_reciprocity(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_HREFLANG_RECIPROCITY.to_owned()),
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -748,7 +748,7 @@ fn check_hreflang_targets(
         }
     }
 
-    let rule_id = RuleId(RULE_HREFLANG_TARGETS.to_owned());
+    let rule_id = RuleId::new(RULE_HREFLANG_TARGETS);
     if evaluated == 0 {
         checks.push(CheckStatus::Skipped {
             rule_id,
@@ -817,7 +817,7 @@ fn check_broken_anchors(
 
     if total_checked == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_BROKEN_ANCHORS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
             evidence_level: EvidenceLevel::Source,
             reason: "no same-page fragment anchors observed".to_owned(),
         });
@@ -826,13 +826,13 @@ fn check_broken_anchors(
 
     if broken.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_BROKEN_ANCHORS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_BROKEN_ANCHORS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -859,7 +859,7 @@ fn check_broken_anchors(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_BROKEN_ANCHORS.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -897,7 +897,7 @@ fn check_duplicate_metadata(
 
     if dup_titles == 0 && dup_descs == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DUPLICATE_METADATA.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_METADATA),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -911,7 +911,7 @@ fn check_duplicate_metadata(
         let sample_preview: Vec<&str> = sample_urls.into_iter().take(6).collect();
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DUPLICATE_METADATA.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_METADATA),
             category: FindingCategory::Content,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -935,7 +935,7 @@ fn check_duplicate_metadata(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DUPLICATE_METADATA.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_METADATA),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -950,7 +950,7 @@ fn check_entity_graph(
     if !any_entities {
         for rule in [RULE_ENTITY_CONFLICTS, RULE_DANGLING_ENTITIES] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "no JSON-LD entities in graph".to_owned(),
             });
@@ -962,13 +962,13 @@ fn check_entity_graph(
 
     if conflicts.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ENTITY_CONFLICTS.to_owned()),
+            rule_id: RuleId::new(RULE_ENTITY_CONFLICTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ENTITY_CONFLICTS.to_owned()),
+            rule_id: RuleId::new(RULE_ENTITY_CONFLICTS),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -997,7 +997,7 @@ fn check_entity_graph(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ENTITY_CONFLICTS.to_owned()),
+            rule_id: RuleId::new(RULE_ENTITY_CONFLICTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1093,12 +1093,12 @@ fn check_dangling_entities(
     if dangling.is_empty() {
         if graph.coverage_complete {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_DANGLING_ENTITIES.to_owned()),
+                rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_DANGLING_ENTITIES.to_owned()),
+                rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
                 evidence_level: EvidenceLevel::Source,
                 reason: "incomplete crawl coverage; entity resolution cannot be verified"
                     .to_owned(),
@@ -1107,7 +1107,7 @@ fn check_dangling_entities(
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DANGLING_ENTITIES.to_owned()),
+            rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1133,7 +1133,7 @@ fn check_dangling_entities(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DANGLING_ENTITIES.to_owned()),
+            rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1155,13 +1155,13 @@ fn check_deep_crawl_depth(
 
     if deep.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DEEP_CRAWL_DEPTH.to_owned()),
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DEEP_CRAWL_DEPTH.to_owned()),
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1183,7 +1183,7 @@ fn check_deep_crawl_depth(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DEEP_CRAWL_DEPTH.to_owned()),
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1203,13 +1203,13 @@ fn check_sitemap_non_indexable(
 
     if bad.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SITEMAP_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_SITEMAP_NON_INDEXABLE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SITEMAP_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_SITEMAP_NON_INDEXABLE),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1233,7 +1233,7 @@ fn check_sitemap_non_indexable(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SITEMAP_NON_INDEXABLE.to_owned()),
+            rule_id: RuleId::new(RULE_SITEMAP_NON_INDEXABLE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1253,13 +1253,13 @@ fn check_excessive_internal_redirects(
 
     if multi_hop.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EXCESSIVE_INTERNAL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EXCESSIVE_INTERNAL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1286,7 +1286,7 @@ fn check_excessive_internal_redirects(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EXCESSIVE_INTERNAL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1319,13 +1319,13 @@ fn check_crawl_trap_candidates(
 
     if traps.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CRAWL_TRAP_CANDIDATE.to_owned()),
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CRAWL_TRAP_CANDIDATE.to_owned()),
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1346,7 +1346,7 @@ fn check_crawl_trap_candidates(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CRAWL_TRAP_CANDIDATE.to_owned()),
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1368,7 +1368,7 @@ fn check_resource_graph_dependencies(
             RULE_THIRD_PARTY_CONCENTRATION,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "fewer than 2 pages with subresource telemetry".to_owned(),
             });
@@ -1406,13 +1406,13 @@ fn check_resource_graph_dependencies(
         .collect();
     if shared_failed.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SHARED_FAILED_DEPENDENCY.to_owned()),
+            rule_id: RuleId::new(RULE_SHARED_FAILED_DEPENDENCY),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SHARED_FAILED_DEPENDENCY.to_owned()),
+            rule_id: RuleId::new(RULE_SHARED_FAILED_DEPENDENCY),
             category: FindingCategory::Reliability,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1442,7 +1442,7 @@ fn check_resource_graph_dependencies(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SHARED_FAILED_DEPENDENCY.to_owned()),
+            rule_id: RuleId::new(RULE_SHARED_FAILED_DEPENDENCY),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1463,13 +1463,13 @@ fn emit_third_party_concentration(
         .collect();
     if concentrated.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_THIRD_PARTY_CONCENTRATION.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_CONCENTRATION),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_THIRD_PARTY_CONCENTRATION.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_CONCENTRATION),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Heuristic,
@@ -1498,7 +1498,7 @@ fn emit_third_party_concentration(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_THIRD_PARTY_CONCENTRATION.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_CONCENTRATION),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1550,7 +1550,7 @@ fn report_trailing_slash_conflicts(
         .collect();
     if slash_conflicts.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_TRAILING_SLASH_INCONSISTENCY.to_owned()),
+            rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1558,7 +1558,7 @@ fn report_trailing_slash_conflicts(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_TRAILING_SLASH_INCONSISTENCY.to_owned()),
+        rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
         category: FindingCategory::Seo,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1583,7 +1583,7 @@ fn report_trailing_slash_conflicts(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_TRAILING_SLASH_INCONSISTENCY.to_owned()),
+        rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1600,7 +1600,7 @@ fn report_mixed_scheme_hosts(
         .collect();
     if mixed_hosts.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HTTP_HTTPS_MIXED_PAGES.to_owned()),
+            rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1608,7 +1608,7 @@ fn report_mixed_scheme_hosts(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_HTTP_HTTPS_MIXED_PAGES.to_owned()),
+        rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
         category: FindingCategory::Seo,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1632,7 +1632,7 @@ fn report_mixed_scheme_hosts(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_HTTP_HTTPS_MIXED_PAGES.to_owned()),
+        rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1664,7 +1664,7 @@ fn check_heavy_shared_assets(
 
     if !any_resources {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_HEAVY_SHARED_ASSET.to_owned()),
+            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
             evidence_level: EvidenceLevel::Rendered,
             reason: "no browser subresource observations in graph".to_owned(),
         });
@@ -1687,13 +1687,13 @@ fn check_heavy_shared_assets(
         .collect();
     if heavy.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HEAVY_SHARED_ASSET.to_owned()),
+            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HEAVY_SHARED_ASSET.to_owned()),
+            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1719,7 +1719,7 @@ fn check_heavy_shared_assets(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_HEAVY_SHARED_ASSET.to_owned()),
+            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1827,7 +1827,7 @@ fn connected_components(node_count: usize, edges: &[(usize, usize)]) -> Vec<Vec<
 fn record_duplicate_cluster_finding(
     hashed: &[(&str, u64)],
     clusters: &[Vec<usize>],
-    rule_id: &str,
+    rule_id: &'static str,
     kind: FindingKind,
     severity: Severity,
     confidence: Confidence,
@@ -1839,7 +1839,7 @@ fn record_duplicate_cluster_finding(
 ) {
     if clusters.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id.to_owned()),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1858,7 +1858,7 @@ fn record_duplicate_cluster_finding(
         .collect();
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         category: FindingCategory::Content,
         evidence_level: EvidenceLevel::Source,
         kind,
@@ -1873,7 +1873,7 @@ fn record_duplicate_cluster_finding(
         remediation: Some(remediation.to_owned()),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1892,7 +1892,7 @@ fn check_near_duplicate_simhash(
     if hashed.len() < 2 {
         for rule_id in [RULE_NEAR_DUPLICATE_SIMHASH, RULE_EXACT_DUPLICATE_CONTENT] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(rule_id.to_owned()),
+                rule_id: RuleId::new(rule_id),
                 evidence_level: EvidenceLevel::Source,
                 reason: "fewer than two indexable pages with text_simhash".to_owned(),
             });
@@ -2010,7 +2010,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_BROKEN_INTERNAL_LINKS));
@@ -2047,7 +2047,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_CANONICAL_GRAPH));
@@ -2079,7 +2079,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_ENTITY_CONFLICTS));
@@ -2109,7 +2109,7 @@ mod tests {
         let conflict = results
             .iter()
             .flat_map(|r| r.findings.iter())
-            .find(|f| f.rule_id.0 == RULE_ENTITY_CONFLICTS)
+            .find(|f| f.rule_id.as_str() == RULE_ENTITY_CONFLICTS)
             .expect("expected split-identity entity finding");
         assert!(conflict.summary.contains("split-identity `Acme Corp`"));
     }
@@ -2125,7 +2125,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_DEEP_CRAWL_DEPTH));
@@ -2155,7 +2155,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_EXCESSIVE_INTERNAL_REDIRECTS));
@@ -2181,7 +2181,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(rule_ids.contains(&RULE_TRAILING_SLASH_INCONSISTENCY));
@@ -2201,7 +2201,7 @@ mod tests {
         let results = analyse(&graph);
         let rule_ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
         assert!(rule_ids.contains(&RULE_NEAR_DUPLICATE_SIMHASH));
     }
@@ -2226,14 +2226,14 @@ mod tests {
         let findings: Vec<&Finding> = results.iter().flat_map(|r| r.findings.iter()).collect();
         let exact_finding = findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_EXACT_DUPLICATE_CONTENT)
+            .find(|f| f.rule_id.as_str() == RULE_EXACT_DUPLICATE_CONTENT)
             .expect("exact duplicate finding should be present");
         assert!(exact_finding.summary.contains("exact-a"));
         assert!(exact_finding.summary.contains("exact-b"));
 
         let near_finding = findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_NEAR_DUPLICATE_SIMHASH)
+            .find(|f| f.rule_id.as_str() == RULE_NEAR_DUPLICATE_SIMHASH)
             .expect("near duplicate cluster finding should be present");
         assert!(
             near_finding.title.contains("(1)"),
@@ -2272,7 +2272,7 @@ mod tests {
         let results = analyse(&graph);
         let ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
         assert!(ids.contains(&RULE_DEEP_CRAWL_DEPTH));
     }

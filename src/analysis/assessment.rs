@@ -301,7 +301,7 @@ pub fn assess_crawl_summary(summary: &crate::discovery::CrawlSummary) -> Quality
     }
     for page in &summary.page_diagnostics {
         for f in &page.findings {
-            let domain = domain_for_rule(f.dwarf_id, &f.rule_id.0);
+            let domain = domain_for_rule(f.dwarf_id, f.rule_id.as_str());
             if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
                 match f.severity {
                     Severity::Critical | Severity::High => {
@@ -317,7 +317,7 @@ pub fn assess_crawl_summary(summary: &crate::discovery::CrawlSummary) -> Quality
     }
     for analyser in &summary.graph_results {
         for f in &analyser.findings {
-            let domain = domain_for_rule(analyser.dwarf_id, &f.rule_id.0);
+            let domain = domain_for_rule(analyser.dwarf_id, f.rule_id.as_str());
             if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
                 match f.severity {
                     Severity::Critical | Severity::High => {
@@ -399,10 +399,10 @@ fn prioritise_crawl_remediations(
     let mut systemic_rules = std::collections::BTreeSet::new();
 
     for issue in &summary.systemic_issues {
-        systemic_rules.insert(issue.rule_id.0.clone());
+        systemic_rules.insert(issue.rule_id.to_string());
         let affected_pages = issue.affected_urls.len().max(1);
         let pct = pct_of(affected_pages, total_pages);
-        let scope = if issue.rule_id.0.starts_with("netz.dependency.") {
+        let scope = if issue.rule_id.as_str().starts_with("netz.dependency.") {
             DefectScope::ConfirmedSharedCause
         } else if matches!(
             issue.classification,
@@ -415,7 +415,7 @@ fn prioritise_crawl_remediations(
         };
         items.push(RemediationPriorityItem {
             rank: 0,
-            rule_id: issue.rule_id.0.clone(),
+            rule_id: issue.rule_id.to_string(),
             title: issue.summary.clone(),
             scope,
             severity: issue.severity,
@@ -426,7 +426,7 @@ fn prioritise_crawl_remediations(
             verification_hint: format!(
                 "Re-run `nzw scan {}` and confirm `{}` drops to 0 affected URLs.",
                 summary.seed.as_str(),
-                issue.rule_id.0
+                issue.rule_id.as_str()
             ),
             sample_locations: issue.affected_urls.iter().take(5).cloned().collect(),
             priority_score: compute_priority_score(
@@ -444,7 +444,7 @@ fn prioritise_crawl_remediations(
             let pct = pct_of(1, total_pages);
             items.push(RemediationPriorityItem {
                 rank: 0,
-                rule_id: f.rule_id.0.clone(),
+                rule_id: f.rule_id.to_string(),
                 title: f.title.clone(),
                 scope: DefectScope::ConfirmedSharedCause,
                 severity: f.severity,
@@ -452,10 +452,9 @@ fn prioritise_crawl_remediations(
                 release_blocker: matches!(f.severity, Severity::Critical | Severity::High),
                 affected_pages: 1,
                 affected_page_pct: pct,
-                verification_hint: f
-                    .remediation
-                    .clone()
-                    .unwrap_or_else(|| format!("Re-run scan and verify `{}` passes.", f.rule_id.0)),
+                verification_hint: f.remediation.clone().unwrap_or_else(|| {
+                    format!("Re-run scan and verify `{}` passes.", f.rule_id.as_str())
+                }),
                 sample_locations: f
                     .evidence_refs
                     .iter()
@@ -501,11 +500,11 @@ fn push_page_diagnostic_remediations(
         std::collections::BTreeMap::new();
     for diag in page_diagnostics {
         for f in &diag.findings {
-            if systemic_rules.contains(&f.rule_id.0) {
+            if systemic_rules.contains(f.rule_id.as_str()) {
                 continue;
             }
             let entry = by_rule
-                .entry(f.rule_id.0.clone())
+                .entry(f.rule_id.to_string())
                 .or_insert_with(|| RuleAggregate {
                     severity: f.severity,
                     confidence: f.confidence,
@@ -561,7 +560,7 @@ fn prioritise_analyser_remediations(analysers: &[AnalyserResult]) -> Vec<Remedia
         for f in &analyser.findings {
             items.push(RemediationPriorityItem {
                 rank: 0,
-                rule_id: f.rule_id.0.clone(),
+                rule_id: f.rule_id.to_string(),
                 title: f.title.clone(),
                 scope: DefectScope::IndividualDefect,
                 severity: f.severity,
@@ -570,7 +569,10 @@ fn prioritise_analyser_remediations(analysers: &[AnalyserResult]) -> Vec<Remedia
                 affected_pages: 1,
                 affected_page_pct: 100,
                 verification_hint: f.remediation.clone().unwrap_or_else(|| {
-                    format!("Re-run `nzw check` and confirm `{}` passes.", f.rule_id.0)
+                    format!(
+                        "Re-run `nzw check` and confirm `{}` passes.",
+                        f.rule_id.as_str()
+                    )
                 }),
                 sample_locations: f
                     .evidence_refs
@@ -692,7 +694,7 @@ fn accumulate_domains(analysers: &[AnalyserResult]) -> [(QualityDomain, DomainAc
                     (rule_id, false, true)
                 }
             };
-            let domain = domain_for_rule(analyser.dwarf_id, &rule_id.0);
+            let domain = domain_for_rule(analyser.dwarf_id, rule_id.as_str());
             if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
                 if is_passed {
                     acc.passed_checks = acc.passed_checks.saturating_add(1);
@@ -702,7 +704,7 @@ fn accumulate_domains(analysers: &[AnalyserResult]) -> [(QualityDomain, DomainAc
             }
         }
         for finding in &analyser.findings {
-            let domain = domain_for_rule(analyser.dwarf_id, &finding.rule_id.0);
+            let domain = domain_for_rule(analyser.dwarf_id, finding.rule_id.as_str());
             if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
                 match finding.severity {
                     Severity::Critical | Severity::High => {
@@ -809,7 +811,7 @@ mod tests {
     fn finding(rule: &str, category: FindingCategory, severity: Severity) -> Finding {
         Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(rule.to_owned()),
+            rule_id: RuleId::new(rule.to_owned()),
             category,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -828,7 +830,7 @@ mod tests {
             AnalyserResult {
                 dwarf_id: DwarfId::Netz,
                 checks: vec![CheckStatus::Passed {
-                    rule_id: RuleId("net.http.status".to_owned()),
+                    rule_id: RuleId::new("net.http.status"),
                     evidence_level: EvidenceLevel::Source,
                 }],
                 findings: vec![],
@@ -836,7 +838,7 @@ mod tests {
             AnalyserResult {
                 dwarf_id: DwarfId::Sicherheits,
                 checks: vec![CheckStatus::Failed {
-                    rule_id: RuleId("sec.headers.csp".to_owned()),
+                    rule_id: RuleId::new("sec.headers.csp"),
                     evidence_level: EvidenceLevel::Source,
                 }],
                 findings: vec![finding(
@@ -863,7 +865,7 @@ mod tests {
         let analysers = vec![AnalyserResult {
             dwarf_id: DwarfId::Zugaenglichkeits,
             checks: vec![CheckStatus::Skipped {
-                rule_id: RuleId("a11y.axe.violations".to_owned()),
+                rule_id: RuleId::new("a11y.axe.violations"),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "axe-core not installed".to_owned(),
             }],
@@ -904,7 +906,7 @@ mod tests {
         let skipped_only = vec![AnalyserResult {
             dwarf_id: DwarfId::Zugaenglichkeits,
             checks: vec![CheckStatus::Skipped {
-                rule_id: RuleId("a11y.axe.violations".to_owned()),
+                rule_id: RuleId::new("a11y.axe.violations"),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "axe unavailable".to_owned(),
             }],
@@ -924,11 +926,11 @@ mod tests {
                 dwarf_id: DwarfId::Netz,
                 checks: vec![
                     CheckStatus::Passed {
-                        rule_id: RuleId("netz.http.status".to_owned()),
+                        rule_id: RuleId::new("netz.http.status"),
                         evidence_level: EvidenceLevel::Source,
                     },
                     CheckStatus::Passed {
-                        rule_id: RuleId("netz.http.redirects".to_owned()),
+                        rule_id: RuleId::new("netz.http.redirects"),
                         evidence_level: EvidenceLevel::Source,
                     },
                 ],
@@ -938,11 +940,11 @@ mod tests {
                 dwarf_id: DwarfId::Sicherheits,
                 checks: vec![
                     CheckStatus::Passed {
-                        rule_id: RuleId("sec.tls.expiry".to_owned()),
+                        rule_id: RuleId::new("sec.tls.expiry"),
                         evidence_level: EvidenceLevel::Source,
                     },
                     CheckStatus::Failed {
-                        rule_id: RuleId("sec.headers.csp".to_owned()),
+                        rule_id: RuleId::new("sec.headers.csp"),
                         evidence_level: EvidenceLevel::Source,
                     },
                 ],
@@ -955,7 +957,7 @@ mod tests {
             AnalyserResult {
                 dwarf_id: DwarfId::Zugaenglichkeits,
                 checks: vec![CheckStatus::Skipped {
-                    rule_id: RuleId("a11y.axe.violations".to_owned()),
+                    rule_id: RuleId::new("a11y.axe.violations"),
                     evidence_level: EvidenceLevel::Rendered,
                     reason: "browser skipped".to_owned(),
                 }],
@@ -1131,7 +1133,7 @@ pub fn compute_health_score(analysers: &[AnalyserResult]) -> HealthScoreSummary 
                 CheckStatus::Passed { rule_id, .. }
                 | CheckStatus::Failed { rule_id, .. }
                 | CheckStatus::Skipped { rule_id, .. }
-                | CheckStatus::Unavailable { rule_id, .. } => rule_id.0.as_str(),
+                | CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str(),
             };
             let domain = domain_for_rule(result.dwarf_id, rule_id);
             if let Some((_, bucket)) = buckets.iter_mut().find(|(d, _)| *d == domain) {
@@ -1145,7 +1147,7 @@ pub fn compute_health_score(analysers: &[AnalyserResult]) -> HealthScoreSummary 
             }
         }
         for finding in &result.findings {
-            let domain = domain_for_rule(result.dwarf_id, &finding.rule_id.0);
+            let domain = domain_for_rule(result.dwarf_id, finding.rule_id.as_str());
             if let Some((_, bucket)) = buckets.iter_mut().find(|(d, _)| *d == domain) {
                 let weight = match finding.severity {
                     Severity::Critical => 25,
@@ -1224,7 +1226,7 @@ mod fix_first_tests {
                 dwarf_id: DwarfId::Inhalts,
                 findings: vec![Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId("content.low_polish".to_owned()),
+                    rule_id: RuleId::new("content.low_polish"),
                     category: FindingCategory::Content,
                     evidence_level: crate::domain::EvidenceLevel::Source,
                     kind: FindingKind::Deterministic,
@@ -1241,7 +1243,7 @@ mod fix_first_tests {
                 dwarf_id: DwarfId::Sicherheits,
                 findings: vec![Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId("sec.headers.hsts".to_owned()),
+                    rule_id: RuleId::new("sec.headers.hsts"),
                     category: FindingCategory::Security,
                     evidence_level: crate::domain::EvidenceLevel::Source,
                     kind: FindingKind::Deterministic,

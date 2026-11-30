@@ -525,7 +525,7 @@ async fn live_crawl_with_browser_sample_detects_runtime_errors_and_shared_depend
         summary
             .systemic_issues
             .iter()
-            .any(|s| s.rule_id.0 == "netz.dependency.shared_resource_failure"),
+            .any(|s| s.rule_id.as_str() == "netz.dependency.shared_resource_failure"),
         "expected shared dependency failure systemic issue, got: {:?}",
         summary.systemic_issues
     );
@@ -533,7 +533,7 @@ async fn live_crawl_with_browser_sample_detects_runtime_errors_and_shared_depend
     let all_rules: Vec<&str> = summary
         .page_diagnostics
         .iter()
-        .flat_map(|p| p.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|p| p.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         all_rules.iter().any(|r| r.starts_with("browser.")),
@@ -596,7 +596,7 @@ async fn live_browser_detects_ineffective_reject_consent_button() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"sec.privacy.reject_consent_ineffective"),
@@ -653,7 +653,7 @@ async fn live_browser_detects_client_error_fallback_and_stuck_loading() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"browser.runtime.client_error_fallback"),
@@ -715,7 +715,7 @@ async fn live_browser_detects_occluded_primary_cta_button() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"browser.interaction.occluded_primary_controls"),
@@ -769,7 +769,7 @@ async fn live_browser_detects_scroll_locked_body() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"browser.layout.scroll_locked"),
@@ -827,7 +827,7 @@ async fn live_browser_detects_dead_cta_links() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"browser.interaction.dead_cta_links"),
@@ -884,7 +884,7 @@ async fn live_browser_detects_low_contrast_without_axe() {
     let rules: Vec<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(
         rules.contains(&"a11y.rendered.native_contrast"),

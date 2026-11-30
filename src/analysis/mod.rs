@@ -178,7 +178,7 @@ pub fn run_all_with_events_and_probes(
                 ctx.clone(),
                 crate::events::DiagnosticEventPayload::FindingRecorded {
                     dwarf,
-                    rule_id: finding.rule_id.0.clone(),
+                    rule_id: finding.rule_id.to_string(),
                     title: finding.title.clone(),
                     severity: finding.severity,
                     confidence: finding.confidence,
@@ -342,14 +342,14 @@ fn populate_fingerprints(page_scope: &str, analysers: &mut [AnalyserResult]) {
             let mut rule_counts: std::collections::HashMap<&str, usize> =
                 std::collections::HashMap::new();
             for finding in &analyser.findings {
-                *rule_counts.entry(finding.rule_id.0.as_str()).or_default() += 1;
+                *rule_counts.entry(finding.rule_id.as_str()).or_default() += 1;
             }
             analyser
                 .findings
                 .iter()
                 .map(|f| {
                     rule_counts
-                        .get(f.rule_id.0.as_str())
+                        .get(f.rule_id.as_str())
                         .copied()
                         .unwrap_or_default()
                         > 1
@@ -469,7 +469,7 @@ pub(crate) fn skip_all(
         checks: rule_ids
             .iter()
             .map(|id| CheckStatus::Skipped {
-                rule_id: RuleId((*id).to_owned()),
+                rule_id: RuleId::new((*id).to_owned()),
                 evidence_level,
                 reason: reason.to_owned(),
             })
@@ -572,7 +572,7 @@ mod tests {
                 assert!(
                     !finding.evidence_refs.is_empty(),
                     "finding {} missing evidence_refs",
-                    finding.rule_id.0
+                    finding.rule_id.as_str()
                 );
             }
         }
@@ -629,7 +629,7 @@ mod tests {
         assert!(struktur
             .checks
             .iter()
-            .any(|c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == semantics::ALL_RULES[0])));
+            .any(|c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == semantics::ALL_RULES[0])));
         assert!(
             struktur
                 .findings
@@ -641,7 +641,7 @@ mod tests {
             assert!(
                 !finding.evidence_refs.is_empty(),
                 "finding {} missing evidence refs",
-                finding.rule_id.0
+                finding.rule_id.as_str()
             );
         }
     }
@@ -699,7 +699,7 @@ mod tests {
         let tech: Vec<_> = struktur
             .findings
             .iter()
-            .filter(|f| f.rule_id.0 == technology::RULE_INVENTORY)
+            .filter(|f| f.rule_id.as_str() == technology::RULE_INVENTORY)
             .collect();
         assert_eq!(tech.len(), 2);
         assert_ne!(tech[0].fingerprint, tech[1].fingerprint);
@@ -876,7 +876,7 @@ pub fn apply_rule_selection(results: &mut [AnalyserResult], selection: &RuleSele
     for analyser in results.iter_mut() {
         analyser
             .findings
-            .retain(|f| selection.matches_rule(&f.rule_id.0));
+            .retain(|f| selection.matches_rule(f.rule_id.as_str()));
         for check in &mut analyser.checks {
             let rule_id = match check {
                 CheckStatus::Passed { rule_id, .. }
@@ -884,7 +884,7 @@ pub fn apply_rule_selection(results: &mut [AnalyserResult], selection: &RuleSele
                 | CheckStatus::Skipped { rule_id, .. }
                 | CheckStatus::Unavailable { rule_id, .. } => rule_id.clone(),
             };
-            if !selection.matches_rule(&rule_id.0) {
+            if !selection.matches_rule(rule_id.as_str()) {
                 *check = CheckStatus::Skipped {
                     rule_id,
                     evidence_level: EvidenceLevel::Source,
@@ -909,10 +909,10 @@ pub fn apply_rule_selection_to_crawl(
         .retain(|p| !selection.is_url_ignored(&p.url));
     for page in &mut summary.page_diagnostics {
         page.findings
-            .retain(|f| selection.matches_rule(&f.rule_id.0));
+            .retain(|f| selection.matches_rule(f.rule_id.as_str()));
     }
     apply_rule_selection(&mut summary.graph_results, selection);
     summary
         .systemic_issues
-        .retain(|s| selection.matches_rule(&s.rule_id.0));
+        .retain(|s| selection.matches_rule(s.rule_id.as_str()));
 }

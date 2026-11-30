@@ -364,7 +364,7 @@ pub fn render_batch_html(
             })
             .map_or_else(
                 || "—".to_owned(),
-                |f| format!("{}: {}", f.rule_id.0, f.title),
+                |f| format!("{}: {}", f.rule_id.as_str(), f.title),
             );
         let _ = writeln!(
             body,
@@ -572,7 +572,7 @@ fn find_remediation_for_blocker<'a>(report: &'a AuditReport, blocker: &str) -> O
         .flat_map(|a| a.findings.iter())
         .find(|f| {
             matches!(f.severity, Severity::Critical | Severity::High)
-                && (blocker.contains(&f.rule_id.0) || blocker.contains(&f.title))
+                && (blocker.contains(f.rule_id.as_str()) || blocker.contains(&f.title))
         })
         .and_then(|f| f.remediation.as_deref())
 }
@@ -688,7 +688,7 @@ fn render_finding_card(out: &mut String, f: &Finding) {
         sev_class,
         f.severity,
         escape_html(&f.title),
-        escape_html(&f.rule_id.0),
+        escape_html(f.rule_id.as_str()),
         escape_html(&f.summary),
     );
     if let Some(remediation) = &f.remediation {
@@ -747,7 +747,7 @@ fn render_systemic_issues_section(out: &mut String, issues: &[SystemicIssue]) {
             "<tr><td><span class=\"badge {}\">{:?}</span></td><td><code>{}</code></td><td>{}</td><td>{}</td><td><code>{}</code></td></tr>",
             sev_class,
             issue.severity,
-            escape_html(&issue.rule_id.0),
+            escape_html(issue.rule_id.as_str()),
             issue.affected_urls.len(),
             escape_html(&issue.summary),
             sample_urls.join("</code><br><code>"),
@@ -788,7 +788,7 @@ fn render_graph_results_section(out: &mut String, graph_results: &[AnalyserResul
             "<tr><td><span class=\"badge {}\">{:?}</span></td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
             sev_class,
             finding.severity,
-            escape_html(&finding.rule_id.0),
+            escape_html(finding.rule_id.as_str()),
             escape_html(analyser.dwarf_id.display_name()),
             escape_html(&finding.title),
             escape_html(&finding.summary),
@@ -1034,7 +1034,7 @@ mod tests {
         };
         let mut report = analysis::run_all(&snapshot);
         report.analysers[0].findings.push(Finding {
-            rule_id: RuleId("sec.test.xss".to_owned()),
+            rule_id: RuleId::new("sec.test.xss"),
             category: FindingCategory::Security,
             kind: FindingKind::Deterministic,
             severity: Severity::Critical,
@@ -1082,7 +1082,7 @@ mod tests {
         };
         let issues = vec![SystemicIssue {
             id: "cluster-1".to_owned(),
-            rule_id: RuleId("browser.runtime.console_error".to_owned()),
+            rule_id: RuleId::new("browser.runtime.console_error"),
             affected_urls: vec![
                 "https://example.com/".to_owned(),
                 "https://example.com/pricing".to_owned(),
@@ -1219,7 +1219,7 @@ mod tests {
             not_comparable_reason: None,
             new_findings: vec![Finding {
                 fingerprint: FindingFingerprint("fp-new".to_owned()),
-                rule_id: RuleId("sec.test.new".to_owned()),
+                rule_id: RuleId::new("sec.test.new"),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,

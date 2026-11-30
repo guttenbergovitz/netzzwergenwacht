@@ -72,7 +72,7 @@ pub fn enrich_evidence_excerpts(snapshot: &EvidenceSnapshot, analysers: &mut [An
                 .remediation
                 .as_deref()
                 .map(|r| truncate_chars(r, MAX_HELP_CHARS));
-            let rule_id = finding.rule_id.0.clone();
+            let rule_id = finding.rule_id.to_string();
 
             for ev in &mut finding.evidence_refs {
                 if ev.excerpt.is_some() {
@@ -938,7 +938,7 @@ mod tests {
     fn make_finding(rule_id: &str, title: &str, source: EvidenceSource, detail: &str) -> Finding {
         Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id.to_owned()),
             category: crate::domain::FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1055,10 +1055,9 @@ mod tests {
         enrich_evidence_excerpts(&snapshot, &mut analysers);
 
         for (idx, f) in analysers[0].findings.iter().enumerate() {
-            let excerpt = f.evidence_refs[0]
-                .excerpt
-                .as_ref()
-                .unwrap_or_else(|| panic!("finding {idx} ({}) missing excerpt", f.rule_id.0));
+            let excerpt = f.evidence_refs[0].excerpt.as_ref().unwrap_or_else(|| {
+                panic!("finding {idx} ({}) missing excerpt", f.rule_id.as_str())
+            });
             assert_ne!(excerpt.snippet, "");
             assert!(excerpt.highlight_start.is_some());
             assert!(excerpt.highlight_len.is_some());

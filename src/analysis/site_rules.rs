@@ -555,7 +555,7 @@ fn origin_finding(
 ) -> Finding {
     Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id.to_owned()),
         category,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -606,7 +606,7 @@ impl SiteRule for SiteRobotsAiPolicyRule {
             .collect();
         if blocked.is_empty() {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
             return;
@@ -624,7 +624,7 @@ impl SiteRule for SiteRobotsAiPolicyRule {
             "Confirm the block is intentional; allow AI crawlers you want to be cited by.",
         ));
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(self.id().to_owned()),
+            rule_id: RuleId::new(self.id()),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -659,7 +659,7 @@ impl SiteRule for SiteSitemapHygieneRule {
         let duplicates: usize = ctx.sitemap_evidences.iter().map(|s| s.duplicate_locs).sum();
         if cross_origin == 0 && duplicates == 0 {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
             return;
@@ -684,7 +684,7 @@ impl SiteRule for SiteSitemapHygieneRule {
             "Keep only canonical same-origin URLs, each listed once, in the sitemap.",
         ));
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(self.id().to_owned()),
+            rule_id: RuleId::new(self.id()),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -761,12 +761,12 @@ impl SiteRule for SiteOriginProbesRule {
         }
         checks.push(if failed {
             CheckStatus::Failed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             }
         } else {
             CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             }
         });
@@ -805,10 +805,10 @@ impl SiteRule for SiteLlmsTxtRule {
         let Some(probe) = probes.well_known.iter().find(|p| p.path == "/llms.txt") else {
             return;
         };
-        let rule_id = RuleId(self.id().to_owned());
+        let rule_id = RuleId::new(self.id());
         let push_unavailable = |checks: &mut Vec<CheckStatus>, reason: String| {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_SITE_LLMS_TXT.to_owned()),
+                rule_id: RuleId::new(RULE_SITE_LLMS_TXT),
                 evidence_level: EvidenceLevel::Source,
                 reason,
             });
@@ -886,7 +886,10 @@ impl SiteRule for SiteLlmsTxtRule {
         }
 
         checks.push(
-            if findings.iter().any(|f| f.rule_id.0 == RULE_SITE_LLMS_TXT) {
+            if findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_SITE_LLMS_TXT)
+            {
                 CheckStatus::Failed {
                     rule_id,
                     evidence_level: EvidenceLevel::Source,
@@ -1135,7 +1138,7 @@ impl SiteRule for SiteLanguageConsistencyRule {
         let indexable: Vec<&PageFeatures> = ctx.pages.indexable_pages().collect();
         if indexable.len() < 3 {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "fewer than three indexable pages in PageFeaturesTable".to_owned(),
             });
@@ -1166,7 +1169,7 @@ impl SiteRule for SiteLanguageConsistencyRule {
                 counts.iter().map(|(k, v)| format!("{k}={v}")).collect();
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 category: FindingCategory::Seo,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -1189,12 +1192,12 @@ impl SiteRule for SiteLanguageConsistencyRule {
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -1222,7 +1225,7 @@ impl SiteRule for SiteMissingDescriptionPatternRule {
         let indexable: Vec<&PageFeatures> = ctx.pages.indexable_pages().collect();
         if indexable.len() < 3 {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "fewer than three indexable pages in PageFeaturesTable".to_owned(),
             });
@@ -1242,7 +1245,7 @@ impl SiteRule for SiteMissingDescriptionPatternRule {
         if missing.len() * 2 >= indexable.len() {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 category: FindingCategory::Seo,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -1269,12 +1272,12 @@ impl SiteRule for SiteMissingDescriptionPatternRule {
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -1317,7 +1320,7 @@ impl SiteRule for SiteThinPageConcentrationRule {
             .collect();
         if measured.len() < 3 {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "fewer than three content-bearing indexable pages with measured word_count"
                     .to_owned(),
@@ -1334,7 +1337,7 @@ impl SiteRule for SiteThinPageConcentrationRule {
         if thin.len() >= 3 && thin.len() * 10 >= measured.len() * 3 {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 category: FindingCategory::Content,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Heuristic,
@@ -1363,12 +1366,12 @@ impl SiteRule for SiteThinPageConcentrationRule {
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -1454,7 +1457,7 @@ impl SiteRule for SiteTemplateConsistencyRule {
             .collect();
         if clusters.is_empty() {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "no template cluster with at least three pages".to_owned(),
             });
@@ -1490,13 +1493,13 @@ impl SiteRule for SiteTemplateConsistencyRule {
 
         if inconsistent_clusters.is_empty() {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 category: FindingCategory::Seo,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -1521,7 +1524,7 @@ impl SiteRule for SiteTemplateConsistencyRule {
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(self.id().to_owned()),
+                rule_id: RuleId::new(self.id()),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -1583,7 +1586,7 @@ mod tests {
         let res = SiteRuleRegistry::with_default_rules().evaluate_all(&ctx);
         let ids: Vec<&str> = res
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
         assert!(ids.contains(&RULE_SITE_TEMPLATE_CONSISTENCY));
     }
@@ -1640,7 +1643,7 @@ mod tests {
         let results = SiteRuleRegistry::with_default_rules().evaluate_all(&ctx);
         let ids: Vec<&str> = results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         assert!(ids.contains(&RULE_SITE_LANGUAGE_CONSISTENCY));
@@ -1714,7 +1717,7 @@ mod tests {
         SiteRuleRegistry::with_default_rules()
             .evaluate_all(ctx)
             .into_iter()
-            .flat_map(|r| r.findings.into_iter().map(|f| f.rule_id.0))
+            .flat_map(|r| r.findings.into_iter().map(|f| f.rule_id.to_string()))
             .collect()
     }
 
@@ -1790,7 +1793,7 @@ mod tests {
         assert_eq!(findings[0].severity, Severity::Info);
         assert!(findings[0].title.contains("not published"));
         assert!(
-            matches!(checks.first(), Some(CheckStatus::Failed { rule_id, .. }) if rule_id.0 == RULE_SITE_LLMS_TXT)
+            matches!(checks.first(), Some(CheckStatus::Failed { rule_id, .. }) if rule_id.as_str() == RULE_SITE_LLMS_TXT)
         );
     }
 
@@ -1804,7 +1807,7 @@ mod tests {
         let (findings, checks) = eval_llms_rule(&table, Some(&probes));
         assert!(findings.is_empty(), "unexpected findings: {findings:?}");
         assert!(
-            matches!(checks.first(), Some(CheckStatus::Passed { rule_id, .. }) if rule_id.0 == RULE_SITE_LLMS_TXT)
+            matches!(checks.first(), Some(CheckStatus::Passed { rule_id, .. }) if rule_id.as_str() == RULE_SITE_LLMS_TXT)
         );
     }
 
@@ -1861,7 +1864,7 @@ mod tests {
             Some(CheckStatus::Unavailable {
                 rule_id, reason, ..
             }) => {
-                assert_eq!(rule_id.0, RULE_SITE_LLMS_TXT);
+                assert_eq!(rule_id.as_str(), RULE_SITE_LLMS_TXT);
                 assert!(reason.contains("timeout"));
             }
             other => panic!("expected unavailable check, got {other:?}"),

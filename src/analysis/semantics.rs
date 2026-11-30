@@ -99,7 +99,7 @@ pub fn analyse_vnu_outcome(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+                rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
                 evidence_level: EvidenceLevel::Source,
                 reason: reason.clone(),
             });
@@ -107,7 +107,7 @@ pub fn analyse_vnu_outcome(
         }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+                rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
                 evidence_level: EvidenceLevel::Source,
                 reason: error.clone(),
             });
@@ -117,7 +117,7 @@ pub fn analyse_vnu_outcome(
 
     if data.error_count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+            rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -138,7 +138,7 @@ pub fn analyse_vnu_outcome(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+        rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
         category: FindingCategory::Semantics,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -164,7 +164,7 @@ pub fn analyse_vnu_outcome(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_VNU_CONFORMANCE.to_owned()),
+        rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -176,7 +176,7 @@ fn check_duplicate_ids(
 ) {
     if obs.duplicate_ids.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DUPLICATE_IDS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_IDS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -189,7 +189,7 @@ fn check_duplicate_ids(
             .join(", ");
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DUPLICATE_IDS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_IDS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -206,7 +206,7 @@ fn check_duplicate_ids(
             remediation: Some("Ensure every `id` attribute is unique across the document.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DUPLICATE_IDS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_IDS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -227,7 +227,7 @@ fn check_heading_hierarchy(
 
     if h1_count == 1 && skipped_jumps.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HEADING_HIERARCHY.to_owned()),
+            rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -236,7 +236,7 @@ fn check_heading_hierarchy(
     if h1_count == 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HEADING_HIERARCHY.to_owned()),
+            rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -250,7 +250,7 @@ fn check_heading_hierarchy(
     } else if h1_count > 1 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HEADING_HIERARCHY.to_owned()),
+            rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -272,7 +272,7 @@ fn check_heading_hierarchy(
         let jumps = skipped_jumps.join(", ");
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HEADING_HIERARCHY.to_owned()),
+            rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -291,7 +291,7 @@ fn check_heading_hierarchy(
     }
 
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_HEADING_HIERARCHY.to_owned()),
+        rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -303,13 +303,13 @@ fn check_landmarks(
 ) {
     if obs.landmarks.main_count == 1 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_LANDMARKS.to_owned()),
+            rule_id: RuleId::new(RULE_LANDMARKS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_LANDMARKS.to_owned()),
+            rule_id: RuleId::new(RULE_LANDMARKS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -335,7 +335,7 @@ fn check_landmarks(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_LANDMARKS.to_owned()),
+            rule_id: RuleId::new(RULE_LANDMARKS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -351,7 +351,7 @@ fn check_interactive_semantics(
 
     if total_issues == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INTERACTIVE_SEMANTICS.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -360,7 +360,7 @@ fn check_interactive_semantics(
     if obs.clickable_generic_containers > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INTERACTIVE_SEMANTICS.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -382,7 +382,7 @@ fn check_interactive_semantics(
     if obs.nested_interactive_count > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INTERACTIVE_SEMANTICS.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -401,7 +401,7 @@ fn check_interactive_semantics(
     if obs.links_without_href > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INTERACTIVE_SEMANTICS.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -422,7 +422,7 @@ fn check_interactive_semantics(
     }
 
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_INTERACTIVE_SEMANTICS.to_owned()),
+        rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -434,7 +434,7 @@ fn check_container_ratio(
 ) {
     if obs.total_elements < 20 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_CONTAINER_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
             evidence_level: EvidenceLevel::Source,
             reason: "Too few elements (< 20) to evaluate generic container ratio".to_owned(),
         });
@@ -446,7 +446,7 @@ fn check_container_ratio(
     if generic * 100 > obs.total_elements * 75 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CONTAINER_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -468,12 +468,12 @@ fn check_container_ratio(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CONTAINER_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CONTAINER_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -490,13 +490,13 @@ fn check_charset(
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("charset="));
     if obs.charset_declared || header_charset {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CHARSET.to_owned()),
+            rule_id: RuleId::new(RULE_CHARSET),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CHARSET.to_owned()),
+            rule_id: RuleId::new(RULE_CHARSET),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -512,7 +512,7 @@ fn check_charset(
             remediation: Some("Add `<meta charset=\"utf-8\">` early inside `<head>`.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CHARSET.to_owned()),
+            rule_id: RuleId::new(RULE_CHARSET),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -525,7 +525,7 @@ fn check_skip_link(
 ) {
     if obs.landmarks.nav_count == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SKIP_LINK.to_owned()),
+            rule_id: RuleId::new(RULE_SKIP_LINK),
             evidence_level: EvidenceLevel::Source,
             reason: "no <nav> landmark present".to_owned(),
         });
@@ -534,13 +534,13 @@ fn check_skip_link(
 
     if obs.has_skip_link {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SKIP_LINK.to_owned()),
+            rule_id: RuleId::new(RULE_SKIP_LINK),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SKIP_LINK.to_owned()),
+            rule_id: RuleId::new(RULE_SKIP_LINK),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -560,7 +560,7 @@ fn check_skip_link(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SKIP_LINK.to_owned()),
+            rule_id: RuleId::new(RULE_SKIP_LINK),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -574,7 +574,7 @@ fn check_meta_refresh(
     if let Some(content) = &obs.meta_refresh {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_META_REFRESH.to_owned()),
+            rule_id: RuleId::new(RULE_META_REFRESH),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -594,12 +594,12 @@ fn check_meta_refresh(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_META_REFRESH.to_owned()),
+            rule_id: RuleId::new(RULE_META_REFRESH),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_META_REFRESH.to_owned()),
+            rule_id: RuleId::new(RULE_META_REFRESH),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -612,13 +612,13 @@ fn check_favicon(
 ) {
     if obs.has_favicon {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FAVICON.to_owned()),
+            rule_id: RuleId::new(RULE_FAVICON),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_FAVICON.to_owned()),
+            rule_id: RuleId::new(RULE_FAVICON),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -638,7 +638,7 @@ fn check_favicon(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_FAVICON.to_owned()),
+            rule_id: RuleId::new(RULE_FAVICON),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -651,13 +651,13 @@ fn check_duplicate_main(
 ) {
     if obs.landmarks.main_count <= 1 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DUPLICATE_MAIN.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_MAIN),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DUPLICATE_MAIN.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_MAIN),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -675,7 +675,7 @@ fn check_duplicate_main(
             remediation: Some("Retain a single visible `<main>` landmark per document.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DUPLICATE_MAIN.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_MAIN),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -693,13 +693,13 @@ fn check_empty_headings(
         .count();
     if empty_count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EMPTY_HEADING.to_owned()),
+            rule_id: RuleId::new(RULE_EMPTY_HEADING),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EMPTY_HEADING.to_owned()),
+            rule_id: RuleId::new(RULE_EMPTY_HEADING),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -719,7 +719,7 @@ fn check_empty_headings(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EMPTY_HEADING.to_owned()),
+            rule_id: RuleId::new(RULE_EMPTY_HEADING),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -732,13 +732,13 @@ fn check_doctype(
 ) {
     if obs.doctype_kind == Some("html5") {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INVALID_DOCTYPE.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_DOCTYPE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INVALID_DOCTYPE.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_DOCTYPE),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -756,7 +756,7 @@ fn check_doctype(
             remediation: Some("Start every HTML5 document with `<!DOCTYPE html>`.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INVALID_DOCTYPE.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_DOCTYPE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -775,13 +775,13 @@ fn check_label_associations(
         .collect();
     if broken.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INVALID_LABEL_ASSOC.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_LABEL_ASSOC),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INVALID_LABEL_ASSOC.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_LABEL_ASSOC),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -802,7 +802,7 @@ fn check_label_associations(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INVALID_LABEL_ASSOC.to_owned()),
+            rule_id: RuleId::new(RULE_INVALID_LABEL_ASSOC),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -815,7 +815,7 @@ fn check_form_submit_controls(
 ) {
     if obs.forms.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_FORM_MISSING_SUBMIT.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
             evidence_level: EvidenceLevel::Source,
             reason: "no <form> elements present".to_owned(),
         });
@@ -829,7 +829,7 @@ fn check_form_submit_controls(
         .count();
     if missing == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FORM_MISSING_SUBMIT.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -837,7 +837,7 @@ fn check_form_submit_controls(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_FORM_MISSING_SUBMIT.to_owned()),
+        rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
         category: FindingCategory::Semantics,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -857,7 +857,7 @@ fn check_form_submit_controls(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_FORM_MISSING_SUBMIT.to_owned()),
+        rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -869,7 +869,7 @@ fn check_nested_interactive(
 ) {
     if obs.nested_interactive_count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_NESTED_INTERACTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_NESTED_INTERACTIVE),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -877,7 +877,7 @@ fn check_nested_interactive(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_NESTED_INTERACTIVE.to_owned()),
+        rule_id: RuleId::new(RULE_NESTED_INTERACTIVE),
         category: FindingCategory::Semantics,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -901,7 +901,7 @@ fn check_nested_interactive(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_NESTED_INTERACTIVE.to_owned()),
+        rule_id: RuleId::new(RULE_NESTED_INTERACTIVE),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -920,13 +920,11 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_DUPLICATE_IDS)
+                .any(|f| f.rule_id.as_str() == RULE_DUPLICATE_IDS)
         );
-        assert!(
-            res.findings
-                .iter()
-                .any(|f| { f.rule_id.0 == RULE_HEADING_HIERARCHY && f.title.contains("Skipped") })
-        );
+        assert!(res.findings.iter().any(|f| {
+            f.rule_id.as_str() == RULE_HEADING_HIERARCHY && f.title.contains("Skipped")
+        }));
     }
 
     #[test]
@@ -940,7 +938,8 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_INTERACTIVE_SEMANTICS && f.severity == Severity::High)
+                .any(|f| f.rule_id.as_str() == RULE_INTERACTIVE_SEMANTICS
+                    && f.severity == Severity::High)
         );
     }
 
@@ -951,9 +950,21 @@ mod tests {
         </body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        assert!(res.findings.iter().any(|f| f.rule_id.0 == RULE_CHARSET));
-        assert!(res.findings.iter().any(|f| f.rule_id.0 == RULE_SKIP_LINK));
-        assert!(res.findings.iter().any(|f| f.rule_id.0 == RULE_FAVICON));
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_CHARSET)
+        );
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_SKIP_LINK)
+        );
+        assert!(
+            res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_FAVICON)
+        );
     }
 
     #[test]
@@ -964,9 +975,13 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_META_REFRESH)
+                .any(|f| f.rule_id.as_str() == RULE_META_REFRESH)
         );
-        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_FAVICON));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_FAVICON)
+        );
     }
 
     #[test]
@@ -975,7 +990,7 @@ mod tests {
             <body><main><h1>Main</h1></main><main><h2></h2></main></body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_DUPLICATE_MAIN));
         assert!(ids.contains(&RULE_EMPTY_HEADING));
     }
@@ -985,7 +1000,7 @@ mod tests {
         let html = r#"<html><body><label for="missing_input">Email</label></body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_INVALID_DOCTYPE));
         assert!(ids.contains(&RULE_INVALID_LABEL_ASSOC));
     }
@@ -998,7 +1013,7 @@ mod tests {
         </body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_FORM_MISSING_SUBMIT));
         assert!(ids.contains(&RULE_NESTED_INTERACTIVE));
     }
@@ -1070,7 +1085,7 @@ mod tests {
             &mut checks,
         );
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id.0, RULE_VNU_CONFORMANCE);
+        assert_eq!(findings[0].rule_id.as_str(), RULE_VNU_CONFORMANCE);
         assert!(matches!(checks[0], CheckStatus::Failed { .. }));
     }
 }

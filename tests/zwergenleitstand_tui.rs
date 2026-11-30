@@ -184,7 +184,7 @@ fn operational_performance_handles_thousand_findings_and_rapid_events_under_budg
         } else {
             Severity::Medium
         };
-        let rule_id = RuleId(format!("sec.header.rule_{idx:04}"));
+        let rule_id = RuleId::new(format!("sec.header.rule_{idx:04}"));
         findings.push(Finding {
             fingerprint: FindingFingerprint::compute(target.host(), &rule_id, "x-test"),
             rule_id,
@@ -398,7 +398,7 @@ fn terminal_security_strips_hostile_escape_sequences_and_redacts_secrets_in_buff
     let target = AuditTarget::parse("https://example.org/callback", TargetPolicy::AllowPrivate)
         .expect("valid target");
 
-    let rule_id = RuleId("sec.test.hostile".to_owned());
+    let rule_id = RuleId::new("sec.test.hostile");
     let hostile_finding = Finding {
         fingerprint: FindingFingerprint::compute(target.host(), &rule_id, "hostile"),
         rule_id,

@@ -124,7 +124,7 @@ fn render_site_findings(out: &mut String, report: &ScanReport) {
         let _ = writeln!(
             out,
             "- **{}** ({:?}, {:?}; {} pages): {}",
-            text(&issue.rule_id.0),
+            text(issue.rule_id.as_str()),
             issue.severity,
             issue.classification,
             issue.affected_urls.len(),
@@ -148,7 +148,7 @@ fn render_site_findings(out: &mut String, report: &ScanReport) {
         let _ = writeln!(
             out,
             "### {} — {}\n\n**Severity:** {:?}; **confidence:** {:?}.\n\n{}\n",
-            text(&finding.rule_id.0),
+            text(finding.rule_id.as_str()),
             text(&finding.title),
             finding.severity,
             finding.confidence,
@@ -252,8 +252,8 @@ fn render_page_findings(out: &mut String, report: &ScanReport) {
         .collect();
     findings.sort_by(|(url_a, a), (url_b, b)| {
         a.rule_id
-            .0
-            .cmp(&b.rule_id.0)
+            .as_str()
+            .cmp(b.rule_id.as_str())
             .then_with(|| url_a.cmp(url_b))
             .then_with(|| a.title.cmp(&b.title))
     });
@@ -270,9 +270,9 @@ fn render_page_findings(out: &mut String, report: &ScanReport) {
     }
     let mut previous_rule = None;
     for (url, finding) in findings {
-        if previous_rule != Some(finding.rule_id.0.as_str()) {
-            let _ = writeln!(out, "### {}\n", text(&finding.rule_id.0));
-            previous_rule = Some(finding.rule_id.0.as_str());
+        if previous_rule != Some(finding.rule_id.as_str()) {
+            let _ = writeln!(out, "### {}\n", text(finding.rule_id.as_str()));
+            previous_rule = Some(finding.rule_id.as_str());
         }
         let _ = writeln!(
             out,

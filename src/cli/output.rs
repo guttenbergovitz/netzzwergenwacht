@@ -485,13 +485,23 @@ pub(crate) fn print_diff_report(diff: &RegressionReport) {
     if !diff.new_findings.is_empty() {
         println!("\nNew findings:");
         for f in &diff.new_findings {
-            println!("  + [{:?}] ({}) {}", f.severity, f.rule_id.0, f.title);
+            println!(
+                "  + [{:?}] ({}) {}",
+                f.severity,
+                f.rule_id.as_str(),
+                f.title
+            );
         }
     }
     if !diff.resolved_findings.is_empty() {
         println!("\nResolved findings:");
         for f in &diff.resolved_findings {
-            println!("  - [{:?}] ({}) {}", f.severity, f.rule_id.0, f.title);
+            println!(
+                "  - [{:?}] ({}) {}",
+                f.severity,
+                f.rule_id.as_str(),
+                f.title
+            );
         }
     }
 }
@@ -563,7 +573,9 @@ pub(crate) fn print_text_report(
         for finding in &analyser.findings {
             println!(
                 "  - [{:?}] ({}) {}",
-                finding.severity, finding.rule_id.0, finding.title
+                finding.severity,
+                finding.rule_id.as_str(),
+                finding.title
             );
             if finding.severity >= Severity::High
                 && let Some(fix) = &finding.remediation

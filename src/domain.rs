@@ -331,9 +331,47 @@ impl Default for ExecutionBudget {
     }
 }
 
-/// Strongly typed rule identifier.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-pub struct RuleId(pub String);
+/// Strongly typed rule identifier, for example `sec.headers.csp`.
+///
+/// Identifiers declared as `&'static str` constants are stored without allocation. The field is
+/// private so every identifier enters through [`RuleId::new`], which is the one place a format
+/// check can be added. Serialised form is the plain string.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+pub struct RuleId(std::borrow::Cow<'static, str>);
+
+impl RuleId {
+    /// Wraps `id`. Pass a `&'static str` constant to avoid allocating.
+    #[must_use]
+    pub fn new(id: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        Self(id.into())
+    }
+
+    /// The identifier text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for RuleId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for RuleId {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for RuleId {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
 
 /// Stable cross-run finding fingerprint for regression tracking.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
@@ -350,7 +388,7 @@ impl FindingFingerprint {
         for part in [
             host.as_bytes(),
             b"|",
-            rule_id.0.as_bytes(),
+            rule_id.as_str().as_bytes(),
             b"|",
             subject_detail.as_bytes(),
         ] {
@@ -1757,6 +1795,17 @@ pub struct EvidenceSnapshot {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rule_id_serialises_as_a_plain_string_and_compares_with_text() {
+        let id = RuleId::new("sec.headers.csp");
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"sec.headers.csp\"");
+        let back: RuleId = serde_json::from_str("\"sec.headers.csp\"").unwrap();
+        assert_eq!(back, id);
+        assert_eq!(id, "sec.headers.csp");
+        assert_eq!(id.to_string(), "sec.headers.csp");
+        assert_eq!(RuleId::new(String::from("a.b.c")).as_str(), "a.b.c");
+    }
+
     use super::*;
 
     #[test]
@@ -1844,12 +1893,12 @@ mod tests {
     #[test]
     fn fingerprint_is_deterministic_and_host_scoped() {
         assert_ne!(
-            FindingFingerprint::compute("example.com", &RuleId("r1".to_owned()), "d1"),
-            FindingFingerprint::compute("example.org", &RuleId("r1".to_owned()), "d1")
+            FindingFingerprint::compute("example.com", &RuleId::new("r1"), "d1"),
+            FindingFingerprint::compute("example.org", &RuleId::new("r1"), "d1")
         );
         assert_eq!(
-            FindingFingerprint::compute("example.com", &RuleId("r1".to_owned()), "d1"),
-            FindingFingerprint::compute("example.com", &RuleId("r1".to_owned()), "d1")
+            FindingFingerprint::compute("example.com", &RuleId::new("r1"), "d1"),
+            FindingFingerprint::compute("example.com", &RuleId::new("r1"), "d1")
         );
     }
 
@@ -1883,20 +1932,20 @@ mod tests {
     fn check_tally_counts_statuses_without_collapsing_skipped_or_unavailable() {
         let checks = [
             CheckStatus::Passed {
-                rule_id: RuleId("r1".to_owned()),
+                rule_id: RuleId::new("r1"),
                 evidence_level: EvidenceLevel::Source,
             },
             CheckStatus::Failed {
-                rule_id: RuleId("r2".to_owned()),
+                rule_id: RuleId::new("r2"),
                 evidence_level: EvidenceLevel::Source,
             },
             CheckStatus::Skipped {
-                rule_id: RuleId("r3".to_owned()),
+                rule_id: RuleId::new("r3"),
                 evidence_level: EvidenceLevel::Source,
                 reason: "n/a".to_owned(),
             },
             CheckStatus::Unavailable {
-                rule_id: RuleId("r4".to_owned()),
+                rule_id: RuleId::new("r4"),
                 evidence_level: EvidenceLevel::Source,
                 reason: "offline".to_owned(),
             },

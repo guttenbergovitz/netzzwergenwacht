@@ -158,7 +158,7 @@ pub fn evaluate_adblock_lists(
 fn eval_single_list(
     list: Option<&AdblockFilterList>,
     resource_urls: &[String],
-    rule_id: &str,
+    rule_id: &'static str,
     title_prefix: &str,
     out_matches: &mut Vec<String>,
     findings: &mut Vec<Finding>,
@@ -166,7 +166,7 @@ fn eval_single_list(
 ) {
     let Some(list) = list else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id.to_owned()),
             evidence_level: EvidenceLevel::Rendered,
             reason: "opt-in filter list not supplied".to_owned(),
         });
@@ -181,13 +181,13 @@ fn eval_single_list(
 
     if out_matches.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id),
             category: FindingCategory::Browser,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -210,7 +210,7 @@ fn eval_single_list(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -242,7 +242,7 @@ mod tests {
             eval.tracker_matches,
             vec!["https://tracker.example.com/collect"]
         );
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_ADBLOCK_AD_RESOURCE));
         assert!(ids.contains(&RULE_ADBLOCK_TRACKER));
     }

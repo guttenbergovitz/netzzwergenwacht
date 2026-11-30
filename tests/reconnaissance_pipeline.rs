@@ -183,7 +183,7 @@ async fn crawl_persists_coverage_findings_and_shared_resource_dependents() {
     // must cite at least two observed pages.
     assert_ne!(summary.systemic_issues.len(), 0);
     for issue in &summary.systemic_issues {
-        assert!(issue.affected_urls.len() >= 2, "{}", issue.rule_id.0);
+        assert!(issue.affected_urls.len() >= 2, "{}", issue.rule_id.as_str());
     }
     let shared_defect = summary
         .systemic_issues
@@ -195,7 +195,7 @@ async fn crawl_persists_coverage_findings_and_shared_resource_dependents() {
         summary
             .systemic_issues
             .iter()
-            .map(|issue| (&issue.rule_id.0, issue.affected_urls.len()))
+            .map(|issue| (issue.rule_id.as_str(), issue.affected_urls.len()))
             .collect::<Vec<_>>()
     );
 
@@ -413,7 +413,7 @@ async fn scan_and_patrol_detect_duplicate_metadata_across_linked_pages() {
         .graph_results
         .iter()
         .flat_map(|a| a.findings.iter())
-        .find(|f| f.rule_id.0 == "graph.content.duplicate_metadata")
+        .find(|f| f.rule_id.as_str() == "graph.content.duplicate_metadata")
         .expect("scan must detect graph.content.duplicate_metadata");
     assert!(scan_dup.summary.contains("/dup-a"));
     assert!(scan_dup.summary.contains("/dup-b"));

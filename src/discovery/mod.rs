@@ -1015,9 +1015,9 @@ pub fn cluster_systemic_issues(
         let mut seen_rules_on_page = std::collections::BTreeSet::new();
         for analyser in &report.analysers {
             for finding in &analyser.findings {
-                if seen_rules_on_page.insert((finding.rule_id.0.as_str(), finding.severity)) {
+                if seen_rules_on_page.insert((finding.rule_id.as_str(), finding.severity)) {
                     by_rule
-                        .entry((finding.rule_id.0.clone(), finding.severity))
+                        .entry((finding.rule_id.to_string(), finding.severity))
                         .or_default()
                         .push((
                             target.as_str(),
@@ -1073,7 +1073,7 @@ pub fn cluster_systemic_issues(
         };
         clusters.push(SystemicIssue {
             id: format!("SYS-{}", clusters.len() + 1),
-            rule_id: RuleId(rule_id.clone()),
+            rule_id: RuleId::new(rule_id.clone()),
             affected_urls,
             affected_page_types,
             classification,
@@ -1151,7 +1151,7 @@ pub fn cluster_failed_resource_dependencies(
 
         clusters.push(SystemicIssue {
             id: format!("DEP-{}", clusters.len() + 1),
-            rule_id: RuleId("netz.dependency.shared_resource_failure".to_owned()),
+            rule_id: RuleId::new("netz.dependency.shared_resource_failure"),
             affected_urls: affected_urls.clone(),
             affected_page_types,
             classification: SystemicClassification::SuspectedSharedTemplate,
@@ -1566,9 +1566,10 @@ pub fn group_fixes_by_component(summary: &CrawlSummary) -> Vec<FixGroup> {
 
     for page in &summary.page_diagnostics {
         for f in &page.findings {
-            let sig = component_signature_for_finding(&f.rule_id.0, &f.evidence_refs, &f.title);
-            let is_site_header_or_graph = is_site_wide_or_transport_rule(&f.rule_id.0);
-            let key = (is_site_header_or_graph, f.rule_id.0.clone(), sig);
+            let sig =
+                component_signature_for_finding(f.rule_id.as_str(), &f.evidence_refs, &f.title);
+            let is_site_header_or_graph = is_site_wide_or_transport_rule(f.rule_id.as_str());
+            let key = (is_site_header_or_graph, f.rule_id.to_string(), sig);
             let entry = groups.entry(key).or_insert_with(|| Accumulator {
                 rule_id: f.rule_id.clone(),
                 dwarf_id: f.dwarf_id,
@@ -1588,8 +1589,9 @@ pub fn group_fixes_by_component(summary: &CrawlSummary) -> Vec<FixGroup> {
 
     for analyser in &summary.graph_results {
         for f in &analyser.findings {
-            let sig = component_signature_for_finding(&f.rule_id.0, &f.evidence_refs, &f.title);
-            let key = (true, f.rule_id.0.clone(), sig);
+            let sig =
+                component_signature_for_finding(f.rule_id.as_str(), &f.evidence_refs, &f.title);
+            let key = (true, f.rule_id.to_string(), sig);
             let entry = groups.entry(key).or_insert_with(|| Accumulator {
                 rule_id: f.rule_id.clone(),
                 dwarf_id: analyser.dwarf_id,
@@ -1633,7 +1635,7 @@ pub fn group_fixes_by_component(summary: &CrawlSummary) -> Vec<FixGroup> {
         b.severity
             .cmp(&a.severity)
             .then_with(|| b.affected_urls.len().cmp(&a.affected_urls.len()))
-            .then_with(|| a.rule_id.0.cmp(&b.rule_id.0))
+            .then_with(|| a.rule_id.as_str().cmp(b.rule_id.as_str()))
             .then_with(|| a.component_signature.cmp(&b.component_signature))
     });
     for (idx, group) in out.iter_mut().enumerate() {
@@ -1743,7 +1745,7 @@ mod tests {
         let clusters = cluster_systemic_issues(&reports);
         let alt_cluster = clusters
             .iter()
-            .find(|c| c.rule_id.0 == "a11y.images.alt")
+            .find(|c| c.rule_id.as_str() == "a11y.images.alt")
             .unwrap();
         assert_eq!(alt_cluster.affected_urls.len(), 3);
         assert_eq!(alt_cluster.recurrence_confidence, Confidence::High);
@@ -1856,7 +1858,7 @@ mod tests {
         )];
         let make_pf =
             |rule: &str, title: &str, sev: Severity, refs: Vec<EvidenceRef>| PageFinding {
-                rule_id: RuleId(rule.to_owned()),
+                rule_id: RuleId::new(rule.to_owned()),
                 dwarf_id: DwarfId::Zugaenglichkeits,
                 severity: sev,
                 confidence: Confidence::High,
@@ -1874,7 +1876,7 @@ mod tests {
                 dwarf_id: DwarfId::Such,
                 findings: vec![crate::domain::Finding {
                     fingerprint: crate::domain::FindingFingerprint::default(),
-                    rule_id: RuleId("site.seo.missing_meta_description_pattern".to_owned()),
+                    rule_id: RuleId::new("site.seo.missing_meta_description_pattern"),
                     category: crate::domain::FindingCategory::Seo,
                     evidence_level: crate::domain::EvidenceLevel::Source,
                     kind: crate::domain::FindingKind::Deterministic,
@@ -1990,7 +1992,7 @@ mod tests {
         let issues = cluster_failed_resource_dependencies(&resources, &edges, &pages);
         assert_eq!(issues.len(), 1);
         assert_eq!(
-            issues[0].rule_id.0,
+            issues[0].rule_id.as_str(),
             "netz.dependency.shared_resource_failure"
         );
         assert_eq!(issues[0].affected_urls.len(), 2);

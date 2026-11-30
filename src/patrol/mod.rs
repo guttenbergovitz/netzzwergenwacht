@@ -637,7 +637,7 @@ pub async fn run_patrol_with_router(
     let mut current_graph_rules: BTreeSet<String> = BTreeSet::new();
     for res in &graph_results {
         for f in &res.findings {
-            let sig = format!("{}::{}", f.rule_id.0, f.summary);
+            let sig = format!("{}::{}", f.rule_id.as_str(), f.summary);
             current_graph_rules.insert(sig.clone());
             let is_new_graph_defect = !is_returning || !prev_graph_rules.contains(sig.as_str());
             if f.severity >= Severity::Medium && is_new_graph_defect {
@@ -648,7 +648,7 @@ pub async fn run_patrol_with_router(
                     category: AnomalyCategory::NewDefect,
                     affected_url,
                     severity: f.severity,
-                    summary: format!("[Graph: {}] {}", f.rule_id.0, f.title),
+                    summary: format!("[Graph: {}] {}", f.rule_id.as_str(), f.title),
                     suggested_competency: res.dwarf_id,
                 });
             }
@@ -690,7 +690,9 @@ pub async fn run_patrol_with_router(
                             .iter()
                             .flat_map(|an| an.findings.iter())
                             .take(10)
-                            .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.0, f.title))
+                            .map(|f| {
+                                format!("[{:?}] {}: {}", f.severity, f.rule_id.as_str(), f.title)
+                            })
                             .collect()
                     });
                 let contract = prompts::specialist_prompt(a.suggested_competency, &a.summary);
@@ -741,9 +743,12 @@ pub async fn run_patrol_with_router(
                                 for res in &tool_outputs {
                                     tool_findings_count += res.findings.len();
                                     for f in &res.findings {
-                                        out.evidence_refs.push(f.rule_id.0.clone());
-                                        out.confirmed_observations
-                                            .push(format!("{}: {}", f.rule_id.0, f.title));
+                                        out.evidence_refs.push(f.rule_id.to_string());
+                                        out.confirmed_observations.push(format!(
+                                            "{}: {}",
+                                            f.rule_id.as_str(),
+                                            f.title
+                                        ));
                                     }
                                 }
                             }
@@ -1077,7 +1082,7 @@ pub fn render_patrol_markdown(
 }
 
 fn suggested_competency(f: &Finding) -> DwarfId {
-    let prefix = f.rule_id.0.split('.').next().unwrap_or("");
+    let prefix = f.rule_id.as_str().split('.').next().unwrap_or("");
     match prefix {
         "sec" => DwarfId::Sicherheits,
         "perf" => DwarfId::Leistungs,
@@ -1099,7 +1104,7 @@ fn push_regression_anomalies(reg: &RegressionReport, anomalies: &mut Vec<PatrolA
                 category: AnomalyCategory::MaterialRegression,
                 affected_url: reg.current_target.clone(),
                 severity: f.severity,
-                summary: format!("New finding `{}`: {}", f.rule_id.0, f.title),
+                summary: format!("New finding `{}`: {}", f.rule_id.as_str(), f.title),
                 suggested_competency: suggested_competency(f),
             });
         }
@@ -1110,7 +1115,7 @@ fn push_regression_anomalies(reg: &RegressionReport, anomalies: &mut Vec<PatrolA
             category: AnomalyCategory::MaterialRegression,
             affected_url: reg.current_target.clone(),
             severity: f.severity,
-            summary: format!("Reintroduced finding `{}`: {}", f.rule_id.0, f.title),
+            summary: format!("Reintroduced finding `{}`: {}", f.rule_id.as_str(), f.title),
             suggested_competency: suggested_competency(f),
         });
     }
@@ -1141,7 +1146,7 @@ fn detect_anomalies(
                             severity: f.severity,
                             summary: format!(
                                 "{} on {}: {}",
-                                f.rule_id.0,
+                                f.rule_id.as_str(),
                                 sel.url.as_str(),
                                 f.title
                             ),

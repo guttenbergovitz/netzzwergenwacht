@@ -599,7 +599,7 @@ impl PortableTool for InspectPreviousFindingsTool {
             let finding_rules = report
                 .analysers
                 .iter()
-                .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.clone()))
+                .flat_map(|a| a.findings.iter().map(|f| f.rule_id.to_string()))
                 .collect();
             Ok(PreviousFindingsOutput {
                 target: report.target.as_str().to_owned(),
@@ -703,7 +703,7 @@ impl PortableTool for VerifyFindingTool {
             .analysers
             .iter()
             .flat_map(|a| a.findings.iter())
-            .any(|f| f.rule_id.0 == arguments.rule_id);
+            .any(|f| f.rule_id.as_str() == arguments.rule_id);
         let unverified = report
             .analysers
             .iter()
@@ -713,7 +713,7 @@ impl PortableTool for VerifyFindingTool {
                     c,
                     crate::domain::CheckStatus::Skipped { rule_id, .. }
                         | crate::domain::CheckStatus::Unavailable { rule_id, .. }
-                    if rule_id.0 == arguments.rule_id
+                    if rule_id.as_str() == arguments.rule_id
                 )
             });
 

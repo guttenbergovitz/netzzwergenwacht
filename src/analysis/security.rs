@@ -136,7 +136,7 @@ pub fn analyse_testssl_outcome(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+                rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
                 evidence_level: EvidenceLevel::Source,
                 reason: reason.clone(),
             });
@@ -144,7 +144,7 @@ pub fn analyse_testssl_outcome(
         }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+                rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
                 evidence_level: EvidenceLevel::Source,
                 reason: error.clone(),
             });
@@ -154,7 +154,7 @@ pub fn analyse_testssl_outcome(
 
     if data.findings.is_empty() && data.weak_protocols.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+            rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -181,7 +181,7 @@ pub fn analyse_testssl_outcome(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+        rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
         category: FindingCategory::Security,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -214,7 +214,7 @@ pub fn analyse_testssl_outcome(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_TESTSSL_TLS_HYGIENE.to_owned()),
+        rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -246,7 +246,7 @@ pub fn analyse_with_document(
                 for &rule_id in ALL_RULES {
                     if rule_id != RULE_TLS_EXPIRY && rule_id != RULE_TLS_VERIFICATION {
                         checks.push(CheckStatus::Skipped {
-                            rule_id: RuleId(rule_id.to_owned()),
+                            rule_id: RuleId::new(rule_id),
                             evidence_level: EvidenceLevel::Source,
                             reason: reason.clone(),
                         });
@@ -323,7 +323,7 @@ pub fn analyse_with_document(
             RULE_ANALYTICS_WITHOUT_CONSENT,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "complete HTML document observations unavailable".to_owned(),
             });
@@ -346,7 +346,7 @@ fn check_tls_expiry(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+                rule_id: RuleId::new(RULE_TLS_EXPIRY),
                 evidence_level: EvidenceLevel::Source,
                 reason: reason.clone(),
             });
@@ -354,7 +354,7 @@ fn check_tls_expiry(
         }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+                rule_id: RuleId::new(RULE_TLS_EXPIRY),
                 evidence_level: EvidenceLevel::Source,
                 reason: format!("TLS certificate unavailable: {error}"),
             });
@@ -365,7 +365,7 @@ fn check_tls_expiry(
     if tls.days_until_expiry < 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -384,13 +384,13 @@ fn check_tls_expiry(
             remediation: Some("Renew and deploy a valid TLS certificate immediately.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             evidence_level: EvidenceLevel::Source,
         });
     } else if tls.days_until_expiry < 14 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -405,13 +405,13 @@ fn check_tls_expiry(
             remediation: Some("Renew the TLS certificate and verify automated renewal.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             evidence_level: EvidenceLevel::Source,
         });
     } else if tls.days_until_expiry < 30 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -426,12 +426,12 @@ fn check_tls_expiry(
             remediation: Some("Schedule TLS certificate renewal.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_TLS_EXPIRY.to_owned()),
+            rule_id: RuleId::new(RULE_TLS_EXPIRY),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -445,7 +445,7 @@ fn check_tls_verification(
     match &snapshot.tls {
         CollectorOutcome::Captured { .. } => {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -456,7 +456,7 @@ fn check_tls_verification(
             if let Some(warning) = verification_warning {
                 findings.push(Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                    rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                     category: FindingCategory::Security,
                     evidence_level: EvidenceLevel::Source,
                     kind: FindingKind::Deterministic,
@@ -477,12 +477,12 @@ fn check_tls_verification(
                     ),
                 });
                 checks.push(CheckStatus::Failed {
-                    rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                    rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                     evidence_level: EvidenceLevel::Source,
                 });
             } else {
                 checks.push(CheckStatus::Unavailable {
-                    rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                    rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                     evidence_level: EvidenceLevel::Source,
                     reason: warnings.join("; "),
                 });
@@ -490,14 +490,14 @@ fn check_tls_verification(
         }
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                 evidence_level: EvidenceLevel::Source,
                 reason: reason.clone(),
             });
         }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_TLS_VERIFICATION.to_owned()),
+                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
                 evidence_level: EvidenceLevel::Source,
                 reason: format!("TLS certificate unavailable: {error}"),
             });
@@ -513,13 +513,13 @@ fn check_https(
 ) {
     if uses_https {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HTTPS.to_owned()),
+            rule_id: RuleId::new(RULE_HTTPS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HTTPS.to_owned()),
+            rule_id: RuleId::new(RULE_HTTPS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -539,7 +539,7 @@ fn check_https(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_HTTPS.to_owned()),
+            rule_id: RuleId::new(RULE_HTTPS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -553,7 +553,7 @@ fn check_hsts(
 ) {
     if !uses_https {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_HSTS.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS),
             evidence_level: EvidenceLevel::Source,
             reason: "HSTS only applies to HTTPS responses".to_owned(),
         });
@@ -563,14 +563,14 @@ fn check_hsts(
     match header_value(http, "strict-transport-security").map(str::trim) {
         Some(val) if parse_hsts_max_age(val).is_some_and(|age| age > 0) => {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_HSTS.to_owned()),
+                rule_id: RuleId::new(RULE_HSTS),
                 evidence_level: EvidenceLevel::Source,
             });
         }
         Some(val) => {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_HSTS.to_owned()),
+                rule_id: RuleId::new(RULE_HSTS),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -588,14 +588,14 @@ fn check_hsts(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_HSTS.to_owned()),
+                rule_id: RuleId::new(RULE_HSTS),
                 evidence_level: EvidenceLevel::Source,
             });
         }
         None => {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_HSTS.to_owned()),
+                rule_id: RuleId::new(RULE_HSTS),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -616,7 +616,7 @@ fn check_hsts(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_HSTS.to_owned()),
+                rule_id: RuleId::new(RULE_HSTS),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -659,7 +659,7 @@ fn check_csp(
     if policies.is_empty() {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP.to_owned()),
+            rule_id: RuleId::new(RULE_CSP),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -679,7 +679,7 @@ fn check_csp(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP.to_owned()),
+            rule_id: RuleId::new(RULE_CSP),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -691,7 +691,7 @@ fn check_csp(
     if has_unsafe {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP.to_owned()),
+            rule_id: RuleId::new(RULE_CSP),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -709,12 +709,12 @@ fn check_csp(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP.to_owned()),
+            rule_id: RuleId::new(RULE_CSP),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP.to_owned()),
+            rule_id: RuleId::new(RULE_CSP),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -724,7 +724,7 @@ fn check_xcto(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
     match header_value(http, "x-content-type-options") {
         Some(val) if val.trim().eq_ignore_ascii_case("nosniff") => {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_XCTO.to_owned()),
+                rule_id: RuleId::new(RULE_XCTO),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -732,7 +732,7 @@ fn check_xcto(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
             let detail = other.map_or_else(|| "absent".to_owned(), |v| format!("value={v}"));
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_XCTO.to_owned()),
+                rule_id: RuleId::new(RULE_XCTO),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -744,7 +744,7 @@ fn check_xcto(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
                 remediation: Some("Set `X-Content-Type-Options: nosniff`.".to_owned()),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_XCTO.to_owned()),
+                rule_id: RuleId::new(RULE_XCTO),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -761,7 +761,7 @@ fn check_xfo(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec<
 
     if valid_xfo || has_frame_ancestors {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_XFO.to_owned()),
+            rule_id: RuleId::new(RULE_XFO),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -771,7 +771,7 @@ fn check_xfo(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec<
         );
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_XFO.to_owned()),
+            rule_id: RuleId::new(RULE_XFO),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -788,7 +788,7 @@ fn check_xfo(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec<
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_XFO.to_owned()),
+            rule_id: RuleId::new(RULE_XFO),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -806,7 +806,7 @@ fn check_referrer_policy(
             if last_token == "unsafe-url" || !VALID_REFERRER_POLICIES.contains(&last_token) {
                 findings.push(Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId(RULE_REFERRER.to_owned()),
+                    rule_id: RuleId::new(RULE_REFERRER),
                     category: FindingCategory::Security,
                     evidence_level: EvidenceLevel::Source,
                     kind: FindingKind::Deterministic,
@@ -826,12 +826,12 @@ fn check_referrer_policy(
                     ),
                 });
                 checks.push(CheckStatus::Failed {
-                    rule_id: RuleId(RULE_REFERRER.to_owned()),
+                    rule_id: RuleId::new(RULE_REFERRER),
                     evidence_level: EvidenceLevel::Source,
                 });
             } else {
                 checks.push(CheckStatus::Passed {
-                    rule_id: RuleId(RULE_REFERRER.to_owned()),
+                    rule_id: RuleId::new(RULE_REFERRER),
                     evidence_level: EvidenceLevel::Source,
                 });
             }
@@ -839,7 +839,7 @@ fn check_referrer_policy(
         _ => {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_REFERRER.to_owned()),
+                rule_id: RuleId::new(RULE_REFERRER),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::Deterministic,
@@ -860,7 +860,7 @@ fn check_referrer_policy(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_REFERRER.to_owned()),
+                rule_id: RuleId::new(RULE_REFERRER),
                 evidence_level: EvidenceLevel::Source,
             });
         }
@@ -876,7 +876,7 @@ fn check_cookies(
     let cookies = http.header_values("set-cookie");
     if cookies.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_COOKIES.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIES),
             evidence_level: EvidenceLevel::Source,
             reason: "no Set-Cookie headers observed".to_owned(),
         });
@@ -924,7 +924,7 @@ fn check_cookies(
 
     if missing_secure == 0 && missing_httponly_session == 0 && missing_samesite == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIES.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIES),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -935,7 +935,7 @@ fn check_cookies(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIES.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIES),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -956,7 +956,7 @@ fn check_cookies(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIES.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIES),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -965,7 +965,7 @@ fn check_cookies(
 fn check_cors(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec<CheckStatus>) {
     let Some(acao) = http.first_header_value("access-control-allow-origin") else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             evidence_level: EvidenceLevel::Source,
             reason: "no Access-Control-Allow-Origin header observed".to_owned(),
         });
@@ -980,7 +980,7 @@ fn check_cors(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
     if trimmed == "*" && allow_creds {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1000,13 +1000,13 @@ fn check_cors(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             evidence_level: EvidenceLevel::Source,
         });
     } else if trimmed == "*" {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1021,12 +1021,12 @@ fn check_cors(http: &HttpEvidence, findings: &mut Vec<Finding>, checks: &mut Vec
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CORS.to_owned()),
+            rule_id: RuleId::new(RULE_CORS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1041,7 +1041,7 @@ fn check_mixed_content(
 ) {
     if !uses_https {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_MIXED_CONTENT.to_owned()),
+            rule_id: RuleId::new(RULE_MIXED_CONTENT),
             evidence_level: EvidenceLevel::Source,
             reason: "target does not use HTTPS".to_owned(),
         });
@@ -1078,13 +1078,13 @@ fn check_mixed_content(
 
     if insecure_urls.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_MIXED_CONTENT.to_owned()),
+            rule_id: RuleId::new(RULE_MIXED_CONTENT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_MIXED_CONTENT.to_owned()),
+            rule_id: RuleId::new(RULE_MIXED_CONTENT),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1106,7 +1106,7 @@ fn check_mixed_content(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_MIXED_CONTENT.to_owned()),
+            rule_id: RuleId::new(RULE_MIXED_CONTENT),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1153,7 +1153,7 @@ fn check_sri(
 
     if total_cross_origin == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SRI.to_owned()),
+            rule_id: RuleId::new(RULE_SRI),
             evidence_level: EvidenceLevel::Source,
             reason: "no cross-origin scripts or stylesheets declared".to_owned(),
         });
@@ -1163,13 +1163,13 @@ fn check_sri(
     let missing = missing_script_sri + missing_css_sri;
     if missing == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SRI.to_owned()),
+            rule_id: RuleId::new(RULE_SRI),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SRI.to_owned()),
+            rule_id: RuleId::new(RULE_SRI),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1189,7 +1189,7 @@ fn check_sri(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SRI.to_owned()),
+            rule_id: RuleId::new(RULE_SRI),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1202,13 +1202,13 @@ fn check_permissions_policy(
 ) {
     if header_value(http, "permissions-policy").is_some_and(|v| !v.trim().is_empty()) {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_PERMISSIONS_POLICY.to_owned()),
+            rule_id: RuleId::new(RULE_PERMISSIONS_POLICY),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PERMISSIONS_POLICY.to_owned()),
+            rule_id: RuleId::new(RULE_PERMISSIONS_POLICY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1229,7 +1229,7 @@ fn check_permissions_policy(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PERMISSIONS_POLICY.to_owned()),
+            rule_id: RuleId::new(RULE_PERMISSIONS_POLICY),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1265,13 +1265,13 @@ fn check_version_disclosure(
 
     if exposed.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_VERSION_DISCLOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_VERSION_DISCLOSURE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_VERSION_DISCLOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_VERSION_DISCLOSURE),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1289,7 +1289,7 @@ fn check_version_disclosure(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_VERSION_DISCLOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_VERSION_DISCLOSURE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1303,7 +1303,7 @@ fn check_insecure_forms(
 ) {
     if obs.forms.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_INSECURE_FORMS.to_owned()),
+            rule_id: RuleId::new(RULE_INSECURE_FORMS),
             evidence_level: EvidenceLevel::Source,
             reason: "no <form> elements present".to_owned(),
         });
@@ -1325,13 +1325,13 @@ fn check_insecure_forms(
 
     if !insecure_action && !password_get {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INSECURE_FORMS.to_owned()),
+            rule_id: RuleId::new(RULE_INSECURE_FORMS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INSECURE_FORMS.to_owned()),
+            rule_id: RuleId::new(RULE_INSECURE_FORMS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1351,7 +1351,7 @@ fn check_insecure_forms(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INSECURE_FORMS.to_owned()),
+            rule_id: RuleId::new(RULE_INSECURE_FORMS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1364,7 +1364,7 @@ fn check_exposed_secrets(
 ) {
     if http.body_text.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_EXPOSED_SECRETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
             evidence_level: EvidenceLevel::Source,
             reason: "empty response body".to_owned(),
         });
@@ -1413,13 +1413,13 @@ fn check_exposed_secrets(
 
     if matched.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EXPOSED_SECRETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EXPOSED_SECRETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1437,7 +1437,7 @@ fn check_exposed_secrets(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EXPOSED_SECRETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1468,7 +1468,7 @@ fn check_cross_origin_isolation(
     let resource_policy = header_value(http, "cross-origin-resource-policy");
     if opener_policy.is_some() && resource_policy.is_some() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CROSS_ORIGIN_ISOLATION.to_owned()),
+            rule_id: RuleId::new(RULE_CROSS_ORIGIN_ISOLATION),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -1481,7 +1481,7 @@ fn check_cross_origin_isolation(
         }
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CROSS_ORIGIN_ISOLATION.to_owned()),
+            rule_id: RuleId::new(RULE_CROSS_ORIGIN_ISOLATION),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1499,7 +1499,7 @@ fn check_cross_origin_isolation(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CROSS_ORIGIN_ISOLATION.to_owned()),
+            rule_id: RuleId::new(RULE_CROSS_ORIGIN_ISOLATION),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1514,7 +1514,7 @@ fn check_sensitive_cache(
     let has_password = obs.forms.iter().any(|f| f.has_password_input);
     if !has_password {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SENSITIVE_CACHE.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
             evidence_level: EvidenceLevel::Source,
             reason: "no password form present".to_owned(),
         });
@@ -1524,13 +1524,13 @@ fn check_sensitive_cache(
     let cc = header_value(http, "cache-control").map_or_default(str::to_ascii_lowercase);
     if cc.contains("no-store") {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SENSITIVE_CACHE.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SENSITIVE_CACHE.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1551,7 +1551,7 @@ fn check_sensitive_cache(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SENSITIVE_CACHE.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1564,13 +1564,13 @@ fn check_iframe_sandbox(
 ) {
     if obs.iframes_without_sandbox == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IFRAME_SANDBOX.to_owned()),
+            rule_id: RuleId::new(RULE_IFRAME_SANDBOX),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IFRAME_SANDBOX.to_owned()),
+            rule_id: RuleId::new(RULE_IFRAME_SANDBOX),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1591,7 +1591,7 @@ fn check_iframe_sandbox(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IFRAME_SANDBOX.to_owned()),
+            rule_id: RuleId::new(RULE_IFRAME_SANDBOX),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1622,7 +1622,7 @@ fn check_csp_directives(
     if enforced.is_none() && report_only.is_some() {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP_REPORT_ONLY.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_REPORT_ONLY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1637,12 +1637,12 @@ fn check_csp_directives(
             remediation: Some("Promote tested CSP directives to `Content-Security-Policy`.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP_REPORT_ONLY.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_REPORT_ONLY),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_REPORT_ONLY.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_REPORT_ONLY),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1655,7 +1655,7 @@ fn check_csp_directives(
             RULE_CSP_WILDCARD,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "Content-Security-Policy header absent".to_owned(),
             });
@@ -1672,7 +1672,7 @@ fn check_csp_directives(
     if object_missing {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP_OBJECT.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_OBJECT),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1684,25 +1684,25 @@ fn check_csp_directives(
             remediation: Some("Add `object-src 'none'` to block legacy plugin execution.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP_OBJECT.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_OBJECT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_OBJECT.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_OBJECT),
             evidence_level: EvidenceLevel::Source,
         });
     }
 
     if directives.contains_key("base-uri") {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_BASE_URI.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_BASE_URI),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP_BASE_URI.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_BASE_URI),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1714,7 +1714,7 @@ fn check_csp_directives(
             remediation: Some("Add `base-uri 'self'` or `base-uri 'none'` to Content-Security-Policy.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP_BASE_URI.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_BASE_URI),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1748,7 +1748,7 @@ fn check_csp_wildcard(
 
     if wildcard_dirs.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_WILDCARD.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_WILDCARD),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1760,7 +1760,7 @@ fn check_csp_wildcard(
     let joined = wildcard_dirs.join(", ");
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_CSP_WILDCARD.to_owned()),
+        rule_id: RuleId::new(RULE_CSP_WILDCARD),
         category: FindingCategory::Security,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1784,7 +1784,7 @@ fn check_csp_wildcard(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_CSP_WILDCARD.to_owned()),
+        rule_id: RuleId::new(RULE_CSP_WILDCARD),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1797,7 +1797,7 @@ fn check_csp_form_action(
 ) {
     if doc.forms.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_CSP_FORM_ACTION.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
             evidence_level: EvidenceLevel::Source,
             reason: "no <form> elements present".to_owned(),
         });
@@ -1808,7 +1808,7 @@ fn check_csp_form_action(
         .filter(|v| !v.is_empty())
     else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_CSP_FORM_ACTION.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
             evidence_level: EvidenceLevel::Source,
             reason: "Content-Security-Policy header absent".to_owned(),
         });
@@ -1818,7 +1818,7 @@ fn check_csp_form_action(
     let directives = parse_csp_directives(raw_csp);
     if directives.contains_key("form-action") {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_FORM_ACTION.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1826,7 +1826,7 @@ fn check_csp_form_action(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_CSP_FORM_ACTION.to_owned()),
+        rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
         category: FindingCategory::Security,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1844,7 +1844,7 @@ fn check_csp_form_action(
         remediation: Some("Add `form-action 'self'` (plus authorised destinations) to CSP.".to_owned()),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_CSP_FORM_ACTION.to_owned()),
+        rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1856,7 +1856,7 @@ fn check_stack_trace_leak(
 ) {
     if http.body_truncated || http.body_text.trim().is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_STACK_TRACE_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
             evidence_level: EvidenceLevel::Source,
             reason: "complete response body unavailable".to_owned(),
         });
@@ -1878,7 +1878,7 @@ fn check_stack_trace_leak(
 
     let Some(sig) = matched else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_STACK_TRACE_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -1886,7 +1886,7 @@ fn check_stack_trace_leak(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_STACK_TRACE_LEAK.to_owned()),
+        rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
         category: FindingCategory::Security,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1904,7 +1904,7 @@ fn check_stack_trace_leak(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_STACK_TRACE_LEAK.to_owned()),
+        rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1920,7 +1920,7 @@ fn check_csp_unsafe_eval(
     if script_vals.is_some_and(|v| v.iter().any(|t| t == "'unsafe-eval'")) {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CSP_UNSAFE_EVAL.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_UNSAFE_EVAL),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1937,12 +1937,12 @@ fn check_csp_unsafe_eval(
             remediation: Some("Remove `'unsafe-eval'` from `script-src`.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CSP_UNSAFE_EVAL.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_UNSAFE_EVAL),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CSP_UNSAFE_EVAL.to_owned()),
+            rule_id: RuleId::new(RULE_CSP_UNSAFE_EVAL),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1966,7 +1966,7 @@ fn check_cookie_attributes(
             RULE_PERSISTENT_IDENTIFIERS,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "no Set-Cookie headers present".to_owned(),
             });
@@ -2073,13 +2073,13 @@ fn emit_prefix_violations(
 ) {
     if prefix_violations.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIE_PREFIX.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_PREFIX),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIE_PREFIX.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_PREFIX),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2100,7 +2100,7 @@ fn emit_prefix_violations(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIE_PREFIX.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_PREFIX),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2113,13 +2113,13 @@ fn emit_excessive_lifetimes(
 ) {
     if excessive_lifetimes.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIE_LIFETIME.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_LIFETIME),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIE_LIFETIME.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_LIFETIME),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2140,7 +2140,7 @@ fn emit_excessive_lifetimes(
             remediation: Some("Cap cookie lifetimes to 400 days (34,560,000s) or less.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIE_LIFETIME.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_LIFETIME),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2153,13 +2153,13 @@ fn emit_invalid_domains(
 ) {
     if invalid_domains.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIE_INVALID_DOMAIN.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INVALID_DOMAIN),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIE_INVALID_DOMAIN.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INVALID_DOMAIN),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2182,7 +2182,7 @@ fn emit_invalid_domains(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIE_INVALID_DOMAIN.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INVALID_DOMAIN),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2195,13 +2195,13 @@ fn emit_insecure_samesite_none(
 ) {
     if insecure_samesite_none.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIE_INSECURE_SAMESITE.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INSECURE_SAMESITE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIE_INSECURE_SAMESITE.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INSECURE_SAMESITE),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2225,7 +2225,7 @@ fn emit_insecure_samesite_none(
             remediation: Some("Add Secure attribute to all SameSite=None cookies.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIE_INSECURE_SAMESITE.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INSECURE_SAMESITE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2238,13 +2238,13 @@ fn emit_inconsistent_attrs(
 ) {
     if inconsistent_attrs.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COOKIE_INCONSISTENT_ATTRS.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INCONSISTENT_ATTRS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COOKIE_INCONSISTENT_ATTRS.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INCONSISTENT_ATTRS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -2267,7 +2267,7 @@ fn emit_inconsistent_attrs(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COOKIE_INCONSISTENT_ATTRS.to_owned()),
+            rule_id: RuleId::new(RULE_COOKIE_INCONSISTENT_ATTRS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2280,13 +2280,13 @@ fn emit_persistent_identifiers(
 ) {
     if persistent_identifiers.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_PERSISTENT_IDENTIFIERS.to_owned()),
+            rule_id: RuleId::new(RULE_PERSISTENT_IDENTIFIERS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PERSISTENT_IDENTIFIERS.to_owned()),
+            rule_id: RuleId::new(RULE_PERSISTENT_IDENTIFIERS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -2309,7 +2309,7 @@ fn emit_persistent_identifiers(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PERSISTENT_IDENTIFIERS.to_owned()),
+            rule_id: RuleId::new(RULE_PERSISTENT_IDENTIFIERS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2342,13 +2342,13 @@ fn check_cross_origin_forms(
 
     if cross_origin.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FORM_CROSS_ORIGIN.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_CROSS_ORIGIN),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_FORM_CROSS_ORIGIN.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_CROSS_ORIGIN),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -2369,7 +2369,7 @@ fn check_cross_origin_forms(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_FORM_CROSS_ORIGIN.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_CROSS_ORIGIN),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2415,13 +2415,13 @@ fn check_sensitive_url_params(
 
     if matched.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SENSITIVE_URL_PARAMS.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_URL_PARAMS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SENSITIVE_URL_PARAMS.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_URL_PARAMS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2442,7 +2442,7 @@ fn check_sensitive_url_params(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SENSITIVE_URL_PARAMS.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_URL_PARAMS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2457,7 +2457,7 @@ fn check_hsts_duration(
     const MIN_RECOMMENDED_HSTS_SECS: u64 = 15_552_000; // 180 days
     if !uses_https {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_HSTS_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS_DURATION),
             evidence_level: EvidenceLevel::Source,
             reason: "target did not use HTTPS".to_owned(),
         });
@@ -2465,7 +2465,7 @@ fn check_hsts_duration(
     }
     let Some(hsts) = header_value(http, "strict-transport-security") else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_HSTS_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS_DURATION),
             evidence_level: EvidenceLevel::Source,
             reason: "Strict-Transport-Security header absent".to_owned(),
         });
@@ -2483,7 +2483,7 @@ fn check_hsts_duration(
     {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HSTS_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS_DURATION),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2503,12 +2503,12 @@ fn check_hsts_duration(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_HSTS_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS_DURATION),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HSTS_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_HSTS_DURATION),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2527,13 +2527,13 @@ fn check_sensitive_get_forms(
 
     if get_pwd_forms == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SENSITIVE_GET_FORM.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_GET_FORM),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SENSITIVE_GET_FORM.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_GET_FORM),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2550,7 +2550,7 @@ fn check_sensitive_get_forms(
             remediation: Some("Set `method=\"POST\"` on all authentication and password forms.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SENSITIVE_GET_FORM.to_owned()),
+            rule_id: RuleId::new(RULE_SENSITIVE_GET_FORM),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2578,7 +2578,7 @@ fn check_localhost_leaks(
         .and_then(|u| u.host_str().map(str::to_owned));
     if page_host.as_deref().is_some_and(is_local_or_dev_host) {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_LOCALHOST_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
             evidence_level: EvidenceLevel::Source,
             reason: "target host itself is a local or development host".to_owned(),
         });
@@ -2622,17 +2622,17 @@ fn check_localhost_leaks(
 
     if leaks.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_LOCALHOST_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_LOCALHOST_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
             evidence_level: EvidenceLevel::Source,
         });
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_LOCALHOST_LEAK.to_owned()),
+            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2685,17 +2685,17 @@ fn check_debug_headers(
 
     if exposed.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DEBUG_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_DEBUG_HEADERS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DEBUG_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_DEBUG_HEADERS),
             evidence_level: EvidenceLevel::Source,
         });
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DEBUG_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_DEBUG_HEADERS),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2762,7 +2762,7 @@ fn check_analytics_consent_wiring(
         }
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CONSENT_WIRING.to_owned()),
+            rule_id: RuleId::new(RULE_CONSENT_WIRING),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2782,14 +2782,14 @@ fn check_analytics_consent_wiring(
         });
     }
     checks.push(CheckStatus::Passed {
-        rule_id: RuleId(RULE_CONSENT_WIRING.to_owned()),
+        rule_id: RuleId::new(RULE_CONSENT_WIRING),
         evidence_level: EvidenceLevel::Source,
     });
 
     if !analytics.is_empty() && consent_platforms.is_empty() && wiring.total() == 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            rule_id: RuleId::new(RULE_ANALYTICS_WITHOUT_CONSENT),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -2820,12 +2820,12 @@ fn check_analytics_consent_wiring(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            rule_id: RuleId::new(RULE_ANALYTICS_WITHOUT_CONSENT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ANALYTICS_WITHOUT_CONSENT.to_owned()),
+            rule_id: RuleId::new(RULE_ANALYTICS_WITHOUT_CONSENT),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -2854,17 +2854,17 @@ fn check_source_map_exposure(
 
     if matches.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SOURCE_MAP_EXPOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SOURCE_MAP_EXPOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),
             evidence_level: EvidenceLevel::Source,
         });
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SOURCE_MAP_EXPOSURE.to_owned()),
+            rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -2903,7 +2903,7 @@ fn check_privacy_browser_signals(
                 RULE_REJECT_INEFFECTIVE,
             ] {
                 checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId((*rule).to_owned()),
+                    rule_id: RuleId::new((*rule).to_owned()),
                     evidence_level: EvidenceLevel::Rendered,
                     reason: reason.clone(),
                 });
@@ -2919,7 +2919,7 @@ fn check_privacy_browser_signals(
                 RULE_REJECT_INEFFECTIVE,
             ] {
                 checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId((*rule).to_owned()),
+                    rule_id: RuleId::new((*rule).to_owned()),
                     evidence_level: EvidenceLevel::Rendered,
                     reason: error.clone(),
                 });
@@ -2935,7 +2935,7 @@ fn check_privacy_browser_signals(
         if total > 0 {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_PRIVACY_STORAGE.to_owned()),
+                rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
                 category: FindingCategory::Security,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -2963,18 +2963,18 @@ fn check_privacy_browser_signals(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_PRIVACY_STORAGE.to_owned()),
+                rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_PRIVACY_STORAGE.to_owned()),
+                rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
     } else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_PRIVACY_STORAGE.to_owned()),
+            rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
             evidence_level: EvidenceLevel::Rendered,
             reason: "browser storage summary unavailable".to_owned(),
         });
@@ -3008,7 +3008,7 @@ fn check_privacy_tracker_requests(
         .collect();
     if tracker_hits.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_PRIVACY_THIRD_PARTY_FLOW.to_owned()),
+            rule_id: RuleId::new(RULE_PRIVACY_THIRD_PARTY_FLOW),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
@@ -3017,7 +3017,7 @@ fn check_privacy_tracker_requests(
         unique.dedup();
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PRIVACY_THIRD_PARTY_FLOW.to_owned()),
+            rule_id: RuleId::new(RULE_PRIVACY_THIRD_PARTY_FLOW),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -3041,7 +3041,7 @@ fn check_privacy_tracker_requests(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PRIVACY_THIRD_PARTY_FLOW.to_owned()),
+            rule_id: RuleId::new(RULE_PRIVACY_THIRD_PARTY_FLOW),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -3057,7 +3057,7 @@ fn check_session_cookie_httponly(
     let cookies = http.header_values("set-cookie");
     if cookies.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SESSION_COOKIE_HTTPONLY.to_owned()),
+            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
             evidence_level: EvidenceLevel::Source,
             reason: "no Set-Cookie headers present".to_owned(),
         });
@@ -3091,13 +3091,13 @@ fn check_session_cookie_httponly(
 
     if missing.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SESSION_COOKIE_HTTPONLY.to_owned()),
+            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SESSION_COOKIE_HTTPONLY.to_owned()),
+            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -3118,7 +3118,7 @@ fn check_session_cookie_httponly(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SESSION_COOKIE_HTTPONLY.to_owned()),
+            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -3136,7 +3136,7 @@ fn check_consent_banner_signals(
             RULE_REJECT_INEFFECTIVE,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "consent banner probe unavailable".to_owned(),
             });
@@ -3146,14 +3146,14 @@ fn check_consent_banner_signals(
 
     if !banner.banner_detected {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_CONSENT_ASYMMETRY.to_owned()),
+            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
             evidence_level: EvidenceLevel::Rendered,
             reason: "no consent banner detected".to_owned(),
         });
     } else if banner.has_accept_action && !banner.has_reject_action {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CONSENT_ASYMMETRY.to_owned()),
+            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -3171,12 +3171,12 @@ fn check_consent_banner_signals(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CONSENT_ASYMMETRY.to_owned()),
+            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CONSENT_ASYMMETRY.to_owned()),
+            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -3188,7 +3188,7 @@ fn check_consent_banner_signals(
     if !banner.banner_detected && has_cookies_or_storage {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_TRACKING_NO_BANNER.to_owned()),
+            rule_id: RuleId::new(RULE_TRACKING_NO_BANNER),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -3206,12 +3206,12 @@ fn check_consent_banner_signals(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_TRACKING_NO_BANNER.to_owned()),
+            rule_id: RuleId::new(RULE_TRACKING_NO_BANNER),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_TRACKING_NO_BANNER.to_owned()),
+            rule_id: RuleId::new(RULE_TRACKING_NO_BANNER),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -3227,7 +3227,7 @@ fn check_reject_consent_probe(
 ) {
     if banner.banner_dismissed_after_reject.is_none() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_REJECT_INEFFECTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
             evidence_level: EvidenceLevel::Behavioural,
             reason: "no clickable reject consent action observed".to_owned(),
         });
@@ -3247,7 +3247,7 @@ fn check_reject_consent_probe(
     if not_dismissed || cookies_grew || ls_grew {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_REJECT_INEFFECTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Behavioural,
             kind: FindingKind::Deterministic,
@@ -3275,12 +3275,12 @@ fn check_reject_consent_probe(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_REJECT_INEFFECTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
             evidence_level: EvidenceLevel::Behavioural,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_REJECT_INEFFECTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
             evidence_level: EvidenceLevel::Behavioural,
         });
     }
@@ -3295,7 +3295,7 @@ fn check_site_integrity_ua_divergence(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let rule_id = RuleId(RULE_UA_CLOAKING_INDICATOR.to_owned());
+    let rule_id = RuleId::new(RULE_UA_CLOAKING_INDICATOR);
     let comparisons = match &snapshot.user_agent_comparisons {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
@@ -3387,7 +3387,7 @@ fn check_site_integrity_inline_indicators(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let rule_id = RuleId(RULE_INLINE_INJECTION_INDICATORS.to_owned());
+    let rule_id = RuleId::new(RULE_INLINE_INJECTION_INDICATORS);
     let is_html = header_value(http, "content-type")
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"));
     if !is_html || http.body_truncated {
@@ -3637,11 +3637,7 @@ mod tests {
             ],
         );
         let result = analyse(&snap);
-        let failed_ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let failed_ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(failed_ids.contains(&RULE_HSTS));
         assert!(failed_ids.contains(&RULE_CSP));
         assert!(failed_ids.contains(&RULE_XFO));
@@ -3652,9 +3648,14 @@ mod tests {
     fn flags_http_and_skips_hsts() {
         let snap = snapshot_with_headers("http://example.com/", Vec::new());
         let result = analyse(&snap);
-        assert!(result.findings.iter().any(|f| f.rule_id.0 == RULE_HTTPS));
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_HTTPS)
+        );
         assert!(result.checks.iter().any(|c| {
-            matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == RULE_HSTS)
+            matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_HSTS)
         }));
     }
 
@@ -3678,11 +3679,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_COOKIES));
         assert!(ids.contains(&RULE_CORS));
         assert!(ids.contains(&RULE_MIXED_CONTENT));
@@ -3705,11 +3702,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_PERMISSIONS_POLICY));
         assert!(ids.contains(&RULE_VERSION_DISCLOSURE));
         assert!(ids.contains(&RULE_INSECURE_FORMS));
@@ -3729,11 +3722,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_CROSS_ORIGIN_ISOLATION));
         assert!(ids.contains(&RULE_SENSITIVE_CACHE));
         assert!(ids.contains(&RULE_IFRAME_SANDBOX));
@@ -3760,11 +3749,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_CSP_OBJECT));
         assert!(ids.contains(&RULE_CSP_BASE_URI));
         assert!(ids.contains(&RULE_CSP_UNSAFE_EVAL));
@@ -3796,11 +3781,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_HSTS_DURATION));
         assert!(ids.contains(&RULE_SENSITIVE_GET_FORM));
     }
@@ -3825,11 +3806,7 @@ mod tests {
             },
         };
         let result = analyse(&snap);
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_PRIVACY_STORAGE));
         assert!(ids.contains(&RULE_PRIVACY_THIRD_PARTY_FLOW));
     }
@@ -3850,11 +3827,7 @@ mod tests {
         }
         let obs = DocumentObservations::from_html(html);
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_CSP_WILDCARD));
         assert!(ids.contains(&RULE_CSP_FORM_ACTION));
         assert!(ids.contains(&RULE_STACK_TRACE_LEAK));
@@ -3879,7 +3852,7 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_CONSENT_ASYMMETRY)
+                .any(|f| f.rule_id.as_str() == RULE_CONSENT_ASYMMETRY)
         );
 
         if let CollectorOutcome::Captured { data } = &mut snap.browser {
@@ -3899,7 +3872,7 @@ mod tests {
         assert!(
             res2.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_TRACKING_NO_BANNER)
+                .any(|f| f.rule_id.as_str() == RULE_TRACKING_NO_BANNER)
         );
     }
 
@@ -3913,7 +3886,7 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_SESSION_COOKIE_HTTPONLY)
+                .any(|f| f.rule_id.as_str() == RULE_SESSION_COOKIE_HTTPONLY)
         );
     }
 
@@ -3938,7 +3911,7 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_REJECT_INEFFECTIVE)
+                .any(|f| f.rule_id.as_str() == RULE_REJECT_INEFFECTIVE)
         );
     }
 
@@ -3959,7 +3932,7 @@ mod tests {
             result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_LOCALHOST_LEAK)
+                .any(|f| f.rule_id.as_str() == RULE_LOCALHOST_LEAK)
         );
 
         let local_target =
@@ -3974,7 +3947,7 @@ mod tests {
         let local_res = analyse_with_document(&local_snap, Some(&obs));
         assert!(local_res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Skipped { rule_id, .. } if rule_id.0 == RULE_LOCALHOST_LEAK
+            CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_LOCALHOST_LEAK
         )));
     }
 
@@ -3989,7 +3962,7 @@ mod tests {
             data.body_bytes = html.len();
         }
         let res = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_DEBUG_HEADERS));
         assert!(ids.contains(&RULE_SOURCE_MAP_EXPOSURE));
     }
@@ -4041,14 +4014,14 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_TLS_EXPIRY && f.severity == Severity::Critical),
+                .any(|f| f.rule_id.as_str() == RULE_TLS_EXPIRY && f.severity == Severity::Critical),
             "expected critical sec.tls.certificate_expiry finding, got: {:?}",
             res.findings
         );
         assert!(
-            res.findings
-                .iter()
-                .any(|f| f.rule_id.0 == RULE_TLS_VERIFICATION && f.severity == Severity::High),
+            res.findings.iter().any(
+                |f| f.rule_id.as_str() == RULE_TLS_VERIFICATION && f.severity == Severity::High
+            ),
             "expected high sec.tls.certificate_verification finding, got: {:?}",
             res.findings
         );
@@ -4073,7 +4046,7 @@ mod tests {
         let wiring: Vec<_> = result
             .findings
             .iter()
-            .filter(|f| f.rule_id.0 == RULE_CONSENT_WIRING)
+            .filter(|f| f.rule_id.as_str() == RULE_CONSENT_WIRING)
             .collect();
         assert_eq!(wiring.len(), 1, "findings: {:?}", result.findings);
         assert_eq!(wiring[0].severity, Severity::Info);
@@ -4081,7 +4054,7 @@ mod tests {
             !result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+                .any(|f| f.rule_id.as_str() == RULE_ANALYTICS_WITHOUT_CONSENT)
         );
     }
 
@@ -4100,7 +4073,7 @@ mod tests {
         let flagged: Vec<_> = result
             .findings
             .iter()
-            .filter(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+            .filter(|f| f.rule_id.as_str() == RULE_ANALYTICS_WITHOUT_CONSENT)
             .collect();
         assert_eq!(flagged.len(), 1, "findings: {:?}", result.findings);
         assert_eq!(flagged[0].severity, Severity::Low);
@@ -4125,12 +4098,12 @@ mod tests {
             !result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT)
+                .any(|f| f.rule_id.as_str() == RULE_ANALYTICS_WITHOUT_CONSENT)
         );
         let passed = result
             .checks
             .iter()
-            .filter(|c| matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_ANALYTICS_WITHOUT_CONSENT))
+            .filter(|c| matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_ANALYTICS_WITHOUT_CONSENT))
             .count();
         assert_eq!(passed, 1);
     }
@@ -4142,7 +4115,7 @@ mod tests {
         for rule in [RULE_CONSENT_WIRING, RULE_ANALYTICS_WITHOUT_CONSENT] {
             assert!(
                 result.checks.iter().any(
-                    |c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == rule)
+                    |c| matches!(c, CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == rule)
                 ),
                 "expected skipped check for {rule}"
             );
@@ -4155,7 +4128,7 @@ mod tests {
         let res_skipped = analyse(&skipped);
         assert!(res_skipped.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Skipped { rule_id, .. } if rule_id.0 == RULE_UA_CLOAKING_INDICATOR
+            CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_UA_CLOAKING_INDICATOR
         )));
 
         let mut divergent = snapshot_with_headers("https://example.com/", vec![]);
@@ -4173,7 +4146,7 @@ mod tests {
         let finding = res_div
             .findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_UA_CLOAKING_INDICATOR)
+            .find(|f| f.rule_id.as_str() == RULE_UA_CLOAKING_INDICATOR)
             .expect("expected UA divergence finding");
         assert!(finding.summary.contains("not proof of intent"));
         assert!(!finding.summary.to_ascii_lowercase().contains("compromised"));
@@ -4192,7 +4165,7 @@ mod tests {
         let clean_res = analyse(&clean);
         assert!(clean_res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_INLINE_INJECTION_INDICATORS
+            CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_INLINE_INJECTION_INDICATORS
         )));
 
         let mut flagged = snapshot_with_headers(
@@ -4213,7 +4186,7 @@ mod tests {
         let finding = flagged_res
             .findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_INLINE_INJECTION_INDICATORS)
+            .find(|f| f.rule_id.as_str() == RULE_INLINE_INJECTION_INDICATORS)
             .expect("expected inline indicator finding");
         assert_eq!(finding.confidence, Confidence::Medium);
         assert!(finding.summary.contains("obfuscated_inline_eval_decode"));
@@ -4283,7 +4256,7 @@ mod tests {
             &mut checks,
         );
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id.0, RULE_TESTSSL_TLS_HYGIENE);
+        assert_eq!(findings[0].rule_id.as_str(), RULE_TESTSSL_TLS_HYGIENE);
         assert_eq!(findings[0].severity, Severity::High);
         assert!(matches!(checks[0], CheckStatus::Failed { .. }));
     }

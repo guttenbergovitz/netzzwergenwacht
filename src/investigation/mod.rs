@@ -752,7 +752,7 @@ pub async fn run_investigation_with_events_and_router(
     let known_rules: HashSet<String> = initial_report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.clone()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.to_string()))
         .collect();
 
     let http_ok = !matches!(snapshot.http, CollectorOutcome::Failed { .. });
@@ -856,7 +856,7 @@ pub async fn run_investigation_with_events_and_router(
 
         let mut hypothesis = DiagnosticHypothesis {
             id: hyp_id.clone(),
-            originating_rule: RuleId(decision.originating_rule),
+            originating_rule: RuleId::new(decision.originating_rule),
             originating_rule_verified: rule_verified,
             proposed_explanation: decision.proposed_explanation,
             requested_tool: decision.requested_tool.clone(),
@@ -1097,7 +1097,7 @@ async fn propose_hypothesis(
         .iter()
         .flat_map(|a| a.findings.iter())
         .take(15)
-        .map(|f| format!("{}: {}", f.rule_id.0, f.title))
+        .map(|f| format!("{}: {}", f.rule_id.as_str(), f.title))
         .collect();
     let prior_hyps: Vec<_> = ctx
         .hypotheses
@@ -1369,14 +1369,14 @@ async fn consult_specialist_during_investigation(
         .iter()
         .flat_map(|a| a.findings.iter())
         .take(20)
-        .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.0, f.title))
+        .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.as_str(), f.title))
         .collect();
     let follow_up_summary: Vec<String> = ctx
         .follow_up_results
         .iter()
         .flat_map(|r| r.findings.iter())
         .take(10)
-        .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.0, f.title))
+        .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.as_str(), f.title))
         .collect();
     let prior_hyp_summary: Vec<String> = ctx
         .hypotheses
@@ -1455,10 +1455,12 @@ async fn consult_specialist_during_investigation(
                 if tool_ok {
                     for res in &tool_outputs {
                         for f in &res.findings {
-                            structured.evidence_refs.push(f.rule_id.0.clone());
-                            structured
-                                .confirmed_observations
-                                .push(format!("{}: {}", f.rule_id.0, f.title));
+                            structured.evidence_refs.push(f.rule_id.to_string());
+                            structured.confirmed_observations.push(format!(
+                                "{}: {}",
+                                f.rule_id.as_str(),
+                                f.title
+                            ));
                         }
                     }
                     tool_results = tool_outputs;
@@ -1506,7 +1508,7 @@ fn record_specialist(
     let observations: Vec<String> = results
         .iter()
         .flat_map(|r| r.findings.iter())
-        .map(|f| format!("{}: {}", f.rule_id.0, f.title))
+        .map(|f| format!("{}: {}", f.rule_id.as_str(), f.title))
         .collect();
     let final_obs = if observations.is_empty() {
         vec!["No defects reported by specialist checks.".to_owned()]
@@ -1824,7 +1826,7 @@ async fn evaluate_hypothesis(
     let follow_up: Vec<_> = new_results
         .iter()
         .flat_map(|r| r.findings.iter())
-        .map(|f| format!("{}: {}", f.rule_id.0, f.title))
+        .map(|f| format!("{}: {}", f.rule_id.as_str(), f.title))
         .collect();
 
     let timeline_requested = matches!(
@@ -2558,7 +2560,7 @@ mod tests {
         let mut seen = HashSet::new();
         for task in &report.remediation_tasks {
             let key = (
-                task.related_rules.first().map(|r| r.0.clone()),
+                task.related_rules.first().map(|r| r.as_str().to_owned()),
                 task.title.clone(),
             );
             assert!(

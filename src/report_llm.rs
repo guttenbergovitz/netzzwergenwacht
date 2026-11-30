@@ -67,7 +67,7 @@ pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) ->
     flat.sort_by(|(_, a), (_, b)| {
         b.severity
             .cmp(&a.severity)
-            .then_with(|| a.rule_id.0.cmp(&b.rule_id.0))
+            .then_with(|| a.rule_id.as_str().cmp(b.rule_id.as_str()))
     });
 
     let _ = writeln!(out, "\n## Prioritised Fix Prompts ({})", flat.len());
@@ -84,7 +84,7 @@ pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) ->
             "\n### {}. [{:?}] {} ({dwarf})",
             idx + 1,
             f.severity,
-            f.rule_id.0
+            f.rule_id.as_str()
         );
         let _ = writeln!(out, "issue: {OPEN_UNTRUSTED}{}{CLOSE_UNTRUSTED}", f.title);
         let _ = writeln!(out, "evidence: {OPEN_UNTRUSTED}{evidence}{CLOSE_UNTRUSTED}");
@@ -95,7 +95,8 @@ pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) ->
         let _ = writeln!(
             out,
             "fix_prompt: Fix `{}` ({OPEN_UNTRUSTED}{}{CLOSE_UNTRUSTED}): {action}",
-            f.rule_id.0, f.title
+            f.rule_id.as_str(),
+            f.title
         );
     }
     out
@@ -144,7 +145,9 @@ pub fn render_scan_llm(
         let _ = writeln!(
             out,
             "\n### {} [{:?} | {scope_label}] {}",
-            group.group_id, group.severity, group.rule_id.0
+            group.group_id,
+            group.severity,
+            group.rule_id.as_str()
         );
         let _ = writeln!(
             out,
@@ -170,7 +173,7 @@ pub fn render_scan_llm(
         let _ = writeln!(
             out,
             "fix_prompt: Resolve `{}` across {} affected page(s) ({OPEN_UNTRUSTED}{}{CLOSE_UNTRUSTED}): {action}",
-            group.rule_id.0,
+            group.rule_id.as_str(),
             group.affected_urls.len().max(1),
             group.title
         );

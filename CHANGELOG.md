@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- `RuleId` now hides its representation: construct it with `RuleId::new` and read it with `as_str()`. Constants are stored without allocating. The serialised form is still the plain string.
+
 - Added `deny.toml`, `task deny` and a `supply-chain` CI job (advisories, licences, bans, sources), documented the dependency policy in `docs/conventions.md`, and pinned `turso` with `=` because it is a pre-release behind the evidence store.
 
 - Replaced `Result<_, String>` with typed errors at module boundaries: `AdapterError`, `CollectionError`, `SourceUnavailable`, `IgnoreFileError`, `CredentialError`, `PersistError`, `ProviderError`, `SynthesisError`, `PortfolioError` and `TuiError`. Display text is unchanged. `TuiError::Cancelled` and `TuiError::NoInvestigationModel` let callers and tests match on the cause. Errors still cross the TUI action boundary as operator-visible text.

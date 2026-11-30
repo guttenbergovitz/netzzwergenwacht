@@ -754,7 +754,7 @@ fn skipped_resource_result() -> crate::domain::AnalyserResult {
     ]
     .into_iter()
     .map(|rule| CheckStatus::Skipped {
-        rule_id: RuleId(rule.to_owned()),
+        rule_id: RuleId::new(rule),
         evidence_level: EvidenceLevel::Source,
         reason: "no fetched 200 OK subresources available".to_owned(),
     })
@@ -959,7 +959,7 @@ pub fn analyse_resource_observations_with_coverage(
 
 #[allow(clippy::too_many_arguments)]
 fn emit_resource_rule(
-    rule_id: &str,
+    rule_id: &'static str,
     severity: crate::domain::Severity,
     title: &str,
     summary_prefix: &str,
@@ -978,12 +978,12 @@ fn emit_resource_rule(
     if items.is_empty() {
         if all_observations_complete {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(rule_id.to_owned()),
+                rule_id: RuleId::new(rule_id.to_owned()),
                 evidence_level: EvidenceLevel::Source,
             });
         } else {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(rule_id.to_owned()),
+                rule_id: RuleId::new(rule_id),
                 evidence_level: EvidenceLevel::Source,
                 reason: "resource acquisition incomplete; cannot assert full pass".to_owned(),
             });
@@ -995,7 +995,7 @@ fn emit_resource_rule(
     let pages_impacted = referenced_page_count(items, page_resources);
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         category: FindingCategory::Performance,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -1013,7 +1013,7 @@ fn emit_resource_rule(
         remediation: Some(remediation.to_owned()),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -1178,7 +1178,7 @@ mod tests {
         }];
 
         let res = analyse_resource_observations(&resources, &edges);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RESOURCE_CONTENT_TYPE), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_UNCOMPRESSED), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_OVERSIZED), "{ids:?}");
@@ -1282,7 +1282,7 @@ mod tests {
             ],
             &[],
         );
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RESOURCE_UNMINIFIED), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_FONT_DISPLAY), "{ids:?}");
@@ -1410,7 +1410,7 @@ mod tests {
             ],
             &[],
         );
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RESOURCE_LEGACY_FORMAT), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_DUPLICATE), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_SOURCE_MAP_EXPOSED), "{ids:?}");
@@ -1486,7 +1486,7 @@ const ext = () => import('https://cdn.other.example/mod.js');
             ],
             &[],
         );
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RESOURCE_IMAGE_DIMENSIONS), "{ids:?}");
         assert!(ids.contains(&RULE_RESOURCE_CSS_SYNTAX), "{ids:?}");
     }

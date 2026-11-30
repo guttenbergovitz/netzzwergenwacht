@@ -412,7 +412,7 @@ pub fn evaluate_policy_at(
             .iter()
             .flat_map(|a| a.findings.iter())
             .map(|f| FindingGateInput {
-                rule_id: &f.rule_id.0,
+                rule_id: f.rule_id.as_str(),
                 fingerprint: &f.fingerprint.0,
                 severity: f.severity,
                 page_url: report.target.as_str(),
@@ -524,7 +524,7 @@ pub fn evaluate_crawl_policy_at(
 
     let page_findings = summary.page_diagnostics.iter().flat_map(|d| {
         d.findings.iter().map(move |f| FindingGateInput {
-            rule_id: &f.rule_id.0,
+            rule_id: f.rule_id.as_str(),
             fingerprint: "",
             severity: f.severity,
             page_url: d.url.as_str(),
@@ -532,7 +532,7 @@ pub fn evaluate_crawl_policy_at(
     });
     let graph_findings = summary.graph_results.iter().flat_map(|a| {
         a.findings.iter().map(|f| FindingGateInput {
-            rule_id: &f.rule_id.0,
+            rule_id: f.rule_id.as_str(),
             fingerprint: &f.fingerprint.0,
             severity: f.severity,
             page_url: summary.seed.as_str(),

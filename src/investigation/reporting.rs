@@ -108,13 +108,13 @@ pub(crate) fn build_stakeholder_outputs(
         .collect();
     all_findings.sort_by_key(|(_, f)| std::cmp::Reverse(f.severity));
     let mut seen_findings = std::collections::HashSet::new();
-    all_findings.retain(|(_, f)| seen_findings.insert((f.rule_id.0.as_str(), f.title.as_str())));
+    all_findings.retain(|(_, f)| seen_findings.insert((f.rule_id.as_str(), f.title.as_str())));
 
     let immediate_actions: Vec<String> = all_findings
         .iter()
         .filter(|(_, f)| f.severity >= Severity::Medium)
         .take(5)
-        .map(|(_, f)| format!("[{:?}] {} ({})", f.severity, f.title, f.rule_id.0))
+        .map(|(_, f)| format!("[{:?}] {} ({})", f.severity, f.title, f.rule_id.as_str()))
         .collect();
 
     let assessment = if all_findings
@@ -199,13 +199,13 @@ fn build_remediation_tasks(
                 }),
                 format!(
                     "Re-running rule `{}` passes without regressions.",
-                    f.rule_id.0
+                    f.rule_id.as_str()
                 ),
             ],
             verification_procedure: format!(
                 "Re-run `nzw check {}` (or `nzw verify`) and confirm `{}` is resolved.",
                 ctx.target.as_str(),
-                f.rule_id.0
+                f.rule_id.as_str()
             ),
             uncertainty_notes: (f.evidence_level != crate::domain::EvidenceLevel::Source).then(
                 || {
@@ -394,7 +394,7 @@ pub fn render_role_perspective_markdown(
                 out,
                 "- **{}** (`{}`): {} ({} URL(s))",
                 sys.id,
-                sys.rule_id.0,
+                sys.rule_id.as_str(),
                 sys.summary,
                 sys.affected_urls.len()
             );

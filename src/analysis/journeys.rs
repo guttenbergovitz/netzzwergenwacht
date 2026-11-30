@@ -290,7 +290,7 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
         CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
             for rule in [RULE_TRACE_COVERAGE, RULE_RUNTIME_ERROR, RULE_UNRESPONSIVE] {
                 checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId(rule.to_owned()),
+                    rule_id: RuleId::new(rule),
                     evidence_level: EvidenceLevel::Behavioural,
                     reason: reason.clone(),
                 });
@@ -306,7 +306,7 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
     let Some(trace) = browser.user_journey_trace.as_ref() else {
         for rule in [RULE_TRACE_COVERAGE, RULE_RUNTIME_ERROR, RULE_UNRESPONSIVE] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId(rule.to_owned()),
+                rule_id: RuleId::new(rule),
                 evidence_level: EvidenceLevel::Behavioural,
                 reason: "user_journey_trace was not captured".to_owned(),
             });
@@ -319,7 +319,7 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
     };
 
     checks.push(CheckStatus::Passed {
-        rule_id: RuleId(RULE_TRACE_COVERAGE.to_owned()),
+        rule_id: RuleId::new(RULE_TRACE_COVERAGE),
         evidence_level: EvidenceLevel::Behavioural,
     });
 
@@ -344,7 +344,7 @@ fn check_probe_runtime_errors(
         .collect();
     if error_steps.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_RUNTIME_ERROR.to_owned()),
+            rule_id: RuleId::new(RULE_RUNTIME_ERROR),
             evidence_level: EvidenceLevel::Behavioural,
         });
         return;
@@ -356,7 +356,7 @@ fn check_probe_runtime_errors(
         .sum();
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_RUNTIME_ERROR.to_owned()),
+        rule_id: RuleId::new(RULE_RUNTIME_ERROR),
         category: FindingCategory::Browser,
         evidence_level: EvidenceLevel::Behavioural,
         kind: FindingKind::Deterministic,
@@ -388,7 +388,7 @@ fn check_probe_runtime_errors(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_RUNTIME_ERROR.to_owned()),
+        rule_id: RuleId::new(RULE_RUNTIME_ERROR),
         evidence_level: EvidenceLevel::Behavioural,
     });
 }
@@ -414,7 +414,7 @@ fn check_unresponsive_activations(
         .collect();
     if unresponsive_steps.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_UNRESPONSIVE.to_owned()),
+            rule_id: RuleId::new(RULE_UNRESPONSIVE),
             evidence_level: EvidenceLevel::Behavioural,
         });
         return;
@@ -422,7 +422,7 @@ fn check_unresponsive_activations(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_UNRESPONSIVE.to_owned()),
+        rule_id: RuleId::new(RULE_UNRESPONSIVE),
         category: FindingCategory::Browser,
         evidence_level: EvidenceLevel::Behavioural,
         kind: FindingKind::Heuristic,
@@ -453,7 +453,7 @@ fn check_unresponsive_activations(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_UNRESPONSIVE.to_owned()),
+        rule_id: RuleId::new(RULE_UNRESPONSIVE),
         evidence_level: EvidenceLevel::Behavioural,
     });
 }
@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(eval.verdict, DomainVerdict::Pass);
 
         let res = analyse_functional_behaviour(&snap);
-        let rules: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let rules: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(rules.contains(&RULE_RUNTIME_ERROR));
         assert!(rules.contains(&RULE_UNRESPONSIVE));
     }

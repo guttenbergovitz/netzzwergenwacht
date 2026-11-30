@@ -217,7 +217,7 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
         .flat_map(|a| a.checks.iter())
         .filter_map(|check| match check {
             crate::domain::CheckStatus::Skipped { rule_id, .. }
-            | crate::domain::CheckStatus::Unavailable { rule_id, .. } => Some(rule_id.0.as_str()),
+            | crate::domain::CheckStatus::Unavailable { rule_id, .. } => Some(rule_id.as_str()),
             crate::domain::CheckStatus::Passed { .. }
             | crate::domain::CheckStatus::Failed { .. } => None,
         })
@@ -228,7 +228,7 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
     for analyser in &baseline.analysers {
         for finding in &analyser.findings {
             if !current_fps.contains(&finding.fingerprint) {
-                if unverified_rules.contains(finding.rule_id.0.as_str()) {
+                if unverified_rules.contains(finding.rule_id.as_str()) {
                     unverified_findings.push(finding.clone());
                 } else {
                     resolved_findings.push(finding.clone());
@@ -452,12 +452,12 @@ mod tests {
         assert!(
             diff.resolved_findings
                 .iter()
-                .any(|f| f.rule_id.0 == "a11y.images.alt")
+                .any(|f| f.rule_id.as_str() == "a11y.images.alt")
         );
         assert!(
             diff.new_findings
                 .iter()
-                .any(|f| f.rule_id.0 == "str.doc.duplicate_ids")
+                .any(|f| f.rule_id.as_str() == "str.doc.duplicate_ids")
         );
         assert!(diff.summary.persisting_count > 0);
     }
@@ -491,7 +491,7 @@ mod tests {
         assert!(
             diff.unverified_findings
                 .iter()
-                .any(|f| f.rule_id.0 == "a11y.images.alt")
+                .any(|f| f.rule_id.as_str() == "a11y.images.alt")
         );
     }
 
@@ -519,7 +519,7 @@ mod tests {
         assert!(
             diff.reintroduced_findings
                 .iter()
-                .any(|f| f.rule_id.0 == "a11y.images.alt")
+                .any(|f| f.rule_id.as_str() == "a11y.images.alt")
         );
         assert_eq!(diff.summary.reintroduced_count, 1);
         assert_eq!(diff.summary.new_count, 0);
@@ -532,7 +532,7 @@ mod tests {
         let base_findings = &mut base.analysers[0].findings;
         let f_worsened = Finding {
             fingerprint: FindingFingerprint("fp-worse".to_owned()),
-            rule_id: crate::domain::RuleId("r.worse".to_owned()),
+            rule_id: crate::domain::RuleId::new("r.worse"),
             category: crate::domain::FindingCategory::Security,
             evidence_level: crate::domain::EvidenceLevel::Source,
             kind: crate::domain::FindingKind::Deterministic,
@@ -545,7 +545,7 @@ mod tests {
         };
         let f_improved = Finding {
             fingerprint: FindingFingerprint("fp-improve".to_owned()),
-            rule_id: crate::domain::RuleId("r.improve".to_owned()),
+            rule_id: crate::domain::RuleId::new("r.improve"),
             category: crate::domain::FindingCategory::Security,
             evidence_level: crate::domain::EvidenceLevel::Source,
             kind: crate::domain::FindingKind::Deterministic,
@@ -585,7 +585,7 @@ mod tests {
         let seed =
             AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).expect("seed");
         let make_finding = |rule: &str, title: &str, sev: Severity| PageFinding {
-            rule_id: RuleId(rule.to_owned()),
+            rule_id: RuleId::new(rule.to_owned()),
             dwarf_id: DwarfId::Such,
             severity: sev,
             confidence: Confidence::High,
@@ -821,12 +821,12 @@ pub fn diff_crawl_summaries(
         let mut map: BTreeMap<(String, String, String), ScanFindingDiffEntry> = BTreeMap::new();
         for page in &summary.page_diagnostics {
             for f in &page.findings {
-                let key = (page.url.clone(), f.rule_id.0.clone(), f.title.clone());
+                let key = (page.url.clone(), f.rule_id.to_string(), f.title.clone());
                 map.insert(
                     key,
                     ScanFindingDiffEntry {
                         url: page.url.clone(),
-                        rule_id: f.rule_id.0.clone(),
+                        rule_id: f.rule_id.to_string(),
                         severity: f.severity,
                         title: f.title.clone(),
                     },
@@ -835,12 +835,12 @@ pub fn diff_crawl_summaries(
         }
         for analyser in &summary.graph_results {
             for f in &analyser.findings {
-                let key = ("<graph>".to_owned(), f.rule_id.0.clone(), f.title.clone());
+                let key = ("<graph>".to_owned(), f.rule_id.to_string(), f.title.clone());
                 map.insert(
                     key,
                     ScanFindingDiffEntry {
                         url: "<graph>".to_owned(),
-                        rule_id: f.rule_id.0.clone(),
+                        rule_id: f.rule_id.to_string(),
                         severity: f.severity,
                         title: f.title.clone(),
                     },

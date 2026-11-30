@@ -840,7 +840,7 @@ impl From<&DiagnosticHypothesis> for HypothesisRow {
     fn from(h: &DiagnosticHypothesis) -> Self {
         Self {
             id: sanitize_line(&h.id, 32),
-            originating_rule: sanitize_line(&h.originating_rule.0, 96),
+            originating_rule: sanitize_line(h.originating_rule.as_str(), 96),
             originating_rule_verified: h.originating_rule_verified,
             proposed_explanation: sanitize_multiline(&h.proposed_explanation, 240),
             requested_tool: sanitize_line(&h.requested_tool, 64),
@@ -1756,12 +1756,12 @@ impl AppState {
         let systemic_rules: std::collections::HashSet<&str> = crawl
             .systemic_issues
             .iter()
-            .map(|i| i.rule_id.0.as_str())
+            .map(|i| i.rule_id.as_str())
             .collect();
 
         for page in &crawl.page_diagnostics {
             for finding in &page.findings {
-                if systemic_rules.contains(finding.rule_id.0.as_str()) {
+                if systemic_rules.contains(finding.rule_id.as_str()) {
                     continue;
                 }
                 let index = rows.len();
@@ -1774,7 +1774,7 @@ impl AppState {
                 rows.push(FindingRow {
                     index,
                     dwarf_id: finding.dwarf_id,
-                    rule_id: sanitize_line(&finding.rule_id.0, 80),
+                    rule_id: sanitize_line(finding.rule_id.as_str(), 80),
                     severity: finding.severity,
                     confidence: finding.confidence,
                     evidence_level: EvidenceLevel::Source,
@@ -2144,7 +2144,7 @@ fn build_systemic_finding_rows(
                 .collect::<Vec<_>>()
                 .join(", ");
             let source = if issue.dwarf_id == DwarfId::Browser
-                || issue.rule_id.0.starts_with("browser.")
+                || issue.rule_id.as_str().starts_with("browser.")
             {
                 EvidenceSource::BrowserRuntime
             } else if issue.dwarf_id == DwarfId::Sicherheits {
@@ -2179,11 +2179,11 @@ fn build_systemic_finding_rows(
                 });
             }
             let primary_evidence_category =
-                evidence_category_for(source, &issue.rule_id.0);
+                evidence_category_for(source, issue.rule_id.as_str());
             FindingRow {
                 index,
                 dwarf_id: issue.dwarf_id,
-                rule_id: sanitize_line(&issue.rule_id.0, 80),
+                rule_id: sanitize_line(issue.rule_id.as_str(), 80),
                 severity: issue.severity,
                 confidence: issue.recurrence_confidence,
                 evidence_level: if source == EvidenceSource::BrowserRuntime {
@@ -2231,7 +2231,7 @@ fn append_graph_finding_rows(
             rows.push(FindingRow {
                 index,
                 dwarf_id: analyser.dwarf_id,
-                rule_id: sanitize_line(&finding.rule_id.0, 80),
+                rule_id: sanitize_line(finding.rule_id.as_str(), 80),
                 severity: finding.severity,
                 confidence: finding.confidence,
                 evidence_level: finding.evidence_level,
@@ -2346,7 +2346,7 @@ fn finding_to_row(
     FindingRow {
         index,
         dwarf_id,
-        rule_id: sanitize_line(&finding.rule_id.0, 80),
+        rule_id: sanitize_line(finding.rule_id.as_str(), 80),
         severity: finding.severity,
         confidence: finding.confidence,
         evidence_level: finding.evidence_level,
@@ -2394,7 +2394,7 @@ mod tests {
     fn issue(severity: Severity, dwarf_id: DwarfId) -> SystemicIssue {
         SystemicIssue {
             id: String::from("systemic.sec.hsts"),
-            rule_id: crate::domain::RuleId(String::from("sec.header.hsts_missing")),
+            rule_id: crate::domain::RuleId::new("sec.header.hsts_missing"),
             affected_urls: vec![
                 String::from("https://example.org/"),
                 String::from("https://example.org/a"),
@@ -2454,7 +2454,7 @@ mod tests {
                     checks_skipped: 2,
                     checks_unavailable: 0,
                     findings: vec![PageFinding {
-                        rule_id: RuleId("netz.http.status_error".to_owned()),
+                        rule_id: RuleId::new("netz.http.status_error"),
                         dwarf_id: DwarfId::Netz,
                         severity: Severity::High,
                         confidence: Confidence::High,

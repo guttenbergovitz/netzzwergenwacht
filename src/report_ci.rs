@@ -25,7 +25,7 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
                         cases,
                         "    <testcase classname=\"{}\" name=\"{}\"/>",
                         xml_escape(dwarf),
-                        xml_escape(&rule_id.0)
+                        xml_escape(rule_id.as_str())
                     );
                 }
                 CheckStatus::Failed { rule_id, .. } => {
@@ -39,7 +39,7 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
                         cases,
                         "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"failure\"/>\n    </testcase>",
                         xml_escape(dwarf),
-                        xml_escape(&rule_id.0),
+                        xml_escape(rule_id.as_str()),
                         xml_escape(msg)
                     );
                 }
@@ -54,7 +54,7 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
                         cases,
                         "    <testcase classname=\"{}\" name=\"{}\">\n      <skipped message=\"{}\"/>\n    </testcase>",
                         xml_escape(dwarf),
-                        xml_escape(&rule_id.0),
+                        xml_escape(rule_id.as_str()),
                         xml_escape(reason)
                     );
                 }
@@ -81,7 +81,7 @@ pub fn render_scan_junit(summary: &CrawlSummary) -> String {
         let _ = writeln!(
             cases,
             "    <testcase classname=\"systemic\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
-            xml_escape(&issue.rule_id.0),
+            xml_escape(issue.rule_id.as_str()),
             xml_escape(&issue.summary),
             xml_escape(&format!("{:?}", issue.severity))
         );
@@ -93,7 +93,7 @@ pub fn render_scan_junit(summary: &CrawlSummary) -> String {
             let _ = writeln!(
                 cases,
                 "    <testcase classname=\"graph\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
-                xml_escape(&finding.rule_id.0),
+                xml_escape(finding.rule_id.as_str()),
                 xml_escape(&finding.title),
                 xml_escape(&format!("{:?}", finding.severity))
             );
@@ -137,7 +137,11 @@ pub fn render_scan_github_annotations(summary: &CrawlSummary) -> String {
     let mut out = String::new();
     for issue in &summary.systemic_issues {
         let level = github_level(issue.severity);
-        let title = gh_prop_escape(&format!("[{}] {:?}", issue.rule_id.0, issue.classification));
+        let title = gh_prop_escape(&format!(
+            "[{}] {:?}",
+            issue.rule_id.as_str(),
+            issue.classification
+        ));
         let msg = gh_msg_escape(&format!(
             "{} ({} page(s)): {}",
             summary.seed.as_str(),
@@ -200,7 +204,7 @@ pub fn render_scan_llms_txt(summary: &CrawlSummary) -> String {
 
 fn write_github_annotation(out: &mut String, finding: &Finding, target: &str) {
     let level = github_level(finding.severity);
-    let title = gh_prop_escape(&format!("[{}] {}", finding.rule_id.0, finding.title));
+    let title = gh_prop_escape(&format!("[{}] {}", finding.rule_id.as_str(), finding.title));
     let msg = gh_msg_escape(&format!("{target}: {}", finding.summary));
     let _ = writeln!(out, "::{level} title={title}::{msg}");
 }

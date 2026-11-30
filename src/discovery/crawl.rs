@@ -2457,7 +2457,7 @@ mod tests {
         let ids: Vec<&str> = summary
             .graph_results
             .iter()
-            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
         assert!(ids.contains(&"site.robots.ai_crawler_policy"), "{ids:?}");
         assert!(ids.contains(&"site.sitemap.hygiene"), "{ids:?}");

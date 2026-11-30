@@ -141,7 +141,7 @@ fn check_ax_tree(
             RULE_AX_HIGH_IGNORED_RATIO,
         ] {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(rule.to_owned()),
+                rule_id: RuleId::new(rule),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "Level 2 Chromium Accessibility Tree unavailable".to_owned(),
             });
@@ -151,13 +151,13 @@ fn check_ax_tree(
 
     if tree.interactive_without_name == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_AX_MISSING_NAME.to_owned()),
+            rule_id: RuleId::new(RULE_AX_MISSING_NAME),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_AX_MISSING_NAME.to_owned()),
+            rule_id: RuleId::new(RULE_AX_MISSING_NAME),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -181,20 +181,20 @@ fn check_ax_tree(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_AX_MISSING_NAME.to_owned()),
+            rule_id: RuleId::new(RULE_AX_MISSING_NAME),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
 
     if tree.hidden_focusable_count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_AX_HIDDEN_FOCUSABLE.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIDDEN_FOCUSABLE),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_AX_HIDDEN_FOCUSABLE.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIDDEN_FOCUSABLE),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -218,7 +218,7 @@ fn check_ax_tree(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_AX_HIDDEN_FOCUSABLE.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIDDEN_FOCUSABLE),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -240,7 +240,7 @@ fn check_native_contrast(
 
     let Some(items) = low_contrast else {
         checks.push(CheckStatus::Unavailable {
-            rule_id: RuleId(RULE_NATIVE_CONTRAST.to_owned()),
+            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
             evidence_level: EvidenceLevel::Rendered,
             reason: "Level 2 computed contrast probe unavailable".to_owned(),
         });
@@ -249,17 +249,17 @@ fn check_native_contrast(
 
     if items.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_NATIVE_CONTRAST.to_owned()),
+            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_NATIVE_CONTRAST.to_owned()),
+            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
             evidence_level: EvidenceLevel::Rendered,
         });
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_NATIVE_CONTRAST.to_owned()),
+            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -311,7 +311,7 @@ fn check_behavioural_a11y(
             RULE_BEHAVIOURAL_KEYBOARD_ACTIVATION,
         ] {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(rule.to_owned()),
+                rule_id: RuleId::new(rule),
                 evidence_level: EvidenceLevel::Behavioural,
                 reason: "Level 3 behavioural keyboard/focus probe unavailable".to_owned(),
             });
@@ -404,7 +404,7 @@ fn check_modal_and_obscured_focus(
 ) {
     if obs.open_dialogs_count == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_BEHAVIOURAL_MODAL_CONTAINMENT.to_owned()),
+            rule_id: RuleId::new(RULE_BEHAVIOURAL_MODAL_CONTAINMENT),
             evidence_level: EvidenceLevel::Behavioural,
             reason: "no open modal/dialog detected on initial load".to_owned(),
         });
@@ -460,7 +460,7 @@ fn check_modal_and_obscured_focus(
         );
     } else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_BEHAVIOURAL_FOCUS_RESTORATION.to_owned()),
+            rule_id: RuleId::new(RULE_BEHAVIOURAL_FOCUS_RESTORATION),
             evidence_level: EvidenceLevel::Behavioural,
             reason: "no modal dialog was dismissed via Escape".to_owned(),
         });
@@ -479,7 +479,7 @@ fn check_modal_and_obscured_focus(
             checks,
         ),
         None => checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE.to_owned()),
+            rule_id: RuleId::new(RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE),
             evidence_level: EvidenceLevel::Behavioural,
             reason: "no skip-navigation link detected in DOM".to_owned(),
         }),
@@ -542,7 +542,7 @@ fn emit_behavioural_summary(
 
 #[allow(clippy::too_many_arguments)]
 fn emit_behavioural_check(
-    rule_id: &str,
+    rule_id: &'static str,
     failed: bool,
     severity: Severity,
     title: String,
@@ -554,7 +554,7 @@ fn emit_behavioural_check(
 ) {
     if !failed {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id.to_owned()),
             evidence_level: EvidenceLevel::Behavioural,
         });
         return;
@@ -562,7 +562,7 @@ fn emit_behavioural_check(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         category: FindingCategory::Accessibility,
         evidence_level: EvidenceLevel::Behavioural,
         kind: FindingKind::Deterministic,
@@ -577,7 +577,7 @@ fn emit_behavioural_check(
         remediation: Some(remediation.to_owned()),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         evidence_level: EvidenceLevel::Behavioural,
     });
 }
@@ -604,7 +604,7 @@ fn check_axe_violations(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => {
             checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId(RULE_RENDERED_AXE.to_owned()),
+                rule_id: RuleId::new(RULE_RENDERED_AXE),
                 evidence_level: EvidenceLevel::Rendered,
                 reason:
                     "Colour contrast, computed styles, and axe-core require Level 2 rendered DOM evidence"
@@ -616,7 +616,7 @@ fn check_axe_violations(
 
     if data.violations.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_RENDERED_AXE.to_owned()),
+            rule_id: RuleId::new(RULE_RENDERED_AXE),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -630,7 +630,7 @@ fn check_axe_violations(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(format!("a11y.rendered.axe.{}", violation.id)),
+            rule_id: RuleId::new(format!("a11y.rendered.axe.{}", violation.id)),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -653,7 +653,7 @@ fn check_axe_violations(
     }
 
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_RENDERED_AXE.to_owned()),
+        rule_id: RuleId::new(RULE_RENDERED_AXE),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -665,18 +665,18 @@ pub fn skipped_source_result(reason: &str) -> AnalyserResult {
     let mut checks: Vec<CheckStatus> = SOURCE_RULES
         .iter()
         .map(|id| CheckStatus::Skipped {
-            rule_id: RuleId((*id).to_owned()),
+            rule_id: RuleId::new(*id),
             evidence_level: EvidenceLevel::Source,
             reason: reason.to_owned(),
         })
         .collect();
     checks.push(CheckStatus::Unavailable {
-        rule_id: RuleId(RULE_RENDERED_AXE.to_owned()),
+        rule_id: RuleId::new(RULE_RENDERED_AXE),
         evidence_level: EvidenceLevel::Rendered,
         reason: "Level 2 rendered DOM evidence unavailable".to_owned(),
     });
     checks.push(CheckStatus::Unavailable {
-        rule_id: RuleId(RULE_BEHAVIOURAL.to_owned()),
+        rule_id: RuleId::new(RULE_BEHAVIOURAL),
         evidence_level: EvidenceLevel::Behavioural,
         reason: "Level 3 behavioural evidence unavailable".to_owned(),
     });
@@ -694,13 +694,13 @@ fn check_doc_lang(
 ) {
     if obs.html_lang.is_some() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DOC_LANG.to_owned()),
+            rule_id: RuleId::new(RULE_DOC_LANG),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DOC_LANG.to_owned()),
+            rule_id: RuleId::new(RULE_DOC_LANG),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -715,7 +715,7 @@ fn check_doc_lang(
             remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DOC_LANG.to_owned()),
+            rule_id: RuleId::new(RULE_DOC_LANG),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -729,13 +729,13 @@ fn check_image_alt(
     let missing_count = obs.images.iter().filter(|img| img.alt.is_none()).count();
     if missing_count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_ALT.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_ALT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_ALT.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_ALT),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -756,7 +756,7 @@ fn check_image_alt(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_ALT.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_ALT),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -784,13 +784,13 @@ fn check_form_labels(
 
     if unlabelled == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FORM_LABELS.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_LABELS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_FORM_LABELS.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_LABELS),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -810,7 +810,7 @@ fn check_form_labels(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_FORM_LABELS.to_owned()),
+            rule_id: RuleId::new(RULE_FORM_LABELS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -835,7 +835,7 @@ fn check_aria_references(
 
     if broken.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ARIA_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_ARIA_REFS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -847,7 +847,7 @@ fn check_aria_references(
             .join(", ");
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ARIA_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_ARIA_REFS),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -865,7 +865,7 @@ fn check_aria_references(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ARIA_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_ARIA_REFS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -879,7 +879,7 @@ fn check_aria_spec_compliance(
     let total = obs.aria_validation.total_issues();
     if total == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ARIA_SPEC_COMPLIANCE.to_owned()),
+            rule_id: RuleId::new(RULE_ARIA_SPEC_COMPLIANCE),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -931,7 +931,7 @@ fn check_aria_spec_compliance(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_ARIA_SPEC_COMPLIANCE.to_owned()),
+        rule_id: RuleId::new(RULE_ARIA_SPEC_COMPLIANCE),
         category: FindingCategory::Accessibility,
         evidence_level: EvidenceLevel::Source,
         kind: FindingKind::Deterministic,
@@ -958,7 +958,7 @@ fn check_aria_spec_compliance(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_ARIA_SPEC_COMPLIANCE.to_owned()),
+        rule_id: RuleId::new(RULE_ARIA_SPEC_COMPLIANCE),
         evidence_level: EvidenceLevel::Source,
     });
 }
@@ -969,7 +969,7 @@ fn check_label_in_name(
     checks: &mut Vec<CheckStatus>,
 ) {
     let mismatches = &obs.aria_validation.label_in_name_mismatches;
-    let rule_id = RuleId(RULE_LABEL_IN_NAME.to_owned());
+    let rule_id = RuleId::new(RULE_LABEL_IN_NAME);
     if mismatches.is_empty() {
         checks.push(CheckStatus::Passed {
             rule_id,
@@ -1025,13 +1025,13 @@ fn check_interactive_names(
     let missing = obs.links_missing_accessible_name + obs.buttons_missing_accessible_name;
     if missing == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INTERACTIVE_NAMES.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_NAMES),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INTERACTIVE_NAMES.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_NAMES),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1055,14 +1055,14 @@ fn check_interactive_names(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INTERACTIVE_NAMES.to_owned()),
+            rule_id: RuleId::new(RULE_INTERACTIVE_NAMES),
             evidence_level: EvidenceLevel::Source,
         });
     }
 }
 
 struct CountRuleSpec<'a> {
-    rule_id: &'a str,
+    rule_id: &'static str,
     count: usize,
     severity: Severity,
     title: String,
@@ -1078,13 +1078,13 @@ fn check_count_rule(
 ) {
     if spec.count == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(spec.rule_id.to_owned()),
+            rule_id: RuleId::new(spec.rule_id),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(spec.rule_id.to_owned()),
+            rule_id: RuleId::new(spec.rule_id),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1099,7 +1099,7 @@ fn check_count_rule(
             remediation: Some(spec.remediation.to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(spec.rule_id.to_owned()),
+            rule_id: RuleId::new(spec.rule_id),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1338,7 +1338,7 @@ fn check_doc_title_accessibility(
     else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DOC_TITLE_PRESENCE.to_owned()),
+            rule_id: RuleId::new(RULE_DOC_TITLE_PRESENCE),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1356,11 +1356,11 @@ fn check_doc_title_accessibility(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DOC_TITLE_PRESENCE.to_owned()),
+            rule_id: RuleId::new(RULE_DOC_TITLE_PRESENCE),
             evidence_level: EvidenceLevel::Source,
         });
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_GENERIC_PAGE_TITLE.to_owned()),
+            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
             evidence_level: EvidenceLevel::Source,
             reason: "document <title> absent".to_owned(),
         });
@@ -1368,7 +1368,7 @@ fn check_doc_title_accessibility(
     };
 
     checks.push(CheckStatus::Passed {
-        rule_id: RuleId(RULE_DOC_TITLE_PRESENCE.to_owned()),
+        rule_id: RuleId::new(RULE_DOC_TITLE_PRESENCE),
         evidence_level: EvidenceLevel::Source,
     });
 
@@ -1380,7 +1380,7 @@ fn check_doc_title_accessibility(
     if generic {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_GENERIC_PAGE_TITLE.to_owned()),
+            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1399,12 +1399,12 @@ fn check_doc_title_accessibility(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_GENERIC_PAGE_TITLE.to_owned()),
+            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_GENERIC_PAGE_TITLE.to_owned()),
+            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1417,7 +1417,7 @@ fn check_ax_ignored_ratio(
 ) {
     if tree.truncated || tree.total_nodes < 50 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_AX_HIGH_IGNORED_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
             evidence_level: EvidenceLevel::Rendered,
             reason: "AX tree too small or truncated for ignored-node ratio".to_owned(),
         });
@@ -1428,7 +1428,7 @@ fn check_ax_ignored_ratio(
     if pct >= 92 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_AX_HIGH_IGNORED_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1452,12 +1452,12 @@ fn check_ax_ignored_ratio(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_AX_HIGH_IGNORED_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_AX_HIGH_IGNORED_RATIO.to_owned()),
+            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1478,7 +1478,7 @@ mod tests {
 
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_DOC_LANG));
         assert!(ids.contains(&RULE_IMAGE_ALT));
         assert!(ids.contains(&RULE_FORM_LABELS));
@@ -1500,7 +1500,11 @@ mod tests {
         let html = r#"<html lang="en"><body><img src="/dot.png" alt=""></body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_IMAGE_ALT));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_IMAGE_ALT)
+        );
     }
 
     #[test]
@@ -1519,7 +1523,7 @@ mod tests {
         };
         let clean_res = analyse_with_axe(&obs, &clean_axe);
         assert!(clean_res.checks.iter().any(|c| {
-            matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_RENDERED_AXE)
+            matches!(c, CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_RENDERED_AXE)
         }));
 
         let failing_axe = CollectorOutcome::Captured {
@@ -1544,7 +1548,7 @@ mod tests {
             failing_res
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == "a11y.rendered.axe.color-contrast"
+                .any(|f| f.rule_id.as_str() == "a11y.rendered.axe.color-contrast"
                     && !f.evidence_refs.is_empty())
         );
     }
@@ -1559,7 +1563,7 @@ mod tests {
         </body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_TABLE_HEADERS));
         assert!(ids.contains(&RULE_IFRAME_TITLE));
         assert!(ids.contains(&RULE_POSITIVE_TABINDEX));
@@ -1583,7 +1587,7 @@ mod tests {
             },
         };
         let res = analyse_with_browser(&obs, &CollectorOutcome::default(), &browser);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_AX_MISSING_NAME));
         assert!(ids.contains(&RULE_AX_HIDDEN_FOCUSABLE));
     }
@@ -1597,7 +1601,7 @@ mod tests {
         </body></html>"#;
         let obs = DocumentObservations::from_html(html);
         let res = analyse(&obs);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_MEDIA_CAPTIONS));
         assert!(ids.contains(&RULE_SUSPICIOUS_ALT));
         assert!(ids.contains(&RULE_AMBIGUOUS_LINKS));
@@ -1622,7 +1626,7 @@ mod tests {
             },
         };
         let res = analyse_with_browser(&obs, &CollectorOutcome::default(), &browser);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_GENERIC_PAGE_TITLE));
         assert!(ids.contains(&RULE_AX_HIGH_IGNORED_RATIO));
     }
@@ -1658,7 +1662,7 @@ mod tests {
             },
         };
         let res = analyse_with_browser(&obs, &CollectorOutcome::default(), &browser);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_BEHAVIOURAL));
         assert!(ids.contains(&RULE_BEHAVIOURAL_FOCUS_TRAP));
         assert!(ids.contains(&RULE_BEHAVIOURAL_FOCUS_INDICATOR));
@@ -1682,7 +1686,7 @@ mod tests {
             },
         };
         let res = analyse_with_browser(&obs, &CollectorOutcome::default(), &browser);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_NATIVE_CONTRAST));
     }
 }

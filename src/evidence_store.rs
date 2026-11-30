@@ -725,7 +725,7 @@ impl EvidenceStore {
                     (
                         record.run_id,
                         issue.id.as_str(),
-                        issue.rule_id.0.clone(),
+                        issue.rule_id.to_string(),
                         count(issue.affected_urls.len()),
                         systemic_label(issue.classification),
                         issue.summary.clone(),
@@ -790,7 +790,7 @@ impl EvidenceStore {
                             run_id,
                             page.url.as_str(),
                             count(finding_index),
-                            finding.rule_id.0.clone(),
+                            finding.rule_id.to_string(),
                             finding.dwarf_id.config_key(),
                             severity_label(finding.severity),
                             confidence_label(finding.confidence),
@@ -2357,7 +2357,7 @@ mod tests {
             ],
             systemic_issues: vec![SystemicIssue {
                 id: "systemic.rule.1".to_owned(),
-                rule_id: RuleId("sec.header.hsts_missing".to_owned()),
+                rule_id: RuleId::new("sec.header.hsts_missing"),
                 affected_urls: vec![
                     "https://example.org/".to_owned(),
                     "https://example.org/blog/post".to_owned(),
@@ -2409,7 +2409,7 @@ mod tests {
                 checks_skipped: 2,
                 checks_unavailable: 0,
                 findings: vec![PageFinding {
-                    rule_id: RuleId("sec.header.hsts_missing".to_owned()),
+                    rule_id: RuleId::new("sec.header.hsts_missing"),
                     dwarf_id: DwarfId::Sicherheits,
                     severity: Severity::High,
                     confidence: Confidence::High,

@@ -144,7 +144,7 @@ impl ScanReport {
         for issue in self.systemic_issues.iter().take(10) {
             lines.push(format!(
                 "    {} on {} page(s)",
-                issue.rule_id.0,
+                issue.rule_id.as_str(),
                 issue.affected_urls.len()
             ));
         }
@@ -157,7 +157,9 @@ impl ScanReport {
         for finding in graph_findings.iter().take(15) {
             lines.push(format!(
                 "    [{:?}] {}: {}",
-                finding.severity, finding.rule_id.0, finding.title
+                finding.severity,
+                finding.rule_id.as_str(),
+                finding.title
             ));
         }
         let mut page_findings: Vec<_> = self
@@ -174,13 +176,16 @@ impl ScanReport {
                 .severity
                 .cmp(&left.severity)
                 .then_with(|| left_url.cmp(right_url))
-                .then_with(|| left.rule_id.0.cmp(&right.rule_id.0))
+                .then_with(|| left.rule_id.as_str().cmp(right.rule_id.as_str()))
         });
         lines.push(format!("PAGE FINDINGS: {}", page_findings.len()));
         for (url, finding) in page_findings.iter().take(10) {
             lines.push(format!(
                 "  [{:?}] {} on {}: {}",
-                finding.severity, finding.rule_id.0, url, finding.title
+                finding.severity,
+                finding.rule_id.as_str(),
+                url,
+                finding.title
             ));
             lines.push(format!("    {}", finding.summary));
         }

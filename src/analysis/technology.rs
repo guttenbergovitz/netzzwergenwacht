@@ -893,7 +893,7 @@ pub fn analyse(http: Option<&HttpEvidence>, obs: Option<&DocumentObservations>) 
             dwarf_id: DwarfId::Struktur,
             findings: Vec::new(),
             checks: vec![CheckStatus::Skipped {
-                rule_id: RuleId(RULE_INVENTORY.to_owned()),
+                rule_id: RuleId::new(RULE_INVENTORY),
                 evidence_level: EvidenceLevel::Source,
                 reason: "HTTP evidence unavailable; technology detection requires response headers"
                     .to_owned(),
@@ -906,7 +906,7 @@ pub fn analyse(http: Option<&HttpEvidence>, obs: Option<&DocumentObservations>) 
         .take(MAX_TECHNOLOGY_FINDINGS)
         .map(|m| Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INVENTORY.to_owned()),
+            rule_id: RuleId::new(RULE_INVENTORY),
             category: FindingCategory::Semantics,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -941,7 +941,7 @@ pub fn analyse(http: Option<&HttpEvidence>, obs: Option<&DocumentObservations>) 
         dwarf_id: DwarfId::Struktur,
         findings,
         checks: vec![CheckStatus::Passed {
-            rule_id: RuleId(RULE_INVENTORY.to_owned()),
+            rule_id: RuleId::new(RULE_INVENTORY),
             evidence_level: EvidenceLevel::Source,
         }],
     }
@@ -1219,7 +1219,7 @@ mod tests {
             result.findings
         );
         assert!(
-            matches!(result.checks.first(), Some(CheckStatus::Passed { rule_id, .. }) if rule_id.0 == RULE_INVENTORY)
+            matches!(result.checks.first(), Some(CheckStatus::Passed { rule_id, .. }) if rule_id.as_str() == RULE_INVENTORY)
         );
     }
 
@@ -1235,7 +1235,7 @@ mod tests {
             Some(CheckStatus::Skipped {
                 rule_id, reason, ..
             }) => {
-                assert_eq!(rule_id.0, RULE_INVENTORY);
+                assert_eq!(rule_id.as_str(), RULE_INVENTORY);
                 assert!(reason.contains("HTTP"));
             }
             other => panic!("expected skipped check, got {other:?}"),
@@ -1258,7 +1258,7 @@ mod tests {
             assert!(
                 !finding.evidence_refs.is_empty(),
                 "finding {} missing evidence refs",
-                finding.rule_id.0
+                finding.rule_id.as_str()
             );
             assert!(finding.title.starts_with("Technology observed:"));
         }

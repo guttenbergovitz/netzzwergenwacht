@@ -839,7 +839,7 @@ Respond strictly with JSON containing keys: `executive_summary` (string), \
             }
             finding_summaries.push(json!({
                 "dwarf": analyser.dwarf_id,
-                "rule_id": finding.rule_id.0,
+                "rule_id": finding.rule_id.as_str(),
                 "severity": finding.severity,
                 "title": sanitise_untrusted_text(&finding.title, 160),
                 "summary": sanitise_untrusted_text(&finding.summary, 280),
@@ -917,7 +917,7 @@ pub async fn synthesise(
     let known_rules: std::collections::HashSet<&str> = report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
 
     let correlations = parsed
@@ -943,7 +943,7 @@ pub async fn synthesise(
             };
             Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(format!("kommandant.correlation.{}", idx + 1)),
+                rule_id: RuleId::new(format!("kommandant.correlation.{}", idx + 1)),
                 category: FindingCategory::Reliability,
                 evidence_level: EvidenceLevel::Source,
                 kind: FindingKind::AiInterpretation,
@@ -1127,8 +1127,8 @@ mod tests {
                 .iter()
                 .all(|f| f.kind == FindingKind::AiInterpretation)
         );
-        assert_eq!(findings[0].rule_id.0, "content.quality");
-        assert_eq!(findings[1].rule_id.0, "ai.llm_parsability");
+        assert_eq!(findings[0].rule_id.as_str(), "content.quality");
+        assert_eq!(findings[1].rule_id.as_str(), "ai.llm_parsability");
     }
 }
 
@@ -1220,7 +1220,7 @@ pub fn parse_cloud_parity_findings(
         };
         out.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(item.rule_id),
+            rule_id: RuleId::new(item.rule_id),
             category,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::AiInterpretation,

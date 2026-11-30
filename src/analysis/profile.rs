@@ -240,8 +240,8 @@ fn apply_waivers(
             .flat_map(|a| a.findings.iter().map(move |f| (a.dwarf_id, f)))
             .filter(|(dwarf, f)| {
                 f.severity >= Severity::High
-                    && domain_for_rule(*dwarf, &f.rule_id.0) == dom.domain
-                    && !waived_rules.contains(f.rule_id.0.as_str())
+                    && domain_for_rule(*dwarf, f.rule_id.as_str()) == dom.domain
+                    && !waived_rules.contains(f.rule_id.as_str())
             })
             .count();
         if unwaived_blocking == 0 {
@@ -343,7 +343,7 @@ mod tests {
                 dwarf_id: DwarfId::Sicherheits,
                 findings,
                 checks: vec![CheckStatus::Passed {
-                    rule_id: RuleId("sec.headers.hsts".to_owned()),
+                    rule_id: RuleId::new("sec.headers.hsts"),
                     evidence_level: EvidenceLevel::Source,
                 }],
             }],
@@ -412,7 +412,7 @@ mod tests {
 
         let report = sample_report(vec![Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId("sec.headers.csp".to_owned()),
+            rule_id: RuleId::new("sec.headers.csp"),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,

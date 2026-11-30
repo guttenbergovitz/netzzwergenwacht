@@ -136,7 +136,7 @@ async fn evaluates_mode_a_deterministic_vs_mode_c_agentic_on_zwergenpruefstand()
     let mode_a_rules: Vec<&str> = report_a
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
 
     // Mode C: Multi-turn agentic investigation with real HTTP crawl + structure tools
@@ -170,7 +170,7 @@ async fn evaluates_mode_a_deterministic_vs_mode_c_agentic_on_zwergenpruefstand()
         report_c
             .systemic_issues
             .iter()
-            .any(|s| s.rule_id.0 == "a11y.images.alt" && s.affected_urls.len() == 2)
+            .any(|s| s.rule_id.as_str() == "a11y.images.alt" && s.affected_urls.len() == 2)
     );
     assert_eq!(report_c.hypotheses[0].status, HypothesisStatus::Supported);
     assert_ne!(report_c.remediation_tasks.len(), 0);
@@ -236,7 +236,7 @@ async fn verifies_remediation_between_baseline_and_fixed_zwergenpruefstand_page(
     let resolved_ids: Vec<&str> = diff
         .resolved_findings
         .iter()
-        .map(|f| f.rule_id.0.as_str())
+        .map(|f| f.rule_id.as_str())
         .collect();
     for expected in [
         "a11y.doc.lang",
@@ -338,7 +338,7 @@ fn verifies_aufrustung3_rules_with_clean_control_and_defect_fixture() {
     let defect_ids: Vec<&str> = defect_report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     for expected in [
         "sec.csp.missing_object_restriction",
@@ -380,7 +380,7 @@ fn verifies_aufrustung3_rules_with_clean_control_and_defect_fixture() {
     let clean_ids: Vec<&str> = clean_report
         .analysers
         .iter()
-        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+        .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
         .collect();
     assert!(!clean_ids.contains(&"netz.http.etag_validation"));
     assert!(!clean_ids.contains(&"str.landmarks.duplicate_main"));
@@ -427,7 +427,7 @@ async fn measures_source_segmentation_and_rejects_truncated_http() {
                 .analysers
                 .iter()
                 .flat_map(|a| &a.findings)
-                .any(|f| f.rule_id.0 == id)
+                .any(|f| f.rule_id.as_str() == id)
         );
     }
 
@@ -437,7 +437,7 @@ async fn measures_source_segmentation_and_rejects_truncated_http() {
     );
     let report = analysis::run_all(&partial);
     assert!(report.analysers.iter().flat_map(|a| &a.checks).any(|check| {
-        matches!(check, CheckStatus::Skipped { rule_id, .. } if rule_id.0 == "inh.content.boilerplate_ratio")
+        matches!(check, CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == "inh.content.boilerplate_ratio")
     }));
 }
 
@@ -484,7 +484,7 @@ async fn measures_ground_truth_recall_and_healthy_control_precision() {
         let observed_rules: std::collections::HashSet<&str> = report
             .analysers
             .iter()
-            .flat_map(|a| a.findings.iter().map(|f| f.rule_id.0.as_str()))
+            .flat_map(|a| a.findings.iter().map(|f| f.rule_id.as_str()))
             .collect();
 
         for expected in &page.expected_defects {

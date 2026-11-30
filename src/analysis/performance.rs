@@ -177,7 +177,7 @@ fn analyse_with_thresholds_and_document(
 
 fn cwv_unavailable_check() -> CheckStatus {
     CheckStatus::Unavailable {
-        rule_id: RuleId(RULE_CORE_WEB_VITALS.to_owned()),
+        rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
         evidence_level: EvidenceLevel::Rendered,
         reason: "Core Web Vitals require Level 2 browser/Lighthouse evidence".to_owned(),
     }
@@ -238,7 +238,7 @@ fn check_core_web_vitals(
     if let Some(severity) = worst_severity {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CORE_WEB_VITALS.to_owned()),
+            rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -256,12 +256,12 @@ fn check_core_web_vitals(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CORE_WEB_VITALS.to_owned()),
+            rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CORE_WEB_VITALS.to_owned()),
+            rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -275,7 +275,7 @@ fn check_exchange_duration(
 ) {
     let Measurement::Measured { value: ms, .. } = http.elapsed_ms else {
         checks.push(CheckStatus::Unavailable {
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             evidence_level: EvidenceLevel::Source,
             reason: "HTTP exchange timing was not measured".to_owned(),
         });
@@ -285,7 +285,7 @@ fn check_exchange_duration(
     if ms >= thresholds.high_exchange_ms {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -306,13 +306,13 @@ fn check_exchange_duration(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             evidence_level: EvidenceLevel::Source,
         });
     } else if ms >= thresholds.warn_exchange_ms {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -330,12 +330,12 @@ fn check_exchange_duration(
             remediation: Some("Reduce server response time or unnecessary redirects.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EXCHANGE_DURATION.to_owned()),
+            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -350,7 +350,7 @@ fn check_payload_size(
     if http.body_bytes >= thresholds.high_payload_bytes || http.body_truncated {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PAYLOAD_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -370,13 +370,13 @@ fn check_payload_size(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PAYLOAD_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
             evidence_level: EvidenceLevel::Source,
         });
     } else if http.body_bytes >= thresholds.warn_payload_bytes {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PAYLOAD_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -397,12 +397,12 @@ fn check_payload_size(
             remediation: Some("Trim unnecessary markup and inline scripts.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PAYLOAD_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_PAYLOAD_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -420,7 +420,7 @@ fn check_compression(
 
     if !is_compressible || http.body_bytes < 1024 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_COMPRESSION.to_owned()),
+            rule_id: RuleId::new(RULE_COMPRESSION),
             evidence_level: EvidenceLevel::Source,
             reason: "Compression check applies to text/script payloads >= 1024 bytes".to_owned(),
         });
@@ -437,13 +437,13 @@ fn check_compression(
 
     if has_encoding {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_COMPRESSION.to_owned()),
+            rule_id: RuleId::new(RULE_COMPRESSION),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_COMPRESSION.to_owned()),
+            rule_id: RuleId::new(RULE_COMPRESSION),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -463,7 +463,7 @@ fn check_compression(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_COMPRESSION.to_owned()),
+            rule_id: RuleId::new(RULE_COMPRESSION),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -480,13 +480,13 @@ fn check_cache_headers(
 
     if has_cache {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CACHE_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_HEADERS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CACHE_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_HEADERS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -503,7 +503,7 @@ fn check_cache_headers(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CACHE_HEADERS.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_HEADERS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -527,7 +527,7 @@ fn check_render_blocking_scripts(
 
     if blocking == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_RENDER_BLOCKING_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -538,7 +538,7 @@ fn check_render_blocking_scripts(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_RENDER_BLOCKING_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_SCRIPTS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -558,7 +558,7 @@ fn check_render_blocking_scripts(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_RENDER_BLOCKING_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -589,7 +589,7 @@ fn check_third_party_scripts(
 
     if third_party <= 4 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_THIRD_PARTY_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
@@ -600,7 +600,7 @@ fn check_third_party_scripts(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_THIRD_PARTY_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_SCRIPTS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -620,7 +620,7 @@ fn check_third_party_scripts(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_THIRD_PARTY_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_THIRD_PARTY_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -631,7 +631,7 @@ fn check_dom_nesting_depth(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let rule_id = RuleId(RULE_DOM_NESTING_DEPTH.to_owned());
+    let rule_id = RuleId::new(RULE_DOM_NESTING_DEPTH);
     if obs.max_dom_depth <= 30 {
         checks.push(CheckStatus::Passed {
             rule_id,
@@ -686,7 +686,7 @@ fn check_dom_size(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DOM_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_DOM_SIZE),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -706,12 +706,12 @@ fn check_dom_size(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DOM_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_DOM_SIZE),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DOM_SIZE.to_owned()),
+            rule_id: RuleId::new(RULE_DOM_SIZE),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -731,7 +731,7 @@ fn check_inline_script_weight(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INLINE_SCRIPT_WEIGHT.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SCRIPT_WEIGHT),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -750,12 +750,12 @@ fn check_inline_script_weight(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INLINE_SCRIPT_WEIGHT.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SCRIPT_WEIGHT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INLINE_SCRIPT_WEIGHT.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SCRIPT_WEIGHT),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -776,13 +776,13 @@ fn check_duplicate_scripts(
 
     if duplicates.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_DUPLICATE_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_DUPLICATE_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_SCRIPTS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -808,7 +808,7 @@ fn check_duplicate_scripts(
             remediation: Some("Deduplicate repeated `<script>` inclusions.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_DUPLICATE_SCRIPTS.to_owned()),
+            rule_id: RuleId::new(RULE_DUPLICATE_SCRIPTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -832,7 +832,7 @@ fn check_render_blocking_css(
     if blocking_css > 3 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_RENDER_BLOCKING_CSS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_CSS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -851,12 +851,12 @@ fn check_render_blocking_css(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_RENDER_BLOCKING_CSS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_CSS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_RENDER_BLOCKING_CSS.to_owned()),
+            rule_id: RuleId::new(RULE_RENDER_BLOCKING_CSS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -886,7 +886,7 @@ fn check_preconnect(
 
     if third_party_origins.len() < 3 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_PRECONNECT.to_owned()),
+            rule_id: RuleId::new(RULE_PRECONNECT),
             evidence_level: EvidenceLevel::Source,
             reason: "fewer than 3 third-party asset origins".to_owned(),
         });
@@ -895,13 +895,13 @@ fn check_preconnect(
 
     if obs.preconnect_count > 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_PRECONNECT.to_owned()),
+            rule_id: RuleId::new(RULE_PRECONNECT),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_PRECONNECT.to_owned()),
+            rule_id: RuleId::new(RULE_PRECONNECT),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -922,7 +922,7 @@ fn check_preconnect(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_PRECONNECT.to_owned()),
+            rule_id: RuleId::new(RULE_PRECONNECT),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -935,7 +935,7 @@ fn check_lazy_loading(
 ) {
     if obs.images.len() < 5 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_LAZY_LOADING.to_owned()),
+            rule_id: RuleId::new(RULE_LAZY_LOADING),
             evidence_level: EvidenceLevel::Source,
             reason: "fewer than 5 <img> elements on page".to_owned(),
         });
@@ -954,13 +954,13 @@ fn check_lazy_loading(
 
     if lazy_count > 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_LAZY_LOADING.to_owned()),
+            rule_id: RuleId::new(RULE_LAZY_LOADING),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_LAZY_LOADING.to_owned()),
+            rule_id: RuleId::new(RULE_LAZY_LOADING),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -982,7 +982,7 @@ fn check_lazy_loading(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_LAZY_LOADING.to_owned()),
+            rule_id: RuleId::new(RULE_LAZY_LOADING),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1008,7 +1008,7 @@ fn check_runtime_resources(
             };
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_RUNTIME_TRANSFER_WEIGHT.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_TRANSFER_WEIGHT),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1032,12 +1032,12 @@ fn check_runtime_resources(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_RUNTIME_TRANSFER_WEIGHT.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_TRANSFER_WEIGHT),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_RUNTIME_TRANSFER_WEIGHT.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_TRANSFER_WEIGHT),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1072,13 +1072,13 @@ fn check_runtime_uncompressed(
             .collect();
         if uncompressed.is_empty() {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_RUNTIME_UNCOMPRESSED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCOMPRESSED),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_RUNTIME_UNCOMPRESSED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCOMPRESSED),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1102,7 +1102,7 @@ fn check_runtime_uncompressed(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_RUNTIME_UNCOMPRESSED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCOMPRESSED),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1131,13 +1131,13 @@ fn check_runtime_cache_policy(
             .collect();
         if uncached.is_empty() {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_RUNTIME_UNCACHED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCACHED),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_RUNTIME_UNCACHED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCACHED),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1158,7 +1158,7 @@ fn check_runtime_cache_policy(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_RUNTIME_UNCACHED.to_owned()),
+                rule_id: RuleId::new(RULE_RUNTIME_UNCACHED),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1179,7 +1179,7 @@ fn check_rendered_dom_size(
             };
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_RENDERED_DOM_SIZE.to_owned()),
+                rule_id: RuleId::new(RULE_RENDERED_DOM_SIZE),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1199,12 +1199,12 @@ fn check_rendered_dom_size(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_RENDERED_DOM_SIZE.to_owned()),
+                rule_id: RuleId::new(RULE_RENDERED_DOM_SIZE),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_RENDERED_DOM_SIZE.to_owned()),
+                rule_id: RuleId::new(RULE_RENDERED_DOM_SIZE),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1220,7 +1220,7 @@ fn check_excessive_stylesheets(
     if count > 5 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_EXCESSIVE_STYLESHEETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_STYLESHEETS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1239,12 +1239,12 @@ fn check_excessive_stylesheets(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_EXCESSIVE_STYLESHEETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_STYLESHEETS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EXCESSIVE_STYLESHEETS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_STYLESHEETS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1263,7 +1263,7 @@ fn check_font_display_swap(
         .collect();
     if google_fonts.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_FONT_DISPLAY_SWAP.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
             evidence_level: EvidenceLevel::Source,
             reason: "no Google Fonts stylesheet detected".to_owned(),
         });
@@ -1277,7 +1277,7 @@ fn check_font_display_swap(
     if missing_display > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_FONT_DISPLAY_SWAP.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1294,12 +1294,12 @@ fn check_font_display_swap(
             remediation: Some("Append `&display=swap` to Google Fonts CSS URLs.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_FONT_DISPLAY_SWAP.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FONT_DISPLAY_SWAP.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1336,7 +1336,7 @@ fn check_runtime_third_party(
     if third_party_reqs >= 25 || third_party_hosts.len() >= 10 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_RUNTIME_THIRD_PARTY_REQUESTS.to_owned()),
+            rule_id: RuleId::new(RULE_RUNTIME_THIRD_PARTY_REQUESTS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1363,12 +1363,12 @@ fn check_runtime_third_party(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_RUNTIME_THIRD_PARTY_REQUESTS.to_owned()),
+            rule_id: RuleId::new(RULE_RUNTIME_THIRD_PARTY_REQUESTS),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_RUNTIME_THIRD_PARTY_REQUESTS.to_owned()),
+            rule_id: RuleId::new(RULE_RUNTIME_THIRD_PARTY_REQUESTS),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1393,7 +1393,7 @@ fn check_runtime_perf_metrics(
         if ttfb > 800 {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_LCP_SLOW_TTFB.to_owned()),
+                rule_id: RuleId::new(RULE_LCP_SLOW_TTFB),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1417,12 +1417,12 @@ fn check_runtime_perf_metrics(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_LCP_SLOW_TTFB.to_owned()),
+                rule_id: RuleId::new(RULE_LCP_SLOW_TTFB),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_LCP_SLOW_TTFB.to_owned()),
+                rule_id: RuleId::new(RULE_LCP_SLOW_TTFB),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1436,7 +1436,7 @@ fn check_runtime_perf_metrics(
         if max_long_task_ms > 200 || long_task_total_ms > 300 {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
-                rule_id: RuleId(RULE_JS_LONG_TASKS.to_owned()),
+                rule_id: RuleId::new(RULE_JS_LONG_TASKS),
                 category: FindingCategory::Performance,
                 evidence_level: EvidenceLevel::Rendered,
                 kind: FindingKind::Deterministic,
@@ -1460,12 +1460,12 @@ fn check_runtime_perf_metrics(
                 ),
             });
             checks.push(CheckStatus::Failed {
-                rule_id: RuleId(RULE_JS_LONG_TASKS.to_owned()),
+                rule_id: RuleId::new(RULE_JS_LONG_TASKS),
                 evidence_level: EvidenceLevel::Rendered,
             });
         } else {
             checks.push(CheckStatus::Passed {
-                rule_id: RuleId(RULE_JS_LONG_TASKS.to_owned()),
+                rule_id: RuleId::new(RULE_JS_LONG_TASKS),
                 evidence_level: EvidenceLevel::Rendered,
             });
         }
@@ -1493,13 +1493,13 @@ fn check_waterfall_and_cache_semantics(
         .collect();
     if redirected.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_WATERFALL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_WATERFALL_REDIRECTS),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_WATERFALL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_WATERFALL_REDIRECTS),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1520,7 +1520,7 @@ fn check_waterfall_and_cache_semantics(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_WATERFALL_REDIRECTS.to_owned()),
+            rule_id: RuleId::new(RULE_WATERFALL_REDIRECTS),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1545,13 +1545,13 @@ fn check_waterfall_and_cache_semantics(
         .collect();
     if zero_max_age.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_CACHE_ZERO_MAX_AGE.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_ZERO_MAX_AGE),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_CACHE_ZERO_MAX_AGE.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_ZERO_MAX_AGE),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1575,7 +1575,7 @@ fn check_waterfall_and_cache_semantics(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_CACHE_ZERO_MAX_AGE.to_owned()),
+            rule_id: RuleId::new(RULE_CACHE_ZERO_MAX_AGE),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1596,7 +1596,7 @@ fn check_runtime_cls_lcp_and_fonts(
             if cls_milli > 100 {
                 findings.push(Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId(RULE_RUNTIME_CLS.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_CLS),
                     category: FindingCategory::Performance,
                     evidence_level: EvidenceLevel::Rendered,
                     kind: FindingKind::Deterministic,
@@ -1626,12 +1626,12 @@ fn check_runtime_cls_lcp_and_fonts(
                     ),
                 });
                 checks.push(CheckStatus::Failed {
-                    rule_id: RuleId(RULE_RUNTIME_CLS.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_CLS),
                     evidence_level: EvidenceLevel::Rendered,
                 });
             } else {
                 checks.push(CheckStatus::Passed {
-                    rule_id: RuleId(RULE_RUNTIME_CLS.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_CLS),
                     evidence_level: EvidenceLevel::Rendered,
                 });
             }
@@ -1641,7 +1641,7 @@ fn check_runtime_cls_lcp_and_fonts(
             if lcp_ms > 2_500 {
                 findings.push(Finding {
                     fingerprint: FindingFingerprint::default(),
-                    rule_id: RuleId(RULE_RUNTIME_LCP.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_LCP),
                     category: FindingCategory::Performance,
                     evidence_level: EvidenceLevel::Rendered,
                     kind: FindingKind::Deterministic,
@@ -1666,12 +1666,12 @@ fn check_runtime_cls_lcp_and_fonts(
                     ),
                 });
                 checks.push(CheckStatus::Failed {
-                    rule_id: RuleId(RULE_RUNTIME_LCP.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_LCP),
                     evidence_level: EvidenceLevel::Rendered,
                 });
             } else {
                 checks.push(CheckStatus::Passed {
-                    rule_id: RuleId(RULE_RUNTIME_LCP.to_owned()),
+                    rule_id: RuleId::new(RULE_RUNTIME_LCP),
                     evidence_level: EvidenceLevel::Rendered,
                 });
             }
@@ -1697,7 +1697,7 @@ fn check_runtime_inp(
     let Some(perf) = &data.performance else {
         return;
     };
-    let rule_id = RuleId(RULE_RUNTIME_INP.to_owned());
+    let rule_id = RuleId::new(RULE_RUNTIME_INP);
     if !perf.event_timing_observer_installed {
         checks.push(CheckStatus::Unavailable {
             rule_id,
@@ -1771,7 +1771,7 @@ fn check_runtime_loaf(
     let Some(perf) = &data.performance else {
         return;
     };
-    let rule_id = RuleId(RULE_RUNTIME_LOAF.to_owned());
+    let rule_id = RuleId::new(RULE_RUNTIME_LOAF);
     if !perf.loaf_observer_installed {
         checks.push(CheckStatus::Unavailable {
             rule_id,
@@ -1844,7 +1844,7 @@ fn check_runtime_heap_and_dom(
     let Some(perf) = &data.performance else {
         return;
     };
-    let rule_id = RuleId(RULE_RUNTIME_HEAP_AND_DOM.to_owned());
+    let rule_id = RuleId::new(RULE_RUNTIME_HEAP_AND_DOM);
     if perf.js_heap_used_bytes.is_none() && perf.dom_node_delta.is_none() {
         checks.push(CheckStatus::Unavailable {
             rule_id,
@@ -1911,13 +1911,13 @@ fn check_runtime_legacy_fonts(
         .collect();
     if legacy_fonts.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_FONT_LEGACY_FORMAT.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_LEGACY_FORMAT),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_FONT_LEGACY_FORMAT.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_LEGACY_FORMAT),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1935,7 +1935,7 @@ fn check_runtime_legacy_fonts(
             remediation: Some("Serve modern WOFF2 fonts with Brotli compression.".to_owned()),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_FONT_LEGACY_FORMAT.to_owned()),
+            rule_id: RuleId::new(RULE_FONT_LEGACY_FORMAT),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1973,7 +1973,7 @@ fn check_webfont_budget(
         .count();
     if font_count <= 6 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_EXCESSIVE_WEBFONTS.to_owned()),
+            rule_id: RuleId::new(RULE_EXCESSIVE_WEBFONTS),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -1981,7 +1981,7 @@ fn check_webfont_budget(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_EXCESSIVE_WEBFONTS.to_owned()),
+        rule_id: RuleId::new(RULE_EXCESSIVE_WEBFONTS),
         category: FindingCategory::Performance,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -2001,7 +2001,7 @@ fn check_webfont_budget(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_EXCESSIVE_WEBFONTS.to_owned()),
+        rule_id: RuleId::new(RULE_EXCESSIVE_WEBFONTS),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -2022,7 +2022,7 @@ fn check_image_weight_budget(
         .collect();
     if !image_resources.is_empty() && measured_sizes.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_UNBOUNDED_IMAGE_WEIGHT.to_owned()),
+            rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
             evidence_level: EvidenceLevel::Rendered,
             reason: "image transfer sizes unavailable".to_owned(),
         });
@@ -2032,7 +2032,7 @@ fn check_image_weight_budget(
     let total_img_bytes: u64 = measured_sizes.into_iter().sum();
     if total_img_bytes <= 1_572_864 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_UNBOUNDED_IMAGE_WEIGHT.to_owned()),
+            rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -2040,7 +2040,7 @@ fn check_image_weight_budget(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_UNBOUNDED_IMAGE_WEIGHT.to_owned()),
+        rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
         category: FindingCategory::Performance,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -2063,7 +2063,7 @@ fn check_image_weight_budget(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_UNBOUNDED_IMAGE_WEIGHT.to_owned()),
+        rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -2089,7 +2089,7 @@ fn check_hashed_asset_ttl(
         .collect();
     if short_ttl_hashed.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HASHED_ASSET_SHORT_TTL.to_owned()),
+            rule_id: RuleId::new(RULE_HASHED_ASSET_SHORT_TTL),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -2097,7 +2097,7 @@ fn check_hashed_asset_ttl(
 
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_HASHED_ASSET_SHORT_TTL.to_owned()),
+        rule_id: RuleId::new(RULE_HASHED_ASSET_SHORT_TTL),
         category: FindingCategory::Performance,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -2122,7 +2122,7 @@ fn check_hashed_asset_ttl(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_HASHED_ASSET_SHORT_TTL.to_owned()),
+        rule_id: RuleId::new(RULE_HASHED_ASSET_SHORT_TTL),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -2139,7 +2139,7 @@ fn check_runtime_code_coverage(
     let Some(cov) = data.coverage.as_ref() else {
         for rule in [RULE_JS_UNUSED_COVERAGE, RULE_CSS_UNUSED_COVERAGE] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "CDP JS/CSS coverage telemetry unavailable".to_owned(),
             });
@@ -2225,7 +2225,7 @@ pub fn disjoint_used_bytes(ranges: &[(u64, u64, u64)]) -> u64 {
 
 #[allow(clippy::too_many_arguments)]
 fn evaluate_unused_coverage(
-    rule_id: &str,
+    rule_id: &'static str,
     label: &str,
     total_bytes: u64,
     used_bytes: u64,
@@ -2239,7 +2239,7 @@ fn evaluate_unused_coverage(
 ) {
     if total_bytes < min_bytes {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id.to_owned()),
             evidence_level: EvidenceLevel::Rendered,
             reason: format!(
                 "sampled {label} source volume below {} KiB threshold",
@@ -2252,7 +2252,7 @@ fn evaluate_unused_coverage(
     let unused_pct = unused.saturating_mul(100) / total_bytes;
     if unused_pct < threshold_pct {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(rule_id.to_owned()),
+            rule_id: RuleId::new(rule_id),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -2283,7 +2283,7 @@ fn evaluate_unused_coverage(
     }
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         category: FindingCategory::Performance,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -2297,7 +2297,7 @@ fn evaluate_unused_coverage(
         remediation: Some(remediation.to_owned()),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(rule_id.to_owned()),
+        rule_id: RuleId::new(rule_id),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -2314,7 +2314,7 @@ fn check_runtime_cpu_profile(
     let Some(cpu) = data.cpu_profile.as_ref() else {
         for rule in [RULE_JS_CPU_BUDGET, RULE_JS_CPU_HOTSPOT] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Rendered,
                 reason: "CDP CPU profile telemetry unavailable".to_owned(),
             });
@@ -2329,7 +2329,7 @@ fn check_runtime_cpu_profile(
             .map_or_default(|s| format!(" Top script: `{}` ({} ms).", s.url, s.self_ms));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_JS_CPU_BUDGET.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_BUDGET),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -2350,12 +2350,12 @@ fn check_runtime_cpu_profile(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_JS_CPU_BUDGET.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_BUDGET),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_JS_CPU_BUDGET.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_BUDGET),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -2367,14 +2367,14 @@ fn check_runtime_cpu_profile(
         .collect();
     if hotspots.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_JS_CPU_HOTSPOT.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_HOTSPOT),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         let top = hotspots[0];
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_JS_CPU_HOTSPOT.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_HOTSPOT),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -2397,7 +2397,7 @@ fn check_runtime_cpu_profile(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_JS_CPU_HOTSPOT.to_owned()),
+            rule_id: RuleId::new(RULE_JS_CPU_HOTSPOT),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -2464,10 +2464,11 @@ mod tests {
             result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_EXCHANGE_DURATION && f.severity == Severity::High)
+                .any(|f| f.rule_id.as_str() == RULE_EXCHANGE_DURATION
+                    && f.severity == Severity::High)
         );
         assert!(result.checks.iter().any(|c| {
-            matches!(c, CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_CORE_WEB_VITALS)
+            matches!(c, CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_CORE_WEB_VITALS)
         }));
     }
 
@@ -2529,7 +2530,7 @@ mod tests {
         let cwv_finding = result
             .findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_CORE_WEB_VITALS)
+            .find(|f| f.rule_id.as_str() == RULE_CORE_WEB_VITALS)
             .unwrap();
         assert_eq!(cwv_finding.severity, Severity::High);
         assert_eq!(cwv_finding.evidence_refs.len(), 2);
@@ -2576,13 +2577,13 @@ mod tests {
             result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_RENDER_BLOCKING_SCRIPTS)
+                .any(|f| f.rule_id.as_str() == RULE_RENDER_BLOCKING_SCRIPTS)
         );
         assert!(
             result
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_THIRD_PARTY_SCRIPTS)
+                .any(|f| f.rule_id.as_str() == RULE_THIRD_PARTY_SCRIPTS)
         );
     }
 
@@ -2628,11 +2629,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_DUPLICATE_SCRIPTS));
         assert!(ids.contains(&RULE_RENDER_BLOCKING_CSS));
         assert!(ids.contains(&RULE_PRECONNECT));
@@ -2685,11 +2682,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let result = analyse(&snap);
-        let ids: Vec<&str> = result
-            .findings
-            .iter()
-            .map(|f| f.rule_id.0.as_str())
-            .collect();
+        let ids: Vec<&str> = result.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RUNTIME_TRANSFER_WEIGHT));
         assert!(ids.contains(&RULE_RUNTIME_UNCOMPRESSED));
         assert!(ids.contains(&RULE_RUNTIME_UNCACHED));
@@ -2755,7 +2748,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_EXCESSIVE_STYLESHEETS));
         assert!(ids.contains(&RULE_FONT_DISPLAY_SWAP));
         assert!(ids.contains(&RULE_RUNTIME_THIRD_PARTY_REQUESTS));
@@ -2813,7 +2806,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_LCP_SLOW_TTFB));
         assert!(ids.contains(&RULE_JS_LONG_TASKS));
         assert!(ids.contains(&RULE_WATERFALL_REDIRECTS));
@@ -2870,7 +2863,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RUNTIME_CLS));
         assert!(ids.contains(&RULE_RUNTIME_LCP));
         assert!(ids.contains(&RULE_FONT_LEGACY_FORMAT));
@@ -2936,7 +2929,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_EXCESSIVE_WEBFONTS));
         assert!(ids.contains(&RULE_UNBOUNDED_IMAGE_WEIGHT));
         assert!(ids.contains(&RULE_HASHED_ASSET_SHORT_TTL));
@@ -2998,7 +2991,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_JS_UNUSED_COVERAGE));
         assert!(ids.contains(&RULE_CSS_UNUSED_COVERAGE));
         if let CollectorOutcome::Captured { data } = &mut snap.browser {
@@ -3012,7 +3005,7 @@ mod tests {
         let res2 = analyse(&snap);
         assert!(res2.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Skipped { rule_id, .. } if rule_id.0 == RULE_UNBOUNDED_IMAGE_WEIGHT
+            CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_UNBOUNDED_IMAGE_WEIGHT
         )));
     }
 
@@ -3070,7 +3063,7 @@ mod tests {
             user_agent_comparisons: CollectorOutcome::default(),
         };
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_JS_CPU_BUDGET));
         assert!(ids.contains(&RULE_JS_CPU_HOTSPOT));
     }
@@ -3121,7 +3114,7 @@ mod tests {
                 crate::domain::CheckStatus::Passed { rule_id, .. }
                 | crate::domain::CheckStatus::Failed { rule_id, .. }
                 | crate::domain::CheckStatus::Skipped { rule_id, .. }
-                | crate::domain::CheckStatus::Unavailable { rule_id, .. } => rule_id.0.as_str(),
+                | crate::domain::CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str(),
             })
             .collect()
     }
@@ -3131,7 +3124,7 @@ mod tests {
         let snap = runtime_snapshot(crate::domain::PerformanceRuntimeObs::default());
         let res = analyse(&snap);
 
-        let finding_ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let finding_ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(!finding_ids.contains(&RULE_RUNTIME_CLS));
         assert!(!finding_ids.contains(&RULE_JS_LONG_TASKS));
 
@@ -3155,7 +3148,7 @@ mod tests {
         });
         let res = analyse(&snap);
 
-        let finding_ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let finding_ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(!finding_ids.contains(&RULE_RUNTIME_CLS));
         assert!(!finding_ids.contains(&RULE_JS_LONG_TASKS));
         assert!(checked_rule_ids(&res.checks).contains(&RULE_RUNTIME_CLS));
@@ -3173,12 +3166,16 @@ mod tests {
         assert!(
             res.checks.iter().any(|c| matches!(
                 c,
-                CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_INP
+                CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_INP
             )),
             "expected Unavailable for uninstalled Event Timing observer, got {:?}",
             res.checks
         );
-        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_RUNTIME_INP));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_RUNTIME_INP)
+        );
     }
 
     #[test]
@@ -3194,12 +3191,16 @@ mod tests {
             res.checks.iter().any(|c| matches!(
                 c,
                 CheckStatus::Skipped { rule_id, reason, .. }
-                    if rule_id.0 == RULE_RUNTIME_INP && reason.contains("no user interaction")
+                    if rule_id.as_str() == RULE_RUNTIME_INP && reason.contains("no user interaction")
             )),
             "expected Skipped without interaction, got {:?}",
             res.checks
         );
-        assert!(!res.findings.iter().any(|f| f.rule_id.0 == RULE_RUNTIME_INP));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_RUNTIME_INP)
+        );
     }
 
     #[test]
@@ -3213,13 +3214,13 @@ mod tests {
         let fast_res = analyse(&fast);
         assert!(fast_res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_RUNTIME_INP
+            CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_INP
         )));
         assert!(
             !fast_res
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+                .any(|f| f.rule_id.as_str() == RULE_RUNTIME_INP)
         );
 
         let medium = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
@@ -3234,7 +3235,7 @@ mod tests {
         let med_finding = medium_res
             .findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+            .find(|f| f.rule_id.as_str() == RULE_RUNTIME_INP)
             .expect("expected medium INP finding");
         assert_eq!(med_finding.severity, Severity::Medium);
         assert!(med_finding.summary.contains("320 ms"));
@@ -3250,7 +3251,7 @@ mod tests {
         let slow_finding = slow_res
             .findings
             .iter()
-            .find(|f| f.rule_id.0 == RULE_RUNTIME_INP)
+            .find(|f| f.rule_id.as_str() == RULE_RUNTIME_INP)
             .expect("expected high INP finding");
         assert_eq!(slow_finding.severity, Severity::High);
     }
@@ -3261,11 +3262,11 @@ mod tests {
         let unobs_res = analyse(&unobs);
         assert!(unobs_res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_LOAF
         )));
         assert!(unobs_res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_HEAP_AND_DOM
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_HEAP_AND_DOM
         )));
 
         let heavy = runtime_snapshot(crate::domain::PerformanceRuntimeObs {
@@ -3282,13 +3283,13 @@ mod tests {
             heavy_res
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_RUNTIME_LOAF && f.severity == Severity::High)
+                .any(|f| f.rule_id.as_str() == RULE_RUNTIME_LOAF && f.severity == Severity::High)
         );
         assert!(
             heavy_res
                 .findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_RUNTIME_HEAP_AND_DOM)
+                .any(|f| f.rule_id.as_str() == RULE_RUNTIME_HEAP_AND_DOM)
         );
     }
 
@@ -3301,11 +3302,11 @@ mod tests {
         let res = analyse(&installed_but_silent);
         assert!(res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Unavailable { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+            CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_LOAF
         )));
         assert!(!res.checks.iter().any(|c| matches!(
             c,
-            CheckStatus::Passed { rule_id, .. } if rule_id.0 == RULE_RUNTIME_LOAF
+            CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_LOAF
         )));
     }
 }

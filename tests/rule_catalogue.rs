@@ -140,13 +140,13 @@ fn analysers_emit_only_declared_rule_ids() {
     let report = analysis::run_all(&snapshot);
     let mut emitted = BTreeSet::new();
     for analyser in &report.analysers {
-        emitted.extend(analyser.findings.iter().map(|f| f.rule_id.0.clone()));
+        emitted.extend(analyser.findings.iter().map(|f| f.rule_id.to_string()));
         for check in &analyser.checks {
             let (CheckStatus::Passed { rule_id, .. }
             | CheckStatus::Failed { rule_id, .. }
             | CheckStatus::Skipped { rule_id, .. }
             | CheckStatus::Unavailable { rule_id, .. }) = check;
-            emitted.insert(rule_id.0.clone());
+            emitted.insert(rule_id.to_string());
         }
     }
     assert!(!emitted.is_empty());

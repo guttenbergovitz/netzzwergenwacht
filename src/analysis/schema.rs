@@ -89,7 +89,7 @@ pub fn analyse_into(
             RULE_SCHEMA_ENTITY_REFS,
         ] {
             checks.push(CheckStatus::Skipped {
-                rule_id: RuleId((*rule).to_owned()),
+                rule_id: RuleId::new((*rule).to_owned()),
                 evidence_level: EvidenceLevel::Source,
                 reason: "no JSON-LD structured data blocks present".to_owned(),
             });
@@ -110,7 +110,7 @@ fn evaluate_type_requirements(
 ) {
     if extracted.entities.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SCHEMA_TYPE_REQUIREMENTS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
             evidence_level: EvidenceLevel::Source,
             reason: "no valid JSON-LD entities extracted".to_owned(),
         });
@@ -119,13 +119,13 @@ fn evaluate_type_requirements(
 
     if extracted.type_issues.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SCHEMA_TYPE_REQUIREMENTS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SCHEMA_TYPE_REQUIREMENTS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -152,7 +152,7 @@ fn evaluate_type_requirements(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SCHEMA_TYPE_REQUIREMENTS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -166,7 +166,7 @@ fn evaluate_same_as(
     let total_same_as: usize = extracted.entities.iter().map(|e| e.same_as.len()).sum();
     if total_same_as == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SCHEMA_SAME_AS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
             evidence_level: EvidenceLevel::Source,
             reason: "no `sameAs` properties declared".to_owned(),
         });
@@ -175,13 +175,13 @@ fn evaluate_same_as(
 
     if extracted.invalid_same_as.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SCHEMA_SAME_AS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SCHEMA_SAME_AS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -210,7 +210,7 @@ fn evaluate_same_as(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SCHEMA_SAME_AS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -227,7 +227,7 @@ fn evaluate_entity_refs(
         .any(|e| e.referenced_ids.iter().any(|r| r.starts_with('#')));
     if !has_fragment_refs {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_SCHEMA_ENTITY_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
             evidence_level: EvidenceLevel::Source,
             reason: "no intra-page `#id` entity references declared".to_owned(),
         });
@@ -236,13 +236,13 @@ fn evaluate_entity_refs(
 
     if extracted.unresolved_fragment_refs.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_SCHEMA_ENTITY_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_SCHEMA_ENTITY_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -275,7 +275,7 @@ fn evaluate_entity_refs(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_SCHEMA_ENTITY_REFS.to_owned()),
+            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -548,7 +548,7 @@ mod tests {
         let mut checks = Vec::new();
         analyse_into(&obs, &mut findings, &mut checks);
 
-        let ids: Vec<&str> = findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_SCHEMA_TYPE_REQUIREMENTS));
         assert!(ids.contains(&RULE_SCHEMA_SAME_AS));
         assert!(ids.contains(&RULE_SCHEMA_ENTITY_REFS));

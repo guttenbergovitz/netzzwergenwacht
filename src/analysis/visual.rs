@@ -173,7 +173,7 @@ fn check_horizontal_overflow(
 
     if overflowing.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HORIZONTAL_OVERFLOW.to_owned()),
+            rule_id: RuleId::new(RULE_HORIZONTAL_OVERFLOW),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -193,7 +193,7 @@ fn check_horizontal_overflow(
         .collect();
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_HORIZONTAL_OVERFLOW.to_owned()),
+        rule_id: RuleId::new(RULE_HORIZONTAL_OVERFLOW),
         category: FindingCategory::Visual,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -214,7 +214,7 @@ fn check_horizontal_overflow(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_HORIZONTAL_OVERFLOW.to_owned()),
+        rule_id: RuleId::new(RULE_HORIZONTAL_OVERFLOW),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -237,7 +237,7 @@ fn check_broken_images(
 
     if broken.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_BROKEN_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_BROKEN_IMAGES),
             evidence_level: EvidenceLevel::Rendered,
         });
         return;
@@ -255,7 +255,7 @@ fn check_broken_images(
         .collect();
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
-        rule_id: RuleId(RULE_BROKEN_IMAGES.to_owned()),
+        rule_id: RuleId::new(RULE_BROKEN_IMAGES),
         category: FindingCategory::Visual,
         evidence_level: EvidenceLevel::Rendered,
         kind: FindingKind::Deterministic,
@@ -273,7 +273,7 @@ fn check_broken_images(
         ),
     });
     checks.push(CheckStatus::Failed {
-        rule_id: RuleId(RULE_BROKEN_IMAGES.to_owned()),
+        rule_id: RuleId::new(RULE_BROKEN_IMAGES),
         evidence_level: EvidenceLevel::Rendered,
     });
 }
@@ -286,7 +286,7 @@ fn check_viewport_meta(
     let Some(vp) = obs.viewport_meta.as_deref() else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_VIEWPORT_META.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_META),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -305,7 +305,7 @@ fn check_viewport_meta(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_VIEWPORT_META.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_META),
             evidence_level: EvidenceLevel::Source,
         });
         return;
@@ -315,7 +315,7 @@ fn check_viewport_meta(
     if lower.contains("user-scalable=no") || lower.contains("user-scalable=0") {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_VIEWPORT_META.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_META),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -332,12 +332,12 @@ fn check_viewport_meta(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_VIEWPORT_META.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_META),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_VIEWPORT_META.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_META),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -350,7 +350,7 @@ fn check_image_dimensions(
 ) {
     if obs.images.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_IMAGE_DIMENSIONS.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_DIMENSIONS),
             evidence_level: EvidenceLevel::Source,
             reason: "no <img> elements present".to_owned(),
         });
@@ -365,13 +365,13 @@ fn check_image_dimensions(
 
     if missing_dims == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_DIMENSIONS.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_DIMENSIONS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_DIMENSIONS.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_DIMENSIONS),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -392,7 +392,7 @@ fn check_image_dimensions(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_DIMENSIONS.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_DIMENSIONS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -424,7 +424,7 @@ fn check_modern_image_formats(
 
     if legacy_count == 0 && modern_count == 0 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_MODERN_IMAGE_FORMATS.to_owned()),
+            rule_id: RuleId::new(RULE_MODERN_IMAGE_FORMATS),
             evidence_level: EvidenceLevel::Source,
             reason: "no raster/vector image extensions observed".to_owned(),
         });
@@ -434,7 +434,7 @@ fn check_modern_image_formats(
     if legacy_count >= 3 && modern_count == 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_MODERN_IMAGE_FORMATS.to_owned()),
+            rule_id: RuleId::new(RULE_MODERN_IMAGE_FORMATS),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -453,12 +453,12 @@ fn check_modern_image_formats(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_MODERN_IMAGE_FORMATS.to_owned()),
+            rule_id: RuleId::new(RULE_MODERN_IMAGE_FORMATS),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_MODERN_IMAGE_FORMATS.to_owned()),
+            rule_id: RuleId::new(RULE_MODERN_IMAGE_FORMATS),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -481,7 +481,7 @@ fn check_image_srcset(
 
     if raster_images.len() < 3 {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_IMAGE_SRCSET.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_SRCSET),
             evidence_level: EvidenceLevel::Source,
             reason: "fewer than 3 non-SVG images".to_owned(),
         });
@@ -492,7 +492,7 @@ fn check_image_srcset(
     if missing_srcset == raster_images.len() {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_SRCSET.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_SRCSET),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -512,12 +512,12 @@ fn check_image_srcset(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_SRCSET.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_SRCSET),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_SRCSET.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_SRCSET),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -530,7 +530,7 @@ fn check_image_filename_quality(
 ) {
     if obs.images.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_IMAGE_FILENAME.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_FILENAME),
             evidence_level: EvidenceLevel::Source,
             reason: "no <img> elements present".to_owned(),
         });
@@ -565,13 +565,13 @@ fn check_image_filename_quality(
 
     if poor_names == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_FILENAME.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_FILENAME),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_FILENAME.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_FILENAME),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -590,7 +590,7 @@ fn check_image_filename_quality(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_FILENAME.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_FILENAME),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -604,7 +604,7 @@ fn check_hotlinked_images(
 ) {
     if obs.images.is_empty() {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_IMAGE_HOTLINKED.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_HOTLINKED),
             evidence_level: EvidenceLevel::Source,
             reason: "no <img> elements present".to_owned(),
         });
@@ -632,13 +632,13 @@ fn check_hotlinked_images(
 
     if external == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_HOTLINKED.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_HOTLINKED),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_HOTLINKED.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_HOTLINKED),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -657,7 +657,7 @@ fn check_hotlinked_images(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_HOTLINKED.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_HOTLINKED),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -670,13 +670,13 @@ fn check_inline_svg_a11y(
 ) {
     if obs.inline_svg_without_a11y == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INLINE_SVG_A11Y.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SVG_A11Y),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INLINE_SVG_A11Y.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SVG_A11Y),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -700,7 +700,7 @@ fn check_inline_svg_a11y(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INLINE_SVG_A11Y.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_SVG_A11Y),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -711,7 +711,7 @@ fn check_inline_svg_hygiene(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let rule_id = RuleId(RULE_INLINE_SVG_HYGIENE.to_owned());
+    let rule_id = RuleId::new(RULE_INLINE_SVG_HYGIENE);
     if obs.oversized_inline_svgs == 0 && obs.duplicate_inline_svgs == 0 {
         checks.push(CheckStatus::Passed {
             rule_id,
@@ -772,13 +772,13 @@ fn check_rendered_image_geometry(
         .collect();
     if oversized.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_OVERSIZED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_OVERSIZED_IMAGES),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_OVERSIZED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_OVERSIZED_IMAGES),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -802,7 +802,7 @@ fn check_rendered_image_geometry(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_OVERSIZED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_OVERSIZED_IMAGES),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -836,13 +836,13 @@ fn check_rendered_image_distortion_and_lazy(
         .collect();
     if distorted.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ASPECT_DISTORTION.to_owned()),
+            rule_id: RuleId::new(RULE_ASPECT_DISTORTION),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ASPECT_DISTORTION.to_owned()),
+            rule_id: RuleId::new(RULE_ASPECT_DISTORTION),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -863,7 +863,7 @@ fn check_rendered_image_distortion_and_lazy(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ASPECT_DISTORTION.to_owned()),
+            rule_id: RuleId::new(RULE_ASPECT_DISTORTION),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -882,13 +882,13 @@ fn check_rendered_image_distortion_and_lazy(
         .collect();
     if above_fold_lazy.is_empty() {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_ABOVE_FOLD_LAZY.to_owned()),
+            rule_id: RuleId::new(RULE_ABOVE_FOLD_LAZY),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_ABOVE_FOLD_LAZY.to_owned()),
+            rule_id: RuleId::new(RULE_ABOVE_FOLD_LAZY),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -911,7 +911,7 @@ fn check_rendered_image_distortion_and_lazy(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_ABOVE_FOLD_LAZY.to_owned()),
+            rule_id: RuleId::new(RULE_ABOVE_FOLD_LAZY),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -933,7 +933,7 @@ fn check_mobile_readability_and_tap_targets(
     if mobile.small_text_nodes > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_MOBILE_SMALL_FONT.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_SMALL_FONT),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -954,12 +954,12 @@ fn check_mobile_readability_and_tap_targets(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_MOBILE_SMALL_FONT.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_SMALL_FONT),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_MOBILE_SMALL_FONT.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_SMALL_FONT),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -967,7 +967,7 @@ fn check_mobile_readability_and_tap_targets(
     if mobile.small_tap_targets > 0 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_MOBILE_TAP_TARGETS.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_TAP_TARGETS),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -991,12 +991,12 @@ fn check_mobile_readability_and_tap_targets(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_MOBILE_TAP_TARGETS.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_TAP_TARGETS),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_MOBILE_TAP_TARGETS.to_owned()),
+            rule_id: RuleId::new(RULE_MOBILE_TAP_TARGETS),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1079,13 +1079,13 @@ fn check_inline_data_uri_images(
 
     if bloated == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_INLINE_DATA_URI.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_DATA_URI),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_INLINE_DATA_URI.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_DATA_URI),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1105,7 +1105,7 @@ fn check_inline_data_uri_images(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_INLINE_DATA_URI.to_owned()),
+            rule_id: RuleId::new(RULE_INLINE_DATA_URI),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1118,13 +1118,13 @@ fn check_video_controls_or_poster(
 ) {
     if obs.videos_without_controls_or_poster == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_VIDEO_CONTROLS_POSTER.to_owned()),
+            rule_id: RuleId::new(RULE_VIDEO_CONTROLS_POSTER),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_VIDEO_CONTROLS_POSTER.to_owned()),
+            rule_id: RuleId::new(RULE_VIDEO_CONTROLS_POSTER),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -1151,7 +1151,7 @@ fn check_video_controls_or_poster(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_VIDEO_CONTROLS_POSTER.to_owned()),
+            rule_id: RuleId::new(RULE_VIDEO_CONTROLS_POSTER),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1165,13 +1165,13 @@ fn check_layout_obstructions_and_pixelation(
     let offscreen_total: usize = browser.viewports.iter().map(|v| v.offscreen_controls).sum();
     if offscreen_total == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_OFFSCREEN_CONTROL.to_owned()),
+            rule_id: RuleId::new(RULE_OFFSCREEN_CONTROL),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_OFFSCREEN_CONTROL.to_owned()),
+            rule_id: RuleId::new(RULE_OFFSCREEN_CONTROL),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1191,7 +1191,7 @@ fn check_layout_obstructions_and_pixelation(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_OFFSCREEN_CONTROL.to_owned()),
+            rule_id: RuleId::new(RULE_OFFSCREEN_CONTROL),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1205,7 +1205,7 @@ fn check_layout_obstructions_and_pixelation(
     if max_fixed_pct > 25 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_STICKY_HEADER_OBSTRUCTION.to_owned()),
+            rule_id: RuleId::new(RULE_STICKY_HEADER_OBSTRUCTION),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Heuristic,
@@ -1225,12 +1225,12 @@ fn check_layout_obstructions_and_pixelation(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_STICKY_HEADER_OBSTRUCTION.to_owned()),
+            rule_id: RuleId::new(RULE_STICKY_HEADER_OBSTRUCTION),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_STICKY_HEADER_OBSTRUCTION.to_owned()),
+            rule_id: RuleId::new(RULE_STICKY_HEADER_OBSTRUCTION),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1252,13 +1252,13 @@ fn check_image_pixelation(
         .count();
     if pixelated == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_IMAGE_PIXELATION.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_PIXELATION),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_IMAGE_PIXELATION.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_PIXELATION),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1278,7 +1278,7 @@ fn check_image_pixelation(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_IMAGE_PIXELATION.to_owned()),
+            rule_id: RuleId::new(RULE_IMAGE_PIXELATION),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1292,13 +1292,13 @@ fn check_image_pixelation(
         .count();
     if hidden_downloaded == 0 {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_HIDDEN_DOWNLOADED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_HIDDEN_DOWNLOADED_IMAGES),
             evidence_level: EvidenceLevel::Rendered,
         });
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_HIDDEN_DOWNLOADED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_HIDDEN_DOWNLOADED_IMAGES),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -1318,7 +1318,7 @@ fn check_image_pixelation(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_HIDDEN_DOWNLOADED_IMAGES.to_owned()),
+            rule_id: RuleId::new(RULE_HIDDEN_DOWNLOADED_IMAGES),
             evidence_level: EvidenceLevel::Rendered,
         });
     }
@@ -1331,7 +1331,7 @@ fn check_viewport_zoom_locked(
 ) {
     let Some(vp) = obs.viewport_meta.as_deref() else {
         checks.push(CheckStatus::Skipped {
-            rule_id: RuleId(RULE_VIEWPORT_ZOOM_LOCKED.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_ZOOM_LOCKED),
             evidence_level: EvidenceLevel::Source,
             reason: "viewport meta tag absent".to_owned(),
         });
@@ -1349,7 +1349,7 @@ fn check_viewport_zoom_locked(
     if locked {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId(RULE_VIEWPORT_ZOOM_LOCKED.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_ZOOM_LOCKED),
             category: FindingCategory::Visual,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -1369,12 +1369,12 @@ fn check_viewport_zoom_locked(
             ),
         });
         checks.push(CheckStatus::Failed {
-            rule_id: RuleId(RULE_VIEWPORT_ZOOM_LOCKED.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_ZOOM_LOCKED),
             evidence_level: EvidenceLevel::Source,
         });
     } else {
         checks.push(CheckStatus::Passed {
-            rule_id: RuleId(RULE_VIEWPORT_ZOOM_LOCKED.to_owned()),
+            rule_id: RuleId::new(RULE_VIEWPORT_ZOOM_LOCKED),
             evidence_level: EvidenceLevel::Source,
         });
     }
@@ -1488,12 +1488,12 @@ mod tests {
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_VIEWPORT_META)
+                .any(|f| f.rule_id.as_str() == RULE_VIEWPORT_META)
         );
         assert!(
             res.findings
                 .iter()
-                .any(|f| f.rule_id.0 == RULE_IMAGE_DIMENSIONS)
+                .any(|f| f.rule_id.as_str() == RULE_IMAGE_DIMENSIONS)
         );
     }
 
@@ -1510,7 +1510,7 @@ mod tests {
             </body></html>"#,
         );
         let res = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_MODERN_IMAGE_FORMATS));
         assert!(ids.contains(&RULE_IMAGE_SRCSET));
         assert!(ids.contains(&RULE_IMAGE_FILENAME));
@@ -1547,7 +1547,7 @@ mod tests {
             },
         });
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_OVERSIZED_IMAGES));
         assert!(ids.contains(&RULE_ASPECT_DISTORTION));
         assert!(ids.contains(&RULE_ABOVE_FOLD_LAZY));
@@ -1573,7 +1573,7 @@ mod tests {
             },
         });
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_MOBILE_SMALL_FONT));
         assert!(ids.contains(&RULE_MOBILE_TAP_TARGETS));
     }
@@ -1589,7 +1589,7 @@ mod tests {
             reason: "no browser".to_owned(),
         });
         let res = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_INLINE_DATA_URI));
         assert!(ids.contains(&RULE_VIDEO_CONTROLS_POSTER));
     }
@@ -1620,7 +1620,7 @@ mod tests {
             },
         });
         let res = analyse(&snap);
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_OFFSCREEN_CONTROL));
         assert!(ids.contains(&RULE_STICKY_HEADER_OBSTRUCTION));
         assert!(ids.contains(&RULE_IMAGE_PIXELATION));
@@ -1652,7 +1652,7 @@ mod tests {
             },
         });
         let res = analyse_with_document(&snap, Some(&obs));
-        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.0.as_str()).collect();
+        let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_HIDDEN_DOWNLOADED_IMAGES));
         assert!(ids.contains(&RULE_VIEWPORT_ZOOM_LOCKED));
     }
@@ -1752,6 +1752,6 @@ mod tests {
         let mut checks = Vec::new();
         check_inline_svg_hygiene(&obs, &mut findings, &mut checks);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].rule_id.0, RULE_INLINE_SVG_HYGIENE);
+        assert_eq!(findings[0].rule_id.as_str(), RULE_INLINE_SVG_HYGIENE);
     }
 }

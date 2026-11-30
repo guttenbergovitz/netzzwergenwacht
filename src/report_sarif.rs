@@ -102,7 +102,7 @@ fn push_finding_sarif<'a>(
     rules_by_id: &mut BTreeMap<&'a str, Value>,
     results: &mut Vec<Value>,
 ) {
-    let rule_id = finding.rule_id.0.as_str();
+    let rule_id = finding.rule_id.as_str();
     let level = sarif_level(finding.severity);
     rules_by_id.entry(rule_id).or_insert_with(|| {
         json!({
@@ -161,7 +161,7 @@ pub fn render_scan_sarif_with_graph(
     let mut results = Vec::new();
 
     for issue in systemic_issues {
-        let rule_id = issue.rule_id.0.as_str();
+        let rule_id = issue.rule_id.as_str();
         let level = sarif_level(issue.severity);
         rules_by_id.entry(rule_id).or_insert_with(|| {
             json!({
@@ -213,7 +213,7 @@ pub fn render_scan_sarif_with_graph(
 
     for analyser in graph_results {
         for finding in &analyser.findings {
-            let rule_id = finding.rule_id.0.as_str();
+            let rule_id = finding.rule_id.as_str();
             let level = sarif_level(finding.severity);
             rules_by_id.entry(rule_id).or_insert_with(|| {
                 json!({
@@ -317,7 +317,7 @@ mod tests {
         let mut report = analysis::run_all(&snapshot);
         report.analysers[0].findings.push(Finding {
             fingerprint: FindingFingerprint("fp-sarif-1".to_owned()),
-            rule_id: RuleId("sec.headers.csp".to_owned()),
+            rule_id: RuleId::new("sec.headers.csp"),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -350,7 +350,7 @@ mod tests {
     fn scan_sarif_clusters_systemic_issues_with_related_locations() {
         let issues = vec![SystemicIssue {
             id: "sys-1".to_owned(),
-            rule_id: RuleId("browser.runtime.client_error_fallback".to_owned()),
+            rule_id: RuleId::new("browser.runtime.client_error_fallback"),
             affected_urls: vec![
                 "https://example.com/".to_owned(),
                 "https://example.com/checkout".to_owned(),
@@ -379,7 +379,7 @@ mod tests {
     fn diff_sarif_emits_only_new_reintroduced_and_worsened_regressions() {
         let make_finding = |id: &str, fp: &str| Finding {
             fingerprint: FindingFingerprint(fp.to_owned()),
-            rule_id: RuleId(id.to_owned()),
+            rule_id: RuleId::new(id.to_owned()),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
@@ -448,7 +448,7 @@ mod tests {
         let mut report = analysis::run_all(&snapshot);
         report.analysers[0].findings.push(Finding {
             fingerprint: FindingFingerprint("fp-batch".to_owned()),
-            rule_id: RuleId("sec.batch.test".to_owned()),
+            rule_id: RuleId::new("sec.batch.test"),
             category: FindingCategory::Security,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Deterministic,
