@@ -2,6 +2,14 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use super::*;
+use crate::discovery::CrawlBudget;
+use crate::discovery::CrawlSummary;
+use crate::discovery::DiscoveredPage;
+use crate::discovery::PageCrawlStatus;
+use crate::domain::AxeEvidence;
+use crate::domain::BrowserEvidence;
+use crate::domain::EvidenceSnapshot;
+use crate::domain::LighthouseMetrics;
 use crate::domain::{ConsoleErrorEvent, HttpEvidence, HttpHeader, Measurement, MeasurementUnit};
 use crate::intelligence::LlmFuture;
 
