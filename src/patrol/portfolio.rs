@@ -131,12 +131,72 @@ pub struct PortfolioPatrolReport {
     pub outcomes: Vec<ApplicationPatrolOutcome>,
 }
 
+/// Patrols one portfolio application, turning every failure into an outcome so a bad
+/// target never aborts the rest of the portfolio.
+async fn patrol_application(
+    entry: ApplicationEntry,
+    default_allow_private: bool,
+    exec_budget: ExecutionBudget,
+    base_patrol_budget: PatrolBudget,
+    memory_dir: Option<&Path>,
+    router: Option<&dyn ProviderRouter>,
+    backend: Arc<dyn DiagnosticBackend>,
+) -> ApplicationPatrolOutcome {
+    let policy = if entry.allow_private.unwrap_or(default_allow_private) {
+        TargetPolicy::AllowPrivate
+    } else {
+        TargetPolicy::PublicOnly
+    };
+    let target = match AuditTarget::parse(&entry.url, policy) {
+        Ok(t) => t,
+        Err(err) => {
+            return ApplicationPatrolOutcome::failed(entry, format!("invalid target: {err}"));
+        }
+    };
+    let budget = PatrolBudget {
+        max_pages: entry
+            .max_pages
+            .unwrap_or(base_patrol_budget.max_pages)
+            .max(1),
+        ..base_patrol_budget
+    };
+    let report = Box::pin(run_patrol_with_router(
+        target,
+        policy,
+        exec_budget,
+        budget,
+        memory_dir,
+        router,
+        backend,
+    ))
+    .await;
+    ApplicationPatrolOutcome {
+        id: entry.id,
+        url: entry.url,
+        criticality: entry.criticality,
+        report: Some(report),
+        error: None,
+    }
+}
+
+impl ApplicationPatrolOutcome {
+    /// An outcome for an application that produced no report.
+    fn failed(entry: ApplicationEntry, error: String) -> Self {
+        Self {
+            id: entry.id,
+            url: entry.url,
+            criticality: entry.criticality,
+            report: None,
+            error: Some(error),
+        }
+    }
+}
+
 /// Runs bounded patrols across all configured applications in `config`.
 ///
 /// Orders `High` criticality applications ahead of `Medium` and `Low`, limits
 /// concurrency via a [`Semaphore`] (default `2`, capped at `4`), and isolates
 /// individual application failures so one failing target never aborts the portfolio.
-#[allow(clippy::too_many_lines)]
 pub async fn run_portfolio_patrol(
     config: &PortfolioConfig,
     default_allow_private: bool,
@@ -163,65 +223,20 @@ pub async fn run_portfolio_patrol(
 
         join_set.spawn(async move {
             let Ok(_permit) = sem.acquire_owned().await else {
-                return (
-                    order_idx,
-                    ApplicationPatrolOutcome {
-                        id: entry.id,
-                        url: entry.url,
-                        criticality: entry.criticality,
-                        report: None,
-                        error: Some("portfolio concurrency semaphore closed".to_owned()),
-                    },
-                );
+                let error = "portfolio concurrency semaphore closed".to_owned();
+                return (order_idx, ApplicationPatrolOutcome::failed(entry, error));
             };
-            let allow_priv = entry.allow_private.unwrap_or(default_allow_private);
-            let policy = if allow_priv {
-                TargetPolicy::AllowPrivate
-            } else {
-                TargetPolicy::PublicOnly
-            };
-            let target = match AuditTarget::parse(&entry.url, policy) {
-                Ok(t) => t,
-                Err(err) => {
-                    return (
-                        order_idx,
-                        ApplicationPatrolOutcome {
-                            id: entry.id,
-                            url: entry.url,
-                            criticality: entry.criticality,
-                            report: None,
-                            error: Some(format!("invalid target: {err}")),
-                        },
-                    );
-                }
-            };
-            let budget = PatrolBudget {
-                max_pages: entry
-                    .max_pages
-                    .unwrap_or(base_patrol_budget.max_pages)
-                    .max(1),
-                ..base_patrol_budget
-            };
-            let report = Box::pin(run_patrol_with_router(
-                target,
-                policy,
+            let outcome = patrol_application(
+                entry,
+                default_allow_private,
                 exec_budget,
-                budget,
+                base_patrol_budget,
                 mem_dir_task.as_deref(),
                 router_task.as_deref(),
                 backend_task,
-            ))
-            .await;
-            (
-                order_idx,
-                ApplicationPatrolOutcome {
-                    id: entry.id,
-                    url: entry.url,
-                    criticality: entry.criticality,
-                    report: Some(report),
-                    error: None,
-                },
             )
+            .await;
+            (order_idx, outcome)
         });
     }
 
