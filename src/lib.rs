@@ -4,6 +4,14 @@
 //! identity registry ([`brigade`]), configuration and policy gates ([`config`]),
 //! bounded external evidence collection ([`collection`]), deterministic
 //! analysers ([`analysis`]), and audit history persistence ([`persistence`]).
+//!
+//! # Visibility
+//!
+//! Every top-level module is public on purpose. The `nzw` binary and the integration tests in
+//! `tests/` are separate crates that consume them, and narrowing any module to `pub(crate)`
+//! fails to compile. Treat the crate as internal to this repository (`publish = false`): the
+//! modules are not a stability promise. Within a module, prefer `pub(crate)` or `pub(super)` for
+//! items that nothing outside it uses.
 
 pub mod adapters;
 pub mod analysis;

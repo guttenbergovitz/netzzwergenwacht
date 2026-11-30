@@ -24,6 +24,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- The MCP server rejects requests that declare a JSON-RPC version other than `2.0` (error `-32600`); requests that omit `jsonrpc` are still accepted. This removes the last `#[allow(dead_code)]` on the request type.
+
 - Aligned Rust identifiers and documentation with en-GB (`VisualArtefactEvidence`, `query_visual_artefacts`, `initialise_state`, `centred_rect`). Wire names are unchanged: the serialised field `visual_artifacts`, the agent tool name `query_visual_artifacts`, the model JSON key `visual_artifacts_cited` and the `artifacts` key of the query page keep their spelling through `#[serde(rename)]`, and a test pins the field.
 
 - Renumbered the link-reachability ADR from 0033 to 0040 (0033 stays the Turso evidence store ADR, which ADR 0032 and the architecture notes cite). Corrected the roadmap's offline query tool count to 23 and added `tests/docs_consistency.rs`, which checks ADR numbers, the tool count and the evidence category count against the code.

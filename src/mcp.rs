@@ -16,7 +16,7 @@ use crate::evidence_store::EvidenceStore;
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
-    #[allow(dead_code)]
+    /// Protocol version; absent values are tolerated, other versions are rejected.
     jsonrpc: Option<String>,
     #[serde(default)]
     id: Option<Value>,
@@ -88,6 +88,19 @@ pub async fn handle_mcp_request_line(line: &str, allow_private: bool) -> Option<
 
     // Notifications omit `id` and expect no reply.
     let id = req.id?;
+
+    if req
+        .jsonrpc
+        .as_deref()
+        .is_some_and(|version| version != "2.0")
+    {
+        return serde_json::to_string(&err_response(
+            id,
+            -32600,
+            "Invalid Request: jsonrpc must be \"2.0\"".to_owned(),
+        ))
+        .ok();
+    }
 
     let response = match req.method.as_str() {
         "initialize" => ok_response(
@@ -475,6 +488,24 @@ fn parse_resource_kind(raw: &str) -> Option<ResourceKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn requests_declaring_another_protocol_version_are_rejected() {
+        let reply = handle_mcp_request_line(
+            r#"{"jsonrpc":"1.0","id":7,"method":"ping","params":{}}"#,
+            false,
+        )
+        .await
+        .unwrap();
+        let value: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(value["error"]["code"], -32600);
+
+        let tolerated = handle_mcp_request_line(r#"{"id":8,"method":"ping","params":{}}"#, false)
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_str(&tolerated).unwrap();
+        assert!(value.get("error").is_none());
+    }
 
     #[tokio::test]
     async fn mcp_server_handles_initialize_tools_list_and_validate_call() {
