@@ -11,7 +11,9 @@ use netzzwergenwacht::scan_report::{self, ScanReport, format_fix_first_table};
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::args::{EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat};
+use super::args::{
+    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat,
+};
 use super::batch::BatchReport;
 
 pub(crate) fn render_stored_patrol(
@@ -162,6 +164,52 @@ pub(crate) fn print_investigation_text(
         }
     }
     println!("\nConclusion: {}", report.conclusion);
+}
+
+/// Renders an autonomous patrol report in the requested format.
+///
+/// Returns text without a trailing newline, so callers print it with `println!`.
+pub(crate) fn render_patrol(
+    report: &netzzwergenwacht::patrol::PatrolReport,
+    format: OutputFormat,
+    audience: AudienceArg,
+) -> Result<String, serde_json::Error> {
+    Ok(match format {
+        OutputFormat::Json => serde_json::to_string_pretty(report)?,
+        OutputFormat::Markdown | OutputFormat::Llm => {
+            netzzwergenwacht::patrol::render_patrol_markdown(report, audience.into())
+        }
+        OutputFormat::Text => {
+            let mut lines = vec![
+                format!(
+                    "NETZZWERGENWACHT — Autonomous Patrol #{} ({MOTTO})",
+                    report.patrol_number
+                ),
+                format!("Target: {}", report.target.as_str()),
+                format!("Summary: {}", report.executive_summary),
+                format!("Coverage: {}", report.coverage_summary),
+            ];
+            if !report.anomalies.is_empty() {
+                lines.push(format!("\nAnomalies ({}):", report.anomalies.len()));
+                for a in &report.anomalies {
+                    lines.push(format!("  - [{}] ({:?}) {}", a.id, a.severity, a.summary));
+                }
+            }
+            lines.join("\n")
+        }
+        OutputFormat::Html => {
+            let md = netzzwergenwacht::patrol::render_patrol_markdown(report, audience.into());
+            netzzwergenwacht::report_html::wrap_preformatted_html(
+                &format!("Autonomous Patrol #{}", report.patrol_number),
+                &md,
+            )
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms => netzzwergenwacht::report_sarif::empty_sarif(),
+    })
 }
 
 /// Renders a scan result in the requested format.

@@ -10,9 +10,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::args::{
-    BatchArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, FailOnSeverity, OutputFormat,
-};
+use super::args::{BatchArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK};
 use super::check::{load_optional_config, merge_policy};
 use super::output::render_batch_report;
 
@@ -37,17 +35,17 @@ pub(crate) struct BatchReport {
     pub(crate) items: Vec<BatchItem>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_batch(
-    targets_file: &Path,
-    config_path: Option<&Path>,
-    format: OutputFormat,
-    output: Option<&Path>,
-    allow_private: bool,
-    max_concurrency: Option<usize>,
-    fail_on: Option<FailOnSeverity>,
-    history: Option<&Path>,
-) -> ExitCode {
+pub(crate) async fn run_batch(args: &BatchArgs) -> ExitCode {
+    let targets_file = args.targets_file.as_path();
+    let config_path = args.config.as_deref();
+    let output = args.output.as_deref();
+    let history = args.history.as_deref();
+    let (format, allow_private, max_concurrency, fail_on) = (
+        args.format,
+        args.allow_private,
+        args.max_concurrency,
+        args.fail_on,
+    );
     let app_cfg = match load_optional_config(config_path) {
         Ok(cfg) => cfg,
         Err(code) => return code,
@@ -149,25 +147,5 @@ pub(crate) fn parse_targets_file(
 }
 
 pub(crate) async fn batch_command(args: BatchArgs) -> ExitCode {
-    let BatchArgs {
-        targets_file,
-        config: config_path,
-        format,
-        output,
-        allow_private,
-        max_concurrency,
-        fail_on,
-        history,
-    } = args;
-    run_batch(
-        &targets_file,
-        config_path.as_deref(),
-        format,
-        output.as_deref(),
-        allow_private,
-        max_concurrency,
-        fail_on,
-        history.as_deref(),
-    )
-    .await
+    run_batch(&args).await
 }

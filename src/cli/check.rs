@@ -10,7 +10,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use super::args::{CheckArgs, EXIT_COLLECTION_OR_INPUT_ERROR, FailOnSeverity, OutputFormat};
+use super::args::{CheckArgs, EXIT_COLLECTION_OR_INPUT_ERROR, FailOnSeverity};
 use super::exit::exit_code_for_report;
 use super::output::emit_audit_output;
 use super::tui::{load_tui_config, run_tui_cmd};
@@ -67,22 +67,18 @@ pub(crate) fn budget_with_overrides(
     budget
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_check(
-    url: &str,
-    config_path: Option<&Path>,
-    profile_path: Option<&Path>,
-    format: OutputFormat,
-    output: Option<&Path>,
-    allow_private: bool,
-    timeout_secs: Option<u64>,
-    audit_timeout_secs: Option<u64>,
-    max_redirects: Option<usize>,
-    fail_on: Option<FailOnSeverity>,
-    history: Option<&Path>,
-    adapters: AdapterOptions,
-    ai: bool,
-) -> ExitCode {
+pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
+    let url = args.url.as_str();
+    let config_path = args.config.as_deref();
+    let profile_path = args.profile.as_deref();
+    let output = args.output.as_deref();
+    let history = args.history.as_deref();
+    let adapters = AdapterOptions::from_flags(args.lighthouse, args.browser, args.axe)
+        .with_auto(args.auto_instruments);
+    let (format, allow_private, timeout_secs) =
+        (args.format, args.allow_private, args.timeout_secs);
+    let (audit_timeout_secs, max_redirects) = (args.audit_timeout_secs, args.max_redirects);
+    let (fail_on, ai) = (args.fail_on, args.ai);
     let app_cfg = match load_optional_config(config_path) {
         Ok(cfg) => cfg,
         Err(code) => return code,
@@ -230,62 +226,28 @@ pub(crate) fn merge_policy(
 }
 
 pub(crate) async fn check_command(args: CheckArgs) -> ExitCode {
-    let CheckArgs {
-        url,
-        config: config_path,
-        profile: profile_path,
-        format,
-        output,
-        allow_private,
-        timeout_secs,
-        audit_timeout_secs,
-        max_redirects,
-        fail_on,
-        history,
-        lighthouse,
-        browser,
-        axe,
-        auto_instruments,
-        ai,
-        tui: use_tui,
-    } = args;
-    if use_tui {
-        let Some(loaded) = load_tui_config(config_path.clone()) else {
-            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-        };
-        let options = TuiStartupOptions {
-            target: Some(url),
-            config: Some(loaded.config.clone()),
-            config_source: Some(loaded.source.label()),
-            budget: loaded.config.execution_budget(),
-            policy: if allow_private {
-                TargetPolicy::AllowPrivate
-            } else {
-                loaded.config.target_policy()
-            },
-            mode: DiagnosticRunMode::DeterministicCheck,
-            enable_browser: browser,
-            enable_axe: axe,
-            enable_lighthouse: lighthouse,
-            history_path: history,
-            ..TuiStartupOptions::default()
-        };
-        return run_tui_cmd(options).await;
+    if !args.tui {
+        return run_check(&args).await;
     }
-    run_check(
-        &url,
-        config_path.as_deref(),
-        profile_path.as_deref(),
-        format,
-        output.as_deref(),
-        allow_private,
-        timeout_secs,
-        audit_timeout_secs,
-        max_redirects,
-        fail_on,
-        history.as_deref(),
-        AdapterOptions::from_flags(lighthouse, browser, axe).with_auto(auto_instruments),
-        ai,
-    )
-    .await
+    let Some(loaded) = load_tui_config(args.config.clone()) else {
+        return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+    };
+    let options = TuiStartupOptions {
+        target: Some(args.url),
+        config: Some(loaded.config.clone()),
+        config_source: Some(loaded.source.label()),
+        budget: loaded.config.execution_budget(),
+        policy: if args.allow_private {
+            TargetPolicy::AllowPrivate
+        } else {
+            loaded.config.target_policy()
+        },
+        mode: DiagnosticRunMode::DeterministicCheck,
+        enable_browser: args.browser,
+        enable_axe: args.axe,
+        enable_lighthouse: args.lighthouse,
+        history_path: args.history,
+        ..TuiStartupOptions::default()
+    };
+    run_tui_cmd(options).await
 }

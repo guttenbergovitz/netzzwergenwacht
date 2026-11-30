@@ -1,32 +1,25 @@
 //! `nzw patrol`: autonomous patrol runs.
 
-use netzzwergenwacht::brigade::MOTTO;
 use netzzwergenwacht::domain::AuditTarget;
 use netzzwergenwacht::events::DiagnosticRunMode;
 use netzzwergenwacht::tui::TuiStartupOptions;
-use std::path::Path;
 use std::process::ExitCode;
 
 use super::args::{
-    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat, PatrolArgs,
-    target_policy,
+    EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, PatrolArgs, target_policy,
 };
 use super::check::load_optional_config;
-use super::output::render_portfolio_patrol;
+use super::output::{render_patrol, render_portfolio_patrol};
 use super::tui::run_tui_cmd;
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-pub(crate) async fn run_patrol_cmd(
-    url: Option<&str>,
-    config_path: Option<&Path>,
-    targets_path: Option<&Path>,
-    enable_level2: bool,
-    memory_dir: &Path,
-    max_pages: usize,
-    allow_private: bool,
-    format: OutputFormat,
-    audience: AudienceArg,
-) -> ExitCode {
+pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
+    let url = args.url.as_deref();
+    let config_path = args.config.as_deref();
+    let targets_path = args.targets.as_deref();
+    let memory_dir = args.memory_dir.as_path();
+    let (enable_level2, max_pages, allow_private) =
+        (args.browser, args.max_pages, args.allow_private);
+    let (format, audience) = (args.format, args.audience);
     let app_cfg = match load_optional_config(config_path) {
         Ok(cfg) => cfg,
         Err(code) => return code,
@@ -91,52 +84,11 @@ pub(crate) async fn run_patrol_cmd(
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let _ = netzzwergenwacht::orchestration::persist_patrol_run(&store_path, &report).await;
 
-    match format {
-        OutputFormat::Json => match serde_json::to_string_pretty(&report) {
-            Ok(json) => println!("{json}"),
-            Err(err) => {
-                eprintln!("failed to serialise patrol report: {err}");
-                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-            }
-        },
-        OutputFormat::Markdown | OutputFormat::Llm => {
-            let role = audience.into();
-            println!(
-                "{}",
-                netzzwergenwacht::patrol::render_patrol_markdown(&report, role)
-            );
-        }
-        OutputFormat::Text => {
-            println!(
-                "NETZZWERGENWACHT — Autonomous Patrol #{} ({MOTTO})",
-                report.patrol_number
-            );
-            println!("Target: {}", report.target.as_str());
-            println!("Summary: {}", report.executive_summary);
-            println!("Coverage: {}", report.coverage_summary);
-            if !report.anomalies.is_empty() {
-                println!("\nAnomalies ({}):", report.anomalies.len());
-                for a in &report.anomalies {
-                    println!("  - [{}] ({:?}) {}", a.id, a.severity, a.summary);
-                }
-            }
-        }
-        OutputFormat::Html => {
-            let md = netzzwergenwacht::patrol::render_patrol_markdown(&report, audience.into());
-            println!(
-                "{}",
-                netzzwergenwacht::report_html::wrap_preformatted_html(
-                    &format!("Autonomous Patrol #{}", report.patrol_number),
-                    &md,
-                )
-            );
-        }
-        OutputFormat::Sarif
-        | OutputFormat::Junit
-        | OutputFormat::Github
-        | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
-            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+    match render_patrol(&report, format, audience) {
+        Ok(rendered) => println!("{rendered}"),
+        Err(err) => {
+            eprintln!("failed to serialise patrol report: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }
 
@@ -150,38 +102,15 @@ pub(crate) async fn run_patrol_cmd(
 }
 
 pub(crate) async fn patrol_command(args: PatrolArgs) -> ExitCode {
-    let PatrolArgs {
-        url,
-        config: config_path,
-        targets,
-        browser,
-        memory_dir,
-        max_pages,
-        allow_private,
-        format,
-        audience,
-        tui: use_tui,
-    } = args;
-    if use_tui {
-        let options = TuiStartupOptions {
-            target: url,
-            mode: DiagnosticRunMode::AutonomousPatrol,
-            enable_browser: browser,
-            policy: target_policy(allow_private),
-            ..TuiStartupOptions::default()
-        };
-        return run_tui_cmd(options).await;
+    if !args.tui {
+        return Box::pin(run_patrol_cmd(&args)).await;
     }
-    Box::pin(run_patrol_cmd(
-        url.as_deref(),
-        config_path.as_deref(),
-        targets.as_deref(),
-        browser,
-        &memory_dir,
-        max_pages,
-        allow_private,
-        format,
-        audience,
-    ))
-    .await
+    let options = TuiStartupOptions {
+        target: args.url,
+        mode: DiagnosticRunMode::AutonomousPatrol,
+        enable_browser: args.browser,
+        policy: target_policy(args.allow_private),
+        ..TuiStartupOptions::default()
+    };
+    run_tui_cmd(options).await
 }
