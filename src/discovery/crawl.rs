@@ -69,6 +69,7 @@ struct CrawlRun<'a> {
     page_reports: Vec<(AuditTarget, PageType, AuditReport)>,
     page_diagnostics: Vec<super::PageDiagnostics>,
     page_validators: Vec<super::PageValidator>,
+    recovery_errors: Vec<String>,
     graph_inputs: Vec<GraphPageInput>,
     in_flight: JoinSet<PageOutcome>,
     in_flight_entries: HashMap<tokio::task::Id, super::frontier::FrontierEntry>,
@@ -150,6 +151,7 @@ impl<'a> CrawlRun<'a> {
             page_reports: Vec::new(),
             page_diagnostics: Vec::new(),
             page_validators: Vec::new(),
+            recovery_errors: Vec::new(),
             graph_inputs: Vec::new(),
             in_flight: JoinSet::new(),
             in_flight_entries: HashMap::new(),
@@ -180,11 +182,12 @@ impl<'a> CrawlRun<'a> {
                     Ok(checkpoint) => checkpoint,
                     Err(error) => {
                         tracing::warn!(%error, self.seed = self.seed.as_str(), "crawl checkpoint unreadable; starting cold");
+                        let message =
+                            format!("failed to load crawl checkpoint; starting cold: {error}");
                         (self.observer)(super::CrawlProgressEvent::InternalError {
-                            message: format!(
-                                "failed to load crawl checkpoint; starting cold: {error}"
-                            ),
+                            message: message.clone(),
                         });
+                        self.recovery_errors.push(message);
                         None
                     }
                 }
@@ -658,6 +661,15 @@ impl<'a> CrawlRun<'a> {
         });
     }
 
+    /// Records a recovery-state failure. It is reported, but it does not make the crawl look
+    /// budget-limited: the pages already acquired are still complete.
+    fn record_recovery_error(&mut self, message: String) {
+        (self.observer)(super::CrawlProgressEvent::InternalError {
+            message: message.clone(),
+        });
+        self.recovery_errors.push(message);
+    }
+
     /// Saves a progress checkpoint every tenth completed page.
     async fn checkpoint_progress(&mut self) {
         if let Some(evidence_store) = self.store
@@ -686,15 +698,13 @@ impl<'a> CrawlRun<'a> {
                     .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
             };
             if let Err(error) = evidence_store.save_checkpoint(&cp).await {
-                self.budget_exhausted = true;
-                (self.observer)(super::CrawlProgressEvent::InternalError {
-                    message: format!("failed to persist crawl checkpoint: {error}"),
-                });
+                self.record_recovery_error(format!("failed to persist crawl checkpoint: {error}"));
             }
         }
     }
 
-    /// Persists remaining work, or clears the checkpoint when the crawl finished cleanly.
+    /// Persists remaining work when the crawl stopped early; a clean finish keeps the previous
+    /// checkpoint until the caller has recorded the final result.
     async fn persist_final_checkpoint(&mut self) {
         if let Some(evidence_store) = self.store {
             let mut remaining_frontier = self.frontier.queued_urls();
@@ -754,17 +764,15 @@ impl<'a> CrawlRun<'a> {
                         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX)),
                 };
                 if let Err(error) = evidence_store.save_checkpoint(&cp).await {
-                    self.budget_exhausted = true;
-                    (self.observer)(super::CrawlProgressEvent::InternalError {
-                        message: format!("failed to persist crawl checkpoint: {error}"),
-                    });
+                    self.record_recovery_error(format!(
+                        "failed to persist crawl checkpoint: {error}"
+                    ));
                 }
-            } else if let Err(error) = evidence_store.clear_checkpoint(self.seed.as_str()).await {
-                self.budget_exhausted = true;
-                (self.observer)(super::CrawlProgressEvent::InternalError {
-                    message: format!("failed to clear crawl checkpoint: {error}"),
-                });
             }
+            // A cleanly finished crawl deliberately leaves its last checkpoint in place. The
+            // caller clears it only after the final crawl record is durable
+            // (`orchestration::persist_crawl_run`), so a crash between the two steps still
+            // leaves a recoverable state rather than neither a result nor a checkpoint.
         }
     }
 
@@ -831,6 +839,7 @@ impl<'a> CrawlRun<'a> {
             analysis_totals,
             page_diagnostics: self.page_diagnostics,
             page_validators: self.page_validators,
+            recovery_errors: self.recovery_errors,
         }
     }
 

@@ -95,6 +95,27 @@ fn remaining_until(deadline: Instant) -> Option<Duration> {
     if rem.is_zero() { None } else { Some(rem) }
 }
 
+/// Placeholder summary when the outer deadline fired before the crawl returned anything.
+///
+/// It is marked `budget_exhausted` and carries no pages, so it can never read as a complete
+/// result. Recovering committed partial evidence instead is tracked under the deadline work.
+fn empty_summary_after_deadline(seed: AuditTarget) -> CrawlSummary {
+    CrawlSummary {
+        seed,
+        pages: Vec::new(),
+        systemic_issues: Vec::new(),
+        budget_exhausted: true,
+        graph_results: Vec::new(),
+        coverage: crate::discovery::CrawlCoverage::default(),
+        resources: Vec::new(),
+        page_resources: Vec::new(),
+        analysis_totals: Vec::new(),
+        page_diagnostics: Vec::new(),
+        page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
+    }
+}
+
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
@@ -146,19 +167,7 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
         summary
     } else {
         deadline_exceeded = true;
-        CrawlSummary {
-            seed: req.target.clone(),
-            pages: Vec::new(),
-            systemic_issues: Vec::new(),
-            budget_exhausted: true,
-            graph_results: Vec::new(),
-            coverage: crate::discovery::CrawlCoverage::default(),
-            resources: Vec::new(),
-            page_resources: Vec::new(),
-            analysis_totals: Vec::new(),
-            page_diagnostics: Vec::new(),
-            page_validators: Vec::new(),
-        }
+        empty_summary_after_deadline(req.target.clone())
     };
 
     let auto_plan = select_scan_instruments(req, deadline, &mut deadline_exceeded).await;
@@ -185,6 +194,12 @@ pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
         run_scan_external_links(req, &summary, deadline, &mut deadline_exceeded).await;
 
     let mut quality_assessment = assess_crawl_summary(&summary);
+    quality_assessment.limitations.extend(
+        summary
+            .recovery_errors
+            .iter()
+            .map(|error| format!("Crawl recovery state was not fully maintained: {error}")),
+    );
     if deadline_exceeded {
         quality_assessment.limitations.push(
             "End-to-end ExecutionBudget deadline reached; remaining optional phases were skipped."
@@ -656,6 +671,9 @@ pub enum PersistError {
 /// Persists a `scan` crawl summary into [`EvidenceStore`] within a bounded
 /// finalisation timeout so persistence never hangs past the run governor.
 ///
+/// When the crawl completed, the crawl checkpoint is cleared only after the run has been
+/// recorded, so an interruption between the two steps never loses both.
+///
 /// # Errors
 ///
 /// Returns a [`PersistError`] if the store cannot be opened, the write fails, or
@@ -677,8 +695,17 @@ pub async fn persist_crawl_run(
                 summary,
                 recorded_at_unix_secs,
             })
-            .await
-            .map_err(PersistError::from)
+            .await?;
+        // Recovery state is removed only after the completed run is durable. A failure to
+        // clear it is safe to ignore: the next scan resumes from a stale frontier and
+        // re-acquires, which costs time but loses nothing.
+        if summary.coverage.complete
+            && !summary.budget_exhausted
+            && let Err(error) = store.clear_checkpoint(application).await
+        {
+            tracing::warn!(%error, application, "completed crawl recorded but its checkpoint was not cleared");
+        }
+        Ok(())
     };
     let bounded = match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, persistence).await,

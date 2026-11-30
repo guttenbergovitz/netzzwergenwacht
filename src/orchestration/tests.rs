@@ -110,6 +110,7 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
         analysis_totals: Vec::new(),
         page_diagnostics: Vec::new(),
         page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
     };
     persist_crawl_run(
         &db_path,
@@ -130,6 +131,7 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
 async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -220,8 +222,27 @@ async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
             .load_checkpoint(target.as_str())
             .await
             .unwrap()
+            .is_some(),
+        "a finished crawl must keep its checkpoint until the final run is recorded"
+    );
+
+    persist_crawl_run(
+        &default_evidence_db_path(Some(&dir)),
+        "scan-1700000002",
+        target.as_str(),
+        &resumed.summary,
+        1_700_000_002,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        store
+            .load_checkpoint(target.as_str())
+            .await
+            .unwrap()
             .is_none(),
-        "completed scan should clear checkpoint"
+        "recording the completed run should clear the checkpoint"
     );
 }
 

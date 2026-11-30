@@ -283,6 +283,7 @@ fn groups_fixes_by_component_signature_and_site_wide_scope() {
             },
         ],
         page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
     };
 
     let grouped = group_fixes_by_component(&summary);

@@ -327,6 +327,7 @@ fn audit_report_to_summary(
         }],
         analysis_totals,
         page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
         coverage: CrawlCoverage {
             discovered_urls: 1,
             fetched_urls: 1,

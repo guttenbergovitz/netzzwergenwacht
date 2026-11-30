@@ -659,6 +659,12 @@ pub struct CrawlSummary {
     /// Observed `ETag` / `Last-Modified` validators for conditional re-crawls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub page_validators: Vec<PageValidator>,
+    /// Failures to persist or clear crawl recovery state during this run.
+    ///
+    /// These are not budget exhaustion: the crawl itself may be complete, but it was not
+    /// fully resumable, and the report must say so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery_errors: Vec<String>,
 }
 
 /// Returns `true` when `resolved` stays within the same canonical origin as
