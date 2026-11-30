@@ -102,7 +102,6 @@ impl EvidenceStore {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) async fn insert_observations(
         &self,
         connection: &turso::Connection,
@@ -126,46 +125,7 @@ impl EvidenceStore {
                 .map_err(classify)?;
         }
 
-        for resource in &record.summary.resources {
-            let signals_json = resource
-                .content_signals
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok());
-            let content_hash_hex = resource.content_hash.map(|h| format!("{h:016x}"));
-            let image_width = resource.image_dimensions.map(|(w, _)| i64::from(w));
-            let image_height = resource.image_dimensions.map(|(_, h)| i64::from(h));
-            connection
-                .execute(
-                    "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
-                        byte_len, truncated, content_encoding, cache_control, etag_present,
-                        last_modified_present, error, content_signals_json, content_hash,
-                        sniffed_mime, image_width, image_height)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-                     ON CONFLICT(run_id, url) DO NOTHING",
-                    turso::params![
-                        record.run_id,
-                        resource.url.as_str(),
-                        resource_kind_label(resource.kind),
-                        resource_status_label(resource.status),
-                        resource.http_status.map(i64::from),
-                        resource.content_type.clone(),
-                        resource.byte_len.map(epoch),
-                        flag(resource.truncated),
-                        resource.content_encoding.clone(),
-                        resource.cache_control.clone(),
-                        resource.etag_present.map(i64::from),
-                        resource.last_modified_present.map(i64::from),
-                        resource.error.clone(),
-                        signals_json,
-                        content_hash_hex,
-                        resource.sniffed_mime.clone(),
-                        image_width,
-                        image_height,
-                    ],
-                )
-                .await
-                .map_err(classify)?;
-        }
+        insert_resources(connection, record.run_id, &record.summary.resources).await?;
 
         for issue in &record.summary.systemic_issues {
             connection
@@ -310,4 +270,53 @@ impl EvidenceStore {
         }
         Ok(())
     }
+}
+
+/// Inserts the resource observations of one run, ignoring rows already stored.
+async fn insert_resources(
+    connection: &turso::Connection,
+    run_id: &str,
+    resources: &[crate::discovery::ResourceObservation],
+) -> Result<(), WriteFailure> {
+    for resource in resources {
+        let signals_json = resource
+            .content_signals
+            .as_ref()
+            .and_then(|s| serde_json::to_string(s).ok());
+        let content_hash_hex = resource.content_hash.map(|h| format!("{h:016x}"));
+        let image_width = resource.image_dimensions.map(|(w, _)| i64::from(w));
+        let image_height = resource.image_dimensions.map(|(_, h)| i64::from(h));
+        connection
+            .execute(
+                "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
+                    byte_len, truncated, content_encoding, cache_control, etag_present,
+                    last_modified_present, error, content_signals_json, content_hash,
+                    sniffed_mime, image_width, image_height)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                 ON CONFLICT(run_id, url) DO NOTHING",
+                turso::params![
+                    run_id,
+                    resource.url.as_str(),
+                    resource_kind_label(resource.kind),
+                    resource_status_label(resource.status),
+                    resource.http_status.map(i64::from),
+                    resource.content_type.clone(),
+                    resource.byte_len.map(epoch),
+                    flag(resource.truncated),
+                    resource.content_encoding.clone(),
+                    resource.cache_control.clone(),
+                    resource.etag_present.map(i64::from),
+                    resource.last_modified_present.map(i64::from),
+                    resource.error.clone(),
+                    signals_json,
+                    content_hash_hex,
+                    resource.sniffed_mime.clone(),
+                    image_width,
+                    image_height,
+                ],
+            )
+            .await
+            .map_err(classify)?;
+    }
+    Ok(())
 }
