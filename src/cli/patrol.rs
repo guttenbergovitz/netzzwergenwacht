@@ -80,7 +80,7 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
         ),
         ..exec_budget
     };
-    let report = Box::pin(netzzwergenwacht::patrol::run_patrol_with_router(
+    let mut report = Box::pin(netzzwergenwacht::patrol::run_patrol_with_router(
         target,
         policy,
         exec_budget,
@@ -95,6 +95,7 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
         netzzwergenwacht::orchestration::persist_patrol_run(&store_path, &report, deadline).await
     {
         eprintln!("warning: patrol evidence was not retained: {err}");
+        report.store_error = Some(err.to_string());
     }
 
     match render_patrol(&report, format, audience) {
@@ -105,7 +106,8 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
         }
     }
 
-    if !report.execution_succeeded {
+    // A patrol whose evidence was lost cannot vouch for anything, quiet or not.
+    if !report.execution_succeeded || report.store_error.is_some() {
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
     } else if report.is_quiet_patrol {
         ExitCode::from(EXIT_OK)

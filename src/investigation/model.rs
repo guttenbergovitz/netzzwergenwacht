@@ -246,6 +246,11 @@ pub struct InvestigationReport {
     pub remediation_tasks: Vec<RemediationTask>,
     /// `KommandantZwerg` conclusion grounded in observed evidence.
     pub conclusion: String,
+    /// Why the run's evidence could not be retained in the evidence store, if it was not.
+    ///
+    /// Set by the caller after persistence; a run whose evidence was lost fails acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_error: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -249,6 +249,11 @@ pub struct PatrolReport {
     /// Non-empty when persisting updated [`ApplicationMemory`] failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_save_error: Option<String>,
+    /// Why the run's evidence could not be retained in the evidence store, if it was not.
+    ///
+    /// Set by the caller after persistence; a run whose evidence was lost fails acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_error: Option<String>,
 }
 
 fn extract_first_url_from_summary(summary: &str) -> Option<String> {

@@ -389,6 +389,10 @@ pub fn evaluate_policy_at(
         now_unix_secs,
     );
 
+    if let Some(err) = &report.store_error {
+        execution_error = true;
+        violations.push(format!("evidence persistence failed: {err}"));
+    }
     if matches!(report.http, CollectorOutcome::Failed { .. }) {
         execution_error = true;
         violations.push("HTTP collection failed".to_owned());

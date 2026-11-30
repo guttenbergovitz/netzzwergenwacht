@@ -548,3 +548,44 @@ fn assert_markdown_report(
     assert!(markdown.contains("**Evidence references:**"));
     assert!(!markdown.contains("more page finding(s) omitted"));
 }
+
+/// `check` fails acceptance, like `scan`, when its evidence cannot be retained, and says why
+/// in the JSON report.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn check_fails_when_its_evidence_cannot_be_retained() {
+    let address = spawn_gate_fixture().await;
+    let tmp = std::env::temp_dir().join(format!(
+        "nzw-cli-check-store-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    // `check` stores evidence under `.nzw/evidence` in its working directory; a file in the
+    // way makes the store impossible to open.
+    std::fs::write(tmp.join(".nzw"), "not a directory").unwrap();
+    let output = Command::new(nzw_bin())
+        .current_dir(&tmp)
+        .args([
+            "check",
+            &format!("http://{address}/"),
+            "--allow-private",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("run nzw check");
+    let report: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("check should still emit its report");
+    assert!(
+        report["store_error"].is_string(),
+        "the report must say the evidence was not retained: {report}"
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "lost evidence must fail as an execution error"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -72,6 +72,7 @@ pub async fn sample_browser_on_crawl(
                 summary: crate::analysis::AuditSummary::default(),
                 rendered_history: None,
                 ai_synthesis: None,
+                store_error: None,
             },
         ));
     }

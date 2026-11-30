@@ -133,7 +133,8 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
     )
     .await
     {
-        eprintln!("warning: check evidence was not retained: {err}");
+        // Recorded on the report so JSON consumers see it and the policy gate fails on it.
+        report.store_error = Some(err.to_string());
     }
 
     if let Some(history_path) = history

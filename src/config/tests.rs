@@ -220,3 +220,44 @@ fn waivers_suppress_findings_until_expiry_and_coverage_gates_enforce_completenes
             .any(|v| v.contains("max_skipped_checks"))
     );
 }
+
+#[test]
+fn lost_evidence_is_an_execution_error() {
+    let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+    let snapshot = crate::domain::EvidenceSnapshot {
+        target,
+        captured_at_unix_secs: 0,
+        http: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        tls: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        browser: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        lighthouse: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        axe: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        external_links: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        user_agent_comparisons: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+    };
+    let mut report = crate::analysis::run_all(&snapshot);
+    report.store_error = Some("disk full".to_owned());
+    let eval = evaluate_policy_at(&report, &PolicyConfig::default(), 0);
+    assert_eq!(eval.outcome, AcceptanceOutcome::Error);
+    assert!(
+        eval.violations
+            .iter()
+            .any(|v| v == "evidence persistence failed: disk full"),
+        "{:?}",
+        eval.violations
+    );
+}

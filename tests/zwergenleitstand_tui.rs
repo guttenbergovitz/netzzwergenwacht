@@ -229,6 +229,7 @@ fn operational_performance_handles_thousand_findings_and_rapid_events_under_budg
             unavailable_checks: 0,
         },
         ai_synthesis: None,
+        store_error: None,
     };
 
     let resources = (0..120_u64)
@@ -442,6 +443,7 @@ fn terminal_security_strips_hostile_escape_sequences_and_redacts_secrets_in_buff
             unavailable_checks: 0,
         },
         ai_synthesis: None,
+        store_error: None,
     };
 
     let mut state = AppState::new(ThemeMode::StandardDark, GlyphSet::Unicode);

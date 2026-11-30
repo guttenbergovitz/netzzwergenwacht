@@ -1004,6 +1004,7 @@ impl<'a> PatrolRun<'a> {
             is_quiet_patrol,
             memory_load_error: self.memory_load_error,
             memory_save_error,
+            store_error: None,
         };
         if let Some(dir) = self.memory_dir
             && report.memory_save_error.is_none()

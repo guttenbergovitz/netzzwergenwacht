@@ -12,7 +12,16 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Breaking Changes
+
+- `check`, `patrol` and `investigate` now fail with exit code 2 when their evidence cannot be written to the evidence store, as `scan` already did. The JSON reports (`AuditReport`, `PatrolReport`, `InvestigationReport`) carry the reason in a new optional `store_error` field, and the `check` policy gate lists it as a violation. Previously the failure was silently ignored.
+
 ### Fixed
+
+- A scan that reached its audit deadline no longer risks losing everything it collected: the crawl bounds its own checkpoint I/O and origin probes, so it is no longer wrapped in a timeout that replaced the result with an empty summary. Origin probes previously ignored elapsed time and could keep a 300 ms scan running for about two seconds. `coverage.deadline_reached` states when coverage is partial because of the deadline.
+- `check`, `patrol` and `investigate` bound evidence persistence by the audit deadline, with a small finalisation reserve inside it.
+- Cancelling an external instrument (for example on the audit deadline) kills its whole process group, so grandchildren such as a browser no longer outlive the audit.
+- A completed crawl keeps its checkpoint until its final run has been recorded, so an interruption between the two steps can no longer lose both. Checkpoint read and write failures are reported as recovery errors instead of budget exhaustion.
 
 - Evidence store run listings break same-second ties by insertion order. Previously a partial scan and its resumption recorded in the same second could be listed in random order, so "latest run" could return the partial run.
 

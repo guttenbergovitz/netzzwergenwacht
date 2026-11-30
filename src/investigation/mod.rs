@@ -729,6 +729,7 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         release_readiness,
         remediation_tasks,
         conclusion,
+        store_error: None,
     }
 }
 

@@ -348,6 +348,7 @@ mod tests {
             }],
             summary: AuditSummary::default(),
             ai_synthesis: None,
+            store_error: None,
         }
     }
 

@@ -134,6 +134,11 @@ pub struct AuditReport {
     /// Optional non-authoritative AI synthesis attached when `--ai` is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_synthesis: Option<crate::intelligence::AiSynthesis>,
+    /// Why the run's evidence could not be retained in the evidence store, if it was not.
+    ///
+    /// Set by the caller after persistence; a run whose evidence was lost fails acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_error: Option<String>,
 }
 
 /// Runs all Phase 1 deterministic Zwerg analysers against `snapshot`.
@@ -345,6 +350,7 @@ pub fn run_all_with_events_and_probes(
         analysers,
         summary,
         ai_synthesis: None,
+        store_error: None,
     }
 }
 

@@ -1353,6 +1353,7 @@ fn patrol_catalog_persists_and_answers_queries() {
         is_quiet_patrol: false,
         memory_load_error: None,
         memory_save_error: None,
+        store_error: None,
     };
     let app_id = ApplicationId::from_origin(&Origin::from_target(&target));
     record_patrol_run(&dir, &app_id, &report).expect("record patrol run");

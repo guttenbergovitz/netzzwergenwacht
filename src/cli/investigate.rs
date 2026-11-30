@@ -137,7 +137,7 @@ pub(crate) async fn run_investigate(
             .saturating_sub(netzzwergenwacht::orchestration::finalisation_headroom(
                 budget.max_duration,
             ));
-    let report = netzzwergenwacht::investigation::run_investigation(
+    let mut report = netzzwergenwacht::investigation::run_investigation(
         target, objective, policy, budget, backend, &llm,
     )
     .await;
@@ -147,6 +147,7 @@ pub(crate) async fn run_investigate(
             .await
     {
         eprintln!("warning: investigation evidence was not retained: {err}");
+        report.store_error = Some(err.to_string());
     }
 
     match format {
@@ -187,6 +188,10 @@ pub(crate) async fn run_investigate(
         | OutputFormat::Llms => {
             println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
         }
+    }
+    // An investigation whose evidence was lost cannot vouch for its conclusion.
+    if report.store_error.is_some() {
+        return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
     }
     match report.state {
         netzzwergenwacht::investigation::InvestigationState::Failed
