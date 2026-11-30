@@ -9,21 +9,11 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, Wrap};
 
 use super::window_start;
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let vertical = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(10), Constraint::Length(7)])
-        .split(area);
-
-    let top_cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
-        .split(vertical[0]);
-
+/// Windowed table of hypotheses with the selection marked.
+fn hypothesis_table(state: &AppState, height: u16) -> Table<'_> {
     let header =
         Row::new(vec!["ID", "Status", "Originating Rule", "Tool"]).style(state.theme.title_style());
-    let window_size = usize::from(top_cols[0].height.saturating_sub(4)).max(1);
+    let window_size = usize::from(height.saturating_sub(4)).max(1);
     let start = window_start(state.selected_hypothesis_index, window_size);
     let rows: Vec<Row<'_>> = state
         .hypotheses
@@ -59,7 +49,7 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
         })
         .collect();
 
-    let table = Table::new(
+    Table::new(
         rows,
         [
             Constraint::Length(10),
@@ -77,10 +67,12 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
             ))
             .borders(Borders::ALL)
             .border_style(state.theme.border_style(true)),
-    );
-    frame.render_widget(table, top_cols[0]);
+    )
+}
 
-    let detail_lines = if let Some(h) = state.hypotheses.get(state.selected_hypothesis_index) {
+/// Detail of the selected hypothesis. The explanation is labelled as inferred, never as fact.
+fn hypothesis_detail_lines(state: &AppState) -> Vec<Line<'_>> {
+    if let Some(h) = state.hypotheses.get(state.selected_hypothesis_index) {
         let mut lines = vec![
             Line::from(format!(" Hypothesis: {} [{:?}]", h.id, h.status)),
             Line::from(format!(
@@ -121,19 +113,11 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
             " No agentic hypotheses recorded. Select Agentic Investigation mode in Launcher to run KommandantZwerg.",
             state.theme.muted_style(),
         ))]
-    };
+    }
+}
 
-    let detail_block = Block::default()
-        .title(" SELECTED HYPOTHESIS & EVIDENCE EVALUATION ")
-        .borders(Borders::ALL)
-        .border_style(state.theme.border_style(false));
-    frame.render_widget(
-        Paragraph::new(detail_lines)
-            .block(detail_block)
-            .wrap(Wrap { trim: false }),
-        top_cols[1],
-    );
-
+/// The four most recent tool invocations and the investigation conclusion.
+fn tool_trace_lines(state: &AppState) -> Vec<Line<'_>> {
     let mut tool_lines: Vec<Line<'_>> = state
         .tool_trace
         .iter()
@@ -160,11 +144,41 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
             state.theme.muted_style(),
         )));
     }
+    tool_lines
+}
+
+pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let vertical = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(10), Constraint::Length(7)])
+        .split(area);
+
+    let top_cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(52), Constraint::Percentage(48)])
+        .split(vertical[0]);
+
+    frame.render_widget(hypothesis_table(state, top_cols[0].height), top_cols[0]);
+
+    let detail_block = Block::default()
+        .title(" SELECTED HYPOTHESIS & EVIDENCE EVALUATION ")
+        .borders(Borders::ALL)
+        .border_style(state.theme.border_style(false));
+    frame.render_widget(
+        Paragraph::new(hypothesis_detail_lines(state))
+            .block(detail_block)
+            .wrap(Wrap { trim: false }),
+        top_cols[1],
+    );
+
     let tool_block = Block::default()
         .title(" TOOL EXECUTION TRACE & CONCLUSION ")
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
-    frame.render_widget(Paragraph::new(tool_lines).block(tool_block), vertical[1]);
+    frame.render_widget(
+        Paragraph::new(tool_trace_lines(state)).block(tool_block),
+        vertical[1],
+    );
 }
 
 pub(super) fn render_topology(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
