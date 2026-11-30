@@ -387,7 +387,7 @@ fn search_input_edits_the_query_and_enter_closes_the_bar() {
     reduce(&mut state, AppAction::User(UserAction::InputBackspace));
     assert_eq!(state.finding_filter.search_query, "c");
     reduce(&mut state, AppAction::User(UserAction::InputClear));
-    assert!(state.finding_filter.search_query.is_empty());
+    assert_eq!(state.finding_filter.search_query, "");
 
     reduce(&mut state, AppAction::User(UserAction::Activate));
     assert!(!state.search_focused);
@@ -414,7 +414,7 @@ fn left_and_right_move_evidence_categories_but_views_elsewhere() {
 fn saving_without_a_report_explains_instead_of_requesting_a_write() {
     let mut state = workbench();
     let effects = reduce(&mut state, AppAction::User(UserAction::SaveCurrentReport));
-    assert!(effects.is_empty());
+    assert_eq!(effects, Vec::<AppEffect>::new());
     assert!(
         state
             .status_message

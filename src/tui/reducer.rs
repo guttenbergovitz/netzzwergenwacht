@@ -972,7 +972,6 @@ fn step_index(current: usize, len: usize, delta: isize) -> usize {
     usize::try_from(next).unwrap_or(0)
 }
 
-#[allow(clippy::too_many_lines)]
 fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
     state.system_metrics.total_events_received += 1;
     state.system_metrics.dropped_progress_events = event.dropped_progress_events;
@@ -985,6 +984,53 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
     state.active_run_id = Some(event.run_id.0);
 
     match event.payload {
+        payload @ (DiagnosticEventPayload::RunStarted { .. }
+        | DiagnosticEventPayload::RunCompleted { .. }
+        | DiagnosticEventPayload::RunPartiallyCompleted { .. }
+        | DiagnosticEventPayload::RunFailed { .. }
+        | DiagnosticEventPayload::RunCancelled { .. }) => reduce_run_event(state, payload),
+        payload @ (DiagnosticEventPayload::TargetDiscovered { .. }
+        | DiagnosticEventPayload::CollectionStarted { .. }
+        | DiagnosticEventPayload::CollectionProgress { .. }
+        | DiagnosticEventPayload::CollectionCompleted { .. }
+        | DiagnosticEventPayload::CollectionFailed { .. }
+        | DiagnosticEventPayload::CollectionSkipped { .. }) => {
+            reduce_collection_event(state, payload);
+        }
+        payload @ (DiagnosticEventPayload::AnalysisStarted { .. }
+        | DiagnosticEventPayload::AnalysisCompleted { .. }
+        | DiagnosticEventPayload::FindingRecorded { .. }) => reduce_analysis_event(state, payload),
+        payload @ (DiagnosticEventPayload::SpecialistActivated { .. }
+        | DiagnosticEventPayload::HypothesisProposed { .. }
+        | DiagnosticEventPayload::HypothesisEvaluated { .. }) => {
+            reduce_agent_event(state, payload);
+        }
+        payload @ (DiagnosticEventPayload::ToolRequested { .. }
+        | DiagnosticEventPayload::ToolAuthorised { .. }
+        | DiagnosticEventPayload::ToolRejected { .. }
+        | DiagnosticEventPayload::ToolCompleted { .. }) => reduce_tool_event(state, payload),
+        DiagnosticEventPayload::BudgetUpdated {
+            llm_turns_used,
+            max_llm_turns,
+            tool_calls_used,
+            max_tool_calls,
+            elapsed_ms,
+        } => {
+            state.system_metrics.llm_turns_used = llm_turns_used;
+            state.system_metrics.max_llm_turns = max_llm_turns;
+            state.system_metrics.tool_calls_used = tool_calls_used;
+            state.system_metrics.max_tool_calls = max_tool_calls;
+            state.system_metrics.elapsed_ms = elapsed_ms;
+        }
+        DiagnosticEventPayload::Warning { message } => {
+            state.push_activity(&format!("WARN: {message}"));
+        }
+    }
+}
+
+/// Run lifecycle events.
+fn reduce_run_event(state: &mut AppState, payload: DiagnosticEventPayload) {
+    match payload {
         DiagnosticEventPayload::RunStarted { mode, target } => {
             state.run_mode = mode;
             state.target_url = sanitize_url_for_display(&target, 120);
@@ -1006,6 +1052,13 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
             state.lifecycle = RunLifecycleState::Cancelled;
             state.push_activity(&format!("Run cancelled: {reason}"));
         }
+        _ => {}
+    }
+}
+
+/// Target discovery and collector progress events.
+fn reduce_collection_event(state: &mut AppState, payload: DiagnosticEventPayload) {
+    match payload {
         DiagnosticEventPayload::TargetDiscovered {
             url,
             depth,
@@ -1089,6 +1142,13 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
         DiagnosticEventPayload::CollectionSkipped { collector, reason } => {
             set_collector_status(state, collector, OperationalStatus::Skipped, &reason);
         }
+        _ => {}
+    }
+}
+
+/// Analyser progress and finding events.
+fn reduce_analysis_event(state: &mut AppState, payload: DiagnosticEventPayload) {
+    match payload {
         DiagnosticEventPayload::AnalysisStarted { dwarf } => {
             if let Some(row) = state.brigade_rows.iter_mut().find(|r| r.dwarf_id == dwarf) {
                 row.status = OperationalStatus::Running;
@@ -1145,6 +1205,13 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
                 rule_id
             ));
         }
+        _ => {}
+    }
+}
+
+/// Specialist and hypothesis events from the agentic investigation.
+fn reduce_agent_event(state: &mut AppState, payload: DiagnosticEventPayload) {
+    match payload {
         DiagnosticEventPayload::SpecialistActivated { dwarf, focus } => {
             if let Some(row) = state.brigade_rows.iter_mut().find(|r| r.dwarf_id == dwarf) {
                 row.status = OperationalStatus::Running;
@@ -1206,6 +1273,13 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
             }
             state.push_activity(&format!("Hypothesis {hypothesis_id} evaluated: {status}"));
         }
+        _ => {}
+    }
+}
+
+/// Tool request, authorisation and completion events from the agentic investigation.
+fn reduce_tool_event(state: &mut AppState, payload: DiagnosticEventPayload) {
+    match payload {
         DiagnosticEventPayload::ToolRequested { tool_id } => {
             state.tool_trace.push(ToolActivityRow {
                 tool_id: sanitize_line(&tool_id, 64),
@@ -1260,22 +1334,7 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
                 if succeeded { "completed" } else { "failed" }
             ));
         }
-        DiagnosticEventPayload::BudgetUpdated {
-            llm_turns_used,
-            max_llm_turns,
-            tool_calls_used,
-            max_tool_calls,
-            elapsed_ms,
-        } => {
-            state.system_metrics.llm_turns_used = llm_turns_used;
-            state.system_metrics.max_llm_turns = max_llm_turns;
-            state.system_metrics.tool_calls_used = tool_calls_used;
-            state.system_metrics.max_tool_calls = max_tool_calls;
-            state.system_metrics.elapsed_ms = elapsed_ms;
-        }
-        DiagnosticEventPayload::Warning { message } => {
-            state.push_activity(&format!("WARN: {message}"));
-        }
+        _ => {}
     }
 }
 
