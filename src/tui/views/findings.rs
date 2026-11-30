@@ -10,22 +10,10 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, Wrap};
 
 use super::evidence::lines::push_cargo_diagnostic_lines;
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn render_findings(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let cols = if area.width >= 100 {
-        Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
-            .split(area)
-    } else {
-        Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
-            .split(area)
-    };
-
+/// Windowed findings table keeping the selected row visible.
+fn findings_table(state: &AppState, height: u16) -> Table<'_> {
     let total_visible = state.visible_finding_indices.len();
-    let window_size = usize::from(cols[0].height.saturating_sub(4)).max(1);
+    let window_size = usize::from(height.saturating_sub(4)).max(1);
     let window_start = if state.selected_finding_pos >= window_size {
         state.selected_finding_pos + 1 - window_size
     } else {
@@ -73,7 +61,8 @@ pub(super) fn render_findings(frame: &mut Frame<'_>, area: Rect, state: &AppStat
         state.finding_filter.severity_label(),
         state.finding_filter.dwarf_label(),
     );
-    let table = Table::new(
+
+    Table::new(
         rows,
         [
             Constraint::Length(9),
@@ -88,10 +77,12 @@ pub(super) fn render_findings(frame: &mut Frame<'_>, area: Rect, state: &AppStat
             .title(title)
             .borders(Borders::ALL)
             .border_style(state.theme.border_style(true)),
-    );
-    frame.render_widget(table, cols[0]);
+    )
+}
 
-    let detail_lines = if let Some(finding) = state.selected_finding() {
+/// Detail of the selected finding with its evidence references and remediation.
+fn finding_detail_lines(state: &AppState) -> Vec<Line<'_>> {
+    if let Some(finding) = state.selected_finding() {
         let mut lines = vec![
             Line::from(vec![
                 Span::styled(
@@ -144,14 +135,30 @@ pub(super) fn render_findings(frame: &mut Frame<'_>, area: Rect, state: &AppStat
             " No finding selected.",
             state.theme.muted_style(),
         ))]
+    }
+}
+
+pub(super) fn render_findings(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let cols = if area.width >= 100 {
+        Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area)
+    } else {
+        Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area)
     };
+
+    frame.render_widget(findings_table(state, cols[0].height), cols[0]);
 
     let detail_block = Block::default()
         .title(" FINDING DETAILS ([ / ] scroll) ")
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
     frame.render_widget(
-        Paragraph::new(detail_lines)
+        Paragraph::new(finding_detail_lines(state))
             .block(detail_block)
             .scroll((state.finding_detail_scroll, 0))
             .wrap(Wrap { trim: false }),
