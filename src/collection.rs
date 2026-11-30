@@ -938,7 +938,47 @@ async fn handle_http_send_error(
     })
 }
 
-#[allow(clippy::too_many_lines)]
+/// Validates one redirect and records the hop, returning the next target.
+///
+/// The hop limit, the `Location` header and the destination policy are all checked here, so a
+/// redirect can never lead the collector somewhere the original target could not go.
+fn follow_redirect(
+    response: &reqwest::Response,
+    current_target: &AuditTarget,
+    redirect_chain: &mut Vec<RedirectHop>,
+    budget: &ExecutionBudget,
+    policy: TargetPolicy,
+) -> Result<AuditTarget, Box<FailedHttpAttempt>> {
+    let status = response.status();
+    if redirect_chain.len() >= budget.max_redirects {
+        return Err(Box::<FailedHttpAttempt>::from(format!(
+            "exceeded maximum redirect limit of {}",
+            budget.max_redirects
+        )));
+    }
+
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            Box::<FailedHttpAttempt>::from(format!(
+                "redirect status {status} missing valid Location header"
+            ))
+        })?;
+
+    let next_url = resolve_redirect_url(current_target.as_str(), location)?;
+    let next_target = AuditTarget::parse(next_url.as_str(), policy)
+        .map_err(|e| Box::<FailedHttpAttempt>::from(format!("redirect target rejected: {e}")))?;
+
+    redirect_chain.push(RedirectHop {
+        from_url: current_target.as_str().to_owned(),
+        status_code: status.as_u16(),
+        to_url: next_target.as_str().to_owned(),
+    });
+    Ok(next_target)
+}
+
 async fn execute_bounded_get(
     initial_target: &AuditTarget,
     budget: &ExecutionBudget,
@@ -988,35 +1028,13 @@ async fn execute_bounded_get(
 
         let status = response.status();
         if is_redirect_status(status) {
-            if redirect_chain.len() >= budget.max_redirects {
-                return Err(Box::<FailedHttpAttempt>::from(format!(
-                    "exceeded maximum redirect limit of {}",
-                    budget.max_redirects
-                )));
-            }
-
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| {
-                    Box::<FailedHttpAttempt>::from(format!(
-                        "redirect status {status} missing valid Location header"
-                    ))
-                })?;
-
-            let next_url = resolve_redirect_url(current_target.as_str(), location)?;
-            let next_target = AuditTarget::parse(next_url.as_str(), policy).map_err(|e| {
-                Box::<FailedHttpAttempt>::from(format!("redirect target rejected: {e}"))
-            })?;
-
-            redirect_chain.push(RedirectHop {
-                from_url: current_target.as_str().to_owned(),
-                status_code: status.as_u16(),
-                to_url: next_target.as_str().to_owned(),
-            });
-
-            current_target = next_target;
+            current_target = follow_redirect(
+                &response,
+                &current_target,
+                &mut redirect_chain,
+                budget,
+                policy,
+            )?;
             continue;
         }
 
