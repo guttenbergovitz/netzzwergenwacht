@@ -5,6 +5,7 @@
 //! tracks explicit [`PageCrawlStatus`] for every discovered URL, and clusters
 //! recurring findings across pages into [`SystemicIssue`]s.
 
+pub mod canonical;
 mod crawl;
 mod fixes;
 pub mod frontier;

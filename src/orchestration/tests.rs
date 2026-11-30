@@ -395,18 +395,13 @@ async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
         "warm scan must reuse persisted evidence: {:?}",
         warm.summary.coverage
     );
-    let cold_urls: Vec<&str> = cold.summary.pages.iter().map(|p| p.url.as_str()).collect();
-    let warm_urls: Vec<&str> = warm.summary.pages.iter().map(|p| p.url.as_str()).collect();
-    assert_eq!(cold_urls, warm_urls);
-    assert_eq!(
-        cold.summary.page_diagnostics.len(),
-        warm.summary.page_diagnostics.len()
+    let differences = crate::discovery::canonical::CanonicalCrawl::of(&cold.summary).differences(
+        &crate::discovery::canonical::CanonicalCrawl::of(&warm.summary),
     );
-    assert_eq!(cold.summary.page_resources, warm.summary.page_resources);
-    assert_eq!(cold.summary.resources.len(), warm.summary.resources.len());
-    assert_eq!(
-        cold.summary.systemic_issues.len(),
-        warm.summary.systemic_issues.len()
+    assert!(
+        differences.is_empty(),
+        "warm scan must reach the same diagnosis as the cold scan:\n{}",
+        differences.join("\n")
     );
 }
 
