@@ -911,7 +911,6 @@ fn build_run_router(
 ///
 /// Returns an error string if target resolution, mandatory execution steps fail, or
 /// the operator cancels the run.
-#[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)]
 pub async fn execute_diagnostic_run_cancellable(
     spec: RunLaunchSpec,
@@ -935,47 +934,16 @@ pub async fn execute_diagnostic_run_cancellable(
         },
     );
 
+    let ctx = RunContext {
+        start,
+        target_str: &target_str,
+        policy,
+        sink: &sink,
+        cancel: &cancel,
+    };
     match spec.mode {
         DiagnosticRunMode::DeterministicCheck | DiagnosticRunMode::OfflineExploration => {
-            if *cancel.borrow() {
-                return Err(TuiError::Cancelled {
-                    stage: "acquisition",
-                });
-            }
-            let snapshot =
-                collect_snapshot_with_events(&target, &spec, &budget, policy, &sink).await;
-
-            if *cancel.borrow() {
-                return Err(TuiError::Cancelled { stage: "analysis" });
-            }
-            let report = analysis::run_all_with_events(&snapshot, &sink);
-            let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let total_findings = report.summary.critical_findings
-                + report.summary.high_findings
-                + report.summary.medium_findings
-                + report.summary.low_findings
-                + report.summary.info_findings;
-            sink.emit(
-                EventContext::new().with_target(&target_str),
-                DiagnosticEventPayload::RunCompleted {
-                    summary: format!(
-                        "Completed deterministic check with {total_findings} findings in {elapsed_ms} ms"
-                    ),
-                },
-            );
-
-            Ok(DiagnosticArtefacts {
-                target: target_str,
-                mode: DiagnosticRunMode::DeterministicCheck,
-                snapshot: Some(snapshot),
-                audit_report: Some(report),
-                investigation_report: None,
-                patrol_report: None,
-                crawl_summary: None,
-                history_reports: Vec::new(),
-                regression_report: None,
-                elapsed_ms,
-            })
+            run_deterministic_check(&ctx, &target, &spec, budget).await
         }
         DiagnosticRunMode::ReconnaissanceCrawl => {
             let request = CrawlRequest {
@@ -991,141 +959,239 @@ pub async fn execute_diagnostic_run_cancellable(
             Box::pin(run_reconnaissance_crawl(request, start, &cancel, &sink)).await
         }
         DiagnosticRunMode::AgenticInvestigation => {
-            if *cancel.borrow() {
-                return Err(TuiError::Cancelled {
-                    stage: "investigation",
-                });
-            }
-            if router
-                .resolve_for_dwarf(crate::brigade::DwarfId::Kommandant)
-                .is_none()
-            {
-                return Err(TuiError::NoInvestigationModel);
-            }
-            let backend = Arc::new(LiveDiagnosticBackend);
-            let inv_budget = InvestigationBudget::default();
-            let inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
-                target,
-                objective,
-                policy,
-                inv_budget,
-                backend,
-                router.as_ref(),
-                Vec::new(),
-                &sink,
-            ))
-            .await;
-
-            let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            Ok(DiagnosticArtefacts {
-                target: target_str,
-                mode: DiagnosticRunMode::AgenticInvestigation,
-                snapshot: inv_report.snapshot.clone(),
-                audit_report: inv_report.initial_report.clone(),
-                investigation_report: Some(inv_report),
-                patrol_report: None,
-                crawl_summary: None,
-                history_reports: Vec::new(),
-                regression_report: None,
-                elapsed_ms,
-            })
+            run_agentic_investigation(&ctx, target, objective, router.as_ref()).await
         }
         DiagnosticRunMode::AutonomousPatrol => {
-            if *cancel.borrow() {
-                return Err(TuiError::Cancelled { stage: "patrol" });
-            }
-            sink.emit(
-                EventContext::new()
-                    .with_target(&target_str)
-                    .with_collector(CollectorId::Http),
-                DiagnosticEventPayload::CollectionStarted {
-                    collector: CollectorId::Http,
-                },
-            );
-            let patrol_budget = PatrolBudget {
-                enable_level2: spec.enable_browser,
-                ..PatrolBudget::default()
-            };
-            let backend: Arc<dyn investigation::DiagnosticBackend> =
-                Arc::new(LiveDiagnosticBackend);
-            let patrol_report = Box::pin(patrol::run_patrol_with_router(
-                target,
-                policy,
-                budget,
-                patrol_budget,
-                Some(memory_dir),
-                None,
-                backend,
-            ))
-            .await;
-
-            for limitation in [
-                patrol_report.memory_load_error.as_deref(),
-                patrol_report.memory_save_error.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                sink.emit(
-                    EventContext::new().with_target(&target_str),
-                    DiagnosticEventPayload::Warning {
-                        message: format!("patrol memory unavailable: {limitation}"),
-                    },
-                );
-            }
-
-            for url in &patrol_report.application_map.discovered_urls {
-                sink.emit(
-                    EventContext::new()
-                        .with_target(&target_str)
-                        .with_page(url.as_str()),
-                    DiagnosticEventPayload::TargetDiscovered {
-                        url: url.clone(),
-                        source: String::from("patrol"),
-                        depth: 0,
-                        status: String::from("completed"),
-                    },
-                );
-            }
-
-            let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-            let first_inv = patrol_report.investigation.clone();
-            let first_audit = first_inv
-                .as_ref()
-                .and_then(|inv| inv.initial_report.clone());
-            let total_findings = first_audit
-                .as_ref()
-                .map_or(patrol_report.anomalies.len(), |r| {
-                    r.summary.critical_findings
-                        + r.summary.high_findings
-                        + r.summary.medium_findings
-                        + r.summary.low_findings
-                        + r.summary.info_findings
-                });
-
-            sink.emit(
-                EventContext::new().with_target(&target_str),
-                DiagnosticEventPayload::RunCompleted {
-                    summary: format!(
-                        "Completed autonomous patrol with {total_findings} findings in {elapsed_ms} ms"
-                    ),
-                },
-            );
-
-            Ok(DiagnosticArtefacts {
-                target: target_str,
-                mode: DiagnosticRunMode::AutonomousPatrol,
-                snapshot: None,
-                audit_report: first_audit,
-                investigation_report: first_inv,
-                patrol_report: Some(patrol_report),
-                crawl_summary: None,
-                history_reports: Vec::new(),
-                regression_report: None,
-                elapsed_ms,
-            })
+            run_autonomous_patrol(&ctx, target, &spec, budget, memory_dir).await
         }
     }
+}
+
+/// What every run mode shares: timing, identity, policy, event sink and cancellation.
+#[derive(Clone, Copy)]
+struct RunContext<'a> {
+    start: Instant,
+    target_str: &'a str,
+    policy: TargetPolicy,
+    sink: &'a DiagnosticEventSink,
+    cancel: &'a watch::Receiver<bool>,
+}
+
+/// One deterministic acquisition and analysis pass, cancellable between the two stages.
+async fn run_deterministic_check(
+    ctx: &RunContext<'_>,
+    target: &AuditTarget,
+    spec: &RunLaunchSpec,
+    budget: ExecutionBudget,
+) -> Result<DiagnosticArtefacts, TuiError> {
+    let RunContext {
+        start,
+        target_str,
+        policy,
+        sink,
+        cancel,
+    } = *ctx;
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled {
+            stage: "acquisition",
+        });
+    }
+    let snapshot = collect_snapshot_with_events(target, spec, &budget, policy, sink).await;
+
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled { stage: "analysis" });
+    }
+    let report = analysis::run_all_with_events(&snapshot, sink);
+    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let total_findings = report.summary.critical_findings
+        + report.summary.high_findings
+        + report.summary.medium_findings
+        + report.summary.low_findings
+        + report.summary.info_findings;
+    sink.emit(
+        EventContext::new().with_target(target_str),
+        DiagnosticEventPayload::RunCompleted {
+            summary: format!(
+                "Completed deterministic check with {total_findings} findings in {elapsed_ms} ms"
+            ),
+        },
+    );
+
+    Ok(DiagnosticArtefacts {
+        target: target_str.to_owned(),
+        mode: DiagnosticRunMode::DeterministicCheck,
+        snapshot: Some(snapshot),
+        audit_report: Some(report),
+        investigation_report: None,
+        patrol_report: None,
+        crawl_summary: None,
+        history_reports: Vec::new(),
+        regression_report: None,
+        elapsed_ms,
+    })
+}
+
+/// `KommandantZwerg` investigation; refuses to start without a configured model.
+async fn run_agentic_investigation(
+    ctx: &RunContext<'_>,
+    target: AuditTarget,
+    objective: String,
+    router: &dyn crate::intelligence::ProviderRouter,
+) -> Result<DiagnosticArtefacts, TuiError> {
+    let RunContext {
+        start,
+        target_str,
+        policy,
+        sink,
+        cancel,
+    } = *ctx;
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled {
+            stage: "investigation",
+        });
+    }
+    if router
+        .resolve_for_dwarf(crate::brigade::DwarfId::Kommandant)
+        .is_none()
+    {
+        return Err(TuiError::NoInvestigationModel);
+    }
+    let backend = Arc::new(LiveDiagnosticBackend);
+    let inv_budget = InvestigationBudget::default();
+    let inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
+        target,
+        objective,
+        policy,
+        inv_budget,
+        backend,
+        router,
+        Vec::new(),
+        sink,
+    ))
+    .await;
+
+    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    Ok(DiagnosticArtefacts {
+        target: target_str.to_owned(),
+        mode: DiagnosticRunMode::AgenticInvestigation,
+        snapshot: inv_report.snapshot.clone(),
+        audit_report: inv_report.initial_report.clone(),
+        investigation_report: Some(inv_report),
+        patrol_report: None,
+        crawl_summary: None,
+        history_reports: Vec::new(),
+        regression_report: None,
+        elapsed_ms,
+    })
+}
+
+/// Autonomous patrol with institutional memory in `memory_dir`.
+async fn run_autonomous_patrol(
+    ctx: &RunContext<'_>,
+    target: AuditTarget,
+    spec: &RunLaunchSpec,
+    budget: ExecutionBudget,
+    memory_dir: &Path,
+) -> Result<DiagnosticArtefacts, TuiError> {
+    let RunContext {
+        start,
+        target_str,
+        policy,
+        sink,
+        cancel,
+    } = *ctx;
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled { stage: "patrol" });
+    }
+    sink.emit(
+        EventContext::new()
+            .with_target(target_str)
+            .with_collector(CollectorId::Http),
+        DiagnosticEventPayload::CollectionStarted {
+            collector: CollectorId::Http,
+        },
+    );
+    let patrol_budget = PatrolBudget {
+        enable_level2: spec.enable_browser,
+        ..PatrolBudget::default()
+    };
+    let backend: Arc<dyn investigation::DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
+    let patrol_report = Box::pin(patrol::run_patrol_with_router(
+        target,
+        policy,
+        budget,
+        patrol_budget,
+        Some(memory_dir),
+        None,
+        backend,
+    ))
+    .await;
+
+    for limitation in [
+        patrol_report.memory_load_error.as_deref(),
+        patrol_report.memory_save_error.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        sink.emit(
+            EventContext::new().with_target(target_str),
+            DiagnosticEventPayload::Warning {
+                message: format!("patrol memory unavailable: {limitation}"),
+            },
+        );
+    }
+
+    for url in &patrol_report.application_map.discovered_urls {
+        sink.emit(
+            EventContext::new()
+                .with_target(target_str)
+                .with_page(url.as_str()),
+            DiagnosticEventPayload::TargetDiscovered {
+                url: url.clone(),
+                source: String::from("patrol"),
+                depth: 0,
+                status: String::from("completed"),
+            },
+        );
+    }
+
+    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let first_inv = patrol_report.investigation.clone();
+    let first_audit = first_inv
+        .as_ref()
+        .and_then(|inv| inv.initial_report.clone());
+    let total_findings = first_audit
+        .as_ref()
+        .map_or(patrol_report.anomalies.len(), |r| {
+            r.summary.critical_findings
+                + r.summary.high_findings
+                + r.summary.medium_findings
+                + r.summary.low_findings
+                + r.summary.info_findings
+        });
+
+    sink.emit(
+        EventContext::new().with_target(target_str),
+        DiagnosticEventPayload::RunCompleted {
+            summary: format!(
+                "Completed autonomous patrol with {total_findings} findings in {elapsed_ms} ms"
+            ),
+        },
+    );
+
+    Ok(DiagnosticArtefacts {
+        target: target_str.to_owned(),
+        mode: DiagnosticRunMode::AutonomousPatrol,
+        snapshot: None,
+        audit_report: first_audit,
+        investigation_report: first_inv,
+        patrol_report: Some(patrol_report),
+        crawl_summary: None,
+        history_reports: Vec::new(),
+        regression_report: None,
+        elapsed_ms,
+    })
 }
 
 /// Executes an application-wide reconnaissance crawl and retains its evidence.
