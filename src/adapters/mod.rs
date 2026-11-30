@@ -59,6 +59,90 @@ fn apply_restricted_environment(cmd: &mut Command) {
     }
 }
 
+/// Failure of an external adapter: process execution or interpretation of its output.
+///
+/// Display text is what operators see in collector failure details, so each variant keeps
+/// the tool label and the underlying cause instead of a pre-formatted message.
+#[derive(Debug, thiserror::Error)]
+pub enum AdapterError {
+    /// The process could not be started.
+    #[error("failed to launch {label}: {source}")]
+    Launch {
+        /// Adapter label, for example `lighthouse`.
+        label: String,
+        /// Operating-system error.
+        source: std::io::Error,
+    },
+    /// A standard stream the adapter needs was not captured.
+    #[error("{label} {stream} pipe unavailable")]
+    PipeUnavailable {
+        /// Adapter label.
+        label: String,
+        /// Stream name (`stdout` or `stderr`).
+        stream: &'static str,
+    },
+    /// Reading a captured stream failed.
+    #[error("failed to read {label} {stream}: {source}")]
+    Read {
+        /// Adapter label.
+        label: String,
+        /// Stream name (`stdout` or `stderr`).
+        stream: &'static str,
+        /// Operating-system error.
+        source: std::io::Error,
+    },
+    /// Waiting for the process to exit failed.
+    #[error("failed to wait for {label}: {source}")]
+    Wait {
+        /// Adapter label.
+        label: String,
+        /// Operating-system error.
+        source: std::io::Error,
+    },
+    /// The process exceeded its time budget and was terminated.
+    #[error("{label} timed out after {timeout_ms} ms")]
+    TimedOut {
+        /// Adapter label.
+        label: String,
+        /// Budget that was exceeded, in milliseconds.
+        timeout_ms: u128,
+    },
+    /// The process wrote more than the capture cap and was terminated.
+    #[error("{label} stdout exceeded {limit} bytes cap")]
+    OutputTooLarge {
+        /// Adapter label.
+        label: String,
+        /// Capture cap in bytes.
+        limit: usize,
+    },
+    /// The process exited unsuccessfully.
+    #[error("{label} exited with {status}: {stderr}")]
+    ExitedUnsuccessfully {
+        /// Adapter label.
+        label: String,
+        /// Exit status.
+        status: std::process::ExitStatus,
+        /// Trimmed standard error output.
+        stderr: String,
+    },
+    /// The tool output was not valid JSON for the expected document.
+    #[error("invalid {tool} JSON: {source}")]
+    InvalidJson {
+        /// Human-readable tool or document name.
+        tool: &'static str,
+        /// Parser error.
+        source: serde_json::Error,
+    },
+    /// The tool output was valid JSON but lacked required structure.
+    #[error("{tool} JSON {detail}")]
+    MalformedJson {
+        /// Human-readable tool or document name.
+        tool: &'static str,
+        /// What is wrong, phrased to follow "JSON".
+        detail: &'static str,
+    },
+}
+
 /// Executes an external command within `timeout`, returning stdout on success.
 ///
 /// Ensures stdin is closed, stdout/stderr are piped and capped at
@@ -68,7 +152,7 @@ pub(crate) async fn run_bounded_command(
     label: &str,
     cmd: &mut Command,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<String, AdapterError> {
     run_bounded_command_impl(label, cmd, timeout, None).await
 }
 
@@ -79,7 +163,7 @@ pub(crate) async fn run_bounded_command_with_stdin(
     cmd: &mut Command,
     timeout: Duration,
     stdin_payload: &[u8],
-) -> Result<String, String> {
+) -> Result<String, AdapterError> {
     run_bounded_command_impl(label, cmd, timeout, Some(stdin_payload)).await
 }
 
@@ -88,7 +172,7 @@ async fn run_bounded_command_impl(
     cmd: &mut Command,
     timeout: Duration,
     stdin_payload: Option<&[u8]>,
-) -> Result<String, String> {
+) -> Result<String, AdapterError> {
     use tokio::io::AsyncWriteExt as _;
 
     tracing::debug!(
@@ -108,9 +192,10 @@ async fn run_bounded_command_impl(
     #[cfg(unix)]
     cmd.process_group(0);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|err| format!("failed to launch {label}: {err}"))?;
+    let mut child = cmd.spawn().map_err(|source| AdapterError::Launch {
+        label: label.to_owned(),
+        source,
+    })?;
     let child_pid = child.id();
 
     if let Some(payload) = stdin_payload
@@ -123,11 +208,17 @@ async fn run_bounded_command_impl(
     let stdout_pipe = child
         .stdout
         .take()
-        .ok_or_else(|| format!("{label} stdout pipe unavailable"))?;
+        .ok_or_else(|| AdapterError::PipeUnavailable {
+            label: label.to_owned(),
+            stream: "stdout",
+        })?;
     let stderr_pipe = child
         .stderr
         .take()
-        .ok_or_else(|| format!("{label} stderr pipe unavailable"))?;
+        .ok_or_else(|| AdapterError::PipeUnavailable {
+            label: label.to_owned(),
+            stream: "stderr",
+        })?;
 
     let io_future = async {
         let mut stdout_buf = Vec::new();
@@ -139,10 +230,21 @@ async fn run_bounded_command_impl(
             stderr_take.read_to_end(&mut stderr_buf),
             child.wait(),
         );
-        out_res.map_err(|e| format!("failed to read {label} stdout: {e}"))?;
-        err_res.map_err(|e| format!("failed to read {label} stderr: {e}"))?;
-        let status = status_res.map_err(|e| format!("failed to wait for {label}: {e}"))?;
-        Ok::<_, String>((stdout_buf, stderr_buf, status))
+        out_res.map_err(|source| AdapterError::Read {
+            label: label.to_owned(),
+            stream: "stdout",
+            source,
+        })?;
+        err_res.map_err(|source| AdapterError::Read {
+            label: label.to_owned(),
+            stream: "stderr",
+            source,
+        })?;
+        let status = status_res.map_err(|source| AdapterError::Wait {
+            label: label.to_owned(),
+            source,
+        })?;
+        Ok::<_, AdapterError>((stdout_buf, stderr_buf, status))
     };
 
     let (stdout_buf, stderr_buf, status) =
@@ -150,22 +252,27 @@ async fn run_bounded_command_impl(
             res?
         } else {
             terminate_process_group(&mut child, child_pid).await;
-            return Err(format!(
-                "{label} timed out after {} ms",
-                timeout.as_millis()
-            ));
+            return Err(AdapterError::TimedOut {
+                label: label.to_owned(),
+                timeout_ms: timeout.as_millis(),
+            });
         };
 
     if stdout_buf.len() > MAX_ADAPTER_OUTPUT_BYTES {
         terminate_process_group(&mut child, child_pid).await;
-        return Err(format!(
-            "{label} stdout exceeded {MAX_ADAPTER_OUTPUT_BYTES} bytes cap"
-        ));
+        return Err(AdapterError::OutputTooLarge {
+            label: label.to_owned(),
+            limit: MAX_ADAPTER_OUTPUT_BYTES,
+        });
     }
 
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_buf);
-        return Err(format!("{label} exited with {status}: {}", stderr.trim()));
+        return Err(AdapterError::ExitedUnsuccessfully {
+            label: label.to_owned(),
+            status,
+            stderr: stderr.trim().to_owned(),
+        });
     }
 
     Ok(String::from_utf8_lossy(&stdout_buf).into_owned())
@@ -455,6 +562,24 @@ fn classify_html_signals(content_type: Option<&str>, body_text: &str) -> (bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_display_matches_the_messages_operators_already_see() {
+        let timed_out = AdapterError::TimedOut {
+            label: "axe".to_owned(),
+            timeout_ms: 1500,
+        };
+        assert_eq!(timed_out.to_string(), "axe timed out after 1500 ms");
+
+        let malformed = AdapterError::MalformedJson {
+            tool: "axe",
+            detail: "missing `violations` array",
+        };
+        assert_eq!(malformed.to_string(), "axe JSON missing `violations` array");
+
+        let parsed = crate::adapters::axe::parse_axe_json("not json").unwrap_err();
+        assert!(parsed.to_string().starts_with("invalid axe JSON: "));
+    }
 
     #[tokio::test]
     async fn adapter_subprocess_environment_is_restricted_to_the_allow_list() {

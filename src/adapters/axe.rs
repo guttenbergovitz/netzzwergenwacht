@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::adapters::run_bounded_command;
+use crate::adapters::{AdapterError, run_bounded_command};
 use crate::domain::{AuditTarget, AxeEvidence, AxeViolation, CollectorOutcome};
 
 /// Runs `axe` against `target` within `timeout`, returning a typed outcome.
@@ -23,12 +23,18 @@ pub async fn run_axe(target: &AuditTarget, timeout: Duration) -> CollectorOutcom
 
     let stdout = match run_bounded_command("axe", &mut cmd, timeout).await {
         Ok(out) => out,
-        Err(error) => return CollectorOutcome::Failed { error },
+        Err(error) => {
+            return CollectorOutcome::Failed {
+                error: error.to_string(),
+            };
+        }
     };
 
     match parse_axe_json(&stdout) {
         Ok(evidence) => CollectorOutcome::Captured { data: evidence },
-        Err(error) => CollectorOutcome::Failed { error },
+        Err(error) => CollectorOutcome::Failed {
+            error: error.to_string(),
+        },
     }
 }
 
@@ -37,23 +43,36 @@ pub async fn run_axe(target: &AuditTarget, timeout: Duration) -> CollectorOutcom
 ///
 /// # Errors
 ///
-/// Returns an error string if the payload is not valid JSON or lacks a
+/// Returns an [`AdapterError`] if the payload is not valid JSON or lacks a
 /// `violations` array.
-pub fn parse_axe_json(raw: &str) -> Result<AxeEvidence, String> {
-    let root: Value = serde_json::from_str(raw).map_err(|e| format!("invalid axe JSON: {e}"))?;
+pub fn parse_axe_json(raw: &str) -> Result<AxeEvidence, AdapterError> {
+    let root: Value = serde_json::from_str(raw).map_err(|source| AdapterError::InvalidJson {
+        tool: "axe",
+        source,
+    })?;
 
     let report = match &root {
-        Value::Array(items) => items
-            .first()
-            .ok_or_else(|| "axe JSON array is empty".to_owned())?,
+        Value::Array(items) => items.first().ok_or(AdapterError::MalformedJson {
+            tool: "axe",
+            detail: "array is empty",
+        })?,
         Value::Object(_) => &root,
-        _ => return Err("axe JSON must be an object or array".to_owned()),
+        _ => {
+            return Err(AdapterError::MalformedJson {
+                tool: "axe",
+                detail: "must be an object or array",
+            });
+        }
     };
 
-    let violations_val = report
-        .get("violations")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "axe JSON missing `violations` array".to_owned())?;
+    let violations_val =
+        report
+            .get("violations")
+            .and_then(Value::as_array)
+            .ok_or(AdapterError::MalformedJson {
+                tool: "axe",
+                detail: "missing `violations` array",
+            })?;
 
     let axe_version = report
         .pointer("/testEngine/version")

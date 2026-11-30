@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::adapters::run_bounded_command;
+use crate::adapters::{AdapterError, run_bounded_command};
 use crate::domain::{
     AuditTarget, CollectorOutcome, LighthouseMetrics, Measurement, MeasurementUnit, TargetPolicy,
 };
@@ -56,12 +56,18 @@ pub async fn run_lighthouse_with_policy(
 
     let stdout = match run_bounded_command("lighthouse", &mut cmd, timeout).await {
         Ok(out) => out,
-        Err(error) => return CollectorOutcome::Failed { error },
+        Err(error) => {
+            return CollectorOutcome::Failed {
+                error: error.to_string(),
+            };
+        }
     };
 
     match parse_lighthouse_json(&stdout) {
         Ok(metrics) => CollectorOutcome::Captured { data: metrics },
-        Err(error) => CollectorOutcome::Failed { error },
+        Err(error) => CollectorOutcome::Failed {
+            error: error.to_string(),
+        },
     }
 }
 
@@ -69,16 +75,21 @@ pub async fn run_lighthouse_with_policy(
 ///
 /// # Errors
 ///
-/// Returns an error string if the payload is not valid JSON or lacks a
+/// Returns an [`AdapterError`] if the payload is not valid JSON or lacks a
 /// `lighthouseVersion` string.
-pub fn parse_lighthouse_json(raw: &str) -> Result<LighthouseMetrics, String> {
-    let root: Value =
-        serde_json::from_str(raw).map_err(|e| format!("invalid Lighthouse JSON: {e}"))?;
+pub fn parse_lighthouse_json(raw: &str) -> Result<LighthouseMetrics, AdapterError> {
+    let root: Value = serde_json::from_str(raw).map_err(|source| AdapterError::InvalidJson {
+        tool: "Lighthouse",
+        source,
+    })?;
 
     let version = root
         .get("lighthouseVersion")
         .and_then(Value::as_str)
-        .ok_or_else(|| "Lighthouse JSON missing `lighthouseVersion`".to_owned())?
+        .ok_or(AdapterError::MalformedJson {
+            tool: "Lighthouse",
+            detail: "missing `lighthouseVersion`",
+        })?
         .to_owned();
 
     let audits = root.get("audits");

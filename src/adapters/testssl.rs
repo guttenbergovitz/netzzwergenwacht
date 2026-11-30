@@ -129,7 +129,11 @@ async fn run_testssl_with_bin(
 
     let raw = match run_bounded_command("testssl.sh", &mut cmd, timeout).await {
         Ok(stdout) => stdout,
-        Err(error) => return CollectorOutcome::Failed { error },
+        Err(error) => {
+            return CollectorOutcome::Failed {
+                error: error.to_string(),
+            };
+        }
     };
 
     parse_testssl_outcome(&target, &raw)

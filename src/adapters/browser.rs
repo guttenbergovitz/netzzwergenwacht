@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use crate::adapters::run_bounded_command_with_stdin;
+use crate::adapters::{AdapterError, run_bounded_command_with_stdin};
 use crate::domain::{AuditTarget, BrowserEvidence, CollectorOutcome, RenderedContentSegmentation};
 
 const CDP_HARNESS_JS: &str = concat!(
@@ -1478,7 +1478,11 @@ pub async fn run_browser_with_policy(
     .await
     {
         Ok(out) => out,
-        Err(error) => return CollectorOutcome::Failed { error },
+        Err(error) => {
+            return CollectorOutcome::Failed {
+                error: error.to_string(),
+            };
+        }
     };
 
     parse_browser_outcome(&stdout)
@@ -1577,13 +1581,19 @@ pub fn parse_browser_outcome(raw: &str) -> CollectorOutcome<BrowserEvidence> {
 ///
 /// # Errors
 ///
-/// Returns an error string if the payload is not valid [`BrowserEvidence`] JSON
+/// Returns an [`AdapterError`] if the payload is not valid [`BrowserEvidence`] JSON
 /// or has an empty `final_url`.
-pub fn parse_browser_json(raw: &str) -> Result<BrowserEvidence, String> {
+pub fn parse_browser_json(raw: &str) -> Result<BrowserEvidence, AdapterError> {
     let mut evidence: BrowserEvidence =
-        serde_json::from_str(raw).map_err(|e| format!("invalid browser evidence JSON: {e}"))?;
+        serde_json::from_str(raw).map_err(|source| AdapterError::InvalidJson {
+            tool: "browser evidence",
+            source,
+        })?;
     if evidence.final_url.trim().is_empty() {
-        return Err("browser evidence JSON has empty `final_url`".to_owned());
+        return Err(AdapterError::MalformedJson {
+            tool: "browser evidence",
+            detail: "has empty `final_url`",
+        });
     }
     if let Some(perf) = &mut evidence.performance {
         if !perf.event_timing_observer_installed || perf.interaction_count.unwrap_or(0) == 0 {

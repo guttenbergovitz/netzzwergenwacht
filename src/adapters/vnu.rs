@@ -88,7 +88,11 @@ pub async fn run_vnu_on_html(html: &str, timeout: Duration) -> CollectorOutcome<
     let raw = match run_bounded_command_with_stdin("vnu", &mut cmd, timeout, html.as_bytes()).await
     {
         Ok(stdout) => stdout,
-        Err(error) => return CollectorOutcome::Failed { error },
+        Err(error) => {
+            return CollectorOutcome::Failed {
+                error: error.to_string(),
+            };
+        }
     };
 
     parse_vnu_outcome(&raw)
