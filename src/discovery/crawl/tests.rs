@@ -1,3 +1,6 @@
+use super::acquire::{
+    extract_rendered_resources, extract_rendered_same_origin_links, should_render_page,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -6,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use super::*;
+use crate::analysis::document::DocumentObservations;
 use crate::discovery::CrawlBudget;
 use crate::discovery::RobotsOutcome;
 use crate::domain::TargetPolicy;
