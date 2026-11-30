@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
 use super::chrome::centered_rect;
-use super::evidence::push_cargo_diagnostic_lines;
+use super::evidence::lines::push_cargo_diagnostic_lines;
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {

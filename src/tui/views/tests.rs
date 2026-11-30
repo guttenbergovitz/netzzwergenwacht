@@ -1,4 +1,4 @@
-use super::evidence::build_waterfall_bar;
+use super::evidence::lines::build_waterfall_bar;
 
 #[test]
 fn unobserved_start_renders_as_dots() {
