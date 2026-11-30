@@ -3,6 +3,7 @@
 pub(super) mod lines;
 
 use crate::domain::CollectorOutcome;
+use crate::domain::EvidenceSnapshot;
 use crate::domain::browser_timeline::BrowserEventDetail;
 use crate::investigation::browser_timeline::query_browser_timeline;
 use crate::investigation::evidence_query::{
@@ -27,17 +28,267 @@ use self::lines::{
     push_cargo_diagnostic_lines, push_matching_category_findings,
 };
 
-#[allow(clippy::too_many_lines)]
 pub(super) fn render_evidence(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(3), Constraint::Min(10)])
         .split(area);
 
-    // Category selector bar (`h`/`l` or `Left`/`Right` switches category). The bar is
-    // windowed so the selected family stays visible: nineteen labels never fit in one
-    // terminal line, and a bar that clips the selection looks as if nothing happened.
-    let budget = usize::from(chunks[0].width.saturating_sub(6)).max(12);
+    frame.render_widget(category_bar(state, chunks[0].width), chunks[0]);
+
+    let Some(ref snapshot) = state.snapshot else {
+        let lines = render_offline_report_evidence_fallback(state);
+        let block = Block::default()
+            .title(format!(
+                " EVIDENCE EXPLORER / {} ",
+                state.evidence_category.label()
+            ))
+            .borders(Borders::ALL)
+            .border_style(state.theme.border_style(true));
+        frame.render_widget(
+            Paragraph::new(lines)
+                .block(block)
+                .wrap(Wrap { trim: false }),
+            chunks[1],
+        );
+        return;
+    };
+
+    let lines = match state.evidence_category {
+        EvidenceCategory::Http => build_http_evidence_lines(snapshot),
+        EvidenceCategory::Tls => build_tls_evidence_lines(snapshot),
+        EvidenceCategory::RenderedContent => rendered_content_lines(snapshot, state),
+        EvidenceCategory::SourceRenderedDiff => build_source_rendered_diff_lines(snapshot, state),
+        EvidenceCategory::NetworkResources => network_resource_lines(snapshot, state),
+        EvidenceCategory::BrowserTimeline => browser_timeline_lines(snapshot, state),
+        EvidenceCategory::RequestChainsAndFailures => {
+            build_request_chains_and_failures_lines(snapshot, state)
+        }
+        EvidenceCategory::RuntimeErrors => runtime_error_lines(snapshot, state),
+        EvidenceCategory::InteractiveAndState => build_interactive_and_state_lines(snapshot, state),
+        EvidenceCategory::VisualGeometryAndAx => {
+            build_visual_geometry_and_ax_lines(snapshot, state)
+        }
+        EvidenceCategory::SecurityAndPrivacy => build_security_and_privacy_lines(snapshot, state),
+        EvidenceCategory::PerformanceAndMedia => build_performance_and_media_lines(snapshot, state),
+        EvidenceCategory::SeoAndStructuredData => {
+            build_seo_and_structured_data_lines(snapshot, state)
+        }
+        EvidenceCategory::ResponsiveAndLinks => build_responsive_and_links_lines(snapshot, state),
+        EvidenceCategory::VisualSwAndTlsCaa => build_visual_sw_and_tls_caa_lines(snapshot),
+        EvidenceCategory::Performance => build_performance_evidence_lines(snapshot),
+        EvidenceCategory::Accessibility => build_accessibility_evidence_lines(snapshot),
+        EvidenceCategory::Lighthouse => build_lighthouse_evidence_lines(snapshot),
+        EvidenceCategory::Axe => build_axe_evidence_lines(snapshot),
+    };
+
+    let block = Block::default()
+        .title(format!(
+            " EVIDENCE EXPLORER / {} ",
+            state.evidence_category.label()
+        ))
+        .borders(Borders::ALL)
+        .border_style(state.theme.border_style(true));
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        chunks[1],
+    );
+}
+
+/// Evidence lines for the rendered content block census.
+fn rendered_content_lines(snapshot: &EvidenceSnapshot, state: &AppState) -> Vec<Line<'static>> {
+    let page = query_rendered_content(
+        snapshot,
+        &RenderedBlockFilter::default(),
+        state.evidence_offset,
+    );
+    let mut out = vec![Line::from(format!(
+        " Status: {} | Total blocks: {} | Offset: {} | ID census complete: {:?}",
+        format_query_status(&page.status),
+        page.total_matching,
+        state.evidence_offset,
+        page.id_census_complete
+    ))];
+    out.push(Line::from(
+        " Note: Raw visible_text is omitted by design; SHA-256 text_fingerprint is shown.",
+    ));
+    out.push(Line::from(""));
+    for block in &page.blocks {
+        let fp = block
+            .text_fingerprint
+            .map_or("unavailable", |f| f.digest.as_str());
+        out.push(Line::from(format!(
+            " Node #{:<4} [{:?}] vis={:?} words={} chars={} fp={}",
+            block.node,
+            block.kind,
+            block.visibility,
+            block.visible_word_count,
+            block.visible_char_count,
+            sanitize_line(fp, 24)
+        )));
+    }
+    out
+}
+
+/// Evidence lines for the resource waterfall.
+fn network_resource_lines(snapshot: &EvidenceSnapshot, state: &AppState) -> Vec<Line<'static>> {
+    let page = query_network_resources(
+        snapshot,
+        &NetworkResourceFilter::default(),
+        state.evidence_offset,
+    );
+    let mut out = vec![Line::from(format!(
+        " Status: {} | Matching resources: {} | Offset: {} | Truncated: {}",
+        format_query_status(&page.status),
+        page.total_matching,
+        state.evidence_offset,
+        page.resources_truncated
+    ))];
+    out.push(Line::from(""));
+    out.push(Line::from(
+        " RESOURCE WATERFALL (Observed start_time_ms & duration_ms):",
+    ));
+    // The axis spans only observed start times and durations; an
+    // unobserved duration must not shorten a bar or stretch the scale.
+    let max_end_ms = page
+        .resources
+        .iter()
+        .filter_map(|r| {
+            let start = r.start_time_ms?;
+            Some(match r.duration_ms {
+                Some(duration) => start.saturating_add(duration),
+                None => start,
+            })
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    for res in &page.resources {
+        let status = res
+            .status_code
+            .map_or_else(|| String::from("---"), |c| c.to_string());
+        let size_kib = res
+            .transfer_size
+            .map_or_else(|| String::from("? KiB"), |b| format!("{} KiB", b / 1024));
+        let bar = build_waterfall_bar(
+            res.start_time_ms,
+            res.duration_ms,
+            max_end_ms,
+            state.theme.glyphs.bar_fill(),
+        );
+        out.push(Line::from(format!(
+            " {:<8} {:>3} {:>8} |{}| {}",
+            sanitize_line(&res.resource_type, 8),
+            status,
+            size_kib,
+            bar,
+            sanitize_url_for_display(&res.url, 52)
+        )));
+    }
+    out
+}
+
+/// Evidence lines for the browser request timeline.
+fn browser_timeline_lines(snapshot: &EvidenceSnapshot, state: &AppState) -> Vec<Line<'static>> {
+    if let Some(page) = query_browser_timeline(snapshot, state.evidence_offset) {
+        let mut out = vec![Line::from(format!(
+            " Status: Captured | Page events: {} | Offset: {} | Truncated: {} | End: {:?}",
+            page.events.len(),
+            state.evidence_offset,
+            page.truncated,
+            page.end
+        ))];
+        out.push(Line::from(""));
+        for ev in page.events {
+            let detail = match &ev.detail {
+                BrowserEventDetail::RequestStarted { method, origin, .. } => {
+                    format!(
+                        "REQ {} {}",
+                        method.as_deref().unwrap_or("GET"),
+                        origin.as_deref().unwrap_or("unavailable")
+                    )
+                }
+                BrowserEventDetail::Redirect { status, origin, .. } => {
+                    format!(
+                        "REDIRECT HTTP {:?} -> {}",
+                        status,
+                        origin.as_deref().unwrap_or("unavailable")
+                    )
+                }
+                BrowserEventDetail::Response { status, origin, .. } => {
+                    format!(
+                        "RESP HTTP {:?} {}",
+                        status,
+                        origin.as_deref().unwrap_or("unavailable")
+                    )
+                }
+                BrowserEventDetail::Completed { encoded_bytes, .. } => encoded_bytes.map_or_else(
+                    || String::from("COMPLETED (size unobserved)"),
+                    |bytes| format!("COMPLETED ({bytes} B)"),
+                ),
+                BrowserEventDetail::NetworkFailure => String::from("NET FAIL: transport error"),
+                BrowserEventDetail::Cancelled => String::from("CANCELLED"),
+                BrowserEventDetail::BrowserBlocked => String::from("BROWSER BLOCKED"),
+                BrowserEventDetail::PolicyBlocked { origin, .. } => {
+                    format!(
+                        "POLICY BLOCKED: {}",
+                        origin.as_deref().unwrap_or("unavailable")
+                    )
+                }
+                BrowserEventDetail::RuntimeError { category, .. } => {
+                    format!("RUNTIME {category:?}")
+                }
+            };
+            out.push(Line::from(format!(
+                " Seq {:<4} | {:<18} | {}",
+                ev.sequence,
+                format!("{:?}", ev.time),
+                detail
+            )));
+        }
+        out
+    } else {
+        vec![Line::from(
+            " Status: Unavailable / Skipped — Browser timeline was not collected for this run.",
+        )]
+    }
+}
+
+/// Evidence lines for the console and runtime errors.
+fn runtime_error_lines(snapshot: &EvidenceSnapshot, state: &AppState) -> Vec<Line<'static>> {
+    let page = query_runtime_errors(
+        snapshot,
+        &RuntimeErrorFilter::default(),
+        state.evidence_offset,
+    );
+    let mut out = vec![Line::from(format!(
+        " Status: {} | Matching runtime errors: {} | Offset: {}",
+        format_query_status(&page.status),
+        page.total_matching,
+        state.evidence_offset
+    ))];
+    out.push(Line::from(""));
+    for err in &page.console_errors {
+        out.push(Line::from(format!(
+            " [{}] {} (source: {})",
+            sanitize_line(err.error_kind.as_deref().unwrap_or(&err.level), 20),
+            sanitize_line(&err.text, 80),
+            err.source_url.as_deref().map_or_else(
+                || String::from("unavailable"),
+                |u| sanitize_url_for_display(u, 40)
+            )
+        )));
+    }
+    out
+}
+
+/// Category selector bar. It is windowed so the selected family stays visible: nineteen
+/// labels never fit in one terminal line, and a bar that clips the selection looks as if
+/// nothing happened.
+fn category_bar(state: &AppState, width: u16) -> Paragraph<'_> {
+    let budget = usize::from(width.saturating_sub(6)).max(12);
     let selected_pos = EvidenceCategory::ALL
         .iter()
         .position(|cat| *cat == state.evidence_category)
@@ -79,248 +330,7 @@ pub(super) fn render_evidence(frame: &mut Frame<'_>, area: Rect, state: &AppStat
         ))
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
-    frame.render_widget(
-        Paragraph::new(Line::from(cat_spans)).block(cat_block),
-        chunks[0],
-    );
-
-    let Some(ref snapshot) = state.snapshot else {
-        let lines = render_offline_report_evidence_fallback(state);
-        let block = Block::default()
-            .title(format!(
-                " EVIDENCE EXPLORER / {} ",
-                state.evidence_category.label()
-            ))
-            .borders(Borders::ALL)
-            .border_style(state.theme.border_style(true));
-        frame.render_widget(
-            Paragraph::new(lines)
-                .block(block)
-                .wrap(Wrap { trim: false }),
-            chunks[1],
-        );
-        return;
-    };
-
-    let lines = match state.evidence_category {
-        EvidenceCategory::Http => build_http_evidence_lines(snapshot),
-        EvidenceCategory::Tls => build_tls_evidence_lines(snapshot),
-        EvidenceCategory::RenderedContent => {
-            let page = query_rendered_content(
-                snapshot,
-                &RenderedBlockFilter::default(),
-                state.evidence_offset,
-            );
-            let mut out = vec![Line::from(format!(
-                " Status: {} | Total blocks: {} | Offset: {} | ID census complete: {:?}",
-                format_query_status(&page.status),
-                page.total_matching,
-                state.evidence_offset,
-                page.id_census_complete
-            ))];
-            out.push(Line::from(
-                " Note: Raw visible_text is omitted by design; SHA-256 text_fingerprint is shown.",
-            ));
-            out.push(Line::from(""));
-            for block in &page.blocks {
-                let fp = block
-                    .text_fingerprint
-                    .map_or("unavailable", |f| f.digest.as_str());
-                out.push(Line::from(format!(
-                    " Node #{:<4} [{:?}] vis={:?} words={} chars={} fp={}",
-                    block.node,
-                    block.kind,
-                    block.visibility,
-                    block.visible_word_count,
-                    block.visible_char_count,
-                    sanitize_line(fp, 24)
-                )));
-            }
-            out
-        }
-        EvidenceCategory::SourceRenderedDiff => build_source_rendered_diff_lines(snapshot, state),
-        EvidenceCategory::NetworkResources => {
-            let page = query_network_resources(
-                snapshot,
-                &NetworkResourceFilter::default(),
-                state.evidence_offset,
-            );
-            let mut out = vec![Line::from(format!(
-                " Status: {} | Matching resources: {} | Offset: {} | Truncated: {}",
-                format_query_status(&page.status),
-                page.total_matching,
-                state.evidence_offset,
-                page.resources_truncated
-            ))];
-            out.push(Line::from(""));
-            out.push(Line::from(
-                " RESOURCE WATERFALL (Observed start_time_ms & duration_ms):",
-            ));
-            // The axis spans only observed start times and durations; an
-            // unobserved duration must not shorten a bar or stretch the scale.
-            let max_end_ms = page
-                .resources
-                .iter()
-                .filter_map(|r| {
-                    let start = r.start_time_ms?;
-                    Some(match r.duration_ms {
-                        Some(duration) => start.saturating_add(duration),
-                        None => start,
-                    })
-                })
-                .max()
-                .unwrap_or(1)
-                .max(1);
-            for res in &page.resources {
-                let status = res
-                    .status_code
-                    .map_or_else(|| String::from("---"), |c| c.to_string());
-                let size_kib = res
-                    .transfer_size
-                    .map_or_else(|| String::from("? KiB"), |b| format!("{} KiB", b / 1024));
-                let bar = build_waterfall_bar(
-                    res.start_time_ms,
-                    res.duration_ms,
-                    max_end_ms,
-                    state.theme.glyphs.bar_fill(),
-                );
-                out.push(Line::from(format!(
-                    " {:<8} {:>3} {:>8} |{}| {}",
-                    sanitize_line(&res.resource_type, 8),
-                    status,
-                    size_kib,
-                    bar,
-                    sanitize_url_for_display(&res.url, 52)
-                )));
-            }
-            out
-        }
-        EvidenceCategory::BrowserTimeline => {
-            if let Some(page) = query_browser_timeline(snapshot, state.evidence_offset) {
-                let mut out = vec![Line::from(format!(
-                    " Status: Captured | Page events: {} | Offset: {} | Truncated: {} | End: {:?}",
-                    page.events.len(),
-                    state.evidence_offset,
-                    page.truncated,
-                    page.end
-                ))];
-                out.push(Line::from(""));
-                for ev in page.events {
-                    let detail = match &ev.detail {
-                        BrowserEventDetail::RequestStarted { method, origin, .. } => {
-                            format!(
-                                "REQ {} {}",
-                                method.as_deref().unwrap_or("GET"),
-                                origin.as_deref().unwrap_or("unavailable")
-                            )
-                        }
-                        BrowserEventDetail::Redirect { status, origin, .. } => {
-                            format!(
-                                "REDIRECT HTTP {:?} -> {}",
-                                status,
-                                origin.as_deref().unwrap_or("unavailable")
-                            )
-                        }
-                        BrowserEventDetail::Response { status, origin, .. } => {
-                            format!(
-                                "RESP HTTP {:?} {}",
-                                status,
-                                origin.as_deref().unwrap_or("unavailable")
-                            )
-                        }
-                        BrowserEventDetail::Completed { encoded_bytes, .. } => encoded_bytes
-                            .map_or_else(
-                                || String::from("COMPLETED (size unobserved)"),
-                                |bytes| format!("COMPLETED ({bytes} B)"),
-                            ),
-                        BrowserEventDetail::NetworkFailure => {
-                            String::from("NET FAIL: transport error")
-                        }
-                        BrowserEventDetail::Cancelled => String::from("CANCELLED"),
-                        BrowserEventDetail::BrowserBlocked => String::from("BROWSER BLOCKED"),
-                        BrowserEventDetail::PolicyBlocked { origin, .. } => {
-                            format!(
-                                "POLICY BLOCKED: {}",
-                                origin.as_deref().unwrap_or("unavailable")
-                            )
-                        }
-                        BrowserEventDetail::RuntimeError { category, .. } => {
-                            format!("RUNTIME {category:?}")
-                        }
-                    };
-                    out.push(Line::from(format!(
-                        " Seq {:<4} | {:<18} | {}",
-                        ev.sequence,
-                        format!("{:?}", ev.time),
-                        detail
-                    )));
-                }
-                out
-            } else {
-                vec![Line::from(
-                    " Status: Unavailable / Skipped — Browser timeline was not collected for this run.",
-                )]
-            }
-        }
-        EvidenceCategory::RequestChainsAndFailures => {
-            build_request_chains_and_failures_lines(snapshot, state)
-        }
-        EvidenceCategory::RuntimeErrors => {
-            let page = query_runtime_errors(
-                snapshot,
-                &RuntimeErrorFilter::default(),
-                state.evidence_offset,
-            );
-            let mut out = vec![Line::from(format!(
-                " Status: {} | Matching runtime errors: {} | Offset: {}",
-                format_query_status(&page.status),
-                page.total_matching,
-                state.evidence_offset
-            ))];
-            out.push(Line::from(""));
-            for err in &page.console_errors {
-                out.push(Line::from(format!(
-                    " [{}] {} (source: {})",
-                    sanitize_line(err.error_kind.as_deref().unwrap_or(&err.level), 20),
-                    sanitize_line(&err.text, 80),
-                    err.source_url.as_deref().map_or_else(
-                        || String::from("unavailable"),
-                        |u| sanitize_url_for_display(u, 40)
-                    )
-                )));
-            }
-            out
-        }
-        EvidenceCategory::InteractiveAndState => build_interactive_and_state_lines(snapshot, state),
-        EvidenceCategory::VisualGeometryAndAx => {
-            build_visual_geometry_and_ax_lines(snapshot, state)
-        }
-        EvidenceCategory::SecurityAndPrivacy => build_security_and_privacy_lines(snapshot, state),
-        EvidenceCategory::PerformanceAndMedia => build_performance_and_media_lines(snapshot, state),
-        EvidenceCategory::SeoAndStructuredData => {
-            build_seo_and_structured_data_lines(snapshot, state)
-        }
-        EvidenceCategory::ResponsiveAndLinks => build_responsive_and_links_lines(snapshot, state),
-        EvidenceCategory::VisualSwAndTlsCaa => build_visual_sw_and_tls_caa_lines(snapshot),
-        EvidenceCategory::Performance => build_performance_evidence_lines(snapshot),
-        EvidenceCategory::Accessibility => build_accessibility_evidence_lines(snapshot),
-        EvidenceCategory::Lighthouse => build_lighthouse_evidence_lines(snapshot),
-        EvidenceCategory::Axe => build_axe_evidence_lines(snapshot),
-    };
-
-    let block = Block::default()
-        .title(format!(
-            " EVIDENCE EXPLORER / {} ",
-            state.evidence_category.label()
-        ))
-        .borders(Borders::ALL)
-        .border_style(state.theme.border_style(true));
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(block)
-            .wrap(Wrap { trim: false }),
-        chunks[1],
-    );
+    Paragraph::new(Line::from(cat_spans)).block(cat_block)
 }
 
 #[allow(clippy::too_many_lines)]
