@@ -808,6 +808,36 @@ pub struct AnalyserResult {
     pub checks: Vec<CheckStatus>,
 }
 
+impl AnalyserResult {
+    /// Rule identifiers that emitted a finding but recorded no executed check.
+    ///
+    /// A finding needs a `Passed` or `Failed` status for its rule, otherwise the check tally
+    /// would claim the rule was skipped or never ran while it was reporting. `Passed` is
+    /// legitimate for informational inventories (for example `str.tech.inventory`), which
+    /// observe facts rather than defects.
+    #[must_use]
+    pub fn findings_without_executed_check(&self) -> Vec<&RuleId> {
+        let mut missing: Vec<&RuleId> = self
+            .findings
+            .iter()
+            .map(|finding| &finding.rule_id)
+            .filter(|rule_id| {
+                !self.checks.iter().any(|check| {
+                    matches!(
+                        check,
+                        CheckStatus::Passed { rule_id: id, .. }
+                            | CheckStatus::Failed { rule_id: id, .. }
+                        if id == *rule_id
+                    )
+                })
+            })
+            .collect();
+        missing.sort();
+        missing.dedup();
+        missing
+    }
+}
+
 /// Single HTTP header observed in a response (name lowercased).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HttpHeader {

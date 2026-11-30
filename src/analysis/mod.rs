@@ -191,6 +191,11 @@ pub fn run_all_with_events_and_probes(
             crate::events::DiagnosticEventPayload::AnalysisStarted { dwarf },
         );
         let result = f();
+        debug_assert!(
+            result.findings_without_executed_check().is_empty(),
+            "{dwarf:?} emitted findings without an executed check: {:?}",
+            result.findings_without_executed_check()
+        );
         let mut passed = 0usize;
         let mut failed = 0usize;
         let mut skipped = 0usize;

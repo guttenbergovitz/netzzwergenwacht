@@ -147,3 +147,38 @@ fn check_tally_counts_statuses_without_collapsing_skipped_or_unavailable() {
     assert_eq!(tally.evaluated(), 2);
     assert_eq!(tally.total(), 4);
 }
+
+#[test]
+fn findings_without_an_executed_check_are_reported() {
+    let finding = |rule: &'static str| Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(rule),
+        category: FindingCategory::Semantics,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        title: "t".to_owned(),
+        summary: "s".to_owned(),
+        evidence_refs: Vec::new(),
+        remediation: None,
+    };
+    let result = AnalyserResult {
+        dwarf_id: crate::brigade::DwarfId::Struktur,
+        findings: vec![
+            finding("a.b.failed"),
+            finding("a.b.passed"),
+            finding("a.b.skipped"),
+            finding("a.b.none"),
+        ],
+        checks: vec![
+            CheckStatus::failed("a.b.failed", EvidenceLevel::Source),
+            CheckStatus::passed("a.b.passed", EvidenceLevel::Source),
+            CheckStatus::skipped("a.b.skipped", EvidenceLevel::Source, "no evidence"),
+        ],
+    };
+    assert_eq!(
+        result.findings_without_executed_check(),
+        vec![&RuleId::new("a.b.none"), &RuleId::new("a.b.skipped")]
+    );
+}
