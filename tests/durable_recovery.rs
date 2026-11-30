@@ -14,14 +14,19 @@ use netzzwergenwacht::evidence_store::EvidenceStore;
 
 struct TestDirectory(PathBuf);
 
+/// Distinguishes directories created by tests running in parallel: the clock alone can
+/// return the same value for two of them.
+static NEXT_DIRECTORY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl TestDirectory {
     fn new() -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("system clock should be after Unix epoch")
             .as_nanos();
+        let sequence = NEXT_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "nzw-durable-recovery-{}-{nonce}",
+            "nzw-durable-recovery-{}-{nonce}-{sequence}",
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("create test directory");
@@ -40,6 +45,12 @@ impl Drop for TestDirectory {
 }
 
 async fn spawn_recovery_fixture() -> (std::net::SocketAddr, JoinHandle<()>) {
+    spawn_fixture_with_latency(Duration::ZERO).await
+}
+
+/// Serves the fixture site; `latency` slows every response so a test can interrupt a crawl
+/// while it is still running.
+async fn spawn_fixture_with_latency(latency: Duration) -> (std::net::SocketAddr, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fixture");
@@ -52,6 +63,7 @@ async fn spawn_recovery_fixture() -> (std::net::SocketAddr, JoinHandle<()>) {
             tokio::spawn(async move {
                 let mut buffer = [0_u8; 8192];
                 let read = socket.read(&mut buffer).await.unwrap_or(0);
+                tokio::time::sleep(latency).await;
                 let request = String::from_utf8_lossy(&buffer[..read]);
                 let path = request
                     .lines()
@@ -233,6 +245,60 @@ async fn process_restart_reacquires_evidence_for_the_uninterrupted_audit() {
     assert_eq!(
         recovered, baseline,
         "recovered pages and findings should match uninterrupted audit"
+    );
+
+    server.abort();
+}
+
+/// A scan killed mid-crawl must not poison the store: the next scan completes and matches an
+/// uninterrupted audit. The fixture latency keeps the crawl running for several seconds, and
+/// the test asserts the process was still alive when it was killed.
+#[tokio::test]
+async fn forced_kill_mid_crawl_does_not_change_the_recovered_result() {
+    let (address, server) = spawn_fixture_with_latency(Duration::from_millis(40)).await;
+    let target = format!("http://{address}/");
+    let directory = TestDirectory::new();
+    let baseline_dir = directory.path().join("baseline");
+    let killed_dir = directory.path().join("killed");
+    std::fs::create_dir_all(&baseline_dir).expect("create baseline evidence directory");
+    std::fs::create_dir_all(&killed_dir).expect("create killed evidence directory");
+
+    run_scan(&target, &baseline_dir, 120).await;
+
+    let mut child = scan_process(&target, &killed_dir, 120)
+        .spawn()
+        .expect("scan process should start");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(
+        child.try_wait().expect("poll the scan process").is_none(),
+        "the scan finished before the kill; raise the fixture latency so the kill lands mid-crawl"
+    );
+    child.kill().await.expect("kill the running scan");
+
+    run_scan(&target, &killed_dir, 120).await;
+
+    let baseline_store = EvidenceStore::open(
+        &netzzwergenwacht::orchestration::default_evidence_db_path(Some(&baseline_dir)),
+    )
+    .await
+    .expect("open baseline evidence store");
+    let killed_store = EvidenceStore::open(
+        &netzzwergenwacht::orchestration::default_evidence_db_path(Some(&killed_dir)),
+    )
+    .await
+    .expect("open recovered evidence store");
+    assert_eq!(
+        canonical_pages_and_findings(&killed_store).await,
+        canonical_pages_and_findings(&baseline_store).await,
+        "a scan resumed after a forced kill should match the uninterrupted audit"
+    );
+    let checkpoint = killed_store
+        .load_checkpoint(&target)
+        .await
+        .expect("read checkpoint after recovery");
+    assert!(
+        checkpoint.is_none(),
+        "the completed recovery run should clear the checkpoint"
     );
 
     server.abort();
