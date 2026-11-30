@@ -1,4 +1,6 @@
+use super::duplicates::compute_text_simhash;
 use super::*;
+use crate::domain::Finding;
 
 fn page(url: &str) -> GraphPageInput {
     GraphPageInput {

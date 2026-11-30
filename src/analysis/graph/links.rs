@@ -1,0 +1,859 @@
+//! Link graph checks: broken links, redirects, orphans, anchors, depth and traps.
+
+use crate::domain::{
+    CheckStatus, Confidence, EvidenceLevel, EvidenceRef, EvidenceSource, Finding, FindingCategory,
+    FindingFingerprint, FindingKind, RuleId, Severity,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    ApplicationGraph, GraphPageInput, RULE_BROKEN_ANCHORS, RULE_BROKEN_INTERNAL_LINKS,
+    RULE_CANONICAL_GRAPH, RULE_CRAWL_TRAP_CANDIDATE, RULE_DEEP_CRAWL_DEPTH,
+    RULE_EXCESSIVE_INTERNAL_REDIRECTS, RULE_HREFLANG_RECIPROCITY, RULE_HREFLANG_TARGETS,
+    RULE_HTTP_HTTPS_MIXED_PAGES, RULE_LINKS_TO_NON_INDEXABLE, RULE_LINKS_TO_REDIRECTS,
+    RULE_ORPHAN_CANDIDATES, RULE_TRAILING_SLASH_INCONSISTENCY,
+};
+
+pub(super) fn check_broken_internal_links(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut broken = Vec::new();
+    for page in graph.pages.values() {
+        for link in &page.internal_links {
+            let target_url = graph.redirect_map.get(link).unwrap_or(link);
+            if let Some(target_page) = graph.pages.get(target_url) {
+                let is_broken = match target_page.status_code {
+                    Some(code) => code >= 400,
+                    None => true,
+                };
+                if is_broken {
+                    broken.push(format!(
+                        "{} -> {} ({:?})",
+                        page.url, link, target_page.status_code
+                    ));
+                }
+            }
+        }
+    }
+
+    if broken.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
+            category: FindingCategory::Reliability,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::High,
+            confidence: Confidence::High,
+            title: format!("Broken internal links ({})", broken.len()),
+            summary: format!(
+                "Detected {} internal link(s) resolving to 4xx/5xx or unreachable pages: {}.",
+                broken.len(),
+                broken
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpStatus,
+                format!("broken_internal_links={}", broken.len()),
+            )],
+            remediation: Some(
+                "Update or remove internal links pointing to failing or missing URLs.".to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_links_to_redirects(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut redirected_links = Vec::new();
+    for page in graph.pages.values() {
+        for link in &page.internal_links {
+            if let Some(final_dest) = graph.redirect_map.get(link) {
+                redirected_links.push(format!("{} -> {} => {}", page.url, link, final_dest));
+            }
+        }
+    }
+
+    if redirected_links.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
+            category: FindingCategory::Reliability,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Low,
+            confidence: Confidence::High,
+            title: format!(
+                "Internal links pointing to redirects ({})",
+                redirected_links.len()
+            ),
+            summary: format!(
+                "{} internal link(s) point to redirecting URLs instead of final destinations.",
+                redirected_links.len()
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpRedirectChain,
+                format!("links_to_redirects={}", redirected_links.len()),
+            )],
+            remediation: Some(
+                "Point internal links directly to canonical final URLs to avoid extra hops."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_orphan_candidates(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let sitemap_pages: Vec<&GraphPageInput> = graph
+        .pages
+        .values()
+        .filter(|p| p.in_sitemap && p.depth > 0)
+        .collect();
+
+    if sitemap_pages.is_empty() {
+        checks.push(CheckStatus::Skipped {
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
+            evidence_level: EvidenceLevel::Source,
+            reason: "no non-seed sitemap pages in graph".to_owned(),
+        });
+        return;
+    }
+
+    let orphans: Vec<&str> = sitemap_pages
+        .into_iter()
+        .filter(|p| {
+            graph
+                .incoming_links
+                .get(&p.url)
+                .is_none_or(BTreeSet::is_empty)
+        })
+        .map(|p| p.url.as_str())
+        .collect();
+
+    if orphans.is_empty() {
+        if graph.coverage_complete {
+            checks.push(CheckStatus::Passed {
+                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
+                evidence_level: EvidenceLevel::Source,
+            });
+        } else {
+            checks.push(CheckStatus::Skipped {
+                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
+                evidence_level: EvidenceLevel::Source,
+                reason: "incomplete crawl coverage; absence of orphans cannot be verified"
+                    .to_owned(),
+            });
+        }
+    } else {
+        let confidence = if graph.coverage_complete {
+            Confidence::Medium
+        } else {
+            Confidence::Low
+        };
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Low,
+            confidence,
+            title: format!("Orphan sitemap page candidates ({})", orphans.len()),
+            summary: format!(
+                "{} sitemap URL(s) had zero observed incoming internal links (coverage_complete={}).",
+                orphans.len(),
+                graph.coverage_complete
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("orphan_candidates={}", orphans.len()),
+            )],
+            remediation: Some(
+                "Ensure important sitemap pages are linked from site navigation or hub pages."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_links_to_non_indexable(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut hits = Vec::new();
+    for page in graph.pages.values() {
+        for link in &page.internal_links {
+            let target_url = graph.redirect_map.get(link).unwrap_or(link);
+            if let Some(target_page) = graph.pages.get(target_url)
+                && target_page.status_code == Some(200)
+                && !target_page.indexable
+            {
+                hits.push(format!("{} -> {}", page.url, target_url));
+            }
+        }
+    }
+
+    if hits.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Low,
+            confidence: Confidence::High,
+            title: format!("Internal links to noindex pages ({})", hits.len()),
+            summary: format!(
+                "{} internal link(s) target pages marked `noindex`.",
+                hits.len()
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("links_to_noindex={}", hits.len()),
+            )],
+            remediation: Some(
+                "Review whether `noindex` targets should be linked or marked `rel=\"nofollow\"`."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_canonical_graph(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut issues = Vec::new();
+    for page in graph.pages.values() {
+        let Some(canon) = page.canonical_url.as_deref() else {
+            continue;
+        };
+        if canon == page.url {
+            continue;
+        }
+        if let Some(target_page) = graph.pages.get(canon) {
+            if target_page.status_code.is_some_and(|c| c >= 400) || !target_page.indexable {
+                issues.push(format!(
+                    "{} canonicalises to non-indexable/error {}",
+                    page.url, canon
+                ));
+            } else if let Some(next_canon) = target_page.canonical_url.as_deref()
+                && next_canon != canon
+            {
+                if next_canon == page.url {
+                    issues.push(format!("canonical loop: {} <-> {}", page.url, canon));
+                } else {
+                    issues.push(format!(
+                        "canonical chain: {} -> {} -> {}",
+                        page.url, canon, next_canon
+                    ));
+                }
+            }
+        }
+    }
+
+    if issues.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: format!("Canonical graph anomalies ({})", issues.len()),
+            summary: issues.iter().take(3).cloned().collect::<Vec<_>>().join("; "),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("canonical_graph_issues={}", issues.len()),
+            )],
+            remediation: Some(
+                "Ensure canonical links point directly to indexable HTTP-200 self-canonical targets without chains or loops."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_hreflang_reciprocity(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let pages_with_hreflang: Vec<&GraphPageInput> = graph
+        .pages
+        .values()
+        .filter(|p| !p.hreflangs.is_empty())
+        .collect();
+
+    if pages_with_hreflang.is_empty() {
+        checks.push(CheckStatus::Skipped {
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
+            evidence_level: EvidenceLevel::Source,
+            reason: "no pages with hreflang declarations in graph".to_owned(),
+        });
+        return;
+    }
+
+    let mut issues = Vec::new();
+    for page in &pages_with_hreflang {
+        let has_self = page.hreflangs.iter().any(|h| h.href == page.url);
+        if !has_self {
+            issues.push(format!("{} missing self-referential hreflang", page.url));
+        }
+        for alt in &page.hreflangs {
+            if alt.href == page.url {
+                continue;
+            }
+            if let Some(target) = graph.pages.get(&alt.href) {
+                let reciprocal = target.hreflangs.iter().any(|t| t.href == page.url);
+                if !reciprocal {
+                    issues.push(format!(
+                        "{} -> {} missing reciprocal return tag",
+                        page.url, alt.href
+                    ));
+                }
+            }
+        }
+    }
+
+    if issues.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: format!(
+                "Hreflang reciprocity/self-reference gaps ({})",
+                issues.len()
+            ),
+            summary: issues
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("hreflang_graph_issues={}", issues.len()),
+            )],
+            remediation: Some(
+                "Ensure every `hreflang` cluster includes self-references and mutual return links."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+/// Verifies that crawled `hreflang` targets return HTTP 200, are indexable, and
+/// canonicalise to themselves (`SquirrelScan` `i18n/hreflang-targets` parity).
+pub(super) fn check_hreflang_targets(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut evaluated = 0usize;
+    let mut issues = Vec::new();
+    for page in graph.pages.values() {
+        for alt in &page.hreflangs {
+            let Some(target) = graph.pages.get(&alt.href) else {
+                continue;
+            };
+            evaluated += 1;
+            if target.status_code != Some(200) {
+                issues.push(format!(
+                    "{} -> {} returned status {:?}",
+                    page.url, alt.href, target.status_code
+                ));
+            } else if !target.indexable {
+                issues.push(format!("{} -> {} is non-indexable", page.url, alt.href));
+            } else if let Some(ref canon) = target.canonical_url
+                && canon != &target.url
+            {
+                issues.push(format!(
+                    "{} -> {} canonicalises to {}",
+                    page.url, alt.href, canon
+                ));
+            }
+        }
+    }
+
+    let rule_id = RuleId::new(RULE_HREFLANG_TARGETS);
+    if evaluated == 0 {
+        checks.push(CheckStatus::Skipped {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+            reason: "no crawled hreflang target pages in graph".to_owned(),
+        });
+        return;
+    }
+
+    if issues.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: rule_id.clone(),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: format!("Hreflang targets are non-200 or non-canonical ({})", issues.len()),
+            summary: issues
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("; "),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("hreflang_target_issues={}", issues.len()),
+            )],
+            remediation: Some(
+                "Ensure every `hreflang` URL points directly to an HTTP 200, indexable, self-canonical page."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id,
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_broken_anchors(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut broken = Vec::new();
+    let mut total_checked = 0usize;
+
+    for page in graph.pages.values() {
+        for frag in &page.same_page_fragments {
+            if frag.is_empty() || frag.eq_ignore_ascii_case("top") {
+                continue;
+            }
+            total_checked += 1;
+            if !page.all_ids.contains(frag) {
+                broken.push(format!("{}#{}", page.url, frag));
+            }
+        }
+    }
+
+    if total_checked == 0 {
+        checks.push(CheckStatus::Skipped {
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
+            evidence_level: EvidenceLevel::Source,
+            reason: "no same-page fragment anchors observed".to_owned(),
+        });
+        return;
+    }
+
+    if broken.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
+            category: FindingCategory::Semantics,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Low,
+            confidence: Confidence::High,
+            title: format!("Broken same-page fragment anchors ({})", broken.len()),
+            summary: format!(
+                "{} `#fragment` link(s) reference non-existent element IDs: {}.",
+                broken.len(),
+                broken
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("broken_anchors={}", broken.len()),
+            )],
+            remediation: Some(
+                "Ensure every `#fragment` target matches an existing `id` in the document."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_deep_crawl_depth(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let deep: Vec<String> = graph
+        .pages
+        .values()
+        .filter_map(|p| {
+            let effective_depth = graph.click_depth(&p.url).unwrap_or(p.depth);
+            (effective_depth > 3).then(|| format!("{} (click_depth={effective_depth})", p.url))
+        })
+        .collect();
+
+    if deep.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
+            category: FindingCategory::Reliability,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Low,
+            confidence: Confidence::High,
+            title: format!("Pages buried at crawl depth > 3 ({})", deep.len()),
+            summary: format!(
+                "{} page(s) require more than 3 clicks from the seed URL: {}.",
+                deep.len(),
+                deep.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("deep_pages={}", deep.len()),
+            )],
+            remediation: Some(
+                "Flatten site navigation and add internal links to important deep pages."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_excessive_internal_redirects(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let multi_hop: Vec<String> = graph
+        .pages
+        .values()
+        .filter(|p| p.redirect_targets.len() >= 2)
+        .map(|p| format!("{} ({} hops)", p.requested_url, p.redirect_targets.len()))
+        .collect();
+
+    if multi_hop.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
+            category: FindingCategory::Reliability,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: format!("Multi-hop internal redirect chains ({})", multi_hop.len()),
+            summary: format!(
+                "{} URL(s) traverse 2 or more redirect hops: {}.",
+                multi_hop.len(),
+                multi_hop
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpStatus,
+                format!("multi_hop_redirects={}", multi_hop.len()),
+            )],
+            remediation: Some(
+                "Collapse multi-hop redirects into a single 301/308 hop and update internal links."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_crawl_trap_candidates(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut path_variants: BTreeMap<String, usize> = BTreeMap::new();
+    for url_str in graph.pages.keys() {
+        if let Ok(parsed) = url::Url::parse(url_str)
+            && parsed.query().is_some()
+        {
+            let base = format!(
+                "{}://{}{}",
+                parsed.scheme(),
+                parsed.host_str().unwrap_or(""),
+                parsed.path()
+            );
+            *path_variants.entry(base).or_insert(0) += 1;
+        }
+    }
+    let traps: Vec<String> = path_variants
+        .into_iter()
+        .filter(|(_, count)| *count >= 5)
+        .map(|(base, count)| format!("{base} ({count} query variants)"))
+        .collect();
+
+    if traps.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
+            evidence_level: EvidenceLevel::Source,
+        });
+    } else {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
+            category: FindingCategory::Reliability,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Medium,
+            confidence: Confidence::Medium,
+            title: format!("Potential parameterised crawl trap(s) ({})", traps.len()),
+            summary: format!(
+                "Detected path(s) generating >= 5 parameterised URL variants: {}.",
+                traps.iter().take(3).cloned().collect::<Vec<_>>().join(", ")
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("crawl_trap_paths={}", traps.len()),
+            )],
+            remediation: Some(
+                "Canonicalise faceted/filter query URLs or disallow unbounded parameter combinations in robots.txt."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::Failed {
+            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
+            evidence_level: EvidenceLevel::Source,
+        });
+    }
+}
+
+pub(super) fn check_trailing_slash_and_scheme_consistency(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut path_variants: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut host_schemes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+    for url_str in graph.pages.keys() {
+        let Ok(parsed) = url::Url::parse(url_str) else {
+            continue;
+        };
+        let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+            continue;
+        };
+        host_schemes
+            .entry(host.clone())
+            .or_default()
+            .insert(parsed.scheme().to_ascii_lowercase());
+
+        let path = parsed.path();
+        if path != "/" {
+            let trimmed = path.trim_end_matches('/').to_owned();
+            path_variants
+                .entry((host, trimmed))
+                .or_default()
+                .insert(path.to_owned());
+        }
+    }
+
+    report_trailing_slash_conflicts(path_variants, findings, checks);
+    report_mixed_scheme_hosts(host_schemes, findings, checks);
+}
+
+pub(super) fn report_trailing_slash_conflicts(
+    path_variants: BTreeMap<(String, String), BTreeSet<String>>,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let slash_conflicts: Vec<String> = path_variants
+        .into_iter()
+        .filter(|(_, variants)| variants.len() > 1)
+        .map(|((host, base), _)| format!("{host}{base}"))
+        .collect();
+    if slash_conflicts.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        title: format!(
+            "Trailing-slash URL inconsistencies ({})",
+            slash_conflicts.len()
+        ),
+        summary: format!(
+            "{} path(s) exist both with and without a trailing slash (for example `{}`).",
+            slash_conflicts.len(),
+            slash_conflicts[0]
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpStatus,
+            format!("trailing_slash_conflicts={}", slash_conflicts.len()),
+        )],
+        remediation: Some(
+            "Enforce a single trailing-slash convention via 301 redirects and canonical tags."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
+        evidence_level: EvidenceLevel::Source,
+    });
+}
+
+pub(super) fn report_mixed_scheme_hosts(
+    host_schemes: BTreeMap<String, BTreeSet<String>>,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mixed_hosts: Vec<String> = host_schemes
+        .into_iter()
+        .filter(|(_, schemes)| schemes.contains("http") && schemes.contains("https"))
+        .map(|(host, _)| host)
+        .collect();
+    if mixed_hosts.is_empty() {
+        checks.push(CheckStatus::Passed {
+            rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
+            evidence_level: EvidenceLevel::Source,
+        });
+        return;
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!(
+            "Mixed HTTP and HTTPS pages on same host ({})",
+            mixed_hosts.len()
+        ),
+        summary: format!(
+            "Application graph observed both `http://` and `https://` pages on host(s): {}.",
+            mixed_hosts.join(", ")
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpStatus,
+            format!("mixed_scheme_hosts={}", mixed_hosts.len()),
+        )],
+        remediation: Some(
+            "Redirect all `http://` URLs permanently (301) to `https://` and enable HSTS."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::Failed {
+        rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
+        evidence_level: EvidenceLevel::Source,
+    });
+}
