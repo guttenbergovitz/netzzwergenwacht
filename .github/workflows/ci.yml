@@ -33,6 +33,16 @@ jobs:
       - name: Verify release build
         run: cargo build --release --locked
 
+  # Advisories, licences, bans and sources (deny.toml). Runs apart from the build so a new
+  # RustSec advisory can be triaged without blocking unrelated work.
+  supply-chain:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   # Canary: the pinned toolchain (rust-toolchain.toml) is also the declared MSRV, so the
   # main job proves the minimum. This job reveals breakage from newer stable releases early.
   stable-canary:

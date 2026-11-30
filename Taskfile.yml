@@ -178,6 +178,11 @@ tasks:
     cmds:
       - cargo doc --no-deps --locked
 
+  deny:
+    desc: Check advisories, licences, bans and sources (needs `cargo install cargo-deny --locked`)
+    cmds:
+      - cargo deny check
+
   check:
     desc: Run the full CI quality gate (format, clippy, rustdoc, and tests)
     deps:

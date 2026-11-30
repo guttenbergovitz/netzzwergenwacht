@@ -36,6 +36,25 @@ Standards for code, documentation, branching, and commits in NetzZwergenWacht.
 - Treat `clippy` warnings seriously (`cargo clippy --all-targets --locked -- -D warnings`), including `missing_docs`, `pedantic`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, and `clone_on_ref_ptr`.
 - Practise test-driven development (TDD): define expected behaviour, edge cases, and failure modes in tests alongside or before implementation.
 
+## Dependency policy
+
+`deny.toml` is the policy and `cargo deny check` (`task deny`, and the `supply-chain` CI job)
+enforces it. The engine fetches untrusted network content, so dependencies are part of its
+attack surface.
+
+- **Advisories and yanked crates** fail the check. An `ignore` entry needs a dated reason and
+  is removed as soon as a fix exists.
+- **Licences** are an allow-list compatible with an MIT binary. MPL-2.0 is accepted only as
+  file-level copyleft (`scraper`'s CSS stack). Add a licence only in a reviewed commit.
+- **Sources** are crates.io only; git dependencies are denied.
+- **Pre-release dependencies** need a recorded reason. `turso` is pinned with `=` to an exact
+  `0.9.0-pre.N` version behind `EvidenceStore` (ADR 0032, ADR 0033). Update it deliberately: read the
+  release notes, run `tests/durable_recovery.rs` and the evidence-store tests, and record any
+  store-format change in `SCHEMA_VERSION` with a forward-only migration.
+- **`rusqlite` (dev-dependency only)** exists for `tests/evidence_store_spike.rs`, the measured
+  comparison behind ADR 0028 and ADR 0032. It is never linked into the `nzw` binary. Remove the
+  spike and the dependency together if the ADR ever supersedes that measurement.
+
 ## Local quality gate
 
 Run the same checks as CI before every commit:

@@ -1,0 +1,49 @@
+# Dependency policy for NetzZwergenWacht, enforced by `cargo deny check` (see `task deny` and CI).
+#
+# The engine fetches untrusted content from the network, so a vulnerable or surprising
+# dependency is part of its attack surface. Policy changes belong in a reviewed commit.
+
+[graph]
+all-features = false
+
+[advisories]
+# Unmaintained or yanked crates are reported as errors; add a dated, justified `ignore` entry
+# only when no fix exists, and remove it when one does.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# The project is MIT. Only licences that allow redistribution inside an MIT binary are listed.
+# MPL-2.0 is file-level copyleft and limited to the `cssparser`/`selectors` family pulled in by
+# `scraper`; it does not affect this crate's own licence.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# Duplicate versions are common in a large dependency tree and are reported, not blocked.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
