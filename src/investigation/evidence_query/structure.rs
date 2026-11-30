@@ -92,7 +92,7 @@ pub struct StructuredDataFilter<'a> {
 /// Type alias for structured data filter.
 pub type StructuredEntityFilter<'a> = StructuredDataFilter<'a>;
 
-/// Paginated offline view over [`BrowserEvidence::structured_data`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::structured_data`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StructuredEntitiesQueryPage<'a> {
     /// Availability status of the structured data collector.
@@ -236,7 +236,7 @@ pub struct ResponsiveAnomalyFilter {
 /// Type alias for responsive layout filter.
 pub type ResponsiveLayoutFilter = ResponsiveAnomalyFilter;
 
-/// Paginated offline view over [`BrowserEvidence::responsive_comparison`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::responsive_comparison`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResponsiveLayoutQueryPage<'a> {
     /// Availability status of the responsive comparison collector.
@@ -371,7 +371,7 @@ pub struct LinkGraphFilter {
     pub only_empty_anchor: bool,
 }
 
-/// Paginated offline view over [`BrowserEvidence::link_graph`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::link_graph`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LinkGraphQueryPage<'a> {
     /// Availability status of the link graph collector.
@@ -493,7 +493,7 @@ pub(crate) fn cited_link_or_form_refs(
 // Wave IV-H: Visual Screenshot Digest, Service Worker & Extended TLS/CAA
 // ============================================================================
 
-/// Offline view over [`BrowserEvidence::visual_artifacts`].
+/// Offline view over [`crate::domain::BrowserEvidence::visual_artifacts`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VisualArtifactsQueryPage<'a> {
     /// Availability status of the visual artifact collector.

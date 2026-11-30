@@ -1,6 +1,6 @@
 //! Crawl checkpoint types.
 
-/// Resumable crawl frontier/visited checkpoint persisted in [`EvidenceStore`].
+/// Resumable crawl frontier/visited checkpoint persisted in [`super::EvidenceStore`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CrawlCheckpoint {
     /// Application seed URL/key.

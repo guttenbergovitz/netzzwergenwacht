@@ -84,7 +84,7 @@ pub struct MediaFontFilter {
     pub only_above_the_fold: bool,
 }
 
-/// Paginated offline view over [`BrowserEvidence::media_and_fonts`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::media_and_fonts`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MediaAndFontsQueryPage<'a> {
     /// Availability status of the media and font collector.
@@ -197,7 +197,7 @@ pub(crate) fn cited_media_or_font_refs(
 // Wave IV-F: Search, Indexability Authority & Structured Data
 // ============================================================================
 
-/// Offline view over [`BrowserEvidence::indexability_authority`].
+/// Offline view over [`crate::domain::BrowserEvidence::indexability_authority`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct IndexabilityAuthorityQueryPage<'a> {
     /// Availability status of the indexability authority collector.

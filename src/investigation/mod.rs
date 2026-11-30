@@ -2,7 +2,7 @@
 //!
 //! Coordinates specialist capabilities (`LeistungsZwerg`, `BrowserZwerg`,
 //! `StrukturZwerg`, `SicherheitsZwerg`, `ZugänglichkeitsZwerg`, `NetzZwerg`)
-//! through `rig-core` [`PortableTool`] contracts, enforces [`InvestigationBudget`],
+//! through `rig-core` [`rig_core::tool::PortableTool`] contracts, enforces [`InvestigationBudget`],
 //! emits [`InvestigationEvent`]s, and builds stakeholder-ready
 //! [`InvestigationReport`]s.
 

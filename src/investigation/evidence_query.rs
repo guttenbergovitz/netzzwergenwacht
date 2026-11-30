@@ -1,4 +1,4 @@
-//! Deterministic offline query engine over a captured [`EvidenceSnapshot`].
+//! Deterministic offline query engine over a captured [`crate::domain::EvidenceSnapshot`].
 //!
 //! Provides bounded, paginated, zero-acquisition views over Level 2 browser
 //! evidence (rendered content blocks, subresource network timings, and runtime

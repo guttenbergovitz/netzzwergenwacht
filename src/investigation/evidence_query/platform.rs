@@ -67,7 +67,7 @@ pub(crate) fn cited_visual_artifact_refs(
     )]
 }
 
-/// Offline view over [`BrowserEvidence::service_worker`].
+/// Offline view over [`crate::domain::BrowserEvidence::service_worker`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ServiceWorkerQueryPage<'a> {
     /// Availability status of the service worker lifecycle collector.
@@ -136,7 +136,7 @@ pub(crate) fn cited_service_worker_refs(
     )]
 }
 
-/// Offline view over [`BrowserEvidence::tls_and_caa`] and [`EvidenceSnapshot::tls`].
+/// Offline view over [`crate::domain::BrowserEvidence::tls_and_caa`] and [`EvidenceSnapshot::tls`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TlsAndCaaQueryPage<'a> {
     /// Availability status of the TLS and CAA diagnostics.

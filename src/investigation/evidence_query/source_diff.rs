@@ -376,7 +376,7 @@ pub(crate) fn cited_source_vs_rendered_refs(
 // Wave IV-B: Functional Intelligence (Interactive Inventory, App State, Trace)
 // ============================================================================
 
-/// Filter predicates for [`query_interactive_elements`].
+/// Filter predicates for [`super::query_interactive_elements`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InteractiveElementFilter {
     /// Match only elements of a specific functional UI kind.

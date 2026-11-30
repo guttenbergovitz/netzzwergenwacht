@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::{EvidenceQueryStatus, PAGE_SIZE, RenderedBlockFilter};
 
-/// Sanitised summary of a single [`RenderedContentBlock`] omitting raw `visible_text`.
+/// Sanitised summary of a single [`crate::domain::RenderedContentBlock`] omitting raw `visible_text`.
 ///
 /// Exposes structural identity, computed visibility, word/character counts,
 /// truncation status, and the versioned SHA-256 `text_fingerprint` without
@@ -221,7 +221,7 @@ pub(super) const fn visibility_label(visibility: RenderedCssVisibility) -> &'sta
     }
 }
 
-/// Filter predicates for [`query_network_resources`].
+/// Filter predicates for [`super::query_network_resources`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NetworkResourceFilter<'a> {
     /// Case-insensitive CDP/initiator resource type filter (e.g. `"script"`, `"image"`).

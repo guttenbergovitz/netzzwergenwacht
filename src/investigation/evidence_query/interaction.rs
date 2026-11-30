@@ -12,7 +12,7 @@ use super::browser::serialize_prompt_context;
 use super::source_diff::InteractiveElementFilter;
 use super::{EvidenceQueryStatus, PAGE_SIZE};
 
-/// Paginated offline view over [`BrowserEvidence::interactive_inventory`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::interactive_inventory`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InteractiveElementsQueryPage<'a> {
     /// Availability status of the interactive element inventory collector.
@@ -121,7 +121,7 @@ pub(crate) fn cited_interactive_element_refs(
         .collect()
 }
 
-/// Offline view over [`BrowserEvidence::application_state`].
+/// Offline view over [`crate::domain::BrowserEvidence::application_state`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ApplicationStateQueryPage<'a> {
     /// Availability status of the application state collector.
@@ -199,7 +199,7 @@ pub struct InteractionStepFilter {
 /// Type alias for interaction trace filter.
 pub type InteractionTraceFilter = InteractionStepFilter;
 
-/// Paginated offline view over [`BrowserEvidence::user_journey_trace`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::user_journey_trace`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InteractionTraceQueryPage<'a> {
     /// Availability status of the user journey interaction trace collector.
@@ -330,7 +330,7 @@ pub struct ElementGeometryFilter {
     pub only_horizontal_overflow: bool,
 }
 
-/// Paginated offline view over [`BrowserEvidence::visual_geometry`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::visual_geometry`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ElementGeometryQueryPage<'a> {
     /// Availability status of the visual geometry collector.
@@ -446,7 +446,7 @@ pub struct AccessibilityNodeFilter<'a> {
     pub only_ignored_focusable: bool,
 }
 
-/// Paginated offline view over [`BrowserEvidence::ax_node_inventory`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::ax_node_inventory`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccessibilityNodesQueryPage<'a> {
     /// Availability status of the accessibility node inventory collector.
@@ -544,7 +544,7 @@ pub(crate) fn cited_accessibility_node_refs(
 // Wave IV-D: Security, Privacy, Third-Party Capability & Anti-Bot Challenge
 // ============================================================================
 
-/// Filter predicates for [`query_storage_and_cookies`].
+/// Filter predicates for [`super::query_storage_and_cookies`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StorageCookieFilter {
     /// Match only third-party cookies.

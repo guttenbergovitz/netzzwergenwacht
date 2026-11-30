@@ -15,7 +15,7 @@ use super::{EvidenceQueryStatus, PAGE_SIZE};
 /// Type alias for cookie and storage filter.
 pub type CookieStorageFilter = StorageCookieFilter;
 
-/// Paginated offline view over [`BrowserEvidence::cookie_and_storage`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::cookie_and_storage`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CookiesAndStorageQueryPage<'a> {
     /// Availability status of the cookie and storage collector.
@@ -162,7 +162,7 @@ pub struct ThirdPartyOriginFilter<'a> {
     pub only_missing_sri: bool,
 }
 
-/// Paginated offline view over [`BrowserEvidence::third_party_inventory`].
+/// Paginated offline view over [`crate::domain::BrowserEvidence::third_party_inventory`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ThirdPartyOriginsQueryPage<'a> {
     /// Availability status of the third-party inventory collector.
@@ -259,7 +259,7 @@ pub(crate) fn cited_third_party_origin_refs(
         .collect()
 }
 
-/// Offline view over [`BrowserEvidence::security_posture`].
+/// Offline view over [`crate::domain::BrowserEvidence::security_posture`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SecurityPostureQueryPage<'a> {
     /// Availability status of the security posture summary.
@@ -322,7 +322,7 @@ pub(crate) fn cited_security_posture_refs(
     )]
 }
 
-/// Offline view over [`BrowserEvidence::security_challenge`].
+/// Offline view over [`crate::domain::BrowserEvidence::security_challenge`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SecurityChallengeQueryPage<'a> {
     /// Availability status of the security challenge collector.
@@ -395,7 +395,7 @@ pub(crate) fn cited_security_challenge_refs(
 // Wave IV-E: Performance Attribution, Media & Fonts
 // ============================================================================
 
-/// Offline view over [`BrowserEvidence::performance_attribution`].
+/// Offline view over [`crate::domain::BrowserEvidence::performance_attribution`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PerformanceAttributionQueryPage<'a> {
     /// Availability status of the performance attribution collector.
