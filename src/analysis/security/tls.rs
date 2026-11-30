@@ -17,19 +17,19 @@ pub(super) fn check_tls_expiry(
     let tls = match &snapshot.tls {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_TLS_EXPIRY),
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_TLS_EXPIRY,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
             return;
         }
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(RULE_TLS_EXPIRY),
-                evidence_level: EvidenceLevel::Source,
-                reason: format!("TLS certificate unavailable: {error}"),
-            });
+            checks.push(CheckStatus::unavailable(
+                RULE_TLS_EXPIRY,
+                EvidenceLevel::Source,
+                format!("TLS certificate unavailable: {error}"),
+            ));
             return;
         }
     };
@@ -55,10 +55,7 @@ pub(super) fn check_tls_expiry(
             )],
             remediation: Some("Renew and deploy a valid TLS certificate immediately.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TLS_EXPIRY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_TLS_EXPIRY, EvidenceLevel::Source));
     } else if tls.days_until_expiry < 14 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -76,10 +73,7 @@ pub(super) fn check_tls_expiry(
             )],
             remediation: Some("Renew the TLS certificate and verify automated renewal.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TLS_EXPIRY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_TLS_EXPIRY, EvidenceLevel::Source));
     } else if tls.days_until_expiry < 30 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -97,15 +91,9 @@ pub(super) fn check_tls_expiry(
             )],
             remediation: Some("Schedule TLS certificate renewal.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TLS_EXPIRY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_TLS_EXPIRY, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TLS_EXPIRY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_TLS_EXPIRY, EvidenceLevel::Source));
     }
 }
 
@@ -116,10 +104,10 @@ pub(super) fn check_tls_verification(
 ) {
     match &snapshot.tls {
         CollectorOutcome::Captured { .. } => {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_TLS_VERIFICATION,
+                EvidenceLevel::Source,
+            ));
         }
         CollectorOutcome::Partial { data, warnings } => {
             let verification_warning = warnings
@@ -148,31 +136,31 @@ pub(super) fn check_tls_verification(
                             .to_owned(),
                     ),
                 });
-                checks.push(CheckStatus::Failed {
-                    rule_id: RuleId::new(RULE_TLS_VERIFICATION),
-                    evidence_level: EvidenceLevel::Source,
-                });
+                checks.push(CheckStatus::failed(
+                    RULE_TLS_VERIFICATION,
+                    EvidenceLevel::Source,
+                ));
             } else {
-                checks.push(CheckStatus::Unavailable {
-                    rule_id: RuleId::new(RULE_TLS_VERIFICATION),
-                    evidence_level: EvidenceLevel::Source,
-                    reason: warnings.join("; "),
-                });
+                checks.push(CheckStatus::unavailable(
+                    RULE_TLS_VERIFICATION,
+                    EvidenceLevel::Source,
+                    warnings.join("; "),
+                ));
             }
         }
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_TLS_VERIFICATION,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
         }
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(RULE_TLS_VERIFICATION),
-                evidence_level: EvidenceLevel::Source,
-                reason: format!("TLS certificate unavailable: {error}"),
-            });
+            checks.push(CheckStatus::unavailable(
+                RULE_TLS_VERIFICATION,
+                EvidenceLevel::Source,
+                format!("TLS certificate unavailable: {error}"),
+            ));
         }
     }
 }
@@ -184,10 +172,7 @@ pub(super) fn check_https(
     checks: &mut Vec<CheckStatus>,
 ) {
     if uses_https {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HTTPS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_HTTPS, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -210,9 +195,6 @@ pub(super) fn check_https(
                 "Serve all public traffic over HTTPS with HTTP->HTTPS redirects.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HTTPS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_HTTPS, EvidenceLevel::Source));
     }
 }

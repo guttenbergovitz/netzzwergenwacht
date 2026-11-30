@@ -25,18 +25,18 @@ fn critical_finding_causes_fail_and_never_hides_behind_other_passes() {
     let analysers = vec![
         AnalyserResult {
             dwarf_id: DwarfId::Netz,
-            checks: vec![CheckStatus::Passed {
-                rule_id: RuleId::new("net.http.status"),
-                evidence_level: EvidenceLevel::Source,
-            }],
+            checks: vec![CheckStatus::passed(
+                "net.http.status",
+                EvidenceLevel::Source,
+            )],
             findings: vec![],
         },
         AnalyserResult {
             dwarf_id: DwarfId::Sicherheits,
-            checks: vec![CheckStatus::Failed {
-                rule_id: RuleId::new("sec.headers.csp"),
-                evidence_level: EvidenceLevel::Source,
-            }],
+            checks: vec![CheckStatus::failed(
+                "sec.headers.csp",
+                EvidenceLevel::Source,
+            )],
             findings: vec![finding(
                 "sec.headers.csp",
                 FindingCategory::Security,
@@ -60,11 +60,11 @@ fn critical_finding_causes_fail_and_never_hides_behind_other_passes() {
 fn skipped_checks_produce_insufficient_evidence_never_pass() {
     let analysers = vec![AnalyserResult {
         dwarf_id: DwarfId::Zugaenglichkeits,
-        checks: vec![CheckStatus::Skipped {
-            rule_id: RuleId::new("a11y.axe.violations"),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "axe-core not installed".to_owned(),
-        }],
+        checks: vec![CheckStatus::skipped(
+            "a11y.axe.violations",
+            EvidenceLevel::Rendered,
+            "axe-core not installed".to_owned(),
+        )],
         findings: vec![],
     }];
 
@@ -101,11 +101,11 @@ fn failed_http_forces_evidence_coverage_insufficient() {
 fn health_score_excludes_unobserved_checks_and_computes_grade() {
     let skipped_only = vec![AnalyserResult {
         dwarf_id: DwarfId::Zugaenglichkeits,
-        checks: vec![CheckStatus::Skipped {
-            rule_id: RuleId::new("a11y.axe.violations"),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "axe unavailable".to_owned(),
-        }],
+        checks: vec![CheckStatus::skipped(
+            "a11y.axe.violations",
+            EvidenceLevel::Rendered,
+            "axe unavailable".to_owned(),
+        )],
         findings: vec![],
     }];
     let empty_score = compute_health_score(&skipped_only);
@@ -121,28 +121,16 @@ fn health_score_excludes_unobserved_checks_and_computes_grade() {
         AnalyserResult {
             dwarf_id: DwarfId::Netz,
             checks: vec![
-                CheckStatus::Passed {
-                    rule_id: RuleId::new("netz.http.status"),
-                    evidence_level: EvidenceLevel::Source,
-                },
-                CheckStatus::Passed {
-                    rule_id: RuleId::new("netz.http.redirects"),
-                    evidence_level: EvidenceLevel::Source,
-                },
+                CheckStatus::passed("netz.http.status", EvidenceLevel::Source),
+                CheckStatus::passed("netz.http.redirects", EvidenceLevel::Source),
             ],
             findings: vec![],
         },
         AnalyserResult {
             dwarf_id: DwarfId::Sicherheits,
             checks: vec![
-                CheckStatus::Passed {
-                    rule_id: RuleId::new("sec.tls.expiry"),
-                    evidence_level: EvidenceLevel::Source,
-                },
-                CheckStatus::Failed {
-                    rule_id: RuleId::new("sec.headers.csp"),
-                    evidence_level: EvidenceLevel::Source,
-                },
+                CheckStatus::passed("sec.tls.expiry", EvidenceLevel::Source),
+                CheckStatus::failed("sec.headers.csp", EvidenceLevel::Source),
             ],
             findings: vec![finding(
                 "sec.headers.csp",
@@ -152,11 +140,11 @@ fn health_score_excludes_unobserved_checks_and_computes_grade() {
         },
         AnalyserResult {
             dwarf_id: DwarfId::Zugaenglichkeits,
-            checks: vec![CheckStatus::Skipped {
-                rule_id: RuleId::new("a11y.axe.violations"),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "browser skipped".to_owned(),
-            }],
+            checks: vec![CheckStatus::skipped(
+                "a11y.axe.violations",
+                EvidenceLevel::Rendered,
+                "browser skipped".to_owned(),
+            )],
             findings: vec![],
         },
     ];

@@ -29,11 +29,11 @@ pub(super) fn check_localhost_leaks(
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned));
     if page_host.as_deref().is_some_and(is_local_or_dev_host) {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
-            evidence_level: EvidenceLevel::Source,
-            reason: "target host itself is a local or development host".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LOCALHOST_LEAK,
+            EvidenceLevel::Source,
+            "target host itself is a local or development host".to_owned(),
+        ));
         return;
     }
 
@@ -73,15 +73,15 @@ pub(super) fn check_localhost_leaks(
     }
 
     if leaks.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LOCALHOST_LEAK,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_LOCALHOST_LEAK,
+            EvidenceLevel::Source,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_LOCALHOST_LEAK),
@@ -135,15 +135,15 @@ pub(super) fn check_source_map_exposure(
     }
 
     if matches.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SOURCE_MAP_EXPOSURE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SOURCE_MAP_EXPOSURE,
+            EvidenceLevel::Source,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_SOURCE_MAP_EXPOSURE),

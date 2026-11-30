@@ -892,12 +892,12 @@ pub fn analyse(http: Option<&HttpEvidence>, obs: Option<&DocumentObservations>) 
         return AnalyserResult {
             dwarf_id: DwarfId::Struktur,
             findings: Vec::new(),
-            checks: vec![CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_INVENTORY),
-                evidence_level: EvidenceLevel::Source,
-                reason: "HTTP evidence unavailable; technology detection requires response headers"
+            checks: vec![CheckStatus::skipped(
+                RULE_INVENTORY,
+                EvidenceLevel::Source,
+                "HTTP evidence unavailable; technology detection requires response headers"
                     .to_owned(),
-            }],
+            )],
         };
     };
     let matches = detect(Some(http), obs);
@@ -940,10 +940,7 @@ pub fn analyse(http: Option<&HttpEvidence>, obs: Option<&DocumentObservations>) 
     AnalyserResult {
         dwarf_id: DwarfId::Struktur,
         findings,
-        checks: vec![CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INVENTORY),
-            evidence_level: EvidenceLevel::Source,
-        }],
+        checks: vec![CheckStatus::passed(RULE_INVENTORY, EvidenceLevel::Source)],
     }
 }
 

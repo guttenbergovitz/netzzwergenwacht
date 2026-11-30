@@ -163,11 +163,11 @@ pub fn analyse_with_baseline(
         check_charset_mismatch(http, doc, &mut findings, &mut checks);
     } else {
         for rule in [RULE_SOFT_ERROR, RULE_LINK_HYGIENE, RULE_CHARSET_MISMATCH] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "complete HTML document observations unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "complete HTML document observations unavailable".to_owned(),
+            ));
         }
     }
 
@@ -203,10 +203,7 @@ fn check_status(
             )],
             remediation: Some("Investigate upstream application and server error logs.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HTTP_STATUS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_HTTP_STATUS, EvidenceLevel::Source));
     } else if http.status_code >= 400 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -229,15 +226,9 @@ fn check_status(
                 "Verify target URL, access rules, or missing resource routing.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HTTP_STATUS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_HTTP_STATUS, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HTTP_STATUS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_HTTP_STATUS, EvidenceLevel::Source));
     }
 }
 
@@ -272,15 +263,15 @@ fn check_redirects(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REDIRECT_CHAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REDIRECT_CHAIN,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REDIRECT_CHAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REDIRECT_CHAIN,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -318,15 +309,15 @@ fn check_redirect_loop(
                 "Fix server/CDN redirect rules so targets converge without cycles.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REDIRECT_LOOP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REDIRECT_LOOP,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REDIRECT_LOOP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REDIRECT_LOOP,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -338,20 +329,20 @@ fn check_soft_error(
     checks: &mut Vec<CheckStatus>,
 ) {
     if http.status_code != 200 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SOFT_ERROR),
-            evidence_level: EvidenceLevel::Source,
-            reason: format!("HTTP status is {}, not 200", http.status_code),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SOFT_ERROR,
+            EvidenceLevel::Source,
+            format!("HTTP status is {}, not 200", http.status_code),
+        ));
         return;
     }
 
     let Some(baseline) = baseline else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SOFT_ERROR),
-            evidence_level: EvidenceLevel::Source,
-            reason: "soft-404 random-URL baseline not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SOFT_ERROR,
+            EvidenceLevel::Source,
+            "soft-404 random-URL baseline not collected".to_owned(),
+        ));
         return;
     };
 
@@ -391,15 +382,9 @@ fn check_soft_error(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SOFT_ERROR),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_SOFT_ERROR, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SOFT_ERROR),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_SOFT_ERROR, EvidenceLevel::Source));
     }
 }
 
@@ -410,11 +395,11 @@ fn check_link_hygiene(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.links.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LINK_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no anchor links observed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LINK_HYGIENE,
+            EvidenceLevel::Source,
+            "no anchor links observed".to_owned(),
+        ));
         return;
     }
 
@@ -452,10 +437,10 @@ fn check_link_hygiene(
         .count();
 
     if js_links == 0 && unsafe_blank_links == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LINK_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LINK_HYGIENE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -478,10 +463,10 @@ fn check_link_hygiene(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LINK_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_LINK_HYGIENE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -496,11 +481,11 @@ fn check_url_hygiene(
             RULE_URL_QUERY_HYGIENE,
             RULE_URL_DEEP_PATH,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "final_url could not be parsed".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "final_url could not be parsed".to_owned(),
+            ));
         }
         return;
     };
@@ -532,15 +517,15 @@ fn check_url_uppercase(path: &str, findings: &mut Vec<Finding>, checks: &mut Vec
                 "Normalise URL paths to lowercase and redirect uppercase variants.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_URL_UPPERCASE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_URL_UPPERCASE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_URL_UPPERCASE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_URL_UPPERCASE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -584,15 +569,15 @@ fn check_url_query_hygiene(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_URL_QUERY_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_URL_QUERY_HYGIENE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_URL_QUERY_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_URL_QUERY_HYGIENE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -615,15 +600,15 @@ fn check_url_deep_path(path: &str, findings: &mut Vec<Finding>, checks: &mut Vec
             )],
             remediation: Some("Keep URL hierarchy concise and shallow where practical.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_URL_DEEP_PATH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_URL_DEEP_PATH,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_URL_DEEP_PATH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_URL_DEEP_PATH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -661,15 +646,15 @@ fn check_redirect_security_and_origin(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REDIRECT_HTTPS_DOWNGRADE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REDIRECT_HTTPS_DOWNGRADE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REDIRECT_HTTPS_DOWNGRADE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REDIRECT_HTTPS_DOWNGRADE,
+            EvidenceLevel::Source,
+        ));
     }
 
     let seed_host = url::Url::parse(snapshot.target.as_str())
@@ -684,10 +669,10 @@ fn check_redirect_security_and_origin(
         .collect();
 
     if cross_hosts.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REDIRECT_CROSS_ORIGIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REDIRECT_CROSS_ORIGIN,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -711,10 +696,10 @@ fn check_redirect_security_and_origin(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REDIRECT_CROSS_ORIGIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REDIRECT_CROSS_ORIGIN,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -729,10 +714,10 @@ fn check_etag_and_rate_limiting(
             (trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2)
                 || (trimmed.starts_with("W/\"") && trimmed.ends_with('"') && trimmed.len() >= 4);
         if valid_quoted {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_ETAG_VALIDATION),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_ETAG_VALIDATION,
+                EvidenceLevel::Source,
+            ));
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -752,17 +737,17 @@ fn check_etag_and_rate_limiting(
                 )],
                 remediation: Some("Quote entity-tag values per RFC 9110.".to_owned()),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_ETAG_VALIDATION),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_ETAG_VALIDATION,
+                EvidenceLevel::Source,
+            ));
         }
     } else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_ETAG_VALIDATION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "ETag header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_ETAG_VALIDATION,
+            EvidenceLevel::Source,
+            "ETag header absent".to_owned(),
+        ));
     }
 
     let refusal =
@@ -810,15 +795,15 @@ fn check_etag_and_rate_limiting(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_RATE_LIMITING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_RATE_LIMITING,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RATE_LIMITING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RATE_LIMITING,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -843,11 +828,11 @@ fn check_content_type_integrity(
         .then(|| header_value(http, "content-type"))
         .flatten()
     else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CONTENT_TYPE_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Content-Type or HTML document observations unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CONTENT_TYPE_MISMATCH,
+            EvidenceLevel::Source,
+            "Content-Type or HTML document observations unavailable".to_owned(),
+        ));
         return;
     };
 
@@ -858,10 +843,10 @@ fn check_content_type_integrity(
         .trim()
         .to_ascii_lowercase();
     if matches!(mime.as_str(), "text/html" | "application/xhtml+xml") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CONTENT_TYPE_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CONTENT_TYPE_MISMATCH,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -883,10 +868,10 @@ fn check_content_type_integrity(
             "Serve HTML documents with `Content-Type: text/html; charset=utf-8`.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_CONTENT_TYPE_MISMATCH),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_CONTENT_TYPE_MISMATCH,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_content_length_integrity(
@@ -895,11 +880,11 @@ fn check_content_length_integrity(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(raw_cl) = header_value(http, "content-length") else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_INVALID_CONTENT_LENGTH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Content-Length header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_INVALID_CONTENT_LENGTH,
+            EvidenceLevel::Source,
+            "Content-Length header absent".to_owned(),
+        ));
         return;
     };
 
@@ -912,10 +897,10 @@ fn check_content_length_integrity(
         Err(_) => true,
     };
     if !mismatch {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INVALID_CONTENT_LENGTH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INVALID_CONTENT_LENGTH,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -940,10 +925,10 @@ fn check_content_length_integrity(
             "Ensure origin/proxy `Content-Length` matches the transmitted byte length.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_INVALID_CONTENT_LENGTH),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_INVALID_CONTENT_LENGTH,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_range_request_support(
@@ -952,20 +937,20 @@ fn check_range_request_support(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(accept_ranges) = header_value(http, "accept-ranges") else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_RANGE_REQUEST_SUPPORT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Accept-Ranges header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_RANGE_REQUEST_SUPPORT,
+            EvidenceLevel::Source,
+            "Accept-Ranges header absent".to_owned(),
+        ));
         return;
     };
 
     let val = accept_ranges.trim().to_ascii_lowercase();
     if matches!(val.as_str(), "bytes" | "none") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RANGE_REQUEST_SUPPORT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RANGE_REQUEST_SUPPORT,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -985,10 +970,10 @@ fn check_range_request_support(
         )],
         remediation: Some("Use standard `Accept-Ranges: bytes` or `none`.".to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_RANGE_REQUEST_SUPPORT),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_RANGE_REQUEST_SUPPORT,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_charset_mismatch(
@@ -1013,19 +998,19 @@ fn check_charset_mismatch(
     });
 
     let (Some(http_cs), Some(html_cs)) = (header_charset, doc.declared_charset.as_deref()) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CHARSET_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "HTTP Content-Type charset or HTML meta charset unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CHARSET_MISMATCH,
+            EvidenceLevel::Source,
+            "HTTP Content-Type charset or HTML meta charset unavailable".to_owned(),
+        ));
         return;
     };
 
     if http_cs == html_cs {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CHARSET_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CHARSET_MISMATCH,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -1050,10 +1035,10 @@ fn check_charset_mismatch(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_CHARSET_MISMATCH),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_CHARSET_MISMATCH,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_content_encoding_integrity(
@@ -1072,11 +1057,11 @@ fn check_content_encoding_integrity(
         "identity",
     ];
     let Some(raw) = header_value(http, "content-encoding") else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_INVALID_CONTENT_ENCODING),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Content-Encoding header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_INVALID_CONTENT_ENCODING,
+            EvidenceLevel::Source,
+            "Content-Encoding header absent".to_owned(),
+        ));
         return;
     };
 
@@ -1100,10 +1085,10 @@ fn check_content_encoding_integrity(
     }
 
     if !invalid {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INVALID_CONTENT_ENCODING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INVALID_CONTENT_ENCODING,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -1128,10 +1113,10 @@ fn check_content_encoding_integrity(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_INVALID_CONTENT_ENCODING),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_INVALID_CONTENT_ENCODING,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_intermediary_error_response(
@@ -1140,10 +1125,10 @@ fn check_intermediary_error_response(
     checks: &mut Vec<CheckStatus>,
 ) {
     if http.status_code < 400 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INTERMEDIARY_ERROR),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INTERMEDIARY_ERROR,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -1176,11 +1161,11 @@ fn check_intermediary_error_response(
     });
 
     let Some(evidence) = marker else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_INTERMEDIARY_ERROR),
-            evidence_level: EvidenceLevel::Source,
-            reason: "error response lacks observable intermediary attribution headers".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_INTERMEDIARY_ERROR,
+            EvidenceLevel::Source,
+            "error response lacks observable intermediary attribution headers".to_owned(),
+        ));
         return;
     };
 
@@ -1211,10 +1196,10 @@ fn check_intermediary_error_response(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_INTERMEDIARY_ERROR),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_INTERMEDIARY_ERROR,
+        EvidenceLevel::Source,
+    ));
 }
 
 /// Reports external links that failed the opt-in reachability checks.
@@ -1233,19 +1218,19 @@ fn check_external_link_reachability(
     let data: &ExternalLinksEvidence = match &snapshot.external_links {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
+            checks.push(CheckStatus::unavailable(
                 rule_id,
-                evidence_level: EvidenceLevel::Source,
-                reason: format!("external link reachability collection failed: {error}"),
-            });
+                EvidenceLevel::Source,
+                format!("external link reachability collection failed: {error}"),
+            ));
             return;
         }
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
+            checks.push(CheckStatus::skipped(
                 rule_id,
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
             return;
         }
     };
@@ -1265,10 +1250,7 @@ fn check_external_link_reachability(
         .collect();
 
     if failing.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -1314,10 +1296,10 @@ fn check_external_link_reachability(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_EXTERNAL_REACHABILITY),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_EXTERNAL_REACHABILITY,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_http3_alt_svc(
@@ -1327,19 +1309,15 @@ fn check_http3_alt_svc(
 ) {
     let rule_id = RuleId::new(RULE_HTTP3_ALT_SVC);
     if !http.final_url.starts_with("https://") || !(200..=399).contains(&http.status_code) {
-        checks.push(CheckStatus::Skipped {
+        checks.push(CheckStatus::skipped(
             rule_id,
-            evidence_level: EvidenceLevel::Source,
-            reason: "HTTP/3 Alt-Svc advertisement is evaluated on 2xx/3xx HTTPS responses only"
-                .to_owned(),
-        });
+            EvidenceLevel::Source,
+            "HTTP/3 Alt-Svc advertisement is evaluated on 2xx/3xx HTTPS responses only".to_owned(),
+        ));
         return;
     }
     if http.supports_http3_alt_svc() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1367,10 +1345,7 @@ fn check_http3_alt_svc(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
     }
 }
 

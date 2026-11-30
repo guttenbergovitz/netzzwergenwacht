@@ -149,10 +149,7 @@ fn check_ax_token_weight(
     let bloated_raw_html = http.body_bytes > 256 * 1024;
 
     if !bloated_raw_html && !low_signal_density {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -178,10 +175,7 @@ fn check_ax_token_weight(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 fn check_unlinked_phone_numbers(
@@ -195,19 +189,13 @@ fn check_unlinked_phone_numbers(
         .iter()
         .any(|h| h.to_ascii_lowercase().starts_with("tel:"));
     if has_tel_link {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
     let phone = find_international_phone_candidate(&obs.main_content_text);
     let Some(sample) = phone else {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     };
 
@@ -231,10 +219,7 @@ fn check_unlinked_phone_numbers(
             "Wrap phone numbers in `<a href=\"tel:...\">` links for mobile usability.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 fn find_international_phone_candidate(text: &str) -> Option<String> {
@@ -295,10 +280,10 @@ fn check_thin_content(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_THIN_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_THIN_CONTENT,
+            EvidenceLevel::Source,
+        ));
     } else if obs.visible_word_count < 100 {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -321,15 +306,15 @@ fn check_thin_content(
                 "Consider expanding page copy if this is an informational page.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_THIN_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_THIN_CONTENT,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_THIN_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_THIN_CONTENT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -339,10 +324,10 @@ fn check_freshness_headers(
     checks: &mut Vec<CheckStatus>,
 ) {
     if header_value(http, "last-modified").is_some_and(|v| !v.trim().is_empty()) {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FRESHNESS_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FRESHNESS_HEADERS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -364,10 +349,10 @@ fn check_freshness_headers(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FRESHNESS_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_FRESHNESS_HEADERS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -390,10 +375,7 @@ fn check_placeholder_text(
         .collect();
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PLACEHOLDER),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_PLACEHOLDER, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -413,10 +395,7 @@ fn check_placeholder_text(
                 "Replace placeholder copy with final production content before release.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PLACEHOLDER),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_PLACEHOLDER, EvidenceLevel::Source));
     }
 }
 
@@ -426,19 +405,19 @@ fn check_title_h1_duplication(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(title) = obs.title.as_deref() else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_TITLE_H1_MATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "title missing".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_TITLE_H1_MATCH,
+            EvidenceLevel::Source,
+            "title missing".to_owned(),
+        ));
         return;
     };
     let Some(h1) = obs.headings.iter().find(|h| h.level == 1) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_TITLE_H1_MATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "h1 missing".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_TITLE_H1_MATCH,
+            EvidenceLevel::Source,
+            "h1 missing".to_owned(),
+        ));
         return;
     };
 
@@ -465,15 +444,15 @@ fn check_title_h1_duplication(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TITLE_H1_MATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_TITLE_H1_MATCH,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TITLE_H1_MATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_TITLE_H1_MATCH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -483,11 +462,11 @@ fn check_legal_links(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.visible_word_count < 100 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LEGAL_LINKS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "page has < 100 visible words".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LEGAL_LINKS,
+            EvidenceLevel::Source,
+            "page has < 100 visible words".to_owned(),
+        ));
         return;
     }
 
@@ -512,10 +491,7 @@ fn check_legal_links(
     });
 
     if has_legal_or_contact {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LEGAL_LINKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_LEGAL_LINKS, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -538,10 +514,7 @@ fn check_legal_links(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LEGAL_LINKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_LEGAL_LINKS, EvidenceLevel::Source));
     }
 }
 
@@ -559,10 +532,7 @@ fn check_mojibake(
         .collect();
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MOJIBAKE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_MOJIBAKE, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -586,10 +556,7 @@ fn check_mojibake(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_MOJIBAKE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_MOJIBAKE, EvidenceLevel::Source));
     }
 }
 
@@ -607,10 +574,10 @@ fn check_unrendered_markup(
         .collect();
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNRENDERED_MARKUP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNRENDERED_MARKUP,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -631,10 +598,10 @@ fn check_unrendered_markup(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_UNRENDERED_MARKUP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_UNRENDERED_MARKUP,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -661,11 +628,11 @@ fn check_stale_copyright(
     }
 
     let Some(&max_year) = years.iter().max() else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_STALE_COPYRIGHT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no copyright year detected in visible sample".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_STALE_COPYRIGHT,
+            EvidenceLevel::Source,
+            "no copyright year detected in visible sample".to_owned(),
+        ));
         return;
     };
 
@@ -688,15 +655,15 @@ fn check_stale_copyright(
                 "Update footer copyright notice if the site is actively maintained.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_STALE_COPYRIGHT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_STALE_COPYRIGHT,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_STALE_COPYRIGHT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_STALE_COPYRIGHT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -706,11 +673,11 @@ fn check_readability(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.visible_word_count < 120 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_READABILITY),
-            evidence_level: EvidenceLevel::Source,
-            reason: "fewer than 120 visible words for readability assessment".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_READABILITY,
+            EvidenceLevel::Source,
+            "fewer than 120 visible words for readability assessment".to_owned(),
+        ));
         return;
     }
 
@@ -745,15 +712,9 @@ fn check_readability(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_READABILITY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_READABILITY, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_READABILITY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_READABILITY, EvidenceLevel::Source));
     }
 }
 
@@ -763,19 +724,19 @@ fn check_author_or_date(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.visible_word_count < 150 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_AUTHOR_OR_DATE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "page has fewer than 150 visible words".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_AUTHOR_OR_DATE,
+            EvidenceLevel::Source,
+            "page has fewer than 150 visible words".to_owned(),
+        ));
         return;
     }
 
     if obs.author_or_date_signal.is_some() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AUTHOR_OR_DATE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AUTHOR_OR_DATE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -799,10 +760,10 @@ fn check_author_or_date(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AUTHOR_OR_DATE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AUTHOR_OR_DATE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -813,11 +774,11 @@ fn check_text_to_html_ratio(
     checks: &mut Vec<CheckStatus>,
 ) {
     if http.body_bytes < 2048 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_TEXT_TO_HTML_RATIO),
-            evidence_level: EvidenceLevel::Source,
-            reason: "HTML payload smaller than 2048 bytes".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_TEXT_TO_HTML_RATIO,
+            EvidenceLevel::Source,
+            "HTML payload smaller than 2048 bytes".to_owned(),
+        ));
         return;
     }
 
@@ -848,15 +809,15 @@ fn check_text_to_html_ratio(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TEXT_TO_HTML_RATIO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_TEXT_TO_HTML_RATIO,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TEXT_TO_HTML_RATIO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_TEXT_TO_HTML_RATIO,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -866,21 +827,18 @@ fn check_ax_signals(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.visible_word_count < 150 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_AX_SIGNALS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "page has fewer than 150 visible words".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_AX_SIGNALS,
+            EvidenceLevel::Source,
+            "page has fewer than 150 visible words".to_owned(),
+        ));
         return;
     }
 
     let has_landmarks = obs.landmarks.main_count > 0 && !obs.headings.is_empty();
     let has_structured = obs.json_ld_count > 0;
     if has_landmarks && has_structured {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_SIGNALS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_AX_SIGNALS, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -911,10 +869,7 @@ fn check_ax_signals(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_SIGNALS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_AX_SIGNALS, EvidenceLevel::Source));
     }
 }
 
@@ -936,10 +891,10 @@ fn check_unresolved_translation_keys(
         .collect();
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNRESOLVED_I18N_KEY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNRESOLVED_I18N_KEY,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -963,10 +918,10 @@ fn check_unresolved_translation_keys(
             )],
             remediation: Some("Verify i18n message bundle loading and fallback keys.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_UNRESOLVED_I18N_KEY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_UNRESOLVED_I18N_KEY,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -993,10 +948,10 @@ fn check_placeholder_contact(
     });
 
     if !in_text && !in_links {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PLACEHOLDER_CONTACT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_PLACEHOLDER_CONTACT,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1016,10 +971,10 @@ fn check_placeholder_contact(
                 "Replace template contact placeholders with real organisation details.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PLACEHOLDER_CONTACT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PLACEHOLDER_CONTACT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -1029,11 +984,11 @@ fn check_all_caps_headings(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.headings.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_ALL_CAPS_HEADINGS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no headings present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_ALL_CAPS_HEADINGS,
+            EvidenceLevel::Source,
+            "no headings present".to_owned(),
+        ));
         return;
     }
 
@@ -1048,10 +1003,10 @@ fn check_all_caps_headings(
         .collect();
 
     if shouty.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ALL_CAPS_HEADINGS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ALL_CAPS_HEADINGS,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -1078,10 +1033,10 @@ fn check_all_caps_headings(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_ALL_CAPS_HEADINGS),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_ALL_CAPS_HEADINGS,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_double_escaped_entities(
@@ -1095,10 +1050,10 @@ fn check_double_escaped_entities(
         .find(|pat| obs.visible_text_sample.contains(pat));
 
     let Some(pat) = matched else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DOUBLE_ESCAPED_ENTITIES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DOUBLE_ESCAPED_ENTITIES,
+            EvidenceLevel::Source,
+        ));
         return;
     };
 
@@ -1122,10 +1077,10 @@ fn check_double_escaped_entities(
             "Decode or normalise upstream content once before HTML template escaping.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_DOUBLE_ESCAPED_ENTITIES),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_DOUBLE_ESCAPED_ENTITIES,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_language_mismatch(
@@ -1139,11 +1094,11 @@ fn check_language_mismatch(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LANGUAGE_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "declared <html lang> unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LANGUAGE_MISMATCH,
+            EvidenceLevel::Source,
+            "declared <html lang> unavailable".to_owned(),
+        ));
         return;
     };
     let declared = declared_raw
@@ -1152,19 +1107,19 @@ fn check_language_mismatch(
         .unwrap_or("")
         .to_ascii_lowercase();
     let Some(detected) = detect_dominant_language(&obs.visible_text_sample) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LANGUAGE_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-            reason: "insufficient text sample for deterministic language detection".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LANGUAGE_MISMATCH,
+            EvidenceLevel::Source,
+            "insufficient text sample for deterministic language detection".to_owned(),
+        ));
         return;
     };
 
     if declared == detected {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LANGUAGE_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LANGUAGE_MISMATCH,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -1188,10 +1143,10 @@ fn check_language_mismatch(
             "Update `<html lang>` to `{detected}` or ensure page copy matches `{declared_raw}`."
         )),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_LANGUAGE_MISMATCH),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_LANGUAGE_MISMATCH,
+        EvidenceLevel::Source,
+    ));
 }
 
 /// Detect dominant language using whatlang. Returns ISO 639-1 code if confident.
@@ -1233,11 +1188,11 @@ fn check_link_density_and_repeated_headings(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.visible_word_count < 30 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_EXCESSIVE_LINK_DENSITY),
-            evidence_level: EvidenceLevel::Source,
-            reason: "visible word count below 30 words".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_EXCESSIVE_LINK_DENSITY,
+            EvidenceLevel::Source,
+            "visible word count below 30 words".to_owned(),
+        ));
     } else {
         let link_words: usize = obs
             .links
@@ -1269,15 +1224,15 @@ fn check_link_density_and_repeated_headings(
                     "Balance navigation/link lists with substantive descriptive copy.".to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_EXCESSIVE_LINK_DENSITY),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_EXCESSIVE_LINK_DENSITY,
+                EvidenceLevel::Source,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_EXCESSIVE_LINK_DENSITY),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_EXCESSIVE_LINK_DENSITY,
+                EvidenceLevel::Source,
+            ));
         }
     }
 
@@ -1290,10 +1245,10 @@ fn check_link_density_and_repeated_headings(
     }
     let repeated: Vec<(String, usize)> = counts.into_iter().filter(|(_, c)| *c >= 3).collect();
     if repeated.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REPEATED_HEADINGS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REPEATED_HEADINGS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1317,10 +1272,10 @@ fn check_link_density_and_repeated_headings(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REPEATED_HEADINGS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REPEATED_HEADINGS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 

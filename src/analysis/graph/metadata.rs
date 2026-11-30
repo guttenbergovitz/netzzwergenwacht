@@ -43,10 +43,10 @@ pub(super) fn check_duplicate_metadata(
     let dup_descs = dup_desc_groups.len();
 
     if dup_titles == 0 && dup_descs == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DUPLICATE_METADATA),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DUPLICATE_METADATA,
+            EvidenceLevel::Source,
+        ));
     } else {
         let mut sample_urls: Vec<&str> = dup_title_groups
             .iter()
@@ -81,10 +81,10 @@ pub(super) fn check_duplicate_metadata(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DUPLICATE_METADATA),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DUPLICATE_METADATA,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -96,11 +96,11 @@ pub(super) fn check_entity_graph(
     let any_entities = graph.pages.values().any(|p| !p.entities.is_empty());
     if !any_entities {
         for rule in [RULE_ENTITY_CONFLICTS, RULE_DANGLING_ENTITIES] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "no JSON-LD entities in graph".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "no JSON-LD entities in graph".to_owned(),
+            ));
         }
         return;
     }
@@ -108,10 +108,10 @@ pub(super) fn check_entity_graph(
     let (defined_ids, conflicts) = collect_entity_conflicts(graph);
 
     if conflicts.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ENTITY_CONFLICTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ENTITY_CONFLICTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -143,10 +143,10 @@ pub(super) fn check_entity_graph(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ENTITY_CONFLICTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_ENTITY_CONFLICTS,
+            EvidenceLevel::Source,
+        ));
     }
 
     check_dangling_entities(graph, &defined_ids, findings, checks);
@@ -239,17 +239,16 @@ pub(super) fn check_dangling_entities(
 
     if dangling.is_empty() {
         if graph.coverage_complete {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_DANGLING_ENTITIES,
+                EvidenceLevel::Source,
+            ));
         } else {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
-                evidence_level: EvidenceLevel::Source,
-                reason: "incomplete crawl coverage; entity resolution cannot be verified"
-                    .to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_DANGLING_ENTITIES,
+                EvidenceLevel::Source,
+                "incomplete crawl coverage; entity resolution cannot be verified".to_owned(),
+            ));
         }
     } else {
         findings.push(Finding {
@@ -279,10 +278,10 @@ pub(super) fn check_dangling_entities(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DANGLING_ENTITIES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DANGLING_ENTITIES,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -299,10 +298,10 @@ pub(super) fn check_sitemap_non_indexable(
         .collect();
 
     if bad.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SITEMAP_NON_INDEXABLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SITEMAP_NON_INDEXABLE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -329,9 +328,9 @@ pub(super) fn check_sitemap_non_indexable(
                 "Include only canonical, HTTP 200, indexable URLs in `sitemap.xml`.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SITEMAP_NON_INDEXABLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SITEMAP_NON_INDEXABLE,
+            EvidenceLevel::Source,
+        ));
     }
 }

@@ -88,11 +88,11 @@ pub fn analyse_into(
             RULE_SCHEMA_SAME_AS,
             RULE_SCHEMA_ENTITY_REFS,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "no JSON-LD structured data blocks present".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "no JSON-LD structured data blocks present".to_owned(),
+            ));
         }
         return;
     }
@@ -109,19 +109,19 @@ fn evaluate_type_requirements(
     checks: &mut Vec<CheckStatus>,
 ) {
     if extracted.entities.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no valid JSON-LD entities extracted".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SCHEMA_TYPE_REQUIREMENTS,
+            EvidenceLevel::Source,
+            "no valid JSON-LD entities extracted".to_owned(),
+        ));
         return;
     }
 
     if extracted.type_issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SCHEMA_TYPE_REQUIREMENTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -151,10 +151,10 @@ fn evaluate_type_requirements(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SCHEMA_TYPE_REQUIREMENTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SCHEMA_TYPE_REQUIREMENTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -165,19 +165,19 @@ fn evaluate_same_as(
 ) {
     let total_same_as: usize = extracted.entities.iter().map(|e| e.same_as.len()).sum();
     if total_same_as == 0 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no `sameAs` properties declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SCHEMA_SAME_AS,
+            EvidenceLevel::Source,
+            "no `sameAs` properties declared".to_owned(),
+        ));
         return;
     }
 
     if extracted.invalid_same_as.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SCHEMA_SAME_AS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -209,10 +209,10 @@ fn evaluate_same_as(
                 "Use full `https://` profile/entity URLs in `sameAs` arrays.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SCHEMA_SAME_AS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SCHEMA_SAME_AS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -226,19 +226,19 @@ fn evaluate_entity_refs(
         .iter()
         .any(|e| e.referenced_ids.iter().any(|r| r.starts_with('#')));
     if !has_fragment_refs {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no intra-page `#id` entity references declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SCHEMA_ENTITY_REFS,
+            EvidenceLevel::Source,
+            "no intra-page `#id` entity references declared".to_owned(),
+        ));
         return;
     }
 
     if extracted.unresolved_fragment_refs.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SCHEMA_ENTITY_REFS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -274,10 +274,10 @@ fn evaluate_entity_refs(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SCHEMA_ENTITY_REFS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SCHEMA_ENTITY_REFS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 

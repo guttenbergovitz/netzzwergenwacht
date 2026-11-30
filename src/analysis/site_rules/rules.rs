@@ -352,10 +352,7 @@ impl SiteRule for SiteRobotsAiPolicyRule {
             .map(|s| s.user_agent.as_str())
             .collect();
         if blocked.is_empty() {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
             return;
         }
         findings.push(origin_finding(
@@ -370,10 +367,7 @@ impl SiteRule for SiteRobotsAiPolicyRule {
             EvidenceRef::new(EvidenceSource::HttpBody, format!("robots.txt blocked={}", blocked.join(","))),
             "Confirm the block is intentional; allow AI crawlers you want to be cited by.",
         ));
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(self.id()),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
     }
 }
 
@@ -402,10 +396,7 @@ impl SiteRule for SiteSitemapHygieneRule {
             .sum();
         let duplicates: usize = ctx.sitemap_evidences.iter().map(|s| s.duplicate_locs).sum();
         if cross_origin == 0 && duplicates == 0 {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
             return;
         }
         let severity = if cross_origin > 0 {
@@ -427,10 +418,7 @@ impl SiteRule for SiteSitemapHygieneRule {
             ),
             "Keep only canonical same-origin URLs, each listed once, in the sitemap.",
         ));
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(self.id()),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
     }
 }
 
@@ -498,15 +486,9 @@ impl SiteRule for SiteOriginProbesRule {
             }
         }
         checks.push(if failed {
-            CheckStatus::Failed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            }
+            CheckStatus::failed(self.id(), EvidenceLevel::Source)
         } else {
-            CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            }
+            CheckStatus::passed(self.id(), EvidenceLevel::Source)
         });
     }
 }
@@ -536,11 +518,11 @@ impl SiteRule for SiteLlmsTxtRule {
         };
         let rule_id = RuleId::new(self.id());
         let push_unavailable = |checks: &mut Vec<CheckStatus>, reason: String| {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(RULE_SITE_LLMS_TXT),
-                evidence_level: EvidenceLevel::Source,
+            checks.push(CheckStatus::unavailable(
+                RULE_SITE_LLMS_TXT,
+                EvidenceLevel::Source,
                 reason,
-            });
+            ));
         };
 
         let data = match &probe.outcome {
@@ -619,15 +601,9 @@ impl SiteRule for SiteLlmsTxtRule {
                 .iter()
                 .any(|f| f.rule_id.as_str() == RULE_SITE_LLMS_TXT)
             {
-                CheckStatus::Failed {
-                    rule_id,
-                    evidence_level: EvidenceLevel::Source,
-                }
+                CheckStatus::failed(rule_id, EvidenceLevel::Source)
             } else {
-                CheckStatus::Passed {
-                    rule_id,
-                    evidence_level: EvidenceLevel::Source,
-                }
+                CheckStatus::passed(rule_id, EvidenceLevel::Source)
             },
         );
     }
@@ -650,11 +626,11 @@ impl SiteRule for SiteLanguageConsistencyRule {
     ) {
         let indexable: Vec<&PageFeatures> = ctx.pages.indexable_pages().collect();
         if indexable.len() < 3 {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "fewer than three indexable pages in PageFeaturesTable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than three indexable pages in PageFeaturesTable".to_owned(),
+            ));
             return;
         }
 
@@ -704,15 +680,9 @@ impl SiteRule for SiteLanguageConsistencyRule {
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
         }
     }
 }
@@ -734,11 +704,11 @@ impl SiteRule for SiteMissingDescriptionPatternRule {
     ) {
         let indexable: Vec<&PageFeatures> = ctx.pages.indexable_pages().collect();
         if indexable.len() < 3 {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "fewer than three indexable pages in PageFeaturesTable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than three indexable pages in PageFeaturesTable".to_owned(),
+            ));
             return;
         }
 
@@ -781,15 +751,9 @@ impl SiteRule for SiteMissingDescriptionPatternRule {
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
         }
     }
 }
@@ -825,12 +789,12 @@ impl SiteRule for SiteThinPageConcentrationRule {
             .filter_map(|p| p.word_count.map(|wc| (p.url.as_str(), wc)))
             .collect();
         if measured.len() < 3 {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "fewer than three content-bearing indexable pages with measured word_count"
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than three content-bearing indexable pages with measured word_count"
                     .to_owned(),
-            });
+            ));
             return;
         }
 
@@ -871,15 +835,9 @@ impl SiteRule for SiteThinPageConcentrationRule {
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
         }
     }
 }
@@ -904,11 +862,11 @@ impl SiteRule for SiteTemplateConsistencyRule {
             .filter(|c| c.urls.len() >= 3)
             .collect();
         if clusters.is_empty() {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "no template cluster with at least three pages".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "no template cluster with at least three pages".to_owned(),
+            ));
             return;
         }
 
@@ -940,10 +898,7 @@ impl SiteRule for SiteTemplateConsistencyRule {
         }
 
         if inconsistent_clusters.is_empty() {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -971,10 +926,7 @@ impl SiteRule for SiteTemplateConsistencyRule {
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(self.id()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
         }
     }
 }

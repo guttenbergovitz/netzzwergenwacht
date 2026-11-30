@@ -19,11 +19,11 @@ pub(super) fn check_cookies(
 ) {
     let cookies = http.header_values("set-cookie");
     if cookies.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_COOKIES),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no Set-Cookie headers observed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_COOKIES,
+            EvidenceLevel::Source,
+            "no Set-Cookie headers observed".to_owned(),
+        ));
         return;
     }
 
@@ -67,10 +67,7 @@ pub(super) fn check_cookies(
     }
 
     if missing_secure == 0 && missing_httponly_session == 0 && missing_samesite == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_COOKIES, EvidenceLevel::Source));
     } else {
         let severity = if missing_secure > 0 || missing_httponly_session > 0 {
             Severity::Medium
@@ -99,10 +96,7 @@ pub(super) fn check_cookies(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_COOKIES, EvidenceLevel::Source));
     }
 }
 
@@ -123,11 +117,11 @@ pub(super) fn check_cookie_attributes(
             RULE_COOKIE_INCONSISTENT_ATTRS,
             RULE_PERSISTENT_IDENTIFIERS,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "no Set-Cookie headers present".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "no Set-Cookie headers present".to_owned(),
+            ));
         }
         return;
     }
@@ -230,10 +224,10 @@ pub(super) fn emit_prefix_violations(
     checks: &mut Vec<CheckStatus>,
 ) {
     if prefix_violations.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIE_PREFIX),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_COOKIE_PREFIX,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -257,10 +251,10 @@ pub(super) fn emit_prefix_violations(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIE_PREFIX),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_COOKIE_PREFIX,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -270,10 +264,10 @@ pub(super) fn emit_excessive_lifetimes(
     checks: &mut Vec<CheckStatus>,
 ) {
     if excessive_lifetimes.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIE_LIFETIME),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_COOKIE_LIFETIME,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -297,10 +291,10 @@ pub(super) fn emit_excessive_lifetimes(
             )],
             remediation: Some("Cap cookie lifetimes to 400 days (34,560,000s) or less.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIE_LIFETIME),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_COOKIE_LIFETIME,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -310,10 +304,10 @@ pub(super) fn emit_invalid_domains(
     checks: &mut Vec<CheckStatus>,
 ) {
     if invalid_domains.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIE_INVALID_DOMAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_COOKIE_INVALID_DOMAIN,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -339,10 +333,10 @@ pub(super) fn emit_invalid_domains(
                 "Ensure cookie Domain attribute matches or is a parent of page host.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIE_INVALID_DOMAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_COOKIE_INVALID_DOMAIN,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -352,10 +346,10 @@ pub(super) fn emit_insecure_samesite_none(
     checks: &mut Vec<CheckStatus>,
 ) {
     if insecure_samesite_none.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIE_INSECURE_SAMESITE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_COOKIE_INSECURE_SAMESITE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -382,10 +376,10 @@ pub(super) fn emit_insecure_samesite_none(
             )],
             remediation: Some("Add Secure attribute to all SameSite=None cookies.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIE_INSECURE_SAMESITE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_COOKIE_INSECURE_SAMESITE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -395,10 +389,10 @@ pub(super) fn emit_inconsistent_attrs(
     checks: &mut Vec<CheckStatus>,
 ) {
     if inconsistent_attrs.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COOKIE_INCONSISTENT_ATTRS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_COOKIE_INCONSISTENT_ATTRS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -424,10 +418,10 @@ pub(super) fn emit_inconsistent_attrs(
                 "Add Secure to SameSite=Strict cookies for consistent security.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COOKIE_INCONSISTENT_ATTRS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_COOKIE_INCONSISTENT_ATTRS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -437,10 +431,10 @@ pub(super) fn emit_persistent_identifiers(
     checks: &mut Vec<CheckStatus>,
 ) {
     if persistent_identifiers.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PERSISTENT_IDENTIFIERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_PERSISTENT_IDENTIFIERS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -466,10 +460,10 @@ pub(super) fn emit_persistent_identifiers(
                 "Reduce tracking cookie lifetimes or disclose tracking practices.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PERSISTENT_IDENTIFIERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PERSISTENT_IDENTIFIERS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -480,11 +474,11 @@ pub(super) fn check_session_cookie_httponly(
 ) {
     let cookies = http.header_values("set-cookie");
     if cookies.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no Set-Cookie headers present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SESSION_COOKIE_HTTPONLY,
+            EvidenceLevel::Source,
+            "no Set-Cookie headers present".to_owned(),
+        ));
         return;
     }
 
@@ -514,10 +508,10 @@ pub(super) fn check_session_cookie_httponly(
         .collect();
 
     if missing.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SESSION_COOKIE_HTTPONLY,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -541,9 +535,9 @@ pub(super) fn check_session_cookie_httponly(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SESSION_COOKIE_HTTPONLY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SESSION_COOKIE_HTTPONLY,
+            EvidenceLevel::Source,
+        ));
     }
 }

@@ -118,19 +118,13 @@ fn check_title(
             )],
             remediation: Some("Add a unique, descriptive `<title>` (10–60 characters).".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_TITLE, EvidenceLevel::Source));
         return;
     };
 
     let len = title.chars().count();
     if (10..=60).contains(&len) {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_TITLE, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -150,10 +144,7 @@ fn check_title(
                 "Keep `<title>` concise and descriptive (10–60 characters).".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_TITLE, EvidenceLevel::Source));
     }
 }
 
@@ -163,10 +154,7 @@ fn check_description(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.meta_description.is_some() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DESCRIPTION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_DESCRIPTION, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -185,10 +173,7 @@ fn check_description(
             )],
             remediation: Some("Add a concise `<meta name=\"description\">` summary.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DESCRIPTION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_DESCRIPTION, EvidenceLevel::Source));
     }
 }
 
@@ -198,10 +183,7 @@ fn check_canonical(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.canonical_url.is_some() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CANONICAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_CANONICAL, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -222,10 +204,7 @@ fn check_canonical(
                 "Add a canonical link element pointing to the preferred URL.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CANONICAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CANONICAL, EvidenceLevel::Source));
     }
 }
 
@@ -266,15 +245,9 @@ fn check_robots(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ROBOTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_ROBOTS, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ROBOTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_ROBOTS, EvidenceLevel::Source));
     }
 }
 
@@ -289,10 +262,7 @@ fn check_h1(
         .filter(|h| h.level == 1 && !h.text.is_empty())
         .count();
     match h1_count {
-        1 => checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_H1),
-            evidence_level: EvidenceLevel::Source,
-        }),
+        1 => checks.push(CheckStatus::passed(RULE_H1, EvidenceLevel::Source)),
         0 => {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -309,10 +279,7 @@ fn check_h1(
                     "Add a single descriptive `<h1>` heading matching the page topic.".to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_H1),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_H1, EvidenceLevel::Source));
         }
         n => {
             findings.push(Finding {
@@ -331,10 +298,7 @@ fn check_h1(
                 )],
                 remediation: Some("Prefer a single primary `<h1>` heading per page.".to_owned()),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_H1),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_H1, EvidenceLevel::Source));
         }
     }
 }
@@ -345,11 +309,11 @@ fn check_hreflang(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.hreflangs.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HREFLANG),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no hreflang alternate links declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HREFLANG,
+            EvidenceLevel::Source,
+            "no hreflang alternate links declared".to_owned(),
+        ));
         return;
     }
 
@@ -379,10 +343,7 @@ fn check_hreflang(
     }
 
     if issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HREFLANG),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_HREFLANG, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -403,10 +364,7 @@ fn check_hreflang(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HREFLANG),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_HREFLANG, EvidenceLevel::Source));
     }
 }
 
@@ -416,11 +374,11 @@ fn check_json_ld(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.json_ld_blocks.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_JSON_LD),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no JSON-LD structured data blocks present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_JSON_LD,
+            EvidenceLevel::Source,
+            "no JSON-LD structured data blocks present".to_owned(),
+        ));
         return;
     }
 
@@ -452,10 +410,7 @@ fn check_json_ld(
     }
 
     if invalid_blocks == 0 && missing_schema_keys == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_JSON_LD),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_JSON_LD, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -478,10 +433,7 @@ fn check_json_ld(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_JSON_LD),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_JSON_LD, EvidenceLevel::Source));
     }
 }
 
@@ -501,10 +453,7 @@ fn check_social_meta(
     .count();
 
     if present_og == 3 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SOCIAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_SOCIAL, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -530,10 +479,7 @@ fn check_social_meta(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SOCIAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_SOCIAL, EvidenceLevel::Source));
     }
 }
 
@@ -543,11 +489,11 @@ fn check_url_hygiene(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Ok(parsed) = url::Url::parse(&http.final_url) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_URL_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "final URL could not be parsed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_URL_HYGIENE,
+            EvidenceLevel::Source,
+            "final URL could not be parsed".to_owned(),
+        ));
         return;
     };
     let path = parsed.path();
@@ -578,10 +524,7 @@ fn check_url_hygiene(
         issues.push("URL exceeds 115 characters");
     }
     if issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_URL_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_URL_HYGIENE, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -602,10 +545,7 @@ fn check_url_hygiene(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_URL_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_URL_HYGIENE, EvidenceLevel::Source));
     }
 }
 
@@ -615,19 +555,19 @@ fn check_canonical_absolute(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(canonical) = obs.canonical_url.as_deref() else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CANONICAL_ABSOLUTE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no canonical link declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CANONICAL_ABSOLUTE,
+            EvidenceLevel::Source,
+            "no canonical link declared".to_owned(),
+        ));
         return;
     };
 
     if canonical.starts_with("https://") || canonical.starts_with("http://") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CANONICAL_ABSOLUTE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CANONICAL_ABSOLUTE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -647,10 +587,10 @@ fn check_canonical_absolute(
             )],
             remediation: Some("Use a fully-qualified absolute URL in `<link rel=\"canonical\">`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CANONICAL_ABSOLUTE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CANONICAL_ABSOLUTE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -660,16 +600,16 @@ fn check_feed_autodiscovery(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.feed_links_count > 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FEED_AUTODISCOVERY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FEED_AUTODISCOVERY,
+            EvidenceLevel::Source,
+        ));
     } else if obs.visible_word_count < 150 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_FEED_AUTODISCOVERY),
-            evidence_level: EvidenceLevel::Source,
-            reason: "page has fewer than 150 visible words".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_FEED_AUTODISCOVERY,
+            EvidenceLevel::Source,
+            "page has fewer than 150 visible words".to_owned(),
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -691,10 +631,10 @@ fn check_feed_autodiscovery(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FEED_AUTODISCOVERY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_FEED_AUTODISCOVERY,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -705,11 +645,11 @@ fn check_hreflang_self_reference(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.hreflangs.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HREFLANG_SELF_REF),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no hreflang declarations present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HREFLANG_SELF_REF,
+            EvidenceLevel::Source,
+            "no hreflang declarations present".to_owned(),
+        ));
         return;
     }
 
@@ -721,10 +661,10 @@ fn check_hreflang_self_reference(
         .any(|h| h.href.trim_end_matches('/') == expected_norm);
 
     if has_self {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HREFLANG_SELF_REF),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HREFLANG_SELF_REF,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -748,10 +688,10 @@ fn check_hreflang_self_reference(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HREFLANG_SELF_REF),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_HREFLANG_SELF_REF,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -762,11 +702,11 @@ fn check_social_preview_image(
 ) {
     let has_og = obs.social_meta.og_title.is_some() || obs.social_meta.og_description.is_some();
     if !has_og {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SOCIAL_IMAGE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no Open Graph metadata declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SOCIAL_IMAGE,
+            EvidenceLevel::Source,
+            "no Open Graph metadata declared".to_owned(),
+        ));
         return;
     }
 
@@ -777,10 +717,10 @@ fn check_social_preview_image(
         .is_some_and(|img| img.starts_with("https://") || img.starts_with("http://"));
 
     if valid_img {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SOCIAL_IMAGE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SOCIAL_IMAGE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -798,10 +738,10 @@ fn check_social_preview_image(
             )],
             remediation: Some("Provide an absolute `og:image` URL (1200x630 recommended).".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SOCIAL_IMAGE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SOCIAL_IMAGE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -830,15 +770,15 @@ fn check_multiple_titles_and_canonicals(
             )],
             remediation: Some("Emit only one `<title>` element in `<head>`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_MULTIPLE_TITLES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_MULTIPLE_TITLES,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MULTIPLE_TITLES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_MULTIPLE_TITLES,
+            EvidenceLevel::Source,
+        ));
     }
 
     if obs.canonical_count > 1 {
@@ -861,15 +801,15 @@ fn check_multiple_titles_and_canonicals(
             )],
             remediation: Some("Emit a single `<link rel=\"canonical\">` in `<head>`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_MULTIPLE_CANONICALS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_MULTIPLE_CANONICALS,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MULTIPLE_CANONICALS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_MULTIPLE_CANONICALS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -906,15 +846,15 @@ fn check_ax_rendering_dependency(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_RENDERING_DEP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AX_RENDERING_DEP,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_RENDERING_DEP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AX_RENDERING_DEP,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -959,30 +899,30 @@ fn check_noindex_canonical_conflict_and_schema(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_NOINDEX_CANONICAL_CONFLICT),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_NOINDEX_CANONICAL_CONFLICT,
+                EvidenceLevel::Source,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_NOINDEX_CANONICAL_CONFLICT),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_NOINDEX_CANONICAL_CONFLICT,
+                EvidenceLevel::Source,
+            ));
         }
     } else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_NOINDEX_CANONICAL_CONFLICT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "page does not combine noindex with canonical".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_NOINDEX_CANONICAL_CONFLICT,
+            EvidenceLevel::Source,
+            "page does not combine noindex with canonical".to_owned(),
+        ));
     }
 
     if obs.json_ld_blocks.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_EMPTY_JSON_LD_ENTITIES),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no JSON-LD blocks present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_EMPTY_JSON_LD_ENTITIES,
+            EvidenceLevel::Source,
+            "no JSON-LD blocks present".to_owned(),
+        ));
     } else {
         let extracted = crate::analysis::schema::extract_entities(&obs.json_ld_blocks);
         let has_typed_entity = extracted
@@ -990,10 +930,10 @@ fn check_noindex_canonical_conflict_and_schema(
             .iter()
             .any(|e| !e.entity_types.is_empty());
         if has_typed_entity {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_EMPTY_JSON_LD_ENTITIES),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_EMPTY_JSON_LD_ENTITIES,
+                EvidenceLevel::Source,
+            ));
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -1020,10 +960,10 @@ fn check_noindex_canonical_conflict_and_schema(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_EMPTY_JSON_LD_ENTITIES),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_EMPTY_JSON_LD_ENTITIES,
+                EvidenceLevel::Source,
+            ));
         }
     }
 }
@@ -1038,10 +978,10 @@ fn check_robots_header_conflict(
     let meta_robots = obs.meta_robots.as_deref().map(str::to_ascii_lowercase);
 
     let (Some(hdr), Some(meta)) = (x_robots, meta_robots) else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ROBOTS_HEADER_CONFLICT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ROBOTS_HEADER_CONFLICT,
+            EvidenceLevel::Source,
+        ));
         return;
     };
 
@@ -1051,10 +991,10 @@ fn check_robots_header_conflict(
     let meta_nofollow = meta.contains("nofollow");
 
     if hdr_noindex != meta_noindex || hdr_nofollow != meta_nofollow {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ROBOTS_HEADER_CONFLICT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_ROBOTS_HEADER_CONFLICT,
+            EvidenceLevel::Source,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_ROBOTS_HEADER_CONFLICT),
@@ -1078,10 +1018,10 @@ fn check_robots_header_conflict(
             ),
         });
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ROBOTS_HEADER_CONFLICT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ROBOTS_HEADER_CONFLICT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -1094,24 +1034,24 @@ fn check_og_url_mismatch(
         obs.social_meta.og_url.as_deref(),
         obs.canonical_url.as_deref(),
     ) else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_OG_URL_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_OG_URL_MISMATCH,
+            EvidenceLevel::Source,
+        ));
         return;
     };
 
     let norm = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
     if norm(og_url) == norm(canonical) {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_OG_URL_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_OG_URL_MISMATCH,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_OG_URL_MISMATCH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_OG_URL_MISMATCH,
+            EvidenceLevel::Source,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_OG_URL_MISMATCH),
@@ -1145,20 +1085,16 @@ fn check_canonical_header_mismatch(
     let rule_id = RuleId::new(RULE_CANONICAL_HEADER_MISMATCH);
     let header_canonical = extract_link_header_canonical(http);
     let (Some(hdr_url), Some(html_url)) = (header_canonical, obs.canonical_url.as_deref()) else {
-        checks.push(CheckStatus::Skipped {
+        checks.push(CheckStatus::skipped(
             rule_id,
-            evidence_level: EvidenceLevel::Source,
-            reason: "requires both HTTP Link rel=canonical header and HTML canonical link"
-                .to_owned(),
-        });
+            EvidenceLevel::Source,
+            "requires both HTTP Link rel=canonical header and HTML canonical link".to_owned(),
+        ));
         return;
     };
 
     if hdr_url.trim().eq_ignore_ascii_case(html_url.trim()) {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1182,10 +1118,7 @@ fn check_canonical_header_mismatch(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
     }
 }
 

@@ -39,10 +39,10 @@ pub(super) fn check_broken_internal_links(
     }
 
     if broken.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_BROKEN_INTERNAL_LINKS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -71,10 +71,10 @@ pub(super) fn check_broken_internal_links(
                 "Update or remove internal links pointing to failing or missing URLs.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_BROKEN_INTERNAL_LINKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_BROKEN_INTERNAL_LINKS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -93,10 +93,10 @@ pub(super) fn check_links_to_redirects(
     }
 
     if redirected_links.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LINKS_TO_REDIRECTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -123,10 +123,10 @@ pub(super) fn check_links_to_redirects(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LINKS_TO_REDIRECTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_LINKS_TO_REDIRECTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -142,11 +142,11 @@ pub(super) fn check_orphan_candidates(
         .collect();
 
     if sitemap_pages.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no non-seed sitemap pages in graph".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_ORPHAN_CANDIDATES,
+            EvidenceLevel::Source,
+            "no non-seed sitemap pages in graph".to_owned(),
+        ));
         return;
     }
 
@@ -163,17 +163,16 @@ pub(super) fn check_orphan_candidates(
 
     if orphans.is_empty() {
         if graph.coverage_complete {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_ORPHAN_CANDIDATES,
+                EvidenceLevel::Source,
+            ));
         } else {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
-                evidence_level: EvidenceLevel::Source,
-                reason: "incomplete crawl coverage; absence of orphans cannot be verified"
-                    .to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_ORPHAN_CANDIDATES,
+                EvidenceLevel::Source,
+                "incomplete crawl coverage; absence of orphans cannot be verified".to_owned(),
+            ));
         }
     } else {
         let confidence = if graph.coverage_complete {
@@ -204,10 +203,10 @@ pub(super) fn check_orphan_candidates(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ORPHAN_CANDIDATES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_ORPHAN_CANDIDATES,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -230,10 +229,10 @@ pub(super) fn check_links_to_non_indexable(
     }
 
     if hits.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LINKS_TO_NON_INDEXABLE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -257,10 +256,10 @@ pub(super) fn check_links_to_non_indexable(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LINKS_TO_NON_INDEXABLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_LINKS_TO_NON_INDEXABLE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -299,10 +298,10 @@ pub(super) fn check_canonical_graph(
     }
 
     if issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CANONICAL_GRAPH,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -323,10 +322,10 @@ pub(super) fn check_canonical_graph(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CANONICAL_GRAPH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CANONICAL_GRAPH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -342,11 +341,11 @@ pub(super) fn check_hreflang_reciprocity(
         .collect();
 
     if pages_with_hreflang.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no pages with hreflang declarations in graph".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HREFLANG_RECIPROCITY,
+            EvidenceLevel::Source,
+            "no pages with hreflang declarations in graph".to_owned(),
+        ));
         return;
     }
 
@@ -373,10 +372,10 @@ pub(super) fn check_hreflang_reciprocity(
     }
 
     if issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HREFLANG_RECIPROCITY,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -405,10 +404,10 @@ pub(super) fn check_hreflang_reciprocity(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HREFLANG_RECIPROCITY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_HREFLANG_RECIPROCITY,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -447,19 +446,16 @@ pub(super) fn check_hreflang_targets(
 
     let rule_id = RuleId::new(RULE_HREFLANG_TARGETS);
     if evaluated == 0 {
-        checks.push(CheckStatus::Skipped {
+        checks.push(CheckStatus::skipped(
             rule_id,
-            evidence_level: EvidenceLevel::Source,
-            reason: "no crawled hreflang target pages in graph".to_owned(),
-        });
+            EvidenceLevel::Source,
+            "no crawled hreflang target pages in graph".to_owned(),
+        ));
         return;
     }
 
     if issues.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -485,10 +481,7 @@ pub(super) fn check_hreflang_targets(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
     }
 }
 
@@ -513,19 +506,19 @@ pub(super) fn check_broken_anchors(
     }
 
     if total_checked == 0 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no same-page fragment anchors observed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_BROKEN_ANCHORS,
+            EvidenceLevel::Source,
+            "no same-page fragment anchors observed".to_owned(),
+        ));
         return;
     }
 
     if broken.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_BROKEN_ANCHORS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -555,10 +548,10 @@ pub(super) fn check_broken_anchors(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_BROKEN_ANCHORS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_BROKEN_ANCHORS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -577,10 +570,10 @@ pub(super) fn check_deep_crawl_depth(
         .collect();
 
     if deep.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DEEP_CRAWL_DEPTH,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -605,10 +598,10 @@ pub(super) fn check_deep_crawl_depth(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DEEP_CRAWL_DEPTH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DEEP_CRAWL_DEPTH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -625,10 +618,10 @@ pub(super) fn check_excessive_internal_redirects(
         .collect();
 
     if multi_hop.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXCESSIVE_INTERNAL_REDIRECTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -658,10 +651,10 @@ pub(super) fn check_excessive_internal_redirects(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_INTERNAL_REDIRECTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXCESSIVE_INTERNAL_REDIRECTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -691,10 +684,10 @@ pub(super) fn check_crawl_trap_candidates(
         .collect();
 
     if traps.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CRAWL_TRAP_CANDIDATE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -718,10 +711,10 @@ pub(super) fn check_crawl_trap_candidates(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CRAWL_TRAP_CANDIDATE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CRAWL_TRAP_CANDIDATE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -770,10 +763,10 @@ pub(super) fn report_trailing_slash_conflicts(
         .map(|((host, base), _)| format!("{host}{base}"))
         .collect();
     if slash_conflicts.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_TRAILING_SLASH_INCONSISTENCY,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -803,10 +796,10 @@ pub(super) fn report_trailing_slash_conflicts(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_TRAILING_SLASH_INCONSISTENCY),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_TRAILING_SLASH_INCONSISTENCY,
+        EvidenceLevel::Source,
+    ));
 }
 
 pub(super) fn report_mixed_scheme_hosts(
@@ -820,10 +813,10 @@ pub(super) fn report_mixed_scheme_hosts(
         .map(|(host, _)| host)
         .collect();
     if mixed_hosts.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HTTP_HTTPS_MIXED_PAGES,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -852,8 +845,8 @@ pub(super) fn report_mixed_scheme_hosts(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_HTTP_HTTPS_MIXED_PAGES),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_HTTP_HTTPS_MIXED_PAGES,
+        EvidenceLevel::Source,
+    ));
 }

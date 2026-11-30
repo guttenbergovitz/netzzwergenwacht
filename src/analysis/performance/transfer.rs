@@ -19,11 +19,11 @@ pub(super) fn check_exchange_duration(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Measurement::Measured { value: ms, .. } = http.elapsed_ms else {
-        checks.push(CheckStatus::Unavailable {
-            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "HTTP exchange timing was not measured".to_owned(),
-        });
+        checks.push(CheckStatus::unavailable(
+            RULE_EXCHANGE_DURATION,
+            EvidenceLevel::Source,
+            "HTTP exchange timing was not measured".to_owned(),
+        ));
         return;
     };
 
@@ -50,10 +50,10 @@ pub(super) fn check_exchange_duration(
                 "Investigate server TTFB, network latency, and redirect overhead.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXCHANGE_DURATION,
+            EvidenceLevel::Source,
+        ));
     } else if ms >= thresholds.warn_exchange_ms {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -74,15 +74,15 @@ pub(super) fn check_exchange_duration(
             )],
             remediation: Some("Reduce server response time or unnecessary redirects.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXCHANGE_DURATION,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXCHANGE_DURATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXCHANGE_DURATION,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -114,10 +114,10 @@ pub(super) fn check_payload_size(
                 "Reduce document size, inline assets, or enable compression.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PAYLOAD_SIZE,
+            EvidenceLevel::Source,
+        ));
     } else if http.body_bytes >= thresholds.warn_payload_bytes {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -141,15 +141,15 @@ pub(super) fn check_payload_size(
             )],
             remediation: Some("Trim unnecessary markup and inline scripts.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PAYLOAD_SIZE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PAYLOAD_SIZE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_PAYLOAD_SIZE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -164,11 +164,11 @@ pub(super) fn check_compression(
     });
 
     if !is_compressible || http.body_bytes < 1024 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_COMPRESSION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Compression check applies to text/script payloads >= 1024 bytes".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_COMPRESSION,
+            EvidenceLevel::Source,
+            "Compression check applies to text/script payloads >= 1024 bytes".to_owned(),
+        ));
         return;
     }
 
@@ -181,10 +181,7 @@ pub(super) fn check_compression(
     });
 
     if has_encoding {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_COMPRESSION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_COMPRESSION, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -207,10 +204,7 @@ pub(super) fn check_compression(
                 "Enable Brotli (`br`) or gzip compression on the origin/CDN.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_COMPRESSION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_COMPRESSION, EvidenceLevel::Source));
     }
 }
 
@@ -224,10 +218,10 @@ pub(super) fn check_cache_headers(
         || header_value(http, "last-modified").is_some();
 
     if has_cache {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CACHE_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CACHE_HEADERS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -247,10 +241,10 @@ pub(super) fn check_cache_headers(
                 "Configure explicit `Cache-Control` or revalidation headers (`ETag`).".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CACHE_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CACHE_HEADERS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -270,10 +264,10 @@ pub(super) fn check_webfont_budget(
         })
         .count();
     if font_count <= 6 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_WEBFONTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXCESSIVE_WEBFONTS,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -298,10 +292,10 @@ pub(super) fn check_webfont_budget(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_EXCESSIVE_WEBFONTS),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_EXCESSIVE_WEBFONTS,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 pub(super) fn check_image_weight_budget(
@@ -319,20 +313,20 @@ pub(super) fn check_image_weight_budget(
         .filter_map(|r| r.transfer_size)
         .collect();
     if !image_resources.is_empty() && measured_sizes.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "image transfer sizes unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_UNBOUNDED_IMAGE_WEIGHT,
+            EvidenceLevel::Rendered,
+            "image transfer sizes unavailable".to_owned(),
+        ));
         return;
     }
 
     let total_img_bytes: u64 = measured_sizes.into_iter().sum();
     if total_img_bytes <= 1_572_864 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNBOUNDED_IMAGE_WEIGHT,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -360,10 +354,10 @@ pub(super) fn check_image_weight_budget(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_UNBOUNDED_IMAGE_WEIGHT),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_UNBOUNDED_IMAGE_WEIGHT,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 pub(super) fn check_hashed_asset_ttl(
@@ -386,10 +380,10 @@ pub(super) fn check_hashed_asset_ttl(
         .map(|r| r.url.as_str())
         .collect();
     if short_ttl_hashed.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HASHED_ASSET_SHORT_TTL),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HASHED_ASSET_SHORT_TTL,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -419,10 +413,10 @@ pub(super) fn check_hashed_asset_ttl(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_HASHED_ASSET_SHORT_TTL),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_HASHED_ASSET_SHORT_TTL,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 pub(super) fn is_versioned_static_url(url: &str) -> bool {

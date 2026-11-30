@@ -140,20 +140,20 @@ fn check_ax_tree(
             RULE_AX_HIDDEN_FOCUSABLE,
             RULE_AX_HIGH_IGNORED_RATIO,
         ] {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(rule),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "Level 2 Chromium Accessibility Tree unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::unavailable(
+                rule,
+                EvidenceLevel::Rendered,
+                "Level 2 Chromium Accessibility Tree unavailable".to_owned(),
+            ));
         }
         return;
     };
 
     if tree.interactive_without_name == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_MISSING_NAME),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AX_MISSING_NAME,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -180,17 +180,17 @@ fn check_ax_tree(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_MISSING_NAME),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AX_MISSING_NAME,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     if tree.hidden_focusable_count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_HIDDEN_FOCUSABLE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AX_HIDDEN_FOCUSABLE,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -217,10 +217,10 @@ fn check_ax_tree(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_HIDDEN_FOCUSABLE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AX_HIDDEN_FOCUSABLE,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     check_ax_ignored_ratio(tree, findings, checks);
@@ -239,24 +239,24 @@ fn check_native_contrast(
     };
 
     let Some(items) = low_contrast else {
-        checks.push(CheckStatus::Unavailable {
-            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "Level 2 computed contrast probe unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::unavailable(
+            RULE_NATIVE_CONTRAST,
+            EvidenceLevel::Rendered,
+            "Level 2 computed contrast probe unavailable".to_owned(),
+        ));
         return;
     };
 
     if items.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_NATIVE_CONTRAST,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_NATIVE_CONTRAST,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_NATIVE_CONTRAST),
@@ -310,11 +310,11 @@ fn check_behavioural_a11y(
             RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE,
             RULE_BEHAVIOURAL_KEYBOARD_ACTIVATION,
         ] {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(rule),
-                evidence_level: EvidenceLevel::Behavioural,
-                reason: "Level 3 behavioural keyboard/focus probe unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::unavailable(
+                rule,
+                EvidenceLevel::Behavioural,
+                "Level 3 behavioural keyboard/focus probe unavailable".to_owned(),
+            ));
         }
         return;
     };
@@ -403,11 +403,11 @@ fn check_modal_and_obscured_focus(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.open_dialogs_count == 0 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_BEHAVIOURAL_MODAL_CONTAINMENT),
-            evidence_level: EvidenceLevel::Behavioural,
-            reason: "no open modal/dialog detected on initial load".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_BEHAVIOURAL_MODAL_CONTAINMENT,
+            EvidenceLevel::Behavioural,
+            "no open modal/dialog detected on initial load".to_owned(),
+        ));
     } else {
         emit_behavioural_check(
             RULE_BEHAVIOURAL_MODAL_CONTAINMENT,
@@ -459,11 +459,11 @@ fn check_modal_and_obscured_focus(
             checks,
         );
     } else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_BEHAVIOURAL_FOCUS_RESTORATION),
-            evidence_level: EvidenceLevel::Behavioural,
-            reason: "no modal dialog was dismissed via Escape".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_BEHAVIOURAL_FOCUS_RESTORATION,
+            EvidenceLevel::Behavioural,
+            "no modal dialog was dismissed via Escape".to_owned(),
+        ));
     }
 
     match obs.skip_link_effective {
@@ -478,11 +478,7 @@ fn check_modal_and_obscured_focus(
             findings,
             checks,
         ),
-        None => checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE),
-            evidence_level: EvidenceLevel::Behavioural,
-            reason: "no skip-navigation link detected in DOM".to_owned(),
-        }),
+        None => checks.push(CheckStatus::skipped(RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE, EvidenceLevel::Behavioural, "no skip-navigation link detected in DOM".to_owned())),
     }
 
     emit_behavioural_check(
@@ -553,10 +549,10 @@ fn emit_behavioural_check(
     checks: &mut Vec<CheckStatus>,
 ) {
     if !failed {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(rule_id.to_owned()),
-            evidence_level: EvidenceLevel::Behavioural,
-        });
+        checks.push(CheckStatus::passed(
+            rule_id.to_owned(),
+            EvidenceLevel::Behavioural,
+        ));
         return;
     }
 
@@ -576,10 +572,7 @@ fn emit_behavioural_check(
         )],
         remediation: Some(remediation.to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(rule_id),
-        evidence_level: EvidenceLevel::Behavioural,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Behavioural));
 }
 
 /// Evaluates only Level 2 `axe-core` evidence without re-running source HTML checks.
@@ -615,10 +608,10 @@ fn check_axe_violations(
     };
 
     if data.violations.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RENDERED_AXE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RENDERED_AXE,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -652,10 +645,10 @@ fn check_axe_violations(
         });
     }
 
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_RENDERED_AXE),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_RENDERED_AXE,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 /// Builds a skipped result when source HTML is absent or truncated, preserving
@@ -664,22 +657,18 @@ fn check_axe_violations(
 pub fn skipped_source_result(reason: &str) -> AnalyserResult {
     let mut checks: Vec<CheckStatus> = SOURCE_RULES
         .iter()
-        .map(|id| CheckStatus::Skipped {
-            rule_id: RuleId::new(*id),
-            evidence_level: EvidenceLevel::Source,
-            reason: reason.to_owned(),
-        })
+        .map(|id| CheckStatus::skipped(*id, EvidenceLevel::Source, reason.to_owned()))
         .collect();
-    checks.push(CheckStatus::Unavailable {
-        rule_id: RuleId::new(RULE_RENDERED_AXE),
-        evidence_level: EvidenceLevel::Rendered,
-        reason: "Level 2 rendered DOM evidence unavailable".to_owned(),
-    });
-    checks.push(CheckStatus::Unavailable {
-        rule_id: RuleId::new(RULE_BEHAVIOURAL),
-        evidence_level: EvidenceLevel::Behavioural,
-        reason: "Level 3 behavioural evidence unavailable".to_owned(),
-    });
+    checks.push(CheckStatus::unavailable(
+        RULE_RENDERED_AXE,
+        EvidenceLevel::Rendered,
+        "Level 2 rendered DOM evidence unavailable".to_owned(),
+    ));
+    checks.push(CheckStatus::unavailable(
+        RULE_BEHAVIOURAL,
+        EvidenceLevel::Behavioural,
+        "Level 3 behavioural evidence unavailable".to_owned(),
+    ));
     AnalyserResult {
         dwarf_id: DwarfId::Zugaenglichkeits,
         findings: Vec::new(),
@@ -693,10 +682,7 @@ fn check_doc_lang(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.html_lang.is_some() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DOC_LANG),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_DOC_LANG, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -714,10 +700,7 @@ fn check_doc_lang(
             )],
             remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DOC_LANG),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
     }
 }
 
@@ -728,10 +711,7 @@ fn check_image_alt(
 ) {
     let missing_count = obs.images.iter().filter(|img| img.alt.is_none()).count();
     if missing_count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_IMAGE_ALT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_IMAGE_ALT, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -755,10 +735,7 @@ fn check_image_alt(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_IMAGE_ALT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_IMAGE_ALT, EvidenceLevel::Source));
     }
 }
 
@@ -783,10 +760,7 @@ fn check_form_labels(
         .count();
 
     if unlabelled == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FORM_LABELS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_FORM_LABELS, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -809,10 +783,7 @@ fn check_form_labels(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FORM_LABELS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_FORM_LABELS, EvidenceLevel::Source));
     }
 }
 
@@ -834,10 +805,7 @@ fn check_aria_references(
     }
 
     if broken.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ARIA_REFS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_ARIA_REFS, EvidenceLevel::Source));
     } else {
         let sample = broken
             .iter()
@@ -864,10 +832,7 @@ fn check_aria_references(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ARIA_REFS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_ARIA_REFS, EvidenceLevel::Source));
     }
 }
 
@@ -878,10 +843,10 @@ fn check_aria_spec_compliance(
 ) {
     let total = obs.aria_validation.total_issues();
     if total == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ARIA_SPEC_COMPLIANCE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ARIA_SPEC_COMPLIANCE,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -957,10 +922,10 @@ fn check_aria_spec_compliance(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_ARIA_SPEC_COMPLIANCE),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_ARIA_SPEC_COMPLIANCE,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_label_in_name(
@@ -971,10 +936,7 @@ fn check_label_in_name(
     let mismatches = &obs.aria_validation.label_in_name_mismatches;
     let rule_id = RuleId::new(RULE_LABEL_IN_NAME);
     if mismatches.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -1011,10 +973,7 @@ fn check_label_in_name(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 fn check_interactive_names(
@@ -1024,10 +983,10 @@ fn check_interactive_names(
 ) {
     let missing = obs.links_missing_accessible_name + obs.buttons_missing_accessible_name;
     if missing == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INTERACTIVE_NAMES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INTERACTIVE_NAMES,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1054,10 +1013,10 @@ fn check_interactive_names(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_INTERACTIVE_NAMES),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_INTERACTIVE_NAMES,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -1077,10 +1036,7 @@ fn check_count_rule(
     checks: &mut Vec<CheckStatus>,
 ) {
     if spec.count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(spec.rule_id),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(spec.rule_id, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1098,10 +1054,7 @@ fn check_count_rule(
             )],
             remediation: Some(spec.remediation.to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(spec.rule_id),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(spec.rule_id, EvidenceLevel::Source));
     }
 }
 
@@ -1355,22 +1308,22 @@ fn check_doc_title_accessibility(
                 "Provide a descriptive, unique `<title>` element in `<head>`.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DOC_TITLE_PRESENCE),
-            evidence_level: EvidenceLevel::Source,
-        });
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "document <title> absent".to_owned(),
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DOC_TITLE_PRESENCE,
+            EvidenceLevel::Source,
+        ));
+        checks.push(CheckStatus::skipped(
+            RULE_GENERIC_PAGE_TITLE,
+            EvidenceLevel::Source,
+            "document <title> absent".to_owned(),
+        ));
         return;
     };
 
-    checks.push(CheckStatus::Passed {
-        rule_id: RuleId::new(RULE_DOC_TITLE_PRESENCE),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::passed(
+        RULE_DOC_TITLE_PRESENCE,
+        EvidenceLevel::Source,
+    ));
 
     let lower = title.to_ascii_lowercase();
     let generic = matches!(
@@ -1398,15 +1351,15 @@ fn check_doc_title_accessibility(
                 "Use a specific `<title>` describing both the page topic and site name.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_GENERIC_PAGE_TITLE,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_GENERIC_PAGE_TITLE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_GENERIC_PAGE_TITLE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -1416,11 +1369,11 @@ fn check_ax_ignored_ratio(
     checks: &mut Vec<CheckStatus>,
 ) {
     if tree.truncated || tree.total_nodes < 50 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "AX tree too small or truncated for ignored-node ratio".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_AX_HIGH_IGNORED_RATIO,
+            EvidenceLevel::Rendered,
+            "AX tree too small or truncated for ignored-node ratio".to_owned(),
+        ));
         return;
     }
 
@@ -1451,15 +1404,15 @@ fn check_ax_ignored_ratio(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AX_HIGH_IGNORED_RATIO,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_HIGH_IGNORED_RATIO),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AX_HIGH_IGNORED_RATIO,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 

@@ -98,28 +98,28 @@ pub fn analyse_vnu_outcome(
     let data = match outcome {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_VNU_CONFORMANCE,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
             return;
         }
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
-                evidence_level: EvidenceLevel::Source,
-                reason: error.clone(),
-            });
+            checks.push(CheckStatus::unavailable(
+                RULE_VNU_CONFORMANCE,
+                EvidenceLevel::Source,
+                error.clone(),
+            ));
             return;
         }
     };
 
     if data.error_count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_VNU_CONFORMANCE,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -163,10 +163,10 @@ pub fn analyse_vnu_outcome(
             "Resolve the HTML conformance errors reported by Nu HTML Checker (vnu).".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_VNU_CONFORMANCE),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_VNU_CONFORMANCE,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_duplicate_ids(
@@ -175,10 +175,10 @@ fn check_duplicate_ids(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.duplicate_ids.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DUPLICATE_IDS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DUPLICATE_IDS,
+            EvidenceLevel::Source,
+        ));
     } else {
         let sample = obs
             .duplicate_ids
@@ -205,10 +205,10 @@ fn check_duplicate_ids(
             )],
             remediation: Some("Ensure every `id` attribute is unique across the document.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DUPLICATE_IDS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DUPLICATE_IDS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -226,10 +226,10 @@ fn check_heading_hierarchy(
     }
 
     if h1_count == 1 && skipped_jumps.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HEADING_HIERARCHY,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -290,10 +290,10 @@ fn check_heading_hierarchy(
         });
     }
 
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_HEADING_HIERARCHY),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_HEADING_HIERARCHY,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_landmarks(
@@ -302,10 +302,7 @@ fn check_landmarks(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.landmarks.main_count == 1 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LANDMARKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_LANDMARKS, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -334,10 +331,7 @@ fn check_landmarks(
                 "Wrap primary page content in a single `<main>` landmark element.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LANDMARKS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_LANDMARKS, EvidenceLevel::Source));
     }
 }
 
@@ -350,10 +344,10 @@ fn check_interactive_semantics(
         obs.links_without_href + obs.clickable_generic_containers + obs.nested_interactive_count;
 
     if total_issues == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INTERACTIVE_SEMANTICS,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -421,10 +415,10 @@ fn check_interactive_semantics(
         });
     }
 
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_INTERACTIVE_SEMANTICS),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_INTERACTIVE_SEMANTICS,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_container_ratio(
@@ -433,11 +427,11 @@ fn check_container_ratio(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.total_elements < 20 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Too few elements (< 20) to evaluate generic container ratio".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CONTAINER_RATIO,
+            EvidenceLevel::Source,
+            "Too few elements (< 20) to evaluate generic container ratio".to_owned(),
+        ));
         return;
     }
 
@@ -467,15 +461,15 @@ fn check_container_ratio(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CONTAINER_RATIO,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CONTAINER_RATIO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CONTAINER_RATIO,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -489,10 +483,7 @@ fn check_charset(
         .and_then(|h| header_value(h, "content-type"))
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("charset="));
     if obs.charset_declared || header_charset {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CHARSET),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_CHARSET, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -511,10 +502,7 @@ fn check_charset(
             )],
             remediation: Some("Add `<meta charset=\"utf-8\">` early inside `<head>`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CHARSET),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CHARSET, EvidenceLevel::Source));
     }
 }
 
@@ -524,19 +512,16 @@ fn check_skip_link(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.landmarks.nav_count == 0 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SKIP_LINK),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no <nav> landmark present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SKIP_LINK,
+            EvidenceLevel::Source,
+            "no <nav> landmark present".to_owned(),
+        ));
         return;
     }
 
     if obs.has_skip_link {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SKIP_LINK),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_SKIP_LINK, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -559,10 +544,7 @@ fn check_skip_link(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SKIP_LINK),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_SKIP_LINK, EvidenceLevel::Source));
     }
 }
 
@@ -593,15 +575,15 @@ fn check_meta_refresh(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_META_REFRESH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_META_REFRESH,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_META_REFRESH),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_META_REFRESH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -611,10 +593,7 @@ fn check_favicon(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.has_favicon {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FAVICON),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_FAVICON, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -637,10 +616,7 @@ fn check_favicon(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FAVICON),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_FAVICON, EvidenceLevel::Source));
     }
 }
 
@@ -650,10 +626,10 @@ fn check_duplicate_main(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.landmarks.main_count <= 1 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DUPLICATE_MAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DUPLICATE_MAIN,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -674,10 +650,10 @@ fn check_duplicate_main(
             )],
             remediation: Some("Retain a single visible `<main>` landmark per document.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DUPLICATE_MAIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DUPLICATE_MAIN,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -692,10 +668,10 @@ fn check_empty_headings(
         .filter(|h| h.text.trim().is_empty())
         .count();
     if empty_count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EMPTY_HEADING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EMPTY_HEADING,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -718,10 +694,10 @@ fn check_empty_headings(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EMPTY_HEADING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EMPTY_HEADING,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -731,10 +707,10 @@ fn check_doctype(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.doctype_kind == Some("html5") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INVALID_DOCTYPE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INVALID_DOCTYPE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -755,10 +731,10 @@ fn check_doctype(
             )],
             remediation: Some("Start every HTML5 document with `<!DOCTYPE html>`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_INVALID_DOCTYPE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_INVALID_DOCTYPE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -774,10 +750,10 @@ fn check_label_associations(
         .map(String::as_str)
         .collect();
     if broken.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INVALID_LABEL_ASSOC),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INVALID_LABEL_ASSOC,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -801,10 +777,10 @@ fn check_label_associations(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_INVALID_LABEL_ASSOC),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_INVALID_LABEL_ASSOC,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -814,11 +790,11 @@ fn check_form_submit_controls(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.forms.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no <form> elements present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_FORM_MISSING_SUBMIT,
+            EvidenceLevel::Source,
+            "no <form> elements present".to_owned(),
+        ));
         return;
     }
 
@@ -828,10 +804,10 @@ fn check_form_submit_controls(
         .filter(|form| !form.has_submit_control)
         .count();
     if missing == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FORM_MISSING_SUBMIT,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -856,10 +832,10 @@ fn check_form_submit_controls(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_FORM_MISSING_SUBMIT),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_FORM_MISSING_SUBMIT,
+        EvidenceLevel::Source,
+    ));
 }
 
 fn check_nested_interactive(
@@ -868,10 +844,10 @@ fn check_nested_interactive(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.nested_interactive_count == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_NESTED_INTERACTIVE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_NESTED_INTERACTIVE,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -900,10 +876,10 @@ fn check_nested_interactive(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_NESTED_INTERACTIVE),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_NESTED_INTERACTIVE,
+        EvidenceLevel::Source,
+    ));
 }
 
 #[cfg(test)]

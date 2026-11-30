@@ -736,7 +736,7 @@ fn collect_resource_buckets(fetched: &[&ResourceObservation]) -> ResourceBuckets
 
 fn skipped_resource_result() -> crate::domain::AnalyserResult {
     use crate::brigade::DwarfId;
-    use crate::domain::{AnalyserResult, CheckStatus, EvidenceLevel, RuleId};
+    use crate::domain::{AnalyserResult, CheckStatus, EvidenceLevel};
 
     let checks = [
         RULE_RESOURCE_CONTENT_TYPE,
@@ -753,10 +753,12 @@ fn skipped_resource_result() -> crate::domain::AnalyserResult {
         RULE_RESOURCE_CSS_SYNTAX,
     ]
     .into_iter()
-    .map(|rule| CheckStatus::Skipped {
-        rule_id: RuleId::new(rule),
-        evidence_level: EvidenceLevel::Source,
-        reason: "no fetched 200 OK subresources available".to_owned(),
+    .map(|rule| {
+        CheckStatus::skipped(
+            rule,
+            EvidenceLevel::Source,
+            "no fetched 200 OK subresources available".to_owned(),
+        )
     })
     .collect();
 
@@ -977,16 +979,16 @@ fn emit_resource_rule(
 
     if items.is_empty() {
         if all_observations_complete {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(rule_id.to_owned()),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(
+                rule_id.to_owned(),
+                EvidenceLevel::Source,
+            ));
         } else {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(rule_id),
-                evidence_level: EvidenceLevel::Source,
-                reason: "resource acquisition incomplete; cannot assert full pass".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                rule_id,
+                EvidenceLevel::Source,
+                "resource acquisition incomplete; cannot assert full pass".to_owned(),
+            ));
         }
         return;
     }
@@ -1012,10 +1014,7 @@ fn emit_resource_rule(
         )],
         remediation: Some(remediation.to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(rule_id),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 fn content_type_matches_kind(kind: ResourceKind, ct: &str) -> bool {

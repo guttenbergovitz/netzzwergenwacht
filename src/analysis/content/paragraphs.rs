@@ -61,11 +61,11 @@ pub(super) fn check_mixed_paragraphs(
     checks: &mut Vec<CheckStatus>,
 ) {
     if paragraphs.len() < 2 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_MIXED_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "fewer than 2 substantial paragraphs".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_MIXED_PARAGRAPHS,
+            EvidenceLevel::Source,
+            "fewer than 2 substantial paragraphs".to_owned(),
+        ));
         return;
     }
 
@@ -97,10 +97,10 @@ pub(super) fn check_mixed_paragraphs(
                 "Ensure consistent language per page or use lang attributes on mixed-language sections.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_MIXED_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_MIXED_PARAGRAPHS,
+            EvidenceLevel::Source,
+        ));
     } else if detected.len() < paragraphs.len() {
         skip_content_check(
             checks,
@@ -108,10 +108,10 @@ pub(super) fn check_mixed_paragraphs(
             "reliable language detection is incomplete",
         );
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MIXED_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_MIXED_PARAGRAPHS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -160,10 +160,10 @@ pub(super) fn check_untranslated_fragments(
             "reliable language comparison is incomplete",
         );
     } else if mismatches.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNTRANSLATED_FRAGMENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNTRANSLATED_FRAGMENT,
+            EvidenceLevel::Source,
+        ));
     } else {
         let unique: std::collections::BTreeSet<_> =
             mismatches.iter().map(|(_, _, detected)| detected).collect();
@@ -186,10 +186,10 @@ pub(super) fn check_untranslated_fragments(
                 "Translate untranslated fragments or wrap them with appropriate lang attributes.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_UNTRANSLATED_FRAGMENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_UNTRANSLATED_FRAGMENT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -199,11 +199,11 @@ pub(super) fn check_duplicate_paragraphs_impl(
     checks: &mut Vec<CheckStatus>,
 ) {
     if paragraphs.len() < 2 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_DUPLICATE_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "fewer than 2 substantial paragraphs".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_DUPLICATE_PARAGRAPHS,
+            EvidenceLevel::Source,
+            "fewer than 2 substantial paragraphs".to_owned(),
+        ));
         return;
     }
 
@@ -220,10 +220,10 @@ pub(super) fn check_duplicate_paragraphs_impl(
         .collect();
 
     if duplicates.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DUPLICATE_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DUPLICATE_PARAGRAPHS,
+            EvidenceLevel::Source,
+        ));
     } else {
         let total_dupes: usize = duplicates.iter().map(|elements| elements.len()).sum();
         findings.push(Finding {
@@ -257,19 +257,19 @@ pub(super) fn check_duplicate_paragraphs_impl(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DUPLICATE_PARAGRAPHS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DUPLICATE_PARAGRAPHS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
 pub(super) fn skip_content_check(checks: &mut Vec<CheckStatus>, rule: &str, reason: &str) {
-    checks.push(CheckStatus::Skipped {
-        rule_id: RuleId::new(rule.to_owned()),
-        evidence_level: EvidenceLevel::Source,
-        reason: reason.to_owned(),
-    });
+    checks.push(CheckStatus::skipped(
+        rule.to_owned(),
+        EvidenceLevel::Source,
+        reason.to_owned(),
+    ));
 }
 
 pub(super) fn check_empty_sections(
@@ -282,10 +282,10 @@ pub(super) fn check_empty_sections(
         return;
     }
     if obs.content.empty_regions.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EMPTY_SECTIONS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EMPTY_SECTIONS,
+            EvidenceLevel::Source,
+        ));
         return;
     }
     findings.push(Finding {
@@ -303,10 +303,10 @@ pub(super) fn check_empty_sections(
         )).collect(),
         remediation: Some("Inspect the rendered regions and remove unused landmarks.".to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_EMPTY_SECTIONS),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_EMPTY_SECTIONS,
+        EvidenceLevel::Source,
+    ));
 }
 
 pub(super) fn check_boilerplate(
@@ -323,10 +323,10 @@ pub(super) fn check_boilerplate(
         return;
     };
     if words.outside_main <= words.total / 2 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_BOILERPLATE_RATIO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_BOILERPLATE_RATIO,
+            EvidenceLevel::Source,
+        ));
         return;
     }
     findings.push(Finding {
@@ -344,8 +344,8 @@ pub(super) fn check_boilerplate(
         )],
         remediation: Some("Check whether the main landmark encloses the primary content.".to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_BOILERPLATE_RATIO),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_BOILERPLATE_RATIO,
+        EvidenceLevel::Source,
+    ));
 }

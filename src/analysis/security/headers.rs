@@ -21,20 +21,17 @@ pub(super) fn check_hsts(
     checks: &mut Vec<CheckStatus>,
 ) {
     if !uses_https {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HSTS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "HSTS only applies to HTTPS responses".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HSTS,
+            EvidenceLevel::Source,
+            "HSTS only applies to HTTPS responses".to_owned(),
+        ));
         return;
     }
 
     match header_value(http, "strict-transport-security").map(str::trim) {
         Some(val) if parse_hsts_max_age(val).is_some_and(|age| age > 0) => {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_HSTS),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(RULE_HSTS, EvidenceLevel::Source));
         }
         Some(val) => {
             findings.push(Finding {
@@ -56,10 +53,7 @@ pub(super) fn check_hsts(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_HSTS),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_HSTS, EvidenceLevel::Source));
         }
         None => {
             findings.push(Finding {
@@ -84,10 +78,7 @@ pub(super) fn check_hsts(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_HSTS),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_HSTS, EvidenceLevel::Source));
         }
     }
 }
@@ -111,10 +102,7 @@ pub(super) fn check_xcto(
 ) {
     match header_value(http, "x-content-type-options") {
         Some(val) if val.trim().eq_ignore_ascii_case("nosniff") => {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_XCTO),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::passed(RULE_XCTO, EvidenceLevel::Source));
         }
         other => {
             let detail = other.map_or_else(|| "absent".to_owned(), |v| format!("value={v}"));
@@ -131,10 +119,7 @@ pub(super) fn check_xcto(
                 evidence_refs: vec![EvidenceRef::new(EvidenceSource::HttpHeaders, detail)],
                 remediation: Some("Set `X-Content-Type-Options: nosniff`.".to_owned()),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_XCTO),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_XCTO, EvidenceLevel::Source));
         }
     }
 }
@@ -152,10 +137,7 @@ pub(super) fn check_xfo(
     });
 
     if valid_xfo || has_frame_ancestors {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_XFO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_XFO, EvidenceLevel::Source));
     } else {
         let observed = header_value(http, "x-frame-options").map_or_else(
             || "x-frame-options=absent".to_owned(),
@@ -179,10 +161,7 @@ pub(super) fn check_xfo(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_XFO),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_XFO, EvidenceLevel::Source));
     }
 }
 
@@ -217,15 +196,9 @@ pub(super) fn check_referrer_policy(
                             .to_owned(),
                     ),
                 });
-                checks.push(CheckStatus::Failed {
-                    rule_id: RuleId::new(RULE_REFERRER),
-                    evidence_level: EvidenceLevel::Source,
-                });
+                checks.push(CheckStatus::failed(RULE_REFERRER, EvidenceLevel::Source));
             } else {
-                checks.push(CheckStatus::Passed {
-                    rule_id: RuleId::new(RULE_REFERRER),
-                    evidence_level: EvidenceLevel::Source,
-                });
+                checks.push(CheckStatus::passed(RULE_REFERRER, EvidenceLevel::Source));
             }
         }
         _ => {
@@ -251,10 +224,7 @@ pub(super) fn check_referrer_policy(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_REFERRER),
-                evidence_level: EvidenceLevel::Source,
-            });
+            checks.push(CheckStatus::failed(RULE_REFERRER, EvidenceLevel::Source));
         }
     }
 }
@@ -265,11 +235,11 @@ pub(super) fn check_cors(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(acao) = http.first_header_value("access-control-allow-origin") else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CORS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no Access-Control-Allow-Origin header observed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CORS,
+            EvidenceLevel::Source,
+            "no Access-Control-Allow-Origin header observed".to_owned(),
+        ));
         return;
     };
 
@@ -300,10 +270,7 @@ pub(super) fn check_cors(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CORS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CORS, EvidenceLevel::Source));
     } else if trimmed == "*" {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -321,15 +288,9 @@ pub(super) fn check_cors(
                 "Verify wildcard CORS is intentional for public non-sensitive content.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CORS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CORS, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CORS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_CORS, EvidenceLevel::Source));
     }
 }
 
@@ -339,10 +300,10 @@ pub(super) fn check_permissions_policy(
     checks: &mut Vec<CheckStatus>,
 ) {
     if header_value(http, "permissions-policy").is_some_and(|v| !v.trim().is_empty()) {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PERMISSIONS_POLICY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_PERMISSIONS_POLICY,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -366,10 +327,10 @@ pub(super) fn check_permissions_policy(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PERMISSIONS_POLICY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PERMISSIONS_POLICY,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -402,10 +363,10 @@ pub(super) fn check_version_disclosure(
     }
 
     if exposed.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_VERSION_DISCLOSURE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_VERSION_DISCLOSURE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -426,10 +387,10 @@ pub(super) fn check_version_disclosure(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_VERSION_DISCLOSURE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_VERSION_DISCLOSURE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -441,10 +402,10 @@ pub(super) fn check_cross_origin_isolation(
     let opener_policy = header_value(http, "cross-origin-opener-policy");
     let resource_policy = header_value(http, "cross-origin-resource-policy");
     if opener_policy.is_some() && resource_policy.is_some() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CROSS_ORIGIN_ISOLATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CROSS_ORIGIN_ISOLATION,
+            EvidenceLevel::Source,
+        ));
     } else {
         let mut missing = Vec::new();
         if opener_policy.is_none() {
@@ -472,10 +433,10 @@ pub(super) fn check_cross_origin_isolation(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CROSS_ORIGIN_ISOLATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CROSS_ORIGIN_ISOLATION,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -487,20 +448,20 @@ pub(super) fn check_sensitive_cache(
 ) {
     let has_password = obs.forms.iter().any(|f| f.has_password_input);
     if !has_password {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no password form present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SENSITIVE_CACHE,
+            EvidenceLevel::Source,
+            "no password form present".to_owned(),
+        ));
         return;
     }
 
     let cc = header_value(http, "cache-control").map_or_default(str::to_ascii_lowercase);
     if cc.contains("no-store") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SENSITIVE_CACHE,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -524,10 +485,10 @@ pub(super) fn check_sensitive_cache(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SENSITIVE_CACHE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SENSITIVE_CACHE,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -539,19 +500,19 @@ pub(super) fn check_hsts_duration(
 ) {
     const MIN_RECOMMENDED_HSTS_SECS: u64 = 15_552_000; // 180 days
     if !uses_https {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HSTS_DURATION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "target did not use HTTPS".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HSTS_DURATION,
+            EvidenceLevel::Source,
+            "target did not use HTTPS".to_owned(),
+        ));
         return;
     }
     let Some(hsts) = header_value(http, "strict-transport-security") else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HSTS_DURATION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Strict-Transport-Security header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HSTS_DURATION,
+            EvidenceLevel::Source,
+            "Strict-Transport-Security header absent".to_owned(),
+        ));
         return;
     };
     let max_age = hsts.split(';').map(str::trim).find_map(|part| {
@@ -585,15 +546,15 @@ pub(super) fn check_hsts_duration(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HSTS_DURATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_HSTS_DURATION,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HSTS_DURATION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HSTS_DURATION,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -620,15 +581,15 @@ pub(super) fn check_debug_headers(
         .collect();
 
     if exposed.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DEBUG_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DEBUG_HEADERS,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DEBUG_HEADERS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DEBUG_HEADERS,
+            EvidenceLevel::Source,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_DEBUG_HEADERS),

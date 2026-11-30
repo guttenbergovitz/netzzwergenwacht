@@ -59,15 +59,15 @@ pub(super) fn check_runtime_resources(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_RUNTIME_TRANSFER_WEIGHT),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_RUNTIME_TRANSFER_WEIGHT,
+                EvidenceLevel::Rendered,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_RUNTIME_TRANSFER_WEIGHT),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_RUNTIME_TRANSFER_WEIGHT,
+                EvidenceLevel::Rendered,
+            ));
         }
 
         check_runtime_uncompressed(data, findings, checks);
@@ -99,10 +99,10 @@ pub(super) fn check_runtime_uncompressed(
             .map(|r| r.url.as_str())
             .collect();
         if uncompressed.is_empty() {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_RUNTIME_UNCOMPRESSED),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_RUNTIME_UNCOMPRESSED,
+                EvidenceLevel::Rendered,
+            ));
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -129,10 +129,10 @@ pub(super) fn check_runtime_uncompressed(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_RUNTIME_UNCOMPRESSED),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_RUNTIME_UNCOMPRESSED,
+                EvidenceLevel::Rendered,
+            ));
         }
     }
 }
@@ -158,10 +158,10 @@ pub(super) fn check_runtime_cache_policy(
             .map(|r| r.url.as_str())
             .collect();
         if uncached.is_empty() {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_RUNTIME_UNCACHED),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_RUNTIME_UNCACHED,
+                EvidenceLevel::Rendered,
+            ));
         } else {
             findings.push(Finding {
                 fingerprint: FindingFingerprint::default(),
@@ -185,10 +185,10 @@ pub(super) fn check_runtime_cache_policy(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_RUNTIME_UNCACHED),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_RUNTIME_UNCACHED,
+                EvidenceLevel::Rendered,
+            ));
         }
     }
 }
@@ -226,15 +226,15 @@ pub(super) fn check_rendered_dom_size(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_RENDERED_DOM_SIZE),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_RENDERED_DOM_SIZE,
+                EvidenceLevel::Rendered,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_RENDERED_DOM_SIZE),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_RENDERED_DOM_SIZE,
+                EvidenceLevel::Rendered,
+            ));
         }
     }
 }
@@ -296,15 +296,15 @@ pub(super) fn check_runtime_third_party(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_RUNTIME_THIRD_PARTY_REQUESTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_RUNTIME_THIRD_PARTY_REQUESTS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RUNTIME_THIRD_PARTY_REQUESTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RUNTIME_THIRD_PARTY_REQUESTS,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -350,15 +350,15 @@ pub(super) fn check_runtime_perf_metrics(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_LCP_SLOW_TTFB),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_LCP_SLOW_TTFB,
+                EvidenceLevel::Rendered,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_LCP_SLOW_TTFB),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_LCP_SLOW_TTFB,
+                EvidenceLevel::Rendered,
+            ));
         }
     }
 
@@ -393,15 +393,15 @@ pub(super) fn check_runtime_perf_metrics(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_JS_LONG_TASKS),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_JS_LONG_TASKS,
+                EvidenceLevel::Rendered,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_JS_LONG_TASKS),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_JS_LONG_TASKS,
+                EvidenceLevel::Rendered,
+            ));
         }
     }
 }
@@ -426,10 +426,10 @@ pub(super) fn check_waterfall_and_cache_semantics(
         .map(|r| r.url.as_str())
         .collect();
     if redirected.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_WATERFALL_REDIRECTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_WATERFALL_REDIRECTS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -453,10 +453,10 @@ pub(super) fn check_waterfall_and_cache_semantics(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_WATERFALL_REDIRECTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_WATERFALL_REDIRECTS,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     let zero_max_age: Vec<&str> = data
@@ -478,10 +478,10 @@ pub(super) fn check_waterfall_and_cache_semantics(
         .map(|r| r.url.as_str())
         .collect();
     if zero_max_age.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CACHE_ZERO_MAX_AGE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CACHE_ZERO_MAX_AGE,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -508,10 +508,10 @@ pub(super) fn check_waterfall_and_cache_semantics(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CACHE_ZERO_MAX_AGE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CACHE_ZERO_MAX_AGE,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -559,15 +559,15 @@ pub(super) fn check_runtime_cls_lcp_and_fonts(
                             .to_owned(),
                     ),
                 });
-                checks.push(CheckStatus::Failed {
-                    rule_id: RuleId::new(RULE_RUNTIME_CLS),
-                    evidence_level: EvidenceLevel::Rendered,
-                });
+                checks.push(CheckStatus::failed(
+                    RULE_RUNTIME_CLS,
+                    EvidenceLevel::Rendered,
+                ));
             } else {
-                checks.push(CheckStatus::Passed {
-                    rule_id: RuleId::new(RULE_RUNTIME_CLS),
-                    evidence_level: EvidenceLevel::Rendered,
-                });
+                checks.push(CheckStatus::passed(
+                    RULE_RUNTIME_CLS,
+                    EvidenceLevel::Rendered,
+                ));
             }
         }
 
@@ -599,15 +599,15 @@ pub(super) fn check_runtime_cls_lcp_and_fonts(
                             .to_owned(),
                     ),
                 });
-                checks.push(CheckStatus::Failed {
-                    rule_id: RuleId::new(RULE_RUNTIME_LCP),
-                    evidence_level: EvidenceLevel::Rendered,
-                });
+                checks.push(CheckStatus::failed(
+                    RULE_RUNTIME_LCP,
+                    EvidenceLevel::Rendered,
+                ));
             } else {
-                checks.push(CheckStatus::Passed {
-                    rule_id: RuleId::new(RULE_RUNTIME_LCP),
-                    evidence_level: EvidenceLevel::Rendered,
-                });
+                checks.push(CheckStatus::passed(
+                    RULE_RUNTIME_LCP,
+                    EvidenceLevel::Rendered,
+                ));
             }
         }
     }
@@ -633,22 +633,17 @@ pub(super) fn check_runtime_inp(
     };
     let rule_id = RuleId::new(RULE_RUNTIME_INP);
     if !perf.event_timing_observer_installed {
-        checks.push(CheckStatus::Unavailable {
+        checks.push(CheckStatus::unavailable(
             rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "Event Timing observer was not installed or is unsupported".to_owned(),
-        });
+            EvidenceLevel::Rendered,
+            "Event Timing observer was not installed or is unsupported".to_owned(),
+        ));
         return;
     }
     let interactions = perf.interaction_count.unwrap_or(0);
     let Some(inp_ms) = perf.inp_ms.filter(|_| interactions > 0) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-            reason:
-                "no user interaction observed during the capture window (INP is undefined without interaction)"
-                    .to_owned(),
-        });
+        checks.push(CheckStatus::skipped(rule_id, EvidenceLevel::Rendered, "no user interaction observed during the capture window (INP is undefined without interaction)"
+                    .to_owned()));
         return;
     };
 
@@ -684,15 +679,9 @@ pub(super) fn check_runtime_inp(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     }
 }
 
@@ -707,11 +696,11 @@ pub(super) fn check_runtime_loaf(
     };
     let rule_id = RuleId::new(RULE_RUNTIME_LOAF);
     if !perf.loaf_observer_installed {
-        checks.push(CheckStatus::Unavailable {
+        checks.push(CheckStatus::unavailable(
             rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "Long Animation Frames observer was not installed or is unsupported".to_owned(),
-        });
+            EvidenceLevel::Rendered,
+            "Long Animation Frames observer was not installed or is unsupported".to_owned(),
+        ));
         return;
     }
     // An installed observer that reported nothing is not evidence of a smooth page:
@@ -720,12 +709,11 @@ pub(super) fn check_runtime_loaf(
         && perf.loaf_total_blocking_ms.is_none()
         && perf.max_loaf_ms.is_none()
     {
-        checks.push(CheckStatus::Unavailable {
+        checks.push(CheckStatus::unavailable(
             rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "Long Animation Frames observer installed but reported no measurements"
-                .to_owned(),
-        });
+            EvidenceLevel::Rendered,
+            "Long Animation Frames observer installed but reported no measurements".to_owned(),
+        ));
         return;
     }
     let count = perf.loaf_count.unwrap_or(0);
@@ -757,15 +745,9 @@ pub(super) fn check_runtime_loaf(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     }
 }
 
@@ -780,11 +762,11 @@ pub(super) fn check_runtime_heap_and_dom(
     };
     let rule_id = RuleId::new(RULE_RUNTIME_HEAP_AND_DOM);
     if perf.js_heap_used_bytes.is_none() && perf.dom_node_delta.is_none() {
-        checks.push(CheckStatus::Unavailable {
+        checks.push(CheckStatus::unavailable(
             rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "JS heap and DOM growth telemetry unavailable".to_owned(),
-        });
+            EvidenceLevel::Rendered,
+            "JS heap and DOM growth telemetry unavailable".to_owned(),
+        ));
         return;
     }
     let heap_bytes = perf.js_heap_used_bytes.unwrap_or(0);
@@ -813,15 +795,9 @@ pub(super) fn check_runtime_heap_and_dom(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     }
 }
 
@@ -844,10 +820,10 @@ pub(super) fn check_runtime_legacy_fonts(
         })
         .collect();
     if legacy_fonts.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FONT_LEGACY_FORMAT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FONT_LEGACY_FORMAT,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -868,10 +844,10 @@ pub(super) fn check_runtime_legacy_fonts(
             )],
             remediation: Some("Serve modern WOFF2 fonts with Brotli compression.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FONT_LEGACY_FORMAT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_FONT_LEGACY_FORMAT,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 

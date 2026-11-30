@@ -289,11 +289,11 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
             for rule in [RULE_TRACE_COVERAGE, RULE_RUNTIME_ERROR, RULE_UNRESPONSIVE] {
-                checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId::new(rule),
-                    evidence_level: EvidenceLevel::Behavioural,
-                    reason: reason.clone(),
-                });
+                checks.push(CheckStatus::skipped(
+                    rule,
+                    EvidenceLevel::Behavioural,
+                    reason.clone(),
+                ));
             }
             return AnalyserResult {
                 dwarf_id: DwarfId::Browser,
@@ -305,11 +305,11 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
 
     let Some(trace) = browser.user_journey_trace.as_ref() else {
         for rule in [RULE_TRACE_COVERAGE, RULE_RUNTIME_ERROR, RULE_UNRESPONSIVE] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(rule),
-                evidence_level: EvidenceLevel::Behavioural,
-                reason: "user_journey_trace was not captured".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                rule,
+                EvidenceLevel::Behavioural,
+                "user_journey_trace was not captured".to_owned(),
+            ));
         }
         return AnalyserResult {
             dwarf_id: DwarfId::Browser,
@@ -318,10 +318,10 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
         };
     };
 
-    checks.push(CheckStatus::Passed {
-        rule_id: RuleId::new(RULE_TRACE_COVERAGE),
-        evidence_level: EvidenceLevel::Behavioural,
-    });
+    checks.push(CheckStatus::passed(
+        RULE_TRACE_COVERAGE,
+        EvidenceLevel::Behavioural,
+    ));
 
     check_probe_runtime_errors(&trace.steps, &mut findings, &mut checks);
     check_unresponsive_activations(&trace.steps, &mut findings, &mut checks);
@@ -343,10 +343,10 @@ fn check_probe_runtime_errors(
         .filter(|s| s.runtime_errors_observed_in_window > 0)
         .collect();
     if error_steps.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RUNTIME_ERROR),
-            evidence_level: EvidenceLevel::Behavioural,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RUNTIME_ERROR,
+            EvidenceLevel::Behavioural,
+        ));
         return;
     }
 
@@ -387,10 +387,10 @@ fn check_probe_runtime_errors(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_RUNTIME_ERROR),
-        evidence_level: EvidenceLevel::Behavioural,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_RUNTIME_ERROR,
+        EvidenceLevel::Behavioural,
+    ));
 }
 
 fn check_unresponsive_activations(
@@ -413,10 +413,10 @@ fn check_unresponsive_activations(
         })
         .collect();
     if unresponsive_steps.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNRESPONSIVE),
-            evidence_level: EvidenceLevel::Behavioural,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNRESPONSIVE,
+            EvidenceLevel::Behavioural,
+        ));
         return;
     }
 
@@ -452,10 +452,10 @@ fn check_unresponsive_activations(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_UNRESPONSIVE),
-        evidence_level: EvidenceLevel::Behavioural,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_UNRESPONSIVE,
+        EvidenceLevel::Behavioural,
+    ));
 }
 
 #[cfg(test)]

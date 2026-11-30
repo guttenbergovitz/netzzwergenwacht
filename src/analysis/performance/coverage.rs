@@ -20,11 +20,11 @@ pub(super) fn check_runtime_code_coverage(
     };
     let Some(cov) = data.coverage.as_ref() else {
         for rule in [RULE_JS_UNUSED_COVERAGE, RULE_CSS_UNUSED_COVERAGE] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "CDP JS/CSS coverage telemetry unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Rendered,
+                "CDP JS/CSS coverage telemetry unavailable".to_owned(),
+            ));
         }
         return;
     };
@@ -120,23 +120,20 @@ pub(super) fn evaluate_unused_coverage(
     checks: &mut Vec<CheckStatus>,
 ) {
     if total_bytes < min_bytes {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(rule_id.to_owned()),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: format!(
+        checks.push(CheckStatus::skipped(
+            rule_id.to_owned(),
+            EvidenceLevel::Rendered,
+            format!(
                 "sampled {label} source volume below {} KiB threshold",
                 min_bytes / 1024
             ),
-        });
+        ));
         return;
     }
     let unused = total_bytes.saturating_sub(used_bytes);
     let unused_pct = unused.saturating_mul(100) / total_bytes;
     if unused_pct < threshold_pct {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(rule_id),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
         return;
     }
     let tag = label.to_ascii_lowercase();
@@ -178,10 +175,7 @@ pub(super) fn evaluate_unused_coverage(
         evidence_refs,
         remediation: Some(remediation.to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(rule_id),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
 }
 
 pub(super) fn check_runtime_cpu_profile(
@@ -195,11 +189,11 @@ pub(super) fn check_runtime_cpu_profile(
     };
     let Some(cpu) = data.cpu_profile.as_ref() else {
         for rule in [RULE_JS_CPU_BUDGET, RULE_JS_CPU_HOTSPOT] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "CDP CPU profile telemetry unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Rendered,
+                "CDP CPU profile telemetry unavailable".to_owned(),
+            ));
         }
         return;
     };
@@ -231,15 +225,15 @@ pub(super) fn check_runtime_cpu_profile(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_JS_CPU_BUDGET),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_JS_CPU_BUDGET,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_JS_CPU_BUDGET),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_JS_CPU_BUDGET,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     let hotspots: Vec<&crate::domain::CpuScriptSample> = cpu
@@ -248,10 +242,10 @@ pub(super) fn check_runtime_cpu_profile(
         .filter(|s| s.self_ms >= 500)
         .collect();
     if hotspots.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_JS_CPU_HOTSPOT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_JS_CPU_HOTSPOT,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         let top = hotspots[0];
         findings.push(Finding {
@@ -278,9 +272,9 @@ pub(super) fn check_runtime_cpu_profile(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_JS_CPU_HOTSPOT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_JS_CPU_HOTSPOT,
+            EvidenceLevel::Rendered,
+        ));
     }
 }

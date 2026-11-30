@@ -381,6 +381,18 @@ impl std::fmt::Display for RuleId {
     }
 }
 
+impl From<&'static str> for RuleId {
+    fn from(id: &'static str) -> Self {
+        Self::new(id)
+    }
+}
+
+impl From<String> for RuleId {
+    fn from(id: String) -> Self {
+        Self::new(id)
+    }
+}
+
 impl PartialEq<str> for RuleId {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
@@ -735,6 +747,54 @@ pub enum CheckStatus {
         /// Reason the check was unavailable.
         reason: String,
     },
+}
+
+impl CheckStatus {
+    /// The rule ran against valid evidence and found nothing to report.
+    #[must_use]
+    pub fn passed(rule_id: impl Into<RuleId>, evidence_level: EvidenceLevel) -> Self {
+        Self::Passed {
+            rule_id: rule_id.into(),
+            evidence_level,
+        }
+    }
+
+    /// The rule ran against valid evidence and emitted at least one finding.
+    #[must_use]
+    pub fn failed(rule_id: impl Into<RuleId>, evidence_level: EvidenceLevel) -> Self {
+        Self::Failed {
+            rule_id: rule_id.into(),
+            evidence_level,
+        }
+    }
+
+    /// The rule did not run because required evidence was absent or disabled.
+    #[must_use]
+    pub fn skipped(
+        rule_id: impl Into<RuleId>,
+        evidence_level: EvidenceLevel,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::Skipped {
+            rule_id: rule_id.into(),
+            evidence_level,
+            reason: reason.into(),
+        }
+    }
+
+    /// The rule could not run because a capability or external tool was missing.
+    #[must_use]
+    pub fn unavailable(
+        rule_id: impl Into<RuleId>,
+        evidence_level: EvidenceLevel,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self::Unavailable {
+            rule_id: rule_id.into(),
+            evidence_level,
+            reason: reason.into(),
+        }
+    }
 }
 
 /// Output produced by a single Zwerg analyser.

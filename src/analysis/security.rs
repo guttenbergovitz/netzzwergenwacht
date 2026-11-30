@@ -210,28 +210,28 @@ pub fn analyse_testssl_outcome(
     let data = match outcome {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+            checks.push(CheckStatus::skipped(
+                RULE_TESTSSL_TLS_HYGIENE,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
             return;
         }
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
-                rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
-                evidence_level: EvidenceLevel::Source,
-                reason: error.clone(),
-            });
+            checks.push(CheckStatus::unavailable(
+                RULE_TESTSSL_TLS_HYGIENE,
+                EvidenceLevel::Source,
+                error.clone(),
+            ));
             return;
         }
     };
 
     if data.findings.is_empty() && data.weak_protocols.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_TESTSSL_TLS_HYGIENE,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -288,10 +288,10 @@ pub fn analyse_testssl_outcome(
             "Disable deprecated TLS/SSL protocols (SSLv2/SSLv3/TLS 1.0/TLS 1.1) and weak cipher suites, keeping TLS 1.2+ with AEAD ciphers enabled.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_TESTSSL_TLS_HYGIENE),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_TESTSSL_TLS_HYGIENE,
+        EvidenceLevel::Source,
+    ));
 }
 
 /// Evaluates passive HTTPS and HTTP security-header posture over `snapshot`.
@@ -320,11 +320,11 @@ pub fn analyse_with_document(
                 check_tls_verification(snapshot, &mut findings, &mut checks);
                 for &rule_id in ALL_RULES {
                     if rule_id != RULE_TLS_EXPIRY && rule_id != RULE_TLS_VERIFICATION {
-                        checks.push(CheckStatus::Skipped {
-                            rule_id: RuleId::new(rule_id),
-                            evidence_level: EvidenceLevel::Source,
-                            reason: reason.clone(),
-                        });
+                        checks.push(CheckStatus::skipped(
+                            rule_id,
+                            EvidenceLevel::Source,
+                            reason.clone(),
+                        ));
                     }
                 }
                 return AnalyserResult {
@@ -397,11 +397,11 @@ pub fn analyse_with_document(
             RULE_CONSENT_WIRING,
             RULE_ANALYTICS_WITHOUT_CONSENT,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "complete HTML document observations unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "complete HTML document observations unavailable".to_owned(),
+            ));
         }
     }
 

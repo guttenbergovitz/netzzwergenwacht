@@ -105,10 +105,10 @@ pub(super) fn record_duplicate_cluster_finding(
     checks: &mut Vec<CheckStatus>,
 ) {
     if clusters.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(rule_id.to_owned()),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            rule_id.to_owned(),
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -139,10 +139,7 @@ pub(super) fn record_duplicate_cluster_finding(
         evidence_refs,
         remediation: Some(remediation.to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(rule_id),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 pub(super) fn check_near_duplicate_simhash(
@@ -158,11 +155,11 @@ pub(super) fn check_near_duplicate_simhash(
         .collect();
     if hashed.len() < 2 {
         for rule_id in [RULE_NEAR_DUPLICATE_SIMHASH, RULE_EXACT_DUPLICATE_CONTENT] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(rule_id),
-                evidence_level: EvidenceLevel::Source,
-                reason: "fewer than two indexable pages with text_simhash".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                rule_id,
+                EvidenceLevel::Source,
+                "fewer than two indexable pages with text_simhash".to_owned(),
+            ));
         }
         return;
     }

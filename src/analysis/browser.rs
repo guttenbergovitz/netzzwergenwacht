@@ -119,10 +119,10 @@ fn check_console_errors(
     checks: &mut Vec<CheckStatus>,
 ) {
     if browser.console_errors.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CONSOLE_ERRORS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CONSOLE_ERRORS,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -157,10 +157,10 @@ fn check_console_errors(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_CONSOLE_ERRORS),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_CONSOLE_ERRORS,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 fn check_failed_requests(
@@ -169,10 +169,10 @@ fn check_failed_requests(
     checks: &mut Vec<CheckStatus>,
 ) {
     if browser.failed_requests.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FAILED_REQUESTS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FAILED_REQUESTS,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -218,10 +218,10 @@ fn check_failed_requests(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_FAILED_REQUESTS),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_FAILED_REQUESTS,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 fn check_api_failures(
@@ -248,10 +248,10 @@ fn check_api_failures(
         .collect();
 
     if failed_api.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_API_FAILURES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_API_FAILURES,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -281,10 +281,10 @@ fn check_api_failures(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_API_FAILURES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_API_FAILURES,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -294,10 +294,10 @@ fn check_hydration_errors(
     checks: &mut Vec<CheckStatus>,
 ) {
     if browser.hydration_errors.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HYDRATION_ERRORS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HYDRATION_ERRORS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -327,10 +327,10 @@ fn check_hydration_errors(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HYDRATION_ERRORS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_HYDRATION_ERRORS,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -341,11 +341,11 @@ fn check_source_rendered_divergence(
     checks: &mut Vec<CheckStatus>,
 ) {
     let (Some(doc), Some(rendered_words)) = (obs, browser.rendered_word_count) else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SOURCE_RENDERED_DIVERGENCE),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "source or rendered word count unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SOURCE_RENDERED_DIVERGENCE,
+            EvidenceLevel::Rendered,
+            "source or rendered word count unavailable".to_owned(),
+        ));
         return;
     };
 
@@ -372,15 +372,15 @@ fn check_source_rendered_divergence(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SOURCE_RENDERED_DIVERGENCE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SOURCE_RENDERED_DIVERGENCE,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SOURCE_RENDERED_DIVERGENCE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SOURCE_RENDERED_DIVERGENCE,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -434,15 +434,15 @@ fn check_analytics_bloat(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ANALYTICS_BLOAT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_ANALYTICS_BLOAT,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ANALYTICS_BLOAT),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ANALYTICS_BLOAT,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -474,15 +474,15 @@ fn check_excessive_subresources(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_SUBRESOURCES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXCESSIVE_SUBRESOURCES,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_SUBRESOURCES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXCESSIVE_SUBRESOURCES,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -503,10 +503,10 @@ fn check_uncaught_exceptions(
         .collect();
 
     if exceptions.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNCAUGHT_EXCEPTION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNCAUGHT_EXCEPTION,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         let sample = exceptions
             .iter()
@@ -536,10 +536,10 @@ fn check_uncaught_exceptions(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_UNCAUGHT_EXCEPTION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_UNCAUGHT_EXCEPTION,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -559,10 +559,10 @@ fn check_unhandled_rejections(
         .collect();
 
     if rejections.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_UNHANDLED_REJECTION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_UNHANDLED_REJECTION,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -586,10 +586,10 @@ fn check_unhandled_rejections(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_UNHANDLED_REJECTION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_UNHANDLED_REJECTION,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -618,10 +618,10 @@ fn check_csp_violations(
 
     let total = csp_errors.len() + csp_reqs.len();
     if total == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_VIOLATION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_VIOLATION,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -644,10 +644,10 @@ fn check_csp_violations(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP_VIOLATION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CSP_VIOLATION,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -669,10 +669,10 @@ fn check_cors_blocks(
         .collect();
 
     if cors_blocked.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CORS_BLOCK),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CORS_BLOCK,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -702,10 +702,10 @@ fn check_cors_blocks(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CORS_BLOCK),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CORS_BLOCK,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -715,19 +715,19 @@ fn check_mixed_content_loaded(
     checks: &mut Vec<CheckStatus>,
 ) {
     if !browser.final_url.starts_with("https://") {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT_LOADED),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "page was not loaded over HTTPS".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_MIXED_CONTENT_LOADED,
+            EvidenceLevel::Rendered,
+            "page was not loaded over HTTPS".to_owned(),
+        ));
         return;
     }
     if browser.resources.is_empty() && browser.resources_truncated {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT_LOADED),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "subresource waterfall truncated before capture".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_MIXED_CONTENT_LOADED,
+            EvidenceLevel::Rendered,
+            "subresource waterfall truncated before capture".to_owned(),
+        ));
         return;
     }
 
@@ -740,10 +740,10 @@ fn check_mixed_content_loaded(
         .map(|r| r.url.as_str())
         .collect();
     if insecure.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT_LOADED),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_MIXED_CONTENT_LOADED,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -773,10 +773,10 @@ fn check_mixed_content_loaded(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_MIXED_CONTENT_LOADED),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_MIXED_CONTENT_LOADED,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 fn check_third_party_failures(
@@ -788,11 +788,11 @@ fn check_third_party_failures(
         .ok()
         .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
     let Some(host) = page_host else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_FAILURES),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "final browser URL host unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_THIRD_PARTY_FAILURES,
+            EvidenceLevel::Rendered,
+            "final browser URL host unavailable".to_owned(),
+        ));
         return;
     };
 
@@ -809,10 +809,10 @@ fn check_third_party_failures(
         .collect();
 
     if third_party.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_FAILURES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_THIRD_PARTY_FAILURES,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -839,10 +839,10 @@ fn check_third_party_failures(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_THIRD_PARTY_FAILURES),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_THIRD_PARTY_FAILURES,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 fn check_redirected_subresources(
@@ -861,10 +861,10 @@ fn check_redirected_subresources(
         .collect();
 
     if redirected.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REDIRECTED_SUBRESOURCES),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REDIRECTED_SUBRESOURCES,
+            EvidenceLevel::Rendered,
+        ));
         return;
     }
 
@@ -893,10 +893,10 @@ fn check_redirected_subresources(
             "Reference canonical subresource URLs directly to avoid extra round trips.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_REDIRECTED_SUBRESOURCES),
-        evidence_level: EvidenceLevel::Rendered,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_REDIRECTED_SUBRESOURCES,
+        EvidenceLevel::Rendered,
+    ));
 }
 
 fn check_client_error_fallback(
@@ -905,19 +905,19 @@ fn check_client_error_fallback(
     checks: &mut Vec<CheckStatus>,
 ) {
     if browser.rendered_word_count.is_none() && browser.rendered_error_marker.is_none() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CLIENT_ERROR_FALLBACK),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "rendered text crash marker was not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CLIENT_ERROR_FALLBACK,
+            EvidenceLevel::Rendered,
+            "rendered text crash marker was not collected".to_owned(),
+        ));
         return;
     }
 
     if let Some(marker) = &browser.rendered_error_marker {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CLIENT_ERROR_FALLBACK),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CLIENT_ERROR_FALLBACK,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_CLIENT_ERROR_FALLBACK),
@@ -940,10 +940,10 @@ fn check_client_error_fallback(
             ),
         });
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CLIENT_ERROR_FALLBACK),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CLIENT_ERROR_FALLBACK,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -955,19 +955,19 @@ fn check_stuck_loading_state(
     let (Some(busy_count), Some(word_count)) =
         (browser.visible_busy_indicators, browser.rendered_word_count)
     else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_STUCK_LOADING_STATE),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "visible busy-indicator or rendered word count was not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_STUCK_LOADING_STATE,
+            EvidenceLevel::Rendered,
+            "visible busy-indicator or rendered word count was not collected".to_owned(),
+        ));
         return;
     };
 
     if busy_count > 0 && word_count < 25 {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_STUCK_LOADING_STATE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_STUCK_LOADING_STATE,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_STUCK_LOADING_STATE),
@@ -992,10 +992,10 @@ fn check_stuck_loading_state(
             ),
         });
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_STUCK_LOADING_STATE),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_STUCK_LOADING_STATE,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -1005,24 +1005,24 @@ fn check_occluded_primary_controls(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(occluded) = &browser.occluded_primary_controls else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_OCCLUDED_PRIMARY_CONTROLS),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "primary control hit-testing was not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_OCCLUDED_PRIMARY_CONTROLS,
+            EvidenceLevel::Rendered,
+            "primary control hit-testing was not collected".to_owned(),
+        ));
         return;
     };
 
     if occluded.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_OCCLUDED_PRIMARY_CONTROLS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_OCCLUDED_PRIMARY_CONTROLS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_OCCLUDED_PRIMARY_CONTROLS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_OCCLUDED_PRIMARY_CONTROLS,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_OCCLUDED_PRIMARY_CONTROLS),
@@ -1058,19 +1058,19 @@ fn check_scroll_locked(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(locked) = browser.scroll_locked else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SCROLL_LOCKED),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "page scroll-lock state was not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SCROLL_LOCKED,
+            EvidenceLevel::Rendered,
+            "page scroll-lock state was not collected".to_owned(),
+        ));
         return;
     };
 
     if locked {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SCROLL_LOCKED),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SCROLL_LOCKED,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_SCROLL_LOCKED),
@@ -1090,10 +1090,10 @@ fn check_scroll_locked(
             ),
         });
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SCROLL_LOCKED),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SCROLL_LOCKED,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -1103,24 +1103,24 @@ fn check_dead_cta_links(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(dead_links) = &browser.dead_cta_links else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_DEAD_CTA_LINKS),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "dead CTA link probe was not collected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_DEAD_CTA_LINKS,
+            EvidenceLevel::Rendered,
+            "dead CTA link probe was not collected".to_owned(),
+        ));
         return;
     };
 
     if dead_links.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DEAD_CTA_LINKS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DEAD_CTA_LINKS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DEAD_CTA_LINKS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DEAD_CTA_LINKS,
+            EvidenceLevel::Rendered,
+        ));
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: RuleId::new(RULE_DEAD_CTA_LINKS),
@@ -1158,11 +1158,11 @@ fn check_rendered_seo_parity(
 ) {
     let Some(doc) = doc else {
         for rule in [RULE_AX_CONTENT_WITHOUT_JS, RULE_RENDERED_SIGNAL_MISMATCH] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new(rule),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "source DocumentObservations unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                rule,
+                EvidenceLevel::Rendered,
+                "source DocumentObservations unavailable".to_owned(),
+            ));
         }
         return;
     };
@@ -1177,11 +1177,11 @@ fn check_content_without_js(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(rendered_words) = browser.rendered_word_count else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_AX_CONTENT_WITHOUT_JS),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "rendered_word_count not captured".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_AX_CONTENT_WITHOUT_JS,
+            EvidenceLevel::Rendered,
+            "rendered_word_count not captured".to_owned(),
+        ));
         return;
     };
 
@@ -1211,15 +1211,15 @@ fn check_content_without_js(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_AX_CONTENT_WITHOUT_JS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_AX_CONTENT_WITHOUT_JS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_AX_CONTENT_WITHOUT_JS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_AX_CONTENT_WITHOUT_JS,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -1230,11 +1230,11 @@ fn check_rendered_signal_mismatch(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(ref rendered) = browser.rendered_signals else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_RENDERED_SIGNAL_MISMATCH),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "rendered_signals not captured".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_RENDERED_SIGNAL_MISMATCH,
+            EvidenceLevel::Rendered,
+            "rendered_signals not captured".to_owned(),
+        ));
         return;
     };
 
@@ -1277,10 +1277,10 @@ fn check_rendered_signal_mismatch(
     }
 
     if mismatches.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RENDERED_SIGNAL_MISMATCH),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RENDERED_SIGNAL_MISMATCH,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -1301,10 +1301,10 @@ fn check_rendered_signal_mismatch(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_RENDERED_SIGNAL_MISMATCH),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_RENDERED_SIGNAL_MISMATCH,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 

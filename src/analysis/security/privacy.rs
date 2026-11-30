@@ -74,10 +74,10 @@ pub(super) fn check_analytics_consent_wiring(
             remediation: None,
         });
     }
-    checks.push(CheckStatus::Passed {
-        rule_id: RuleId::new(RULE_CONSENT_WIRING),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::passed(
+        RULE_CONSENT_WIRING,
+        EvidenceLevel::Source,
+    ));
 
     if !analytics.is_empty() && consent_platforms.is_empty() && wiring.total() == 0 {
         findings.push(Finding {
@@ -112,15 +112,15 @@ pub(super) fn check_analytics_consent_wiring(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_ANALYTICS_WITHOUT_CONSENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_ANALYTICS_WITHOUT_CONSENT,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_ANALYTICS_WITHOUT_CONSENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_ANALYTICS_WITHOUT_CONSENT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -139,11 +139,11 @@ pub(super) fn check_privacy_browser_signals(
                 RULE_TRACKING_NO_BANNER,
                 RULE_REJECT_INEFFECTIVE,
             ] {
-                checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId::new((*rule).to_owned()),
-                    evidence_level: EvidenceLevel::Rendered,
-                    reason: reason.clone(),
-                });
+                checks.push(CheckStatus::skipped(
+                    (*rule).to_owned(),
+                    EvidenceLevel::Rendered,
+                    reason.clone(),
+                ));
             }
             return;
         }
@@ -155,11 +155,11 @@ pub(super) fn check_privacy_browser_signals(
                 RULE_TRACKING_NO_BANNER,
                 RULE_REJECT_INEFFECTIVE,
             ] {
-                checks.push(CheckStatus::Skipped {
-                    rule_id: RuleId::new((*rule).to_owned()),
-                    evidence_level: EvidenceLevel::Rendered,
-                    reason: error.clone(),
-                });
+                checks.push(CheckStatus::skipped(
+                    (*rule).to_owned(),
+                    EvidenceLevel::Rendered,
+                    error.clone(),
+                ));
             }
             return;
         }
@@ -199,22 +199,22 @@ pub(super) fn check_privacy_browser_signals(
                         .to_owned(),
                 ),
             });
-            checks.push(CheckStatus::Failed {
-                rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::failed(
+                RULE_PRIVACY_STORAGE,
+                EvidenceLevel::Rendered,
+            ));
         } else {
-            checks.push(CheckStatus::Passed {
-                rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
-                evidence_level: EvidenceLevel::Rendered,
-            });
+            checks.push(CheckStatus::passed(
+                RULE_PRIVACY_STORAGE,
+                EvidenceLevel::Rendered,
+            ));
         }
     } else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_PRIVACY_STORAGE),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "browser storage summary unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_PRIVACY_STORAGE,
+            EvidenceLevel::Rendered,
+            "browser storage summary unavailable".to_owned(),
+        ));
     }
 
     check_privacy_tracker_requests(data, findings, checks);
@@ -244,10 +244,10 @@ pub(super) fn check_privacy_tracker_requests(
         })
         .collect();
     if tracker_hits.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PRIVACY_THIRD_PARTY_FLOW),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_PRIVACY_THIRD_PARTY_FLOW,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         let mut unique: Vec<&str> = tracker_hits;
         unique.sort_unstable();
@@ -277,10 +277,10 @@ pub(super) fn check_privacy_tracker_requests(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PRIVACY_THIRD_PARTY_FLOW),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_PRIVACY_THIRD_PARTY_FLOW,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     check_consent_banner_signals(data, findings, checks);
@@ -297,21 +297,21 @@ pub(super) fn check_consent_banner_signals(
             RULE_TRACKING_NO_BANNER,
             RULE_REJECT_INEFFECTIVE,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "consent banner probe unavailable".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Rendered,
+                "consent banner probe unavailable".to_owned(),
+            ));
         }
         return;
     };
 
     if !banner.banner_detected {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "no consent banner detected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CONSENT_ASYMMETRY,
+            EvidenceLevel::Rendered,
+            "no consent banner detected".to_owned(),
+        ));
     } else if banner.has_accept_action && !banner.has_reject_action {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -332,15 +332,15 @@ pub(super) fn check_consent_banner_signals(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CONSENT_ASYMMETRY,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CONSENT_ASYMMETRY),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CONSENT_ASYMMETRY,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     let has_cookies_or_storage = data
@@ -367,15 +367,15 @@ pub(super) fn check_consent_banner_signals(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_TRACKING_NO_BANNER),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_TRACKING_NO_BANNER,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_TRACKING_NO_BANNER),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_TRACKING_NO_BANNER,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     check_reject_consent_probe(banner, data.storage_summary.as_ref(), findings, checks);
@@ -388,11 +388,11 @@ pub(super) fn check_reject_consent_probe(
     checks: &mut Vec<CheckStatus>,
 ) {
     if banner.banner_dismissed_after_reject.is_none() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
-            evidence_level: EvidenceLevel::Behavioural,
-            reason: "no clickable reject consent action observed".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_REJECT_INEFFECTIVE,
+            EvidenceLevel::Behavioural,
+            "no clickable reject consent action observed".to_owned(),
+        ));
         return;
     }
 
@@ -436,14 +436,14 @@ pub(super) fn check_reject_consent_probe(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
-            evidence_level: EvidenceLevel::Behavioural,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_REJECT_INEFFECTIVE,
+            EvidenceLevel::Behavioural,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_REJECT_INEFFECTIVE),
-            evidence_level: EvidenceLevel::Behavioural,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_REJECT_INEFFECTIVE,
+            EvidenceLevel::Behavioural,
+        ));
     }
 }

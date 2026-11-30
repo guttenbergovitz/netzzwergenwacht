@@ -134,24 +134,10 @@ fn ssrf_guard_blocks_extended_reserved_ipv4_and_ipv6_ranges() {
 #[test]
 fn check_tally_counts_statuses_without_collapsing_skipped_or_unavailable() {
     let checks = [
-        CheckStatus::Passed {
-            rule_id: RuleId::new("r1"),
-            evidence_level: EvidenceLevel::Source,
-        },
-        CheckStatus::Failed {
-            rule_id: RuleId::new("r2"),
-            evidence_level: EvidenceLevel::Source,
-        },
-        CheckStatus::Skipped {
-            rule_id: RuleId::new("r3"),
-            evidence_level: EvidenceLevel::Source,
-            reason: "n/a".to_owned(),
-        },
-        CheckStatus::Unavailable {
-            rule_id: RuleId::new("r4"),
-            evidence_level: EvidenceLevel::Source,
-            reason: "offline".to_owned(),
-        },
+        CheckStatus::passed("r1", EvidenceLevel::Source),
+        CheckStatus::failed("r2", EvidenceLevel::Source),
+        CheckStatus::skipped("r3", EvidenceLevel::Source, "n/a".to_owned()),
+        CheckStatus::unavailable("r4", EvidenceLevel::Source, "offline".to_owned()),
     ];
     let tally: CheckTally = checks.iter().collect();
     assert_eq!(tally.passed, 1);

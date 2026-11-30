@@ -20,11 +20,11 @@ pub(super) fn check_mixed_content(
     checks: &mut Vec<CheckStatus>,
 ) {
     if !uses_https {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "target does not use HTTPS".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_MIXED_CONTENT,
+            EvidenceLevel::Source,
+            "target does not use HTTPS".to_owned(),
+        ));
         return;
     }
 
@@ -57,10 +57,10 @@ pub(super) fn check_mixed_content(
     }
 
     if insecure_urls.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_MIXED_CONTENT,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -85,10 +85,10 @@ pub(super) fn check_mixed_content(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_MIXED_CONTENT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_MIXED_CONTENT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -132,20 +132,17 @@ pub(super) fn check_sri(
             .count();
 
     if total_cross_origin == 0 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_SRI),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no cross-origin scripts or stylesheets declared".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_SRI,
+            EvidenceLevel::Source,
+            "no cross-origin scripts or stylesheets declared".to_owned(),
+        ));
         return;
     }
 
     let missing = missing_script_sri + missing_css_sri;
     if missing == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SRI),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_SRI, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -168,10 +165,7 @@ pub(super) fn check_sri(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SRI),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_SRI, EvidenceLevel::Source));
     }
 }
 
@@ -182,11 +176,11 @@ pub(super) fn check_insecure_forms(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.forms.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_INSECURE_FORMS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no <form> elements present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_INSECURE_FORMS,
+            EvidenceLevel::Source,
+            "no <form> elements present".to_owned(),
+        ));
         return;
     }
 
@@ -204,10 +198,10 @@ pub(super) fn check_insecure_forms(
     });
 
     if !insecure_action && !password_get {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INSECURE_FORMS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INSECURE_FORMS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -230,10 +224,10 @@ pub(super) fn check_insecure_forms(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_INSECURE_FORMS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_INSECURE_FORMS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -243,11 +237,11 @@ pub(super) fn check_exposed_secrets(
     checks: &mut Vec<CheckStatus>,
 ) {
     if http.body_text.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
-            evidence_level: EvidenceLevel::Source,
-            reason: "empty response body".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_EXPOSED_SECRETS,
+            EvidenceLevel::Source,
+            "empty response body".to_owned(),
+        ));
         return;
     }
 
@@ -292,10 +286,10 @@ pub(super) fn check_exposed_secrets(
     }
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXPOSED_SECRETS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -316,10 +310,10 @@ pub(super) fn check_exposed_secrets(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXPOSED_SECRETS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXPOSED_SECRETS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -345,10 +339,10 @@ pub(super) fn check_iframe_sandbox(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.iframes_without_sandbox == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_IFRAME_SANDBOX),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_IFRAME_SANDBOX,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -372,10 +366,10 @@ pub(super) fn check_iframe_sandbox(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_IFRAME_SANDBOX),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_IFRAME_SANDBOX,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -385,11 +379,11 @@ pub(super) fn check_stack_trace_leak(
     checks: &mut Vec<CheckStatus>,
 ) {
     if http.body_truncated || http.body_text.trim().is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
-            evidence_level: EvidenceLevel::Source,
-            reason: "complete response body unavailable".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_STACK_TRACE_LEAK,
+            EvidenceLevel::Source,
+            "complete response body unavailable".to_owned(),
+        ));
         return;
     }
 
@@ -407,10 +401,10 @@ pub(super) fn check_stack_trace_leak(
         .find(|sig| http.body_text.contains(sig));
 
     let Some(sig) = matched else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_STACK_TRACE_LEAK,
+            EvidenceLevel::Source,
+        ));
         return;
     };
 
@@ -433,10 +427,10 @@ pub(super) fn check_stack_trace_leak(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_STACK_TRACE_LEAK),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_STACK_TRACE_LEAK,
+        EvidenceLevel::Source,
+    ));
 }
 
 pub(super) fn check_cross_origin_forms(
@@ -465,10 +459,10 @@ pub(super) fn check_cross_origin_forms(
         .collect();
 
     if cross_origin.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FORM_CROSS_ORIGIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FORM_CROSS_ORIGIN,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -492,10 +486,10 @@ pub(super) fn check_cross_origin_forms(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FORM_CROSS_ORIGIN),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_FORM_CROSS_ORIGIN,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -538,10 +532,10 @@ pub(super) fn check_sensitive_url_params(
         .collect();
 
     if matched.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SENSITIVE_URL_PARAMS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SENSITIVE_URL_PARAMS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -565,10 +559,10 @@ pub(super) fn check_sensitive_url_params(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SENSITIVE_URL_PARAMS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SENSITIVE_URL_PARAMS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -584,10 +578,10 @@ pub(super) fn check_sensitive_get_forms(
         .count();
 
     if get_pwd_forms == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SENSITIVE_GET_FORM),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SENSITIVE_GET_FORM,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -607,9 +601,9 @@ pub(super) fn check_sensitive_get_forms(
             )],
             remediation: Some("Set `method=\"POST\"` on all authentication and password forms.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SENSITIVE_GET_FORM),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SENSITIVE_GET_FORM,
+            EvidenceLevel::Source,
+        ));
     }
 }

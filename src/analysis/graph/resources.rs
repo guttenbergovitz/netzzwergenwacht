@@ -26,11 +26,11 @@ pub(super) fn check_resource_graph_dependencies(
             RULE_SHARED_FAILED_DEPENDENCY,
             RULE_THIRD_PARTY_CONCENTRATION,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Rendered,
-                reason: "fewer than 2 pages with subresource telemetry".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Rendered,
+                "fewer than 2 pages with subresource telemetry".to_owned(),
+            ));
         }
         return;
     }
@@ -64,10 +64,10 @@ pub(super) fn check_resource_graph_dependencies(
         .map(|(url, pages)| format!("{url} ({} pages)", pages.len()))
         .collect();
     if shared_failed.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_SHARED_FAILED_DEPENDENCY),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_SHARED_FAILED_DEPENDENCY,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -100,10 +100,10 @@ pub(super) fn check_resource_graph_dependencies(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_SHARED_FAILED_DEPENDENCY),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_SHARED_FAILED_DEPENDENCY,
+            EvidenceLevel::Rendered,
+        ));
     }
 
     emit_third_party_concentration(host_pages, pages_with_res.len(), findings, checks);
@@ -121,10 +121,10 @@ pub(super) fn emit_third_party_concentration(
         .map(|(host, pages)| format!("{host} ({}/{total_pages})", pages.len()))
         .collect();
     if concentrated.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_CONCENTRATION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_THIRD_PARTY_CONCENTRATION,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -156,10 +156,10 @@ pub(super) fn emit_third_party_concentration(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_CONCENTRATION),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_THIRD_PARTY_CONCENTRATION,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 
@@ -189,11 +189,11 @@ pub(super) fn check_heavy_shared_assets(
     }
 
     if !any_resources {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "no browser subresource observations in graph".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_HEAVY_SHARED_ASSET,
+            EvidenceLevel::Rendered,
+            "no browser subresource observations in graph".to_owned(),
+        ));
         return;
     }
 
@@ -212,10 +212,10 @@ pub(super) fn check_heavy_shared_assets(
         })
         .collect();
     if heavy.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_HEAVY_SHARED_ASSET,
+            EvidenceLevel::Rendered,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -244,10 +244,10 @@ pub(super) fn check_heavy_shared_assets(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_HEAVY_SHARED_ASSET),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_HEAVY_SHARED_ASSET,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 

@@ -165,11 +165,11 @@ fn eval_single_list(
     checks: &mut Vec<CheckStatus>,
 ) {
     let Some(list) = list else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(rule_id.to_owned()),
-            evidence_level: EvidenceLevel::Rendered,
-            reason: "opt-in filter list not supplied".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            rule_id.to_owned(),
+            EvidenceLevel::Rendered,
+            "opt-in filter list not supplied".to_owned(),
+        ));
         return;
     };
 
@@ -180,10 +180,7 @@ fn eval_single_list(
     }
 
     if out_matches.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(rule_id),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -209,10 +206,7 @@ fn eval_single_list(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(rule_id),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
     }
 }
 

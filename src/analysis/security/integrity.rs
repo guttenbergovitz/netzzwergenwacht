@@ -22,29 +22,29 @@ pub(super) fn check_site_integrity_ua_divergence(
     let comparisons = match &snapshot.user_agent_comparisons {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
-            checks.push(CheckStatus::Skipped {
+            checks.push(CheckStatus::skipped(
                 rule_id,
-                evidence_level: EvidenceLevel::Source,
-                reason: reason.clone(),
-            });
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
             return;
         }
         CollectorOutcome::Failed { error } => {
-            checks.push(CheckStatus::Unavailable {
+            checks.push(CheckStatus::unavailable(
                 rule_id,
-                evidence_level: EvidenceLevel::Source,
-                reason: format!("user-agent comparison failed: {error}"),
-            });
+                EvidenceLevel::Source,
+                format!("user-agent comparison failed: {error}"),
+            ));
             return;
         }
     };
 
     if comparisons.is_empty() {
-        checks.push(CheckStatus::Skipped {
+        checks.push(CheckStatus::skipped(
             rule_id,
-            evidence_level: EvidenceLevel::Source,
-            reason: "no user-agent comparison profiles were captured".to_owned(),
-        });
+            EvidenceLevel::Source,
+            "no user-agent comparison profiles were captured".to_owned(),
+        ));
         return;
     }
 
@@ -53,10 +53,7 @@ pub(super) fn check_site_integrity_ua_divergence(
         .filter(|c| c.cloaking_suspected)
         .collect();
     if divergent.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -95,10 +92,7 @@ pub(super) fn check_site_integrity_ua_divergence(
             "Verify whether content differences across user-agent profiles (crawlers, AI agents, browsers) are intentional.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 /// Passively matches bounded inline-injection and redirect indicators (ADR 0035).
@@ -128,10 +122,7 @@ pub(super) fn check_site_integrity_inline_indicators(
 
     let indicators = collect_inline_integrity_indicators(http);
     if indicators.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -168,10 +159,7 @@ pub(super) fn check_site_integrity_inline_indicators(
             "Inspect the flagged inline scripts, hidden frames, or cross-origin meta-refresh directives in the source HTML.".to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 /// Collects passive site-integrity indicator labels from `http.body_text`.

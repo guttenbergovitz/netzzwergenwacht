@@ -29,10 +29,10 @@ pub(super) fn check_render_blocking_scripts(
         .count();
 
     if blocking == 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RENDER_BLOCKING_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RENDER_BLOCKING_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         let severity = if blocking >= 3 {
             Severity::Low
@@ -60,10 +60,10 @@ pub(super) fn check_render_blocking_scripts(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_RENDER_BLOCKING_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_RENDER_BLOCKING_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -91,10 +91,10 @@ pub(super) fn check_third_party_scripts(
         .count();
 
     if third_party <= 4 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_THIRD_PARTY_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         let severity = if third_party > 8 {
             Severity::Medium
@@ -122,10 +122,10 @@ pub(super) fn check_third_party_scripts(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_THIRD_PARTY_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_THIRD_PARTY_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -136,10 +136,7 @@ pub(super) fn check_dom_nesting_depth(
 ) {
     let rule_id = RuleId::new(RULE_DOM_NESTING_DEPTH);
     if obs.max_dom_depth <= 30 {
-        checks.push(CheckStatus::Passed {
-            rule_id,
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
         return;
     }
 
@@ -170,10 +167,7 @@ pub(super) fn check_dom_nesting_depth(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id,
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
 }
 
 pub(super) fn check_dom_size(
@@ -208,15 +202,9 @@ pub(super) fn check_dom_size(
                 "Simplify deeply nested wrapper markup and virtualise large lists.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DOM_SIZE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_DOM_SIZE, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DOM_SIZE),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_DOM_SIZE, EvidenceLevel::Source));
     }
 }
 
@@ -252,15 +240,15 @@ pub(super) fn check_inline_script_weight(
                 "Trim embedded hydration/state JSON and externalise cacheable scripts.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_INLINE_SCRIPT_WEIGHT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_INLINE_SCRIPT_WEIGHT,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_INLINE_SCRIPT_WEIGHT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_INLINE_SCRIPT_WEIGHT,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -278,10 +266,10 @@ pub(super) fn check_duplicate_scripts(
     }
 
     if duplicates.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_DUPLICATE_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_DUPLICATE_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -310,10 +298,10 @@ pub(super) fn check_duplicate_scripts(
             )],
             remediation: Some("Deduplicate repeated `<script>` inclusions.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_DUPLICATE_SCRIPTS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_DUPLICATE_SCRIPTS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -353,15 +341,15 @@ pub(super) fn check_render_blocking_css(
                 "Inline critical CSS and bundle or defer non-critical stylesheets.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_RENDER_BLOCKING_CSS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_RENDER_BLOCKING_CSS,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_RENDER_BLOCKING_CSS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_RENDER_BLOCKING_CSS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -388,19 +376,16 @@ pub(super) fn check_preconnect(
         .collect();
 
     if third_party_origins.len() < 3 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_PRECONNECT),
-            evidence_level: EvidenceLevel::Source,
-            reason: "fewer than 3 third-party asset origins".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_PRECONNECT,
+            EvidenceLevel::Source,
+            "fewer than 3 third-party asset origins".to_owned(),
+        ));
         return;
     }
 
     if obs.preconnect_count > 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_PRECONNECT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_PRECONNECT, EvidenceLevel::Source));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -424,10 +409,7 @@ pub(super) fn check_preconnect(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_PRECONNECT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_PRECONNECT, EvidenceLevel::Source));
     }
 }
 
@@ -437,11 +419,11 @@ pub(super) fn check_lazy_loading(
     checks: &mut Vec<CheckStatus>,
 ) {
     if obs.images.len() < 5 {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_LAZY_LOADING),
-            evidence_level: EvidenceLevel::Source,
-            reason: "fewer than 5 <img> elements on page".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_LAZY_LOADING,
+            EvidenceLevel::Source,
+            "fewer than 5 <img> elements on page".to_owned(),
+        ));
         return;
     }
 
@@ -456,10 +438,10 @@ pub(super) fn check_lazy_loading(
         .count();
 
     if lazy_count > 0 {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_LAZY_LOADING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_LAZY_LOADING,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -484,10 +466,10 @@ pub(super) fn check_lazy_loading(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_LAZY_LOADING),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_LAZY_LOADING,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -518,15 +500,15 @@ pub(super) fn check_excessive_stylesheets(
                 "Bundle critical CSS and defer non-critical stylesheets.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_STYLESHEETS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_EXCESSIVE_STYLESHEETS,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_EXCESSIVE_STYLESHEETS),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_EXCESSIVE_STYLESHEETS,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
@@ -542,11 +524,11 @@ pub(super) fn check_font_display_swap(
         .filter(|href| href.contains("fonts.googleapis.com/css"))
         .collect();
     if google_fonts.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no Google Fonts stylesheet detected".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_FONT_DISPLAY_SWAP,
+            EvidenceLevel::Source,
+            "no Google Fonts stylesheet detected".to_owned(),
+        ));
         return;
     }
 
@@ -573,14 +555,14 @@ pub(super) fn check_font_display_swap(
             )],
             remediation: Some("Append `&display=swap` to Google Fonts CSS URLs.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_FONT_DISPLAY_SWAP,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_FONT_DISPLAY_SWAP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_FONT_DISPLAY_SWAP,
+            EvidenceLevel::Source,
+        ));
     }
 }

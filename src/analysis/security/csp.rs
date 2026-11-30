@@ -56,10 +56,7 @@ pub(super) fn check_csp(
                 "Define a restrictive Content-Security-Policy header to mitigate XSS.".to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CSP, EvidenceLevel::Source));
         return;
     }
 
@@ -86,15 +83,9 @@ pub(super) fn check_csp(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CSP, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_CSP, EvidenceLevel::Source));
     }
 }
 
@@ -137,15 +128,15 @@ pub(super) fn check_csp_directives(
             )],
             remediation: Some("Promote tested CSP directives to `Content-Security-Policy`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP_REPORT_ONLY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CSP_REPORT_ONLY,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_REPORT_ONLY),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_REPORT_ONLY,
+            EvidenceLevel::Source,
+        ));
     }
 
     let Some(raw_csp) = enforced else {
@@ -155,11 +146,11 @@ pub(super) fn check_csp_directives(
             RULE_CSP_UNSAFE_EVAL,
             RULE_CSP_WILDCARD,
         ] {
-            checks.push(CheckStatus::Skipped {
-                rule_id: RuleId::new((*rule).to_owned()),
-                evidence_level: EvidenceLevel::Source,
-                reason: "Content-Security-Policy header absent".to_owned(),
-            });
+            checks.push(CheckStatus::skipped(
+                (*rule).to_owned(),
+                EvidenceLevel::Source,
+                "Content-Security-Policy header absent".to_owned(),
+            ));
         }
         return;
     };
@@ -184,22 +175,16 @@ pub(super) fn check_csp_directives(
             evidence_refs: vec![EvidenceRef::new(EvidenceSource::HttpHeaders, "csp_missing=object-src")],
             remediation: Some("Add `object-src 'none'` to block legacy plugin execution.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP_OBJECT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(RULE_CSP_OBJECT, EvidenceLevel::Source));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_OBJECT),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(RULE_CSP_OBJECT, EvidenceLevel::Source));
     }
 
     if directives.contains_key("base-uri") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_BASE_URI),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_BASE_URI,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
@@ -214,10 +199,10 @@ pub(super) fn check_csp_directives(
             evidence_refs: vec![EvidenceRef::new(EvidenceSource::HttpHeaders, "csp_missing=base-uri")],
             remediation: Some("Add `base-uri 'self'` or `base-uri 'none'` to Content-Security-Policy.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP_BASE_URI),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CSP_BASE_URI,
+            EvidenceLevel::Source,
+        ));
     }
 
     check_csp_unsafe_eval(&directives, findings, checks);
@@ -248,10 +233,10 @@ pub(super) fn check_csp_wildcard(
         .collect();
 
     if wildcard_dirs.is_empty() {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_WILDCARD),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_WILDCARD,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -284,10 +269,10 @@ pub(super) fn check_csp_wildcard(
                 .to_owned(),
         ),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_CSP_WILDCARD),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_CSP_WILDCARD,
+        EvidenceLevel::Source,
+    ));
 }
 
 pub(super) fn check_csp_form_action(
@@ -297,31 +282,31 @@ pub(super) fn check_csp_form_action(
     checks: &mut Vec<CheckStatus>,
 ) {
     if doc.forms.is_empty() {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "no <form> elements present".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CSP_FORM_ACTION,
+            EvidenceLevel::Source,
+            "no <form> elements present".to_owned(),
+        ));
         return;
     }
     let Some(raw_csp) = header_value(http, "content-security-policy")
         .map(str::trim)
         .filter(|v| !v.is_empty())
     else {
-        checks.push(CheckStatus::Skipped {
-            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
-            evidence_level: EvidenceLevel::Source,
-            reason: "Content-Security-Policy header absent".to_owned(),
-        });
+        checks.push(CheckStatus::skipped(
+            RULE_CSP_FORM_ACTION,
+            EvidenceLevel::Source,
+            "Content-Security-Policy header absent".to_owned(),
+        ));
         return;
     };
 
     let directives = parse_csp_directives(raw_csp);
     if directives.contains_key("form-action") {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_FORM_ACTION,
+            EvidenceLevel::Source,
+        ));
         return;
     }
 
@@ -344,10 +329,10 @@ pub(super) fn check_csp_form_action(
         )],
         remediation: Some("Add `form-action 'self'` (plus authorised destinations) to CSP.".to_owned()),
     });
-    checks.push(CheckStatus::Failed {
-        rule_id: RuleId::new(RULE_CSP_FORM_ACTION),
-        evidence_level: EvidenceLevel::Source,
-    });
+    checks.push(CheckStatus::failed(
+        RULE_CSP_FORM_ACTION,
+        EvidenceLevel::Source,
+    ));
 }
 
 pub(super) fn check_csp_unsafe_eval(
@@ -377,14 +362,14 @@ pub(super) fn check_csp_unsafe_eval(
             )],
             remediation: Some("Remove `'unsafe-eval'` from `script-src`.".to_owned()),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CSP_UNSAFE_EVAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CSP_UNSAFE_EVAL,
+            EvidenceLevel::Source,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CSP_UNSAFE_EVAL),
-            evidence_level: EvidenceLevel::Source,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CSP_UNSAFE_EVAL,
+            EvidenceLevel::Source,
+        ));
     }
 }

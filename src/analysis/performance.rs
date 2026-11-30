@@ -233,11 +233,11 @@ fn analyse_with_thresholds_and_document(
 }
 
 fn cwv_unavailable_check() -> CheckStatus {
-    CheckStatus::Unavailable {
-        rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
-        evidence_level: EvidenceLevel::Rendered,
-        reason: "Core Web Vitals require Level 2 browser/Lighthouse evidence".to_owned(),
-    }
+    CheckStatus::unavailable(
+        RULE_CORE_WEB_VITALS,
+        EvidenceLevel::Rendered,
+        "Core Web Vitals require Level 2 browser/Lighthouse evidence".to_owned(),
+    )
 }
 
 fn check_core_web_vitals(
@@ -312,15 +312,15 @@ fn check_core_web_vitals(
                     .to_owned(),
             ),
         });
-        checks.push(CheckStatus::Failed {
-            rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::failed(
+            RULE_CORE_WEB_VITALS,
+            EvidenceLevel::Rendered,
+        ));
     } else {
-        checks.push(CheckStatus::Passed {
-            rule_id: RuleId::new(RULE_CORE_WEB_VITALS),
-            evidence_level: EvidenceLevel::Rendered,
-        });
+        checks.push(CheckStatus::passed(
+            RULE_CORE_WEB_VITALS,
+            EvidenceLevel::Rendered,
+        ));
     }
 }
 

@@ -341,10 +341,10 @@ mod tests {
             analysers: vec![AnalyserResult {
                 dwarf_id: DwarfId::Sicherheits,
                 findings,
-                checks: vec![CheckStatus::Passed {
-                    rule_id: RuleId::new("sec.headers.hsts"),
-                    evidence_level: EvidenceLevel::Source,
-                }],
+                checks: vec![CheckStatus::passed(
+                    "sec.headers.hsts",
+                    EvidenceLevel::Source,
+                )],
             }],
             summary: AuditSummary::default(),
             ai_synthesis: None,

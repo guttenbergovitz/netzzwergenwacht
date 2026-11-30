@@ -39,7 +39,7 @@ use crate::analysis::document::DocumentObservations;
 use crate::brigade::DwarfId;
 use crate::domain::{
     AnalyserResult, AuditTarget, CheckStatus, CollectorOutcome, EvidenceLevel, EvidenceSnapshot,
-    FindingFingerprint, HttpEvidence, RuleId, Severity,
+    FindingFingerprint, HttpEvidence, Severity,
 };
 
 /// Schema version for serialised [`AuditReport`] JSON payloads.
@@ -501,11 +501,7 @@ pub(crate) fn skip_all(
         findings: Vec::new(),
         checks: rule_ids
             .iter()
-            .map(|id| CheckStatus::Skipped {
-                rule_id: RuleId::new((*id).to_owned()),
-                evidence_level,
-                reason: reason.to_owned(),
-            })
+            .map(|id| CheckStatus::skipped((*id).to_owned(), evidence_level, reason.to_owned()))
             .collect(),
     }
 }
@@ -936,11 +932,11 @@ pub fn apply_rule_selection(results: &mut [AnalyserResult], selection: &RuleSele
                 | CheckStatus::Unavailable { rule_id, .. } => rule_id.clone(),
             };
             if !selection.matches_rule(rule_id.as_str()) {
-                *check = CheckStatus::Skipped {
+                *check = CheckStatus::skipped(
                     rule_id,
-                    evidence_level: EvidenceLevel::Source,
-                    reason: "excluded by rule selection".to_owned(),
-                };
+                    EvidenceLevel::Source,
+                    "excluded by rule selection".to_owned(),
+                );
             }
         }
     }
