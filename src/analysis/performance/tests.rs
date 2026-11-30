@@ -1,4 +1,7 @@
+use super::coverage::disjoint_used_bytes;
 use super::*;
+use crate::domain::HttpEvidence;
+
 use crate::domain::{AuditTarget, CollectorOutcome, HttpHeader, MeasurementUnit, TargetPolicy};
 
 #[test]
