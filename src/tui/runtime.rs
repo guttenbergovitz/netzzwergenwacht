@@ -505,7 +505,6 @@ fn render_guarded(session: &mut TerminalSession, state: &AppState) -> Result<(),
 ///
 /// Returns an I/O or state-initialisation error, including a view-layer panic converted
 /// into a diagnostic message.
-#[allow(clippy::too_many_lines)]
 pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
     let (mut state, initial_effects) = initialise_state(&options)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))?;
@@ -516,233 +515,263 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
         state.terminal_height = size.height;
     }
 
-    let mut active_task: Option<ActiveBackgroundTask> = None;
-    let mut pending_connection_test: Option<mpsc::Receiver<ConnectionOutcome>> = None;
-    let mut pending_model_discovery: Option<mpsc::Receiver<Result<Vec<String>, String>>> = None;
-    let mut pending_effects: std::collections::VecDeque<AppEffect> = initial_effects.into();
+    let mut runtime = TuiRuntime {
+        state,
+        options: &options,
+        active_task: None,
+        pending_connection_test: None,
+        pending_model_discovery: None,
+        pending_effects: initial_effects.into(),
+    };
     let mut last_tick = Instant::now();
     let tick_rate = Duration::from_millis(100);
 
     loop {
-        while let Some(effect) = pending_effects.pop_front() {
+        if runtime.apply_effects() {
+            return Ok(());
+        }
+        runtime.poll_probes();
+        if runtime.state.should_quit {
+            runtime.stop_active_run();
+            return Ok(());
+        }
+        runtime.settle_cancellation();
+        runtime.drain_run();
+
+        render_guarded(&mut session, &runtime.state).map_err(io::Error::other)?;
+
+        let timeout = tick_rate.saturating_sub(last_tick.elapsed());
+        if event::poll(timeout)? {
+            runtime.handle_event(&event::read()?);
+        }
+        if last_tick.elapsed() >= tick_rate {
+            runtime.dispatch(AppAction::Tick);
+            last_tick = Instant::now();
+        }
+    }
+}
+
+/// Everything the event loop mutates: the application state, the background run and the
+/// in-flight probes, plus the effects still waiting to be executed.
+struct TuiRuntime<'a> {
+    state: AppState,
+    options: &'a TuiStartupOptions,
+    active_task: Option<ActiveBackgroundTask>,
+    pending_connection_test: Option<mpsc::Receiver<ConnectionOutcome>>,
+    pending_model_discovery: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
+    pending_effects: std::collections::VecDeque<AppEffect>,
+}
+
+impl TuiRuntime<'_> {
+    /// Feeds one action to the reducer and queues the effects it asks for.
+    fn dispatch(&mut self, action: AppAction) {
+        let effects = reduce(&mut self.state, action);
+        self.pending_effects.extend(effects);
+    }
+
+    /// Cancels and aborts the background run, if any.
+    fn stop_active_run(&mut self) {
+        if let Some(mut prev) = self.active_task.take() {
+            prev.request_cancellation();
+            prev.handle.abort();
+        }
+    }
+
+    /// Executes queued effects. Returns `true` when an effect asked to quit.
+    fn apply_effects(&mut self) -> bool {
+        while let Some(effect) = self.pending_effects.pop_front() {
             match effect {
-                AppEffect::StartRun(spec) => {
-                    if let Some(mut prev) = active_task.take() {
-                        prev.request_cancellation();
-                        prev.handle.abort();
-                    }
-                    let seq = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-                    let run_id = RunId::new(format!("run-{seq:04}"));
-                    state.active_run_id = Some(run_id.as_str().to_owned());
-                    let router = build_run_router(&spec, &state, options.config.as_ref());
-                    active_task = Some(spawn_background_run(
-                        run_id,
-                        spec,
-                        options.policy,
-                        options.budget,
-                        options.objective.clone(),
-                        options.memory_dir.clone(),
-                        router,
-                    ));
-                }
+                AppEffect::StartRun(spec) => self.start_run(spec),
                 AppEffect::CancelActiveRun => {
-                    if let Some(task) = &mut active_task {
+                    if let Some(task) = &mut self.active_task {
                         task.request_cancellation();
                     }
                 }
                 AppEffect::TestConnection { spec, credential } => {
-                    let (tx, rx) = mpsc::channel(1);
-                    tokio::spawn(async move {
-                        let outcome = match credential {
-                            Some(secret) => {
-                                let resolved = crate::credentials::ResolvedCredential {
-                                    secret,
-                                    source: crate::credentials::CredentialSource::Session,
-                                };
-                                crate::intelligence::probe_connection(&spec, &resolved).await
-                            }
-                            None => match crate::credentials::SessionCredentialStore::new()
-                                .resolve(&spec)
-                            {
-                                Some(resolved) => {
-                                    crate::intelligence::probe_connection(&spec, &resolved).await
-                                }
-                                None => {
-                                    crate::intelligence::ConnectionOutcome::AuthenticationRejected
-                                }
-                            },
-                        };
-                        // The receiver is dropped when the launcher closes; the result is then moot.
-                        let _ = tx.send(outcome).await;
-                    });
-                    pending_connection_test = Some(rx);
+                    self.pending_connection_test = Some(spawn_connection_test(spec, credential));
                 }
                 AppEffect::DiscoverModels { spec, credential } => {
-                    let (tx, rx) = mpsc::channel(1);
-                    tokio::spawn(async move {
-                        let resolved = match credential {
-                            Some(secret) => Some(crate::credentials::ResolvedCredential {
-                                secret,
-                                source: crate::credentials::CredentialSource::Session,
-                            }),
-                            None => {
-                                crate::credentials::SessionCredentialStore::new().resolve(&spec)
-                            }
-                        };
-                        let result = match resolved {
-                            Some(resolved) => {
-                                crate::intelligence::discover_models(&spec, &resolved)
-                                    .await
-                                    .map_err(|err| err.to_string())
-                            }
-                            None => {
-                                Err("no credential is available for model discovery".to_owned())
-                            }
-                        };
-                        // The receiver is dropped when the launcher closes; the result is then moot.
-                        let _ = tx.send(result).await;
-                    });
-                    pending_model_discovery = Some(rx);
+                    self.pending_model_discovery = Some(spawn_model_discovery(spec, credential));
                 }
                 AppEffect::SaveReport(path) => {
-                    let res = save_current_report(&state, &path);
-                    let follow_up = reduce(
-                        &mut state,
-                        AppAction::ReportSaved(res.map_err(|err| err.to_string())),
-                    );
-                    pending_effects.extend(follow_up);
+                    let res = save_current_report(&self.state, &path);
+                    self.dispatch(AppAction::ReportSaved(res.map_err(|err| err.to_string())));
                 }
                 AppEffect::Quit => {
-                    if let Some(mut prev) = active_task.take() {
-                        prev.request_cancellation();
-                        prev.handle.abort();
-                    }
-                    return Ok(());
+                    self.stop_active_run();
+                    return true;
                 }
             }
         }
+        false
+    }
 
-        if let Some(rx) = &mut pending_connection_test
+    fn start_run(&mut self, spec: RunLaunchSpec) {
+        self.stop_active_run();
+        let seq = RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let run_id = RunId::new(format!("run-{seq:04}"));
+        self.state.active_run_id = Some(run_id.as_str().to_owned());
+        let router = build_run_router(&spec, &self.state, self.options.config.as_ref());
+        self.active_task = Some(spawn_background_run(
+            run_id,
+            spec,
+            self.options.policy,
+            self.options.budget,
+            self.options.objective.clone(),
+            self.options.memory_dir.clone(),
+            router,
+        ));
+    }
+
+    /// Delivers finished connection tests and model discoveries to the reducer.
+    fn poll_probes(&mut self) {
+        if let Some(rx) = &mut self.pending_connection_test
             && let Ok(outcome) = rx.try_recv()
         {
-            let effs = reduce(&mut state, AppAction::ConnectionTested(outcome));
-            pending_effects.extend(effs);
-            pending_connection_test = None;
+            self.pending_connection_test = None;
+            self.dispatch(AppAction::ConnectionTested(outcome));
         }
-
-        if let Some(rx) = &mut pending_model_discovery
+        if let Some(rx) = &mut self.pending_model_discovery
             && let Ok(result) = rx.try_recv()
         {
-            let action = match result {
+            self.pending_model_discovery = None;
+            self.dispatch(match result {
                 Ok(models) => AppAction::ModelsDiscovered(models),
                 Err(reason) => AppAction::ModelDiscoveryFailed(reason),
-            };
-            let effs = reduce(&mut state, action);
-            pending_effects.extend(effs);
-            pending_model_discovery = None;
-        }
-
-        if state.should_quit {
-            if let Some(mut prev) = active_task.take() {
-                prev.request_cancellation();
-                prev.handle.abort();
-            }
-            return Ok(());
-        }
-
-        // Confirm cancellation only once the background task has actually stopped.
-        //
-        // `Cancelled` is never reported from the operator's request alone: the join
-        // handle must have finished, or the escalation deadline must have expired and
-        // the task been force-terminated.
-        if state.lifecycle == RunLifecycleState::Cancelling {
-            let settlement = active_task.as_ref().and_then(|task| {
-                if task.handle.is_finished() {
-                    Some(false)
-                } else {
-                    task.cancel_deadline
-                        .is_some_and(|deadline| Instant::now() >= deadline)
-                        .then_some(true)
-                }
             });
-            if let Some(escalated) = settlement {
-                if let Some(task) = active_task.take() {
-                    task.handle.abort();
-                }
-                let effs = reduce(&mut state, AppAction::CancellationSettled { escalated });
-                pending_effects.extend(effs);
-            }
         }
+    }
 
-        // Drain bounded diagnostic events from active background run.
-        if let Some(task) = &mut active_task {
-            let mut drained = 0_usize;
-            while drained < 64 {
-                match task.event_rx.try_recv() {
-                    Ok(ev) => {
-                        drained += 1;
-                        let effs = reduce(&mut state, AppAction::Diagnostic(Box::new(ev)));
-                        pending_effects.extend(effs);
-                    }
-                    Err(
-                        mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected,
-                    ) => {
-                        break;
-                    }
-                }
+    /// Confirms cancellation only once the background task has actually stopped.
+    ///
+    /// `Cancelled` is never reported from the operator's request alone: the join
+    /// handle must have finished, or the escalation deadline must have expired and
+    /// the task been force-terminated.
+    fn settle_cancellation(&mut self) {
+        if self.state.lifecycle != RunLifecycleState::Cancelling {
+            return;
+        }
+        let settlement = self.active_task.as_ref().and_then(|task| {
+            if task.handle.is_finished() {
+                Some(false)
+            } else {
+                task.cancel_deadline
+                    .is_some_and(|deadline| Instant::now() >= deadline)
+                    .then_some(true)
             }
+        });
+        if let Some(escalated) = settlement {
+            if let Some(task) = self.active_task.take() {
+                task.handle.abort();
+            }
+            self.dispatch(AppAction::CancellationSettled { escalated });
+        }
+    }
 
-            match task.result_rx.try_recv() {
-                Ok(Ok(artefacts)) => {
-                    let effs = reduce(&mut state, AppAction::RunFinished(Box::new(artefacts)));
-                    pending_effects.extend(effs);
-                    active_task = None;
-                }
-                Ok(Err(err_msg)) => {
-                    let effs = reduce(&mut state, AppAction::RunFailed(err_msg.to_string()));
-                    pending_effects.extend(effs);
-                    active_task = None;
-                }
-                Err(mpsc::error::TryRecvError::Empty) => {}
-                Err(mpsc::error::TryRecvError::Disconnected) => {
-                    if matches!(state.lifecycle, RunLifecycleState::Running) {
-                        let effs = reduce(
-                            &mut state,
-                            AppAction::RunFailed(String::from(
-                                "background diagnostic task terminated unexpectedly",
-                            )),
-                        );
-                        pending_effects.extend(effs);
-                    }
-                    active_task = None;
+    /// Drains a bounded number of diagnostic events and collects the run result.
+    ///
+    /// Events are reduced before the result is read, so a terminal event can move the
+    /// lifecycle on before a closed result channel is judged to be an unexpected exit.
+    fn drain_run(&mut self) {
+        let Some(task) = &mut self.active_task else {
+            return;
+        };
+        let mut events = Vec::new();
+        for _ in 0..64 {
+            match task.event_rx.try_recv() {
+                Ok(ev) => events.push(ev),
+                Err(mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected) => {
+                    break;
                 }
             }
         }
-
-        render_guarded(&mut session, &state).map_err(io::Error::other)?;
-
-        let timeout = tick_rate.saturating_sub(last_tick.elapsed());
-        if event::poll(timeout)? {
-            match event::read()? {
-                Event::Key(key) => {
-                    if let Some(user_action) = translate_key_event(key, &state) {
-                        let effs = reduce(&mut state, AppAction::User(user_action));
-                        pending_effects.extend(effs);
-                    }
+        let result = task.result_rx.try_recv();
+        for ev in events {
+            self.dispatch(AppAction::Diagnostic(Box::new(ev)));
+        }
+        // The task is released once its result channel has delivered or closed.
+        match result {
+            Ok(Ok(artefacts)) => {
+                self.dispatch(AppAction::RunFinished(Box::new(artefacts)));
+                self.active_task = None;
+            }
+            Ok(Err(err_msg)) => {
+                self.dispatch(AppAction::RunFailed(err_msg.to_string()));
+                self.active_task = None;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {}
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                if matches!(self.state.lifecycle, RunLifecycleState::Running) {
+                    self.dispatch(AppAction::RunFailed(String::from(
+                        "background diagnostic task terminated unexpectedly",
+                    )));
                 }
-                Event::Resize(w, h) => {
-                    let effs = reduce(&mut state, AppAction::Resize(w, h));
-                    pending_effects.extend(effs);
-                }
-                _ => {}
+                self.active_task = None;
             }
         }
+    }
 
-        if last_tick.elapsed() >= tick_rate {
-            let effs = reduce(&mut state, AppAction::Tick);
-            pending_effects.extend(effs);
-            last_tick = Instant::now();
+    fn handle_event(&mut self, event: &Event) {
+        match event {
+            Event::Key(key) => {
+                if let Some(user_action) = translate_key_event(*key, &self.state) {
+                    self.dispatch(AppAction::User(user_action));
+                }
+            }
+            Event::Resize(w, h) => self.dispatch(AppAction::Resize(*w, *h)),
+            _ => {}
         }
+    }
+}
+
+/// Probes the provider connection on a background task and returns the result channel.
+fn spawn_connection_test(
+    spec: crate::config::ModelSpec,
+    credential: Option<crate::credentials::SessionSecret>,
+) -> mpsc::Receiver<ConnectionOutcome> {
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let resolved = resolve_probe_credential(&spec, credential);
+        let outcome = match resolved {
+            Some(resolved) => crate::intelligence::probe_connection(&spec, &resolved).await,
+            None => crate::intelligence::ConnectionOutcome::AuthenticationRejected,
+        };
+        // The receiver is dropped when the launcher closes; the result is then moot.
+        let _ = tx.send(outcome).await;
+    });
+    rx
+}
+
+/// Lists the provider's models on a background task and returns the result channel.
+fn spawn_model_discovery(
+    spec: crate::config::ModelSpec,
+    credential: Option<crate::credentials::SessionSecret>,
+) -> mpsc::Receiver<Result<Vec<String>, String>> {
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let result = match resolve_probe_credential(&spec, credential) {
+            Some(resolved) => crate::intelligence::discover_models(&spec, &resolved)
+                .await
+                .map_err(|err| err.to_string()),
+            None => Err("no credential is available for model discovery".to_owned()),
+        };
+        // The receiver is dropped when the launcher closes; the result is then moot.
+        let _ = tx.send(result).await;
+    });
+    rx
+}
+
+/// A credential typed into the launcher wins over one stored for the session.
+fn resolve_probe_credential(
+    spec: &crate::config::ModelSpec,
+    credential: Option<crate::credentials::SessionSecret>,
+) -> Option<crate::credentials::ResolvedCredential> {
+    match credential {
+        Some(secret) => Some(crate::credentials::ResolvedCredential {
+            secret,
+            source: crate::credentials::CredentialSource::Session,
+        }),
+        None => crate::credentials::SessionCredentialStore::new().resolve(spec),
     }
 }
 
