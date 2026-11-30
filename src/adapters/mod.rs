@@ -197,6 +197,7 @@ async fn run_bounded_command_impl(
         source,
     })?;
     let child_pid = child.id();
+    let mut group_guard = ProcessGroupGuard { pgid: child_pid };
 
     if let Some(payload) = stdin_payload
         && let Some(mut stdin_pipe) = child.stdin.take()
@@ -205,20 +206,7 @@ async fn run_bounded_command_impl(
         let _ = stdin_pipe.shutdown().await;
     }
 
-    let stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| AdapterError::PipeUnavailable {
-            label: label.to_owned(),
-            stream: "stdout",
-        })?;
-    let stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| AdapterError::PipeUnavailable {
-            label: label.to_owned(),
-            stream: "stderr",
-        })?;
+    let (stdout_pipe, stderr_pipe) = take_output_pipes(&mut child, label)?;
 
     let io_future = async {
         let mut stdout_buf = Vec::new();
@@ -252,6 +240,8 @@ async fn run_bounded_command_impl(
             res?
         } else {
             terminate_process_group(&mut child, child_pid).await;
+            group_guard.disarm();
+            group_guard.disarm();
             return Err(AdapterError::TimedOut {
                 label: label.to_owned(),
                 timeout_ms: timeout.as_millis(),
@@ -260,11 +250,15 @@ async fn run_bounded_command_impl(
 
     if stdout_buf.len() > MAX_ADAPTER_OUTPUT_BYTES {
         terminate_process_group(&mut child, child_pid).await;
+        group_guard.disarm();
         return Err(AdapterError::OutputTooLarge {
             label: label.to_owned(),
             limit: MAX_ADAPTER_OUTPUT_BYTES,
         });
     }
+
+    // The child exited on its own; its group id may be reused from here on.
+    group_guard.disarm();
 
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_buf);
@@ -276,6 +270,52 @@ async fn run_bounded_command_impl(
     }
 
     Ok(String::from_utf8_lossy(&stdout_buf).into_owned())
+}
+
+/// Takes the child's stdout and stderr pipes, which `run_bounded_command_impl` always requests.
+fn take_output_pipes(
+    child: &mut tokio::process::Child,
+    label: &str,
+) -> Result<(tokio::process::ChildStdout, tokio::process::ChildStderr), AdapterError> {
+    let pipe = |stream| AdapterError::PipeUnavailable {
+        label: label.to_owned(),
+        stream,
+    };
+    let stdout = child.stdout.take().ok_or_else(|| pipe("stdout"))?;
+    let stderr = child.stderr.take().ok_or_else(|| pipe("stderr"))?;
+    Ok((stdout, stderr))
+}
+
+/// Kills the adapter's whole process group if the adapter future is dropped mid-run.
+///
+/// `kill_on_drop` only reaches the direct child. When an outer deadline cancels the adapter,
+/// grandchildren such as a browser launched by `node` would otherwise keep running past the
+/// audit budget.
+struct ProcessGroupGuard {
+    pgid: Option<u32>,
+}
+
+impl ProcessGroupGuard {
+    fn disarm(&mut self) {
+        self.pgid = None;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid.take() {
+            // ponytail: a blocking `kill` in `drop`, because `unsafe` (and so `libc::kill`) is
+            // forbidden here. It returns in milliseconds; switch to `nix` if that ever matters.
+            let _ = std::process::Command::new("kill")
+                .arg("-9")
+                .arg(format!("-{pgid}"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
 }
 
 async fn terminate_process_group(child: &mut tokio::process::Child, pid: Option<u32>) {
@@ -610,6 +650,85 @@ mod tests {
                 "credential variable `{name}` leaked into an adapter subprocess"
             );
         }
+    }
+
+    /// Spawns `sh` that starts a long-lived grandchild and records its pid in `pid_file`.
+    #[cfg(unix)]
+    fn grandchild_command(pid_file: &std::path::Path) -> Command {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(format!(
+            "sleep 30 & echo $! > '{}'; wait",
+            pid_file.display()
+        ));
+        cmd
+    }
+
+    #[cfg(unix)]
+    async fn pid_alive(pid: &str) -> bool {
+        Command::new("kill")
+            .arg("-0")
+            .arg(pid)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(unix)]
+    async fn read_pid(pid_file: &std::path::Path) -> String {
+        for _ in 0..50 {
+            if let Ok(pid) = std::fs::read_to_string(pid_file)
+                && !pid.trim().is_empty()
+            {
+                return pid.trim().to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("grandchild pid was never written");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn adapter_timeout_kills_the_whole_process_group() {
+        let pid_file =
+            std::env::temp_dir().join(format!("nzw-adapter-timeout-{}", std::process::id()));
+        let mut cmd = grandchild_command(&pid_file);
+        let started = std::time::Instant::now();
+        let result = run_bounded_command("grandchild", &mut cmd, Duration::from_millis(300)).await;
+        assert!(
+            matches!(result, Err(AdapterError::TimedOut { .. })),
+            "{result:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let pid = read_pid(&pid_file).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !pid_alive(&pid).await,
+            "grandchild {pid} outlived the adapter timeout"
+        );
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_the_adapter_future_kills_the_whole_process_group() {
+        let pid_file =
+            std::env::temp_dir().join(format!("nzw-adapter-drop-{}", std::process::id()));
+        let mut cmd = grandchild_command(&pid_file);
+        // An outer deadline cancels the adapter by dropping its future.
+        let outer = tokio::time::timeout(
+            Duration::from_millis(300),
+            run_bounded_command("grandchild", &mut cmd, Duration::from_secs(60)),
+        )
+        .await;
+        assert!(outer.is_err(), "the outer deadline should have fired");
+        let pid = read_pid(&pid_file).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let alive = pid_alive(&pid).await;
+        let _ = Command::new("kill").arg("-9").arg(&pid).status().await;
+        let _ = std::fs::remove_file(&pid_file);
+        assert!(!alive, "grandchild {pid} outlived the cancelled adapter");
     }
 
     #[test]
