@@ -18,6 +18,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- Cached page evidence is reused only under the program version and response size cap that produced it. Previously a scan with a smaller `max_response_bytes` reused an analysis of the full body, and an upgrade that changed rule logic without bumping the cache rules version reused the old analysis. Existing caches are invalidated once by this change.
 - Scan acceptance gives every page finding its stable fingerprint, so fingerprint-scoped waivers now match page findings (they previously compared against an empty value and never matched). Application-level (graph) findings are no longer attributed to the seed URL: a waiver scoped to the seed page no longer waives site-wide findings, and graph findings can be waived by their own fingerprint. Scan JSON gains `fingerprint` on each page finding.
 - A scan that reached its audit deadline no longer risks losing everything it collected: the crawl bounds its own checkpoint I/O and origin probes, so it is no longer wrapped in a timeout that replaced the result with an empty summary. Origin probes previously ignored elapsed time and could keep a 300 ms scan running for about two seconds. `coverage.deadline_reached` states when coverage is partial because of the deadline.
 - `check`, `patrol` and `investigate` bound evidence persistence by the audit deadline, with a small finalisation reserve inside it.

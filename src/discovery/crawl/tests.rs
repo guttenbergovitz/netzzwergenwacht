@@ -890,19 +890,29 @@ fn cache_fingerprint_tracks_config_and_browser_freshness_is_independent() {
         TargetPolicy::PublicOnly,
         super::super::CrawlStrategy::Http,
         2,
+        64 * 1024,
     );
     let fp_rendered = super::super::compute_cache_fingerprint(
         TargetPolicy::PublicOnly,
         super::super::CrawlStrategy::Rendered,
         2,
+        64 * 1024,
     );
     let fp_depth = super::super::compute_cache_fingerprint(
         TargetPolicy::PublicOnly,
         super::super::CrawlStrategy::Http,
         3,
+        64 * 1024,
+    );
+    let fp_cap = super::super::compute_cache_fingerprint(
+        TargetPolicy::PublicOnly,
+        super::super::CrawlStrategy::Http,
+        2,
+        512,
     );
     assert_ne!(fp_http, fp_rendered);
     assert_ne!(fp_http, fp_depth);
+    assert_ne!(fp_http, fp_cap);
 
     let mut cached = super::super::CachedPageEvidence {
         rules_version: super::super::CACHE_RULES_VERSION,

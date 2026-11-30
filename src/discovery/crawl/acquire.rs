@@ -137,6 +137,30 @@ pub(super) fn rehydrate_page_outcome(
     }
 }
 
+/// Whether a cached page was produced under the same rules and settings as this crawl, and,
+/// when the strategy needs browser evidence, whether that evidence is still fresh.
+fn cached_page_fits(cached: &CachedPageEvidence, schedule: &PageSchedule) -> bool {
+    let expected_fp = super::super::compute_cache_fingerprint(
+        schedule.policy,
+        schedule.strategy,
+        schedule.max_depth,
+        schedule.exec_budget.max_response_bytes,
+    );
+    let now_unix_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    cached.rules_version == super::super::CACHE_RULES_VERSION
+        && cached.config_fingerprint == expected_fp
+        && ((schedule.strategy != CrawlStrategy::Rendered
+            && !(schedule.strategy == CrawlStrategy::Adaptive
+                && cached.browser_captured_at_unix_secs.is_some()))
+            || super::super::has_fresh_browser_evidence(
+                cached,
+                super::super::DEFAULT_BROWSER_FRESHNESS_SECS,
+                now_unix_secs,
+            ))
+}
+
 /// Acquires one page and prepares everything derived from it.
 pub(super) async fn acquire_page(
     target: AuditTarget,
@@ -155,10 +179,6 @@ pub(super) async fn acquire_page(
         http_timeout: exec_budget.http_timeout.min(remaining),
         ..exec_budget
     };
-    let expected_fp = super::super::compute_cache_fingerprint(policy, schedule.strategy, max_depth);
-    let now_unix_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     if depth > 0
         && let Some((
             HttpValidators {
@@ -168,16 +188,7 @@ pub(super) async fn acquire_page(
             cached,
         )) = prior
         && (etag.is_some() || last_modified.is_some())
-        && cached.rules_version == super::super::CACHE_RULES_VERSION
-        && cached.config_fingerprint == expected_fp
-        && ((schedule.strategy != CrawlStrategy::Rendered
-            && !(schedule.strategy == CrawlStrategy::Adaptive
-                && cached.browser_captured_at_unix_secs.is_some()))
-            || super::super::has_fresh_browser_evidence(
-                &cached,
-                super::super::DEFAULT_BROWSER_FRESHNESS_SECS,
-                now_unix_secs,
-            ))
+        && cached_page_fits(&cached, &schedule)
         && matches!(
             collection::check_if_unchanged(
                 &target,
@@ -220,7 +231,11 @@ pub(super) async fn acquire_page(
     if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
         &snapshot.browser
     {
-        outcome.browser_captured_at_unix_secs = Some(now_unix_secs);
+        outcome.browser_captured_at_unix_secs = Some(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        );
         let base = outcome.final_target.as_ref().unwrap_or(&outcome.target);
         let mut seen_links: HashSet<String> = outcome
             .links

@@ -522,6 +522,7 @@ impl<'a> CrawlRun<'a> {
                         self.policy,
                         self.strategy,
                         self.crawl_budget.max_depth,
+                        self.exec_budget.max_response_bytes,
                     ),
                     browser_captured_at_unix_secs: outcome.browser_captured_at_unix_secs,
                     page_type: outcome.page_type,

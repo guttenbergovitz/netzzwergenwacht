@@ -543,17 +543,23 @@ pub const CACHE_RULES_VERSION: u32 = 1;
 /// Default freshness window (in seconds) for cached browser runtime evidence.
 pub const DEFAULT_BROWSER_FRESHNESS_SECS: u64 = 3600;
 
-/// Computes a deterministic 64-bit fingerprint of the crawl/collector configuration
-/// so changing strategy, target policy, or depth invalidates stale cached pages.
+/// Computes a deterministic 64-bit fingerprint of everything that shapes a page's cached
+/// diagnosis, so a cached page is only reused under the settings that produced it.
+///
+/// It covers the program version (a release may change rule logic even when
+/// [`CACHE_RULES_VERSION`] was not bumped), the target policy, strategy, depth and the response
+/// size cap, which decides how much of a body was analysed.
 #[must_use]
 pub fn compute_cache_fingerprint(
     policy: TargetPolicy,
     strategy: CrawlStrategy,
     max_depth: usize,
+    max_response_bytes: usize,
 ) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let bytes = format!(
-        "rules={};policy={};strategy={};depth={}",
+        "version={};rules={};policy={};strategy={};depth={};max_bytes={max_response_bytes}",
+        env!("CARGO_PKG_VERSION"),
         CACHE_RULES_VERSION,
         match policy {
             TargetPolicy::PublicOnly => "public",
