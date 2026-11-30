@@ -1,0 +1,11 @@
+[package]
+name = "allocation-profile"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+netzzwergenwacht = { path = "../.." }
+
+# Not a member of the main package: keeps the unsafe counting allocator out of the audited crate.
+[workspace]

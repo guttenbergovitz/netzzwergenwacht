@@ -177,3 +177,6 @@ portfolio.toml
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Standalone script crates build into their own target directory.
+scripts/*/target/
