@@ -9,13 +9,8 @@ use ratatui::widgets::{Block, Borders, Paragraph, Row, Table};
 
 use super::{MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH, window_start};
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Min(8), Constraint::Length(9)])
-        .split(area);
-
+/// Windowed run-history table.
+fn history_table(state: &AppState, height: u16) -> Table<'_> {
     let header = Row::new(vec![
         "Run #",
         "Timestamp (Unix)",
@@ -27,7 +22,7 @@ pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState
     ])
     .style(state.theme.title_style());
 
-    let window_size = usize::from(chunks[0].height.saturating_sub(4)).max(1);
+    let window_size = usize::from(height.saturating_sub(4)).max(1);
     let start = window_start(state.selected_history_index, window_size);
     let rows: Vec<Row<'_>> = state
         .history_rows
@@ -64,7 +59,7 @@ pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState
         })
         .collect();
 
-    let table = Table::new(
+    Table::new(
         rows,
         [
             Constraint::Length(8),
@@ -82,10 +77,12 @@ pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState
             .title(" HISTORICAL RUNS (Press Enter to compare selected baseline against latest) ")
             .borders(Borders::ALL)
             .border_style(state.theme.border_style(true)),
-    );
-    frame.render_widget(table, chunks[0]);
+    )
+}
 
-    let reg_lines = if let Some(ref reg) = state.regression {
+/// Baseline-versus-current comparison, with the comparability caveats stated.
+fn regression_lines(state: &AppState) -> Vec<Line<'_>> {
+    if let Some(ref reg) = state.regression {
         let mut lines = vec![
             Line::from(format!(
                 " Baseline: {} (t={}) -> Current: {} (t={})",
@@ -125,24 +122,13 @@ pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState
             " No historical regression comparison loaded. Pass --history <file.jsonl> or --baseline <file.json>.",
             state.theme.muted_style(),
         ))]
-    };
-
-    let reg_block = Block::default()
-        .title(" HISTORICAL REGRESSION & COMPARABILITY ")
-        .borders(Borders::ALL)
-        .border_style(state.theme.border_style(false));
-    frame.render_widget(Paragraph::new(reg_lines).block(reg_block), chunks[1]);
+    }
 }
 
-#[allow(clippy::too_many_lines)]
-pub(super) fn render_system(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let cols = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-        .split(area);
-
+/// Run identity, counters and the agent budget ledger.
+fn execution_lines(state: &AppState) -> Vec<Line<'_>> {
     let secs = state.system_metrics.elapsed_ms / 1000;
-    let left_lines = vec![
+    vec![
         Line::from(format!(
             " Run ID:               {}",
             state
@@ -181,13 +167,11 @@ pub(super) fn render_system(frame: &mut Frame<'_>, area: Rect, state: &AppState)
             state.system_metrics.tool_calls_used, state.system_metrics.max_tool_calls
         )),
         Line::from(" Token Cost Estimate:  Unavailable (no pricing configured)"),
-    ];
-    let left_block = Block::default()
-        .title(" EXECUTION & BUDGET HEALTH ")
-        .borders(Borders::ALL)
-        .border_style(state.theme.border_style(false));
-    frame.render_widget(Paragraph::new(left_lines).block(left_block), cols[0]);
+    ]
+}
 
+/// Detected instruments, terminal settings and collector outcomes.
+fn instrument_lines(state: &AppState) -> Vec<Line<'_>> {
     let mut right_lines = vec![
         Line::from(Span::styled(
             " DETECTED RUNTIME INSTRUMENTS",
@@ -250,9 +234,48 @@ pub(super) fn render_system(frame: &mut Frame<'_>, area: Rect, state: &AppState)
             detail
         )));
     }
+    right_lines
+}
+
+pub(super) fn render_history(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(8), Constraint::Length(9)])
+        .split(area);
+
+    frame.render_widget(history_table(state, chunks[0].height), chunks[0]);
+
+    let reg_block = Block::default()
+        .title(" HISTORICAL REGRESSION & COMPARABILITY ")
+        .borders(Borders::ALL)
+        .border_style(state.theme.border_style(false));
+    frame.render_widget(
+        Paragraph::new(regression_lines(state)).block(reg_block),
+        chunks[1],
+    );
+}
+
+pub(super) fn render_system(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .split(area);
+
+    let left_block = Block::default()
+        .title(" EXECUTION & BUDGET HEALTH ")
+        .borders(Borders::ALL)
+        .border_style(state.theme.border_style(false));
+    frame.render_widget(
+        Paragraph::new(execution_lines(state)).block(left_block),
+        cols[0],
+    );
+
     let right_block = Block::default()
         .title(" INSTRUMENTS & ENVIRONMENT ")
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
-    frame.render_widget(Paragraph::new(right_lines).block(right_block), cols[1]);
+    frame.render_widget(
+        Paragraph::new(instrument_lines(state)).block(right_block),
+        cols[1],
+    );
 }
