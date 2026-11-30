@@ -1,8 +1,8 @@
 use super::*;
 use crate::domain::CaaLookupOutcome;
 use crate::domain::{
-    AuditTarget, CollectorOutcome, HttpHeader, Measurement, MeasurementUnit, TargetPolicy,
-    TlsEvidence,
+    AuditTarget, CollectorOutcome, HttpEvidence, HttpHeader, Measurement, MeasurementUnit,
+    TargetPolicy, TlsEvidence,
 };
 
 fn snapshot_with_headers(final_url: &str, headers: Vec<(&str, &str)>) -> EvidenceSnapshot {
