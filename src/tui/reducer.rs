@@ -120,82 +120,18 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
     }
 }
 
-#[allow(clippy::too_many_lines)]
 fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
     // Handle Launcher modal actions when open.
     if state.launcher.open {
         return reduce_launcher_action(state, action);
     }
 
-    // Handle Executive Domain Brief overlay when open on `1:Overview`.
     if state.overview_brief_open {
-        if !matches!(action, UserAction::Quit) {
-            state.quit_armed = false;
-        }
-
-        match action {
-            UserAction::BackOrClose => {
-                state.overview_brief_open = false;
-                state.status_message = String::from("Closed Executive Domain Brief.");
-            }
-            UserAction::Activate => {
-                state.overview_brief_open = false;
-                if let Some(row) = state.brigade_rows.get(state.selected_brigade_index) {
-                    let dwarf = row.dwarf_id;
-                    state.finding_filter.dwarf = Some(dwarf);
-                    state.refresh_visible_findings();
-                    state.active_view = WorkbenchView::Findings;
-                    state.status_message = format!(
-                        "Filtered findings to {} ({} finding(s)). Press Esc to clear filter.",
-                        dwarf.display_name(),
-                        state.visible_finding_indices.len()
-                    );
-                }
-            }
-            UserAction::InputChar('b') => {
-                state.overview_brief_open = false;
-                state.active_view = WorkbenchView::Brigade;
-                state.status_message = String::from("Switched to Brigade specialist view.");
-            }
-            UserAction::MoveDown => move_selection(state, 1),
-            UserAction::MoveUp => move_selection(state, -1),
-            _ => {}
-        }
-        return Vec::new();
+        return reduce_brief_overlay(state, action);
     }
 
-    // Handle Search bar input when focused.
     if state.search_focused {
-        if !matches!(action, UserAction::Quit) {
-            state.quit_armed = false;
-        }
-
-        match action {
-            UserAction::BackOrClose | UserAction::Activate => {
-                state.search_focused = false;
-                state.status_message = format!(
-                    "Filter applied ({} / {} findings visible).",
-                    state.visible_finding_indices.len(),
-                    state.findings.len()
-                );
-            }
-            UserAction::InputChar(ch) => {
-                if state.finding_filter.search_query.len() < 80 {
-                    state.finding_filter.search_query.push(ch);
-                    state.refresh_visible_findings();
-                }
-            }
-            UserAction::InputBackspace => {
-                state.finding_filter.search_query.pop();
-                state.refresh_visible_findings();
-            }
-            UserAction::InputClear => {
-                state.finding_filter.search_query.clear();
-                state.refresh_visible_findings();
-            }
-            _ => {}
-        }
-        return Vec::new();
+        return reduce_search_input(state, action);
     }
 
     if !matches!(action, UserAction::Quit) {
@@ -221,83 +157,16 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
         UserAction::PageUp => move_selection(state, -16),
         UserAction::FirstItem => move_to_edge(state, false),
         UserAction::LastItem => move_to_edge(state, true),
-        UserAction::MoveLeft => match state.active_view {
-            WorkbenchView::Evidence => {
-                state.evidence_category = state.evidence_category.prev();
-                state.evidence_offset = 0;
-                state.selected_evidence_row = 0;
-            }
-            _ => {
-                state.active_view = state.active_view.prev();
-            }
-        },
-        UserAction::MoveRight => match state.active_view {
-            WorkbenchView::Evidence => {
-                state.evidence_category = state.evidence_category.next();
-                state.evidence_offset = 0;
-                state.selected_evidence_row = 0;
-            }
-            _ => {
-                state.active_view = state.active_view.next();
-            }
-        },
+        UserAction::MoveLeft => shift_view_or_category(state, false),
+        UserAction::MoveRight => shift_view_or_category(state, true),
         UserAction::Activate => handle_activate_in_active_view(state),
-        UserAction::BackOrClose => {
-            if !state.finding_filter.search_query.is_empty()
-                || state.finding_filter.min_severity.is_some()
-                || state.finding_filter.dwarf.is_some()
-            {
-                state.finding_filter.search_query.clear();
-                state.finding_filter.min_severity = None;
-                state.finding_filter.dwarf = None;
-                state.refresh_visible_findings();
-                state.status_message = String::from("Cleared all finding filters.");
-            } else if state.active_view == WorkbenchView::Evidence {
-                state.active_view = WorkbenchView::Findings;
-                state.status_message = String::from("Returned to Findings.");
-            }
-        }
-        UserAction::OpenSearch => {
-            state.active_view = WorkbenchView::Findings;
-            state.search_focused = true;
-            state.status_message =
-                String::from("Search findings by rule ID, title, or description (Enter/Esc done).");
-        }
-        UserAction::CycleSort => {
-            state.finding_sort = state.finding_sort.next();
-            state.refresh_visible_findings();
-            state.status_message = format!("Sorted findings by: {}", state.finding_sort.label());
-        }
-        UserAction::CycleSeverityFilter => {
-            state.finding_filter.cycle_severity();
-            state.refresh_visible_findings();
-            state.finding_detail_scroll = 0;
-            state.status_message = format!(
-                "Severity filter: {} ({} visible)",
-                state.finding_filter.severity_label(),
-                state.visible_finding_indices.len()
-            );
-        }
-        UserAction::CycleSpecialistFilter => {
-            state.finding_filter.cycle_dwarf();
-            state.refresh_visible_findings();
-            state.finding_detail_scroll = 0;
-            state.status_message = format!(
-                "Specialist filter: {} ({} visible)",
-                state.finding_filter.dwarf_label(),
-                state.visible_finding_indices.len()
-            );
-        }
-        UserAction::ScrollDetailDown => {
-            if state.active_view == WorkbenchView::Findings {
-                state.finding_detail_scroll = state.finding_detail_scroll.saturating_add(3);
-            }
-        }
-        UserAction::ScrollDetailUp => {
-            if state.active_view == WorkbenchView::Findings {
-                state.finding_detail_scroll = state.finding_detail_scroll.saturating_sub(3);
-            }
-        }
+        UserAction::BackOrClose => clear_filters_or_leave_evidence(state),
+        UserAction::OpenSearch => open_search(state),
+        UserAction::CycleSort => cycle_sort(state),
+        UserAction::CycleSeverityFilter => cycle_severity_filter(state),
+        UserAction::CycleSpecialistFilter => cycle_specialist_filter(state),
+        UserAction::ScrollDetailDown => scroll_finding_detail(state, true),
+        UserAction::ScrollDetailUp => scroll_finding_detail(state, false),
         UserAction::SelectEvidenceCategory(cat) => {
             state.active_view = WorkbenchView::Evidence;
             state.evidence_category = cat;
@@ -308,45 +177,10 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
             state.launcher.open = true;
             state.launcher.error_message = None;
         }
-        UserAction::SaveCurrentReport => {
-            if state.audit_report.is_some() {
-                let path = state
-                    .output_path
-                    .clone()
-                    .unwrap_or_else(|| PathBuf::from("nzw-report.json"));
-                return vec![AppEffect::SaveReport(path)];
-            }
-            state.status_message =
-                String::from("No AuditReport available to save yet. Run an inspection first.");
-        }
-        UserAction::ExportHtmlReport => {
-            if state.audit_report.is_some() {
-                let path = state.output_path.as_ref().map_or_else(
-                    || PathBuf::from("nzw-report.html"),
-                    |p| p.with_extension("html"),
-                );
-                return vec![AppEffect::SaveReport(path)];
-            }
-            state.status_message =
-                String::from("No AuditReport available to export yet. Run an inspection first.");
-        }
-        UserAction::CycleTheme => {
-            let next_mode = match state.theme.mode {
-                ThemeMode::StandardDark => ThemeMode::HighContrast,
-                ThemeMode::HighContrast => ThemeMode::Monochrome,
-                ThemeMode::Monochrome => ThemeMode::StandardDark,
-            };
-            state.theme = Theme::new(next_mode, state.theme.glyphs);
-            state.status_message = format!("Theme mode: {:?}", state.theme.mode);
-        }
-        UserAction::ToggleAscii => {
-            let next_glyphs = match state.theme.glyphs {
-                GlyphSet::Unicode => GlyphSet::Ascii,
-                GlyphSet::Ascii => GlyphSet::Unicode,
-            };
-            state.theme = Theme::new(state.theme.mode, next_glyphs);
-            state.status_message = format!("Glyph mode: {:?}", state.theme.glyphs);
-        }
+        UserAction::SaveCurrentReport => return request_save(state, false),
+        UserAction::ExportHtmlReport => return request_save(state, true),
+        UserAction::CycleTheme => cycle_theme(state),
+        UserAction::ToggleAscii => toggle_glyphs(state),
         UserAction::ToggleHelp => {
             state.help_open = !state.help_open;
         }
@@ -362,30 +196,229 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
                 return vec![AppEffect::CancelActiveRun];
             }
         }
-        UserAction::Quit => {
-            if state.lifecycle == RunLifecycleState::Running && !state.quit_armed {
-                state.quit_armed = true;
-                state.status_message = String::from(
-                    "Run still in progress — press q again to cancel and quit, or Esc to cancel run only.",
-                );
-                return Vec::new();
-            }
-            state.should_quit = true;
-            if matches!(
-                state.lifecycle,
-                RunLifecycleState::Running | RunLifecycleState::Cancelling
-            ) {
-                return vec![AppEffect::CancelActiveRun, AppEffect::Quit];
-            }
-            return vec![AppEffect::Quit];
-        }
+        UserAction::Quit => return request_quit(state),
         UserAction::InputChar(_) | UserAction::InputBackspace | UserAction::InputClear => {}
     }
 
     Vec::new()
 }
 
-#[allow(clippy::too_many_lines)]
+/// Left and right move through evidence categories, or through the views elsewhere.
+fn shift_view_or_category(state: &mut AppState, forward: bool) {
+    if state.active_view == WorkbenchView::Evidence {
+        state.evidence_category = if forward {
+            state.evidence_category.next()
+        } else {
+            state.evidence_category.prev()
+        };
+        state.evidence_offset = 0;
+        state.selected_evidence_row = 0;
+    } else {
+        state.active_view = if forward {
+            state.active_view.next()
+        } else {
+            state.active_view.prev()
+        };
+    }
+}
+
+fn open_search(state: &mut AppState) {
+    state.active_view = WorkbenchView::Findings;
+    state.search_focused = true;
+    state.status_message =
+        String::from("Search findings by rule ID, title, or description (Enter/Esc done).");
+}
+
+fn cycle_sort(state: &mut AppState) {
+    state.finding_sort = state.finding_sort.next();
+    state.refresh_visible_findings();
+    state.status_message = format!("Sorted findings by: {}", state.finding_sort.label());
+}
+
+fn cycle_severity_filter(state: &mut AppState) {
+    state.finding_filter.cycle_severity();
+    state.refresh_visible_findings();
+    state.finding_detail_scroll = 0;
+    state.status_message = format!(
+        "Severity filter: {} ({} visible)",
+        state.finding_filter.severity_label(),
+        state.visible_finding_indices.len()
+    );
+}
+
+fn cycle_specialist_filter(state: &mut AppState) {
+    state.finding_filter.cycle_dwarf();
+    state.refresh_visible_findings();
+    state.finding_detail_scroll = 0;
+    state.status_message = format!(
+        "Specialist filter: {} ({} visible)",
+        state.finding_filter.dwarf_label(),
+        state.visible_finding_indices.len()
+    );
+}
+
+/// Scrolls the finding detail pane by three lines; ignored outside the findings view.
+fn scroll_finding_detail(state: &mut AppState, down: bool) {
+    const STEP: u16 = 3;
+    if state.active_view == WorkbenchView::Findings {
+        state.finding_detail_scroll = if down {
+            state.finding_detail_scroll.saturating_add(STEP)
+        } else {
+            state.finding_detail_scroll.saturating_sub(STEP)
+        };
+    }
+}
+
+/// Handles input while the Executive Domain Brief overlay is open on the overview.
+fn reduce_brief_overlay(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
+    if !matches!(action, UserAction::Quit) {
+        state.quit_armed = false;
+    }
+
+    match action {
+        UserAction::BackOrClose => {
+            state.overview_brief_open = false;
+            state.status_message = String::from("Closed Executive Domain Brief.");
+        }
+        UserAction::Activate => {
+            state.overview_brief_open = false;
+            if let Some(row) = state.brigade_rows.get(state.selected_brigade_index) {
+                let dwarf = row.dwarf_id;
+                state.finding_filter.dwarf = Some(dwarf);
+                state.refresh_visible_findings();
+                state.active_view = WorkbenchView::Findings;
+                state.status_message = format!(
+                    "Filtered findings to {} ({} finding(s)). Press Esc to clear filter.",
+                    dwarf.display_name(),
+                    state.visible_finding_indices.len()
+                );
+            }
+        }
+        UserAction::InputChar('b') => {
+            state.overview_brief_open = false;
+            state.active_view = WorkbenchView::Brigade;
+            state.status_message = String::from("Switched to Brigade specialist view.");
+        }
+        UserAction::MoveDown => move_selection(state, 1),
+        UserAction::MoveUp => move_selection(state, -1),
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// Handles input while the findings search bar has focus.
+fn reduce_search_input(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
+    if !matches!(action, UserAction::Quit) {
+        state.quit_armed = false;
+    }
+
+    match action {
+        UserAction::BackOrClose | UserAction::Activate => {
+            state.search_focused = false;
+            state.status_message = format!(
+                "Filter applied ({} / {} findings visible).",
+                state.visible_finding_indices.len(),
+                state.findings.len()
+            );
+        }
+        UserAction::InputChar(ch) => {
+            if state.finding_filter.search_query.len() < 80 {
+                state.finding_filter.search_query.push(ch);
+                state.refresh_visible_findings();
+            }
+        }
+        UserAction::InputBackspace => {
+            state.finding_filter.search_query.pop();
+            state.refresh_visible_findings();
+        }
+        UserAction::InputClear => {
+            state.finding_filter.search_query.clear();
+            state.refresh_visible_findings();
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// Esc: clear active finding filters first, otherwise leave the evidence view.
+fn clear_filters_or_leave_evidence(state: &mut AppState) {
+    if !state.finding_filter.search_query.is_empty()
+        || state.finding_filter.min_severity.is_some()
+        || state.finding_filter.dwarf.is_some()
+    {
+        state.finding_filter.search_query.clear();
+        state.finding_filter.min_severity = None;
+        state.finding_filter.dwarf = None;
+        state.refresh_visible_findings();
+        state.status_message = String::from("Cleared all finding filters.");
+    } else if state.active_view == WorkbenchView::Evidence {
+        state.active_view = WorkbenchView::Findings;
+        state.status_message = String::from("Returned to Findings.");
+    }
+}
+
+/// Requests saving the current report as JSON, or as HTML when `html` is set.
+fn request_save(state: &mut AppState, html: bool) -> Vec<AppEffect> {
+    if state.audit_report.is_some() {
+        let path = if html {
+            state.output_path.as_ref().map_or_else(
+                || PathBuf::from("nzw-report.html"),
+                |p| p.with_extension("html"),
+            )
+        } else {
+            state
+                .output_path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("nzw-report.json"))
+        };
+        return vec![AppEffect::SaveReport(path)];
+    }
+    state.status_message = if html {
+        String::from("No AuditReport available to export yet. Run an inspection first.")
+    } else {
+        String::from("No AuditReport available to save yet. Run an inspection first.")
+    };
+    Vec::new()
+}
+
+fn cycle_theme(state: &mut AppState) {
+    let next_mode = match state.theme.mode {
+        ThemeMode::StandardDark => ThemeMode::HighContrast,
+        ThemeMode::HighContrast => ThemeMode::Monochrome,
+        ThemeMode::Monochrome => ThemeMode::StandardDark,
+    };
+    state.theme = Theme::new(next_mode, state.theme.glyphs);
+    state.status_message = format!("Theme mode: {:?}", state.theme.mode);
+}
+
+fn toggle_glyphs(state: &mut AppState) {
+    let next_glyphs = match state.theme.glyphs {
+        GlyphSet::Unicode => GlyphSet::Ascii,
+        GlyphSet::Ascii => GlyphSet::Unicode,
+    };
+    state.theme = Theme::new(state.theme.mode, next_glyphs);
+    state.status_message = format!("Glyph mode: {:?}", state.theme.glyphs);
+}
+
+/// `q`: arm the quit while a run is active, otherwise stop (cancelling the run if needed).
+fn request_quit(state: &mut AppState) -> Vec<AppEffect> {
+    if state.lifecycle == RunLifecycleState::Running && !state.quit_armed {
+        state.quit_armed = true;
+        state.status_message = String::from(
+            "Run still in progress — press q again to cancel and quit, or Esc to cancel run only.",
+        );
+        return Vec::new();
+    }
+    state.should_quit = true;
+    if matches!(
+        state.lifecycle,
+        RunLifecycleState::Running | RunLifecycleState::Cancelling
+    ) {
+        return vec![AppEffect::CancelActiveRun, AppEffect::Quit];
+    }
+    vec![AppEffect::Quit]
+}
+
 fn reduce_launcher_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
     if !matches!(action, UserAction::Quit) {
         state.quit_armed = false;
@@ -413,101 +446,12 @@ fn reduce_launcher_action(state: &mut AppState, action: UserAction) -> Vec<AppEf
         UserAction::MoveUp | UserAction::PrevView => {
             state.launcher.focused_field = state.launcher.focused_field.prev();
         }
-        UserAction::MoveLeft => match state.launcher.focused_field {
-            LauncherField::Mode => state.launcher.mode = cycle_mode_prev(state.launcher.mode),
-            LauncherField::Provider => {
-                state.launcher.provider = cycle_provider(state.launcher.provider, false);
-                reset_route_verification(state);
-            }
-            LauncherField::Model if !state.launcher.discovered_models.is_empty() => {
-                cycle_discovered_model(state, false);
-            }
-            _ => toggle_launcher_bool(state),
-        },
-        UserAction::MoveRight => match state.launcher.focused_field {
-            LauncherField::Mode => state.launcher.mode = cycle_mode_next(state.launcher.mode),
-            LauncherField::Provider => {
-                state.launcher.provider = cycle_provider(state.launcher.provider, true);
-                reset_route_verification(state);
-            }
-            LauncherField::Model if !state.launcher.discovered_models.is_empty() => {
-                cycle_discovered_model(state, true);
-            }
-            _ => toggle_launcher_bool(state),
-        },
-        UserAction::InputChar(ch) => match state.launcher.focused_field {
-            LauncherField::TargetUrl if state.launcher.target_input.len() < 256 => {
-                state.launcher.target_input.push(ch);
-                state.launcher.error_message = None;
-            }
-            LauncherField::Model if state.launcher.model_input.len() < 200 => {
-                state.launcher.model_input.push(ch);
-                state.launcher.error_message = None;
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            LauncherField::Credential if state.launcher.credential_input.char_count() < 4096 => {
-                state.launcher.credential_input.push(ch);
-                state.launcher.error_message = None;
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            _ => {}
-        },
-        UserAction::InputBackspace => match state.launcher.focused_field {
-            LauncherField::TargetUrl => {
-                state.launcher.target_input.pop();
-                state.launcher.error_message = None;
-            }
-            LauncherField::Model => {
-                state.launcher.model_input.pop();
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            LauncherField::Credential => {
-                state.launcher.credential_input.pop();
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            _ => {}
-        },
-        UserAction::InputClear => match state.launcher.focused_field {
-            LauncherField::TargetUrl => {
-                state.launcher.target_input.clear();
-                state.launcher.error_message = None;
-            }
-            LauncherField::Model => {
-                state.launcher.model_input.clear();
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            LauncherField::Credential => {
-                state.launcher.credential_input.clear();
-                state.launcher.connection = ConnectionOutcome::NotTested;
-            }
-            _ => {}
-        },
-        UserAction::Activate => match state.launcher.focused_field {
-            LauncherField::Mode => {
-                state.launcher.mode = cycle_mode_next(state.launcher.mode);
-            }
-            LauncherField::Provider => {
-                state.launcher.provider = cycle_provider(state.launcher.provider, true);
-                reset_route_verification(state);
-            }
-            LauncherField::BrowserToggle
-            | LauncherField::AxeToggle
-            | LauncherField::LighthouseToggle => {
-                toggle_launcher_bool(state);
-            }
-            LauncherField::TestConnection => {
-                return request_connection_test(state);
-            }
-            LauncherField::DiscoverModels => {
-                return request_model_discovery(state);
-            }
-            LauncherField::TargetUrl
-            | LauncherField::Model
-            | LauncherField::Credential
-            | LauncherField::StartButton => {
-                return try_launch_from_launcher(state);
-            }
-        },
+        UserAction::MoveLeft => launcher_adjust(state, false),
+        UserAction::MoveRight => launcher_adjust(state, true),
+        UserAction::InputChar(ch) => launcher_type_char(state, ch),
+        UserAction::InputBackspace => launcher_backspace(state),
+        UserAction::InputClear => launcher_clear(state),
+        UserAction::Activate => return launcher_activate(state),
         UserAction::ToggleHelp => {
             state.help_open = !state.help_open;
         }
@@ -519,6 +463,117 @@ fn reduce_launcher_action(state: &mut AppState, action: UserAction) -> Vec<AppEf
             return vec![AppEffect::Quit];
         }
         _ => {}
+    }
+    Vec::new()
+}
+
+/// Left and right adjust the focused launcher field: cycle a choice or flip a toggle.
+fn launcher_adjust(state: &mut AppState, forward: bool) {
+    match state.launcher.focused_field {
+        LauncherField::Mode => {
+            state.launcher.mode = if forward {
+                cycle_mode_next(state.launcher.mode)
+            } else {
+                cycle_mode_prev(state.launcher.mode)
+            };
+        }
+        LauncherField::Provider => {
+            state.launcher.provider = cycle_provider(state.launcher.provider, forward);
+            reset_route_verification(state);
+        }
+        LauncherField::Model if !state.launcher.discovered_models.is_empty() => {
+            cycle_discovered_model(state, forward);
+        }
+        _ => toggle_launcher_bool(state),
+    }
+}
+
+/// Appends a character to the focused text field, within its length bound.
+fn launcher_type_char(state: &mut AppState, ch: char) {
+    match state.launcher.focused_field {
+        LauncherField::TargetUrl if state.launcher.target_input.len() < 256 => {
+            state.launcher.target_input.push(ch);
+            state.launcher.error_message = None;
+        }
+        LauncherField::Model if state.launcher.model_input.len() < 200 => {
+            state.launcher.model_input.push(ch);
+            state.launcher.error_message = None;
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        LauncherField::Credential if state.launcher.credential_input.char_count() < 4096 => {
+            state.launcher.credential_input.push(ch);
+            state.launcher.error_message = None;
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        _ => {}
+    }
+}
+
+/// Removes the last character of the focused text field.
+fn launcher_backspace(state: &mut AppState) {
+    match state.launcher.focused_field {
+        LauncherField::TargetUrl => {
+            state.launcher.target_input.pop();
+            state.launcher.error_message = None;
+        }
+        LauncherField::Model => {
+            state.launcher.model_input.pop();
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        LauncherField::Credential => {
+            state.launcher.credential_input.pop();
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        _ => {}
+    }
+}
+
+/// Clears the focused text field.
+fn launcher_clear(state: &mut AppState) {
+    match state.launcher.focused_field {
+        LauncherField::TargetUrl => {
+            state.launcher.target_input.clear();
+            state.launcher.error_message = None;
+        }
+        LauncherField::Model => {
+            state.launcher.model_input.clear();
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        LauncherField::Credential => {
+            state.launcher.credential_input.clear();
+            state.launcher.connection = ConnectionOutcome::NotTested;
+        }
+        _ => {}
+    }
+}
+
+/// Enter on a launcher field: cycle a choice, flip a toggle, run a probe or launch.
+fn launcher_activate(state: &mut AppState) -> Vec<AppEffect> {
+    match state.launcher.focused_field {
+        LauncherField::Mode => {
+            state.launcher.mode = cycle_mode_next(state.launcher.mode);
+        }
+        LauncherField::Provider => {
+            state.launcher.provider = cycle_provider(state.launcher.provider, true);
+            reset_route_verification(state);
+        }
+        LauncherField::BrowserToggle
+        | LauncherField::AxeToggle
+        | LauncherField::LighthouseToggle => {
+            toggle_launcher_bool(state);
+        }
+        LauncherField::TestConnection => {
+            return request_connection_test(state);
+        }
+        LauncherField::DiscoverModels => {
+            return request_model_discovery(state);
+        }
+        LauncherField::TargetUrl
+        | LauncherField::Model
+        | LauncherField::Credential
+        | LauncherField::StartButton => {
+            return try_launch_from_launcher(state);
+        }
     }
     Vec::new()
 }

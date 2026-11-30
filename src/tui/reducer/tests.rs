@@ -353,3 +353,71 @@ fn quit_during_running_requires_confirmation() {
     assert!(second.contains(&AppEffect::CancelActiveRun));
     assert!(second.contains(&AppEffect::Quit));
 }
+
+fn workbench() -> AppState {
+    let mut state = AppState::default();
+    state.launcher.open = false;
+    state
+}
+
+#[test]
+fn theme_and_glyph_toggles_cycle_and_report_the_new_mode() {
+    let mut state = workbench();
+    let start = state.theme.mode;
+    reduce(&mut state, AppAction::User(UserAction::CycleTheme));
+    assert_ne!(state.theme.mode, start);
+    assert!(state.status_message.starts_with("Theme mode:"));
+
+    let glyphs = state.theme.glyphs;
+    reduce(&mut state, AppAction::User(UserAction::ToggleAscii));
+    assert_ne!(state.theme.glyphs, glyphs);
+    assert!(state.status_message.starts_with("Glyph mode:"));
+}
+
+#[test]
+fn search_input_edits_the_query_and_enter_closes_the_bar() {
+    let mut state = workbench();
+    reduce(&mut state, AppAction::User(UserAction::OpenSearch));
+    assert!(state.search_focused);
+    assert_eq!(state.active_view, WorkbenchView::Findings);
+
+    reduce(&mut state, AppAction::User(UserAction::InputChar('c')));
+    reduce(&mut state, AppAction::User(UserAction::InputChar('s')));
+    assert_eq!(state.finding_filter.search_query, "cs");
+    reduce(&mut state, AppAction::User(UserAction::InputBackspace));
+    assert_eq!(state.finding_filter.search_query, "c");
+    reduce(&mut state, AppAction::User(UserAction::InputClear));
+    assert!(state.finding_filter.search_query.is_empty());
+
+    reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert!(!state.search_focused);
+}
+
+#[test]
+fn left_and_right_move_evidence_categories_but_views_elsewhere() {
+    let mut state = workbench();
+    state.active_view = WorkbenchView::Evidence;
+    let category = state.evidence_category;
+    reduce(&mut state, AppAction::User(UserAction::MoveRight));
+    assert_eq!(state.evidence_category, category.next());
+    assert_eq!(state.active_view, WorkbenchView::Evidence);
+    reduce(&mut state, AppAction::User(UserAction::MoveLeft));
+    assert_eq!(state.evidence_category, category);
+
+    state.active_view = WorkbenchView::Findings;
+    let view = state.active_view;
+    reduce(&mut state, AppAction::User(UserAction::MoveRight));
+    assert_eq!(state.active_view, view.next());
+}
+
+#[test]
+fn saving_without_a_report_explains_instead_of_requesting_a_write() {
+    let mut state = workbench();
+    let effects = reduce(&mut state, AppAction::User(UserAction::SaveCurrentReport));
+    assert!(effects.is_empty());
+    assert!(
+        state
+            .status_message
+            .contains("No AuditReport available to save")
+    );
+}
