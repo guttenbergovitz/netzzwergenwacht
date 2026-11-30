@@ -104,7 +104,7 @@ fn filtered_timeline_preserves_skipped_failed_and_unavailable_status() {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
 fn reconstructs_redirect_and_failure_request_chains_and_validates_chain_citations() {
     let timeline = BrowserTimeline {
         events: vec![

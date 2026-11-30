@@ -226,7 +226,7 @@ async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
 async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

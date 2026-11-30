@@ -43,7 +43,7 @@ fn observation(url: &str, kind: ResourceKind, bytes: Option<u64>) -> ResourceObs
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
 fn summary() -> CrawlSummary {
     let coverage = CrawlCoverage {
         discovered_urls: 6,

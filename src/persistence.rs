@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
     fn diff_crawl_summaries_tracks_page_changes_and_finding_deltas() {
         use crate::brigade::DwarfId;
         use crate::discovery::{
