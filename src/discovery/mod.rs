@@ -5,18 +5,37 @@
 //! tracks explicit [`PageCrawlStatus`] for every discovered URL, and clusters
 //! recurring findings across pages into [`SystemicIssue`]s.
 
-use std::collections::{BTreeMap, HashSet};
-use std::time::Duration;
-
-use serde::{Deserialize, Serialize};
-use url::Url;
-
 mod crawl;
+mod fixes;
 pub mod frontier;
 pub mod resources;
 pub mod robots;
 pub mod sitemap;
+mod sitemap_seeding;
 
+use crate::analysis::document::DocumentObservations;
+use crate::analysis::graph::GraphPageInput;
+use crate::analysis::{AuditReport, header_value};
+use crate::brigade::DwarfId;
+use crate::domain::{
+    AnalyserResult, AuditTarget, CheckStatus, Confidence, EvidenceRef, ExecutionBudget, Origin,
+    RuleId, Severity, TargetPolicy,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
+use url::Url;
+
+pub use self::fixes::FixGroup;
+pub use self::fixes::FixScope;
+pub use self::fixes::group_fixes_by_component;
+pub use self::sitemap_seeding::parse_robots_sitemaps;
+pub use self::sitemap_seeding::parse_sitemap_index_urls;
+pub use self::sitemap_seeding::parse_sitemap_urls;
+use self::sitemap_seeding::path_has_segment;
+pub use self::sitemap_seeding::seed_sitemap_urls;
+pub use self::sitemap_seeding::seed_sitemap_urls_and_evidence_with_robots;
+pub use self::sitemap_seeding::seed_sitemap_urls_with_robots;
 pub use crawl::sample_browser_on_crawl;
 pub use frontier::DiscoverySource;
 pub use resources::{
@@ -24,16 +43,6 @@ pub use resources::{
 };
 pub use robots::RobotsOutcome;
 pub use sitemap::{SitemapEvidence, SitemapKind};
-
-use crate::analysis::document::DocumentObservations;
-use crate::analysis::graph::GraphPageInput;
-use crate::analysis::{AuditReport, header_value};
-use crate::brigade::DwarfId;
-use crate::collection;
-use crate::domain::{
-    AnalyserResult, AuditTarget, CheckStatus, CollectorOutcome, Confidence, EvidenceRef,
-    ExecutionBudget, Origin, RuleId, Severity, TargetPolicy,
-};
 
 /// Severity assumed for systemic clusters deserialised from reports that predate attribution.
 fn legacy_severity() -> Severity {
@@ -422,6 +431,7 @@ pub struct HttpValidators {
 pub type PriorPageCache = std::collections::BTreeMap<String, CachedPageEvidence>;
 
 static NO_VALIDATORS: KnownValidators = KnownValidators::new();
+
 static NO_PRIOR_CACHE: PriorPageCache = PriorPageCache::new();
 
 fn ignore_progress(_event: CrawlProgressEvent) {}
@@ -867,73 +877,6 @@ pub fn template_fingerprint(obs: &DocumentObservations) -> String {
     format!("tpl-{hash:016x}")
 }
 
-/// Extracts same-origin `Sitemap:` URLs from `robots.txt`.
-#[must_use]
-pub fn parse_robots_sitemaps(
-    robots_txt: &str,
-    base: &AuditTarget,
-    policy: TargetPolicy,
-) -> Vec<AuditTarget> {
-    let base_origin = Origin::from_target(base);
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for line in robots_txt.lines() {
-        let trimmed = line.trim();
-        let Some((key, val)) = trimmed.split_once(':') else {
-            continue;
-        };
-        if !key.trim().eq_ignore_ascii_case("sitemap") {
-            continue;
-        }
-        if let Ok(target) = AuditTarget::parse(val.trim(), policy)
-            && Origin::from_target(&target) == base_origin
-            && seen.insert(target.as_str().to_owned())
-        {
-            out.push(target);
-        }
-    }
-    out
-}
-
-/// Extracts and normalises same-origin URLs from an XML sitemap `<loc>` list.
-#[must_use]
-pub fn parse_sitemap_urls(xml: &str, base: &AuditTarget, policy: TargetPolicy) -> Vec<AuditTarget> {
-    let ev = sitemap::SitemapEvidence::parse(xml, base, policy);
-    if ev.kind != sitemap::SitemapKind::UrlSet {
-        return Vec::new();
-    }
-    ev.urls
-        .into_iter()
-        .filter_map(|e| AuditTarget::parse(&e.loc, policy).ok())
-        .collect()
-}
-
-/// Extracts same-origin child sitemap URLs from an XML `<sitemapindex>` document.
-#[must_use]
-pub fn parse_sitemap_index_urls(
-    xml: &str,
-    base: &AuditTarget,
-    policy: TargetPolicy,
-) -> Vec<AuditTarget> {
-    let ev = sitemap::SitemapEvidence::parse(xml, base, policy);
-    if ev.kind != sitemap::SitemapKind::SitemapIndex {
-        return Vec::new();
-    }
-    ev.child_sitemaps
-        .into_iter()
-        .filter_map(|e| AuditTarget::parse(&e.loc, policy).ok())
-        .collect()
-}
-
-fn path_has_segment(path: &str, keyword: &str) -> bool {
-    path.split('/').any(|seg| {
-        let stem = seg.split('.').next().unwrap_or(seg);
-        stem == keyword
-            || stem.starts_with(&format!("{keyword}-"))
-            || stem.starts_with(&format!("{keyword}_"))
-    })
-}
-
 /// Orders discovered URLs so journey-critical pages are sampled ahead of legal/boilerplate pages.
 #[must_use]
 pub fn prioritise_representative_urls(mut urls: Vec<AuditTarget>) -> Vec<AuditTarget> {
@@ -1359,290 +1302,6 @@ pub(crate) fn unreachable_graph_input(
 /// on `seed`'s origin and returns prioritised same-origin URLs.
 /// Maximum child sitemaps fetched across nested `<sitemapindex>` trees.
 const MAX_CHILD_SITEMAPS: usize = 25;
-/// Maximum `<sitemapindex>` nesting depth.
-const MAX_SITEMAP_INDEX_DEPTH: usize = 3;
-
-/// Fetches `/sitemap.xml` (plus any `Sitemap:` directives already observed in `robots.txt`),
-/// decoding XML entities, `.xml.gz` payloads, and nested `<sitemapindex>` trees.
-pub async fn seed_sitemap_urls(
-    seed: &AuditTarget,
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-) -> Vec<AuditTarget> {
-    seed_sitemap_urls_with_robots(seed, &[], exec_budget, policy).await
-}
-
-/// Variant of [`seed_sitemap_urls`] that reuses `Sitemap:` directives already parsed from
-/// `robots.txt` without fetching `/robots.txt` a second time.
-pub async fn seed_sitemap_urls_with_robots(
-    seed: &AuditTarget,
-    robots_sitemaps: &[AuditTarget],
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-) -> Vec<AuditTarget> {
-    seed_sitemap_urls_and_evidence_with_robots(seed, robots_sitemaps, exec_budget, policy)
-        .await
-        .0
-}
-
-/// Like [`seed_sitemap_urls_with_robots`] but also returns the structured
-/// [`sitemap::SitemapEvidence`] of every sitemap that was actually fetched and parsed, so
-/// site-wide rules can judge sitemap hygiene from observed data.
-pub async fn seed_sitemap_urls_and_evidence_with_robots(
-    seed: &AuditTarget,
-    robots_sitemaps: &[AuditTarget],
-    exec_budget: ExecutionBudget,
-    policy: TargetPolicy,
-) -> (Vec<AuditTarget>, Vec<sitemap::SitemapEvidence>) {
-    let Ok(seed_url) = Url::parse(seed.as_str()) else {
-        return (Vec::new(), Vec::new());
-    };
-    let sm_budget = ExecutionBudget {
-        audit_timeout: exec_budget.audit_timeout.min(Duration::from_secs(5)),
-        http_timeout: exec_budget.http_timeout.min(Duration::from_secs(5)),
-        ..exec_budget
-    };
-
-    let mut roots = Vec::new();
-    let mut seen_roots = HashSet::new();
-    if let Ok(sm_url) = seed_url.join("/sitemap.xml")
-        && let Ok(sm_target) = AuditTarget::parse(sm_url.as_str(), policy)
-        && Origin::from_target(&sm_target) == Origin::from_target(seed)
-        && seen_roots.insert(sm_target.as_str().to_owned())
-    {
-        roots.push(sm_target);
-    }
-    for sm in robots_sitemaps {
-        if is_canonical_origin_alias(seed, sm) && seen_roots.insert(sm.as_str().to_owned()) {
-            roots.push(sm.clone());
-        }
-    }
-    if roots.is_empty() {
-        return (Vec::new(), Vec::new());
-    }
-
-    collect_child_sitemaps(roots, seed, &sm_budget, policy).await
-}
-
-async fn collect_child_sitemaps(
-    initial_sitemaps: Vec<AuditTarget>,
-    seed: &AuditTarget,
-    sm_budget: &ExecutionBudget,
-    policy: TargetPolicy,
-) -> (Vec<AuditTarget>, Vec<sitemap::SitemapEvidence>) {
-    let mut all_urls = Vec::new();
-    let mut evidences = Vec::new();
-    let mut visited_urls = HashSet::new();
-    let mut visited_sitemaps = HashSet::new();
-    let mut queue: std::collections::VecDeque<(AuditTarget, usize)> = initial_sitemaps
-        .into_iter()
-        .filter(|sm| visited_sitemaps.insert(sm.as_str().to_owned()))
-        .map(|sm| (sm, 0))
-        .collect();
-    let mut fetched_count = 0usize;
-
-    while let Some((sitemap_target, depth)) = queue.pop_front() {
-        if fetched_count >= MAX_CHILD_SITEMAPS {
-            break;
-        }
-        fetched_count += 1;
-        let snap = collection::collect_http(&sitemap_target, sm_budget, policy).await;
-        let data = match snap.http {
-            CollectorOutcome::Captured { data } => data,
-            CollectorOutcome::Partial { data, warnings } => {
-                tracing::warn!(
-                    sitemap = sitemap_target.as_str(),
-                    warnings = ?warnings,
-                    "sitemap truncated at response byte cap; parsing observed entries"
-                );
-                data
-            }
-            CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => continue,
-        };
-        if !(200..=299).contains(&data.status_code) {
-            continue;
-        }
-        let effective_base = effective_canonical_base(seed, &data.final_url, policy);
-        evidences.push(sitemap::SitemapEvidence::parse(
-            &data.body_text,
-            &effective_base,
-            policy,
-        ));
-        let child_indices = parse_sitemap_index_urls(&data.body_text, &effective_base, policy);
-        if !child_indices.is_empty() && depth < MAX_SITEMAP_INDEX_DEPTH {
-            for child in child_indices {
-                if visited_sitemaps.insert(child.as_str().to_owned()) {
-                    queue.push_back((child, depth + 1));
-                }
-            }
-        }
-        for u in parse_sitemap_urls(&data.body_text, &effective_base, policy) {
-            if visited_urls.insert(u.as_str().to_owned()) {
-                all_urls.push(u);
-            }
-        }
-    }
-    (prioritise_representative_urls(all_urls), evidences)
-}
-
-/// Remediation scope for a grouped finding cluster.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FixScope {
-    /// Origin-wide or cross-page graph/server finding (`site.*`, `graph.*`).
-    SiteWide,
-    /// Shared template or component defect recurring across 2+ pages.
-    SharedComponent,
-    /// Isolated defect observed on a single page.
-    PerPage,
-}
-
-/// Fix-oriented remediation group aggregating findings by component signature or site-wide scope.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FixGroup {
-    /// Deterministic group identifier (`"FIX-1"`, `"FIX-2"`, ...).
-    pub group_id: String,
-    /// Scope classification (`site_wide`, `shared_component`, or `per_page`).
-    pub scope: FixScope,
-    /// Normalised component or evidence signature used for grouping.
-    pub component_signature: String,
-    /// Underlying deterministic rule identifier.
-    pub rule_id: RuleId,
-    /// Responsible specialist in **Die Zwergenbrigade**.
-    pub dwarf_id: DwarfId,
-    /// Highest impact severity observed across grouped occurrences.
-    pub severity: Severity,
-    /// Representative finding title.
-    pub title: String,
-    /// Sorted list of affected page URLs (empty for pure site-wide graph items without page refs).
-    pub affected_urls: Vec<String>,
-    /// Optional remediation guidance.
-    pub remediation: Option<String>,
-}
-
-fn is_site_wide_or_transport_rule(rule_id: &str) -> bool {
-    rule_id.starts_with("site.")
-        || rule_id.starts_with("graph.")
-        || rule_id.starts_with("sec.headers.")
-        || rule_id.starts_with("sec.transport.")
-        || rule_id.starts_with("sec.tls.")
-        || rule_id.starts_with("netz.http.")
-}
-
-fn component_signature_for_finding(
-    rule_id: &str,
-    evidence_refs: &[EvidenceRef],
-    title: &str,
-) -> String {
-    if is_site_wide_or_transport_rule(rule_id) {
-        return format!("{rule_id}::site-wide");
-    }
-    if let Some(first) = evidence_refs.first() {
-        let trimmed = first.detail.trim();
-        let is_page_url = trimmed.starts_with("http://") || trimmed.starts_with("https://");
-        let is_count_only = trimmed.contains('=') && !trimmed.contains('/');
-        if !trimmed.is_empty() && !is_page_url && !is_count_only {
-            return format!("{rule_id}::{trimmed}");
-        }
-    }
-    format!("{rule_id}::{title}")
-}
-
-/// Groups page-level and graph/site-wide findings in `summary` into fix-oriented
-/// [`FixGroup`] items keyed by component signature and ordered by severity and impact.
-#[must_use]
-pub fn group_fixes_by_component(summary: &CrawlSummary) -> Vec<FixGroup> {
-    type GroupKey = (bool, String, String);
-    struct Accumulator {
-        rule_id: RuleId,
-        dwarf_id: DwarfId,
-        severity: Severity,
-        title: String,
-        remediation: Option<String>,
-        urls: Vec<String>,
-    }
-
-    let mut groups: BTreeMap<GroupKey, Accumulator> = BTreeMap::new();
-
-    for page in &summary.page_diagnostics {
-        for f in &page.findings {
-            let sig =
-                component_signature_for_finding(f.rule_id.as_str(), &f.evidence_refs, &f.title);
-            let is_site_header_or_graph = is_site_wide_or_transport_rule(f.rule_id.as_str());
-            let key = (is_site_header_or_graph, f.rule_id.to_string(), sig);
-            let entry = groups.entry(key).or_insert_with(|| Accumulator {
-                rule_id: f.rule_id.clone(),
-                dwarf_id: f.dwarf_id,
-                severity: f.severity,
-                title: f.title.clone(),
-                remediation: f.remediation.clone(),
-                urls: Vec::new(),
-            });
-            if f.severity > entry.severity {
-                entry.severity = f.severity;
-            }
-            if !entry.urls.contains(&page.url) {
-                entry.urls.push(page.url.clone());
-            }
-        }
-    }
-
-    for analyser in &summary.graph_results {
-        for f in &analyser.findings {
-            let sig =
-                component_signature_for_finding(f.rule_id.as_str(), &f.evidence_refs, &f.title);
-            let key = (true, f.rule_id.to_string(), sig);
-            let entry = groups.entry(key).or_insert_with(|| Accumulator {
-                rule_id: f.rule_id.clone(),
-                dwarf_id: analyser.dwarf_id,
-                severity: f.severity,
-                title: f.title.clone(),
-                remediation: f.remediation.clone(),
-                urls: Vec::new(),
-            });
-            if f.severity > entry.severity {
-                entry.severity = f.severity;
-            }
-        }
-    }
-
-    let mut out: Vec<FixGroup> = groups
-        .into_iter()
-        .map(|((is_site, _, sig), mut acc)| {
-            acc.urls.sort();
-            let scope = if is_site {
-                FixScope::SiteWide
-            } else if acc.urls.len() >= 2 {
-                FixScope::SharedComponent
-            } else {
-                FixScope::PerPage
-            };
-            FixGroup {
-                group_id: String::new(),
-                scope,
-                component_signature: sig,
-                rule_id: acc.rule_id,
-                dwarf_id: acc.dwarf_id,
-                severity: acc.severity,
-                title: acc.title,
-                affected_urls: acc.urls,
-                remediation: acc.remediation,
-            }
-        })
-        .collect();
-
-    out.sort_by(|a, b| {
-        b.severity
-            .cmp(&a.severity)
-            .then_with(|| b.affected_urls.len().cmp(&a.affected_urls.len()))
-            .then_with(|| a.rule_id.as_str().cmp(b.rule_id.as_str()))
-            .then_with(|| a.component_signature.cmp(&b.component_signature))
-    });
-    for (idx, group) in out.iter_mut().enumerate() {
-        group.group_id = format!("FIX-{}", idx + 1);
-    }
-    out
-}
 
 #[cfg(test)]
 mod tests;

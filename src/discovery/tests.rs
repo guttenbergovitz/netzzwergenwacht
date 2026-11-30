@@ -1,4 +1,8 @@
+use super::fixes::{FixScope, group_fixes_by_component};
+use super::sitemap_seeding::{parse_robots_sitemaps, parse_sitemap_index_urls, parse_sitemap_urls};
 use super::*;
+use crate::domain::CollectorOutcome;
+
 use crate::domain::{EvidenceSnapshot, HttpEvidence, HttpHeader, Measurement, MeasurementUnit};
 
 #[test]
