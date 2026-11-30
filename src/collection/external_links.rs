@@ -305,7 +305,7 @@ async fn follow_and_check(
                     url: truncate(&initial_url),
                     status: ExternalLinkStatus::Error,
                     status_code: None,
-                    detail: Some(truncate(&reason)),
+                    detail: Some(truncate(&reason.to_string())),
                 };
             }
         };
@@ -373,14 +373,31 @@ fn is_untrusted_local_host(host: &str) -> bool {
         )
 }
 
-fn validate_redirect_hop(next_url: &str, policy: TargetPolicy) -> Result<AuditTarget, String> {
-    let mut parsed = Url::parse(next_url).map_err(|e| e.to_string())?;
+/// Why a redirect hop was refused before it was followed.
+#[derive(Debug, thiserror::Error)]
+enum RedirectHopError {
+    /// The next URL did not parse.
+    #[error("{0}")]
+    InvalidUrl(#[from] url::ParseError),
+    /// The next URL names a local or internal host while only public targets are allowed.
+    #[error("redirect target uses a local/internal hostname")]
+    LocalHostname,
+    /// The next URL failed target validation.
+    #[error("{0}")]
+    Rejected(#[from] crate::domain::TargetError),
+}
+
+fn validate_redirect_hop(
+    next_url: &str,
+    policy: TargetPolicy,
+) -> Result<AuditTarget, RedirectHopError> {
+    let mut parsed = Url::parse(next_url)?;
     parsed.set_fragment(None);
     if policy == TargetPolicy::PublicOnly && parsed.host_str().is_some_and(is_untrusted_local_host)
     {
-        return Err("redirect target uses a local/internal hostname".to_owned());
+        return Err(RedirectHopError::LocalHostname);
     }
-    AuditTarget::parse(parsed.as_str(), policy).map_err(|e| e.to_string())
+    Ok(AuditTarget::parse(parsed.as_str(), policy)?)
 }
 
 fn is_redirect_status(status: StatusCode) -> bool {

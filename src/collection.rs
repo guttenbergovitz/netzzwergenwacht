@@ -128,7 +128,7 @@ pub async fn fetch_resource(
         Ok(client) => client,
         Err(error) => {
             return ResourceFetch {
-                error: Some(error),
+                error: Some(error.to_string()),
                 ..ResourceFetch::default()
             };
         }
@@ -1496,7 +1496,7 @@ impl CrawlHttpCache {
         target: &AuditTarget,
         http_timeout: std::time::Duration,
         policy: TargetPolicy,
-    ) -> Result<reqwest::Client, String> {
+    ) -> Result<reqwest::Client, CollectionError> {
         let pinned_addrs = resolve_and_validate(target, policy).await?;
         let host_for_pin = strip_ipv6_brackets(target.host());
         let key = format!(
@@ -1548,6 +1548,67 @@ pub async fn collect_batch(
     }
     ordered.sort_by_key(|(idx, _)| *idx);
     ordered.into_iter().map(|(_, snap)| snap).collect()
+}
+
+/// Why a pinned HTTP request could not even be attempted or its body could not be read.
+///
+/// These are preconditions and transport reads, not protocol outcomes: the SSRF policy refused
+/// the address, name resolution failed, or the client could not be constructed.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CollectionError {
+    /// The pinned HTTP client could not be constructed.
+    #[error("failed to build HTTP client: {0}")]
+    ClientBuild(#[source] reqwest::Error),
+    /// Name resolution failed.
+    #[error("DNS lookup failed for {host}: {source}")]
+    DnsLookup {
+        /// Host that was resolved.
+        host: String,
+        /// Resolver error.
+        source: std::io::Error,
+    },
+    /// Name resolution succeeded but returned nothing.
+    #[error("DNS lookup returned no addresses for {host}")]
+    NoAddresses {
+        /// Host that was resolved.
+        host: String,
+    },
+    /// The resolved address is not allowed under the target policy.
+    #[error("resolved IP {ip} for {host} is forbidden under PublicOnly policy")]
+    ForbiddenAddress {
+        /// Offending address.
+        ip: std::net::IpAddr,
+        /// Host that resolved to it.
+        host: String,
+    },
+    /// The URL a relative redirect was resolved against is invalid.
+    #[error("invalid base URL {base}: {source}")]
+    InvalidBaseUrl {
+        /// Base URL text.
+        base: String,
+        /// Parser error.
+        source: url::ParseError,
+    },
+    /// A redirect `Location` could not be resolved.
+    #[error("invalid redirect Location '{location}': {source}")]
+    InvalidRedirectLocation {
+        /// Header value.
+        location: String,
+        /// Parser error.
+        source: url::ParseError,
+    },
+    /// Reading the response body failed.
+    #[error("failed reading response body: {0}")]
+    ReadBody(#[source] reqwest::Error),
+}
+
+impl From<CollectionError> for Box<FailedHttpAttempt> {
+    fn from(error: CollectionError) -> Self {
+        Self::new(FailedHttpAttempt {
+            error: error.to_string(),
+            tls: None,
+        })
+    }
 }
 
 struct FailedHttpAttempt {
@@ -1749,7 +1810,7 @@ fn build_pinned_client(
     host_for_pin: &str,
     pinned_addrs: &[std::net::SocketAddr],
     timeout: std::time::Duration,
-) -> Result<reqwest::Client, String> {
+) -> Result<reqwest::Client, CollectionError> {
     build_pinned_client_with_ua(host_for_pin, pinned_addrs, timeout, USER_AGENT)
 }
 
@@ -1758,7 +1819,7 @@ fn build_pinned_client_with_ua(
     pinned_addrs: &[std::net::SocketAddr],
     timeout: std::time::Duration,
     user_agent: &str,
-) -> Result<reqwest::Client, String> {
+) -> Result<reqwest::Client, CollectionError> {
     let mut default_headers = reqwest::header::HeaderMap::new();
     default_headers.insert(
         reqwest::header::ACCEPT_ENCODING,
@@ -1778,7 +1839,7 @@ fn build_pinned_client_with_ua(
         .no_deflate()
         .resolve_to_addrs(host_for_pin, pinned_addrs)
         .build()
-        .map_err(|e| format!("failed to build HTTP client: {e}"))
+        .map_err(CollectionError::ClientBuild)
 }
 
 /// Decodes response bytes into UTF-8 using the charset declared in HTTP `Content-Type`,
@@ -2087,24 +2148,29 @@ fn extract_tls_evidence(
 async fn resolve_and_validate(
     target: &AuditTarget,
     policy: TargetPolicy,
-) -> Result<Vec<SocketAddr>, String> {
+) -> Result<Vec<SocketAddr>, CollectionError> {
     let host = strip_ipv6_brackets(target.host());
     let addrs: Vec<SocketAddr> = lookup_host((host, target.port()))
         .await
-        .map_err(|e| format!("DNS lookup failed for {host}: {e}"))?
+        .map_err(|source| CollectionError::DnsLookup {
+            host: host.to_owned(),
+            source,
+        })?
         .collect();
 
     if addrs.is_empty() {
-        return Err(format!("DNS lookup returned no addresses for {host}"));
+        return Err(CollectionError::NoAddresses {
+            host: host.to_owned(),
+        });
     }
 
     if policy == TargetPolicy::PublicOnly {
         for addr in &addrs {
             if is_forbidden_ip(addr.ip()) {
-                return Err(format!(
-                    "resolved IP {} for {host} is forbidden under PublicOnly policy",
-                    addr.ip()
-                ));
+                return Err(CollectionError::ForbiddenAddress {
+                    ip: addr.ip(),
+                    host: host.to_owned(),
+                });
             }
         }
     }
@@ -2286,25 +2352,27 @@ const fn is_redirect_status(status: StatusCode) -> bool {
     )
 }
 
-fn resolve_redirect_url(base: &str, location: &str) -> Result<Url, String> {
-    let base_url = Url::parse(base).map_err(|e| format!("invalid base URL {base}: {e}"))?;
+fn resolve_redirect_url(base: &str, location: &str) -> Result<Url, CollectionError> {
+    let base_url = Url::parse(base).map_err(|source| CollectionError::InvalidBaseUrl {
+        base: base.to_owned(),
+        source,
+    })?;
     base_url
         .join(location)
-        .map_err(|e| format!("invalid redirect Location '{location}': {e}"))
+        .map_err(|source| CollectionError::InvalidRedirectLocation {
+            location: location.to_owned(),
+            source,
+        })
 }
 
 async fn read_bounded_body(
     response: &mut reqwest::Response,
     max_bytes: usize,
-) -> Result<(Vec<u8>, bool), String> {
+) -> Result<(Vec<u8>, bool), CollectionError> {
     let mut buf = Vec::new();
     let mut truncated = false;
 
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| format!("failed reading response body: {e}"))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(CollectionError::ReadBody)? {
         let remaining = max_bytes.saturating_sub(buf.len());
         if remaining == 0 {
             truncated = true;
