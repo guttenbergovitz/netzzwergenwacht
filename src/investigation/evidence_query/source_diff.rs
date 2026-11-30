@@ -138,8 +138,83 @@ pub(super) fn extract_source_role_blocks(
     Some(blocks)
 }
 
+/// A page with no rendered comparison: the status says why, and only the source side is counted.
+fn unavailable_page(
+    status: EvidenceQueryStatus,
+    source_blocks: &[SourceRoleBlockSummary],
+) -> SourceVsRenderedQueryPage {
+    SourceVsRenderedQueryPage {
+        status,
+        classification: None,
+        total_matching: 0,
+        source_total_blocks: source_blocks.len(),
+        source_total_words: source_blocks.iter().map(|b| b.word_count).sum(),
+        rendered_total_blocks: 0,
+        rendered_visible_blocks: 0,
+        rendered_total_words: 0,
+        rendered_visible_words: 0,
+        word_delta_milli: 0,
+        client_only_roles: Vec::new(),
+        ssr_only_roles: Vec::new(),
+        roles: Vec::new(),
+    }
+}
+
+/// Classifies how much of the visible text only exists after rendering.
+fn classify(source_words: usize, rendered_words: usize) -> SourceVsRenderedClassification {
+    if source_words == 0 && rendered_words == 0 {
+        SourceVsRenderedClassification::EmptyOrNonTextual
+    } else if source_words < 20 && rendered_words >= 50 {
+        SourceVsRenderedClassification::ClientRenderedShell
+    } else if rendered_words > source_words.saturating_mul(3) / 2 {
+        SourceVsRenderedClassification::HybridClientAugmented
+    } else if rendered_words.saturating_mul(2) < source_words {
+        SourceVsRenderedClassification::RenderedContentReducedOrHidden
+    } else {
+        SourceVsRenderedClassification::ServerRenderedParity
+    }
+}
+
+/// Compares the source and rendered blocks of one content role.
+fn role_entry(
+    role: ContentRole,
+    source_blocks_vec: &[SourceRoleBlockSummary],
+    rendered_seg: &crate::domain::RenderedContentSegmentation,
+) -> SourceVsRenderedRoleEntry {
+    let src_iter = source_blocks_vec.iter().filter(|b| b.role == role);
+    let source_blocks = src_iter.clone().count();
+    let source_words: usize = src_iter.map(|b| b.word_count).sum();
+
+    let dom_iter = rendered_seg
+        .blocks
+        .iter()
+        .filter(|b| map_rendered_kind_to_role(b.kind) == role);
+    let rendered_blocks = dom_iter.clone().count();
+    let rendered_visible_blocks = dom_iter
+        .clone()
+        .filter(|b| b.visibility == RenderedCssVisibility::Visible)
+        .count();
+    let rendered_visible_words: usize = dom_iter
+        .filter(|b| b.visibility == RenderedCssVisibility::Visible)
+        .map(|b| b.visible_text.split_whitespace().count())
+        .sum();
+    let word_delta = i64::try_from(rendered_visible_words).unwrap_or(i64::MAX)
+        - i64::try_from(source_words).unwrap_or(i64::MAX);
+    SourceVsRenderedRoleEntry {
+        role,
+        source_blocks,
+        source_words,
+        rendered_blocks,
+        rendered_visible_blocks,
+        rendered_hidden_blocks: rendered_blocks.saturating_sub(rendered_visible_blocks),
+        rendered_visible_words,
+        word_delta,
+        client_only: source_blocks == 0 && rendered_visible_blocks > 0,
+        ssr_only: source_blocks > 0 && rendered_visible_blocks == 0,
+    }
+}
+
 /// Compares raw HTML source segmentation against rendered DOM segmentation offline.
-#[allow(clippy::too_many_lines)]
 #[must_use]
 pub fn compare_source_and_rendered(
     snapshot: &EvidenceSnapshot,
@@ -158,62 +233,23 @@ pub fn compare_source_and_rendered(
                 reason: "source HTML segmentation unavailable".to_owned(),
             },
         };
-        return SourceVsRenderedQueryPage {
-            status,
-            classification: None,
-            total_matching: 0,
-            source_total_blocks: 0,
-            source_total_words: 0,
-            rendered_total_blocks: 0,
-            rendered_visible_blocks: 0,
-            rendered_total_words: 0,
-            rendered_visible_words: 0,
-            word_delta_milli: 0,
-            client_only_roles: Vec::new(),
-            ssr_only_roles: Vec::new(),
-            roles: Vec::new(),
-        };
+        return unavailable_page(status, &[]);
     };
 
     let (browser, status) = match extract_browser_with_status(snapshot) {
         Ok(pair) => pair,
         Err(status) => {
-            return SourceVsRenderedQueryPage {
-                status,
-                classification: None,
-                total_matching: 0,
-                source_total_blocks: source_blocks_vec.len(),
-                source_total_words: source_blocks_vec.iter().map(|b| b.word_count).sum(),
-                rendered_total_blocks: 0,
-                rendered_visible_blocks: 0,
-                rendered_total_words: 0,
-                rendered_visible_words: 0,
-                word_delta_milli: 0,
-                client_only_roles: Vec::new(),
-                ssr_only_roles: Vec::new(),
-                roles: Vec::new(),
-            };
+            return unavailable_page(status, &source_blocks_vec);
         }
     };
 
     let Some(rendered_seg) = browser.rendered_content.as_ref() else {
-        return SourceVsRenderedQueryPage {
-            status: EvidenceQueryStatus::Unavailable {
+        return unavailable_page(
+            EvidenceQueryStatus::Unavailable {
                 reason: "rendered DOM content segmentation was not captured".to_owned(),
             },
-            classification: None,
-            total_matching: 0,
-            source_total_blocks: source_blocks_vec.len(),
-            source_total_words: source_blocks_vec.iter().map(|b| b.word_count).sum(),
-            rendered_total_blocks: 0,
-            rendered_visible_blocks: 0,
-            rendered_total_words: 0,
-            rendered_visible_words: 0,
-            word_delta_milli: 0,
-            client_only_roles: Vec::new(),
-            ssr_only_roles: Vec::new(),
-            roles: Vec::new(),
-        };
+            &source_blocks_vec,
+        );
     };
 
     let all_roles = [
@@ -232,39 +268,16 @@ pub fn compare_source_and_rendered(
     let mut rendered_visible_words_total = 0_usize;
 
     for role in all_roles {
-        let src_iter = source_blocks_vec.iter().filter(|b| b.role == role);
-        let source_blocks = src_iter.clone().count();
-        let source_words: usize = src_iter.map(|b| b.word_count).sum();
-        source_total_words = source_total_words.saturating_add(source_words);
-
-        let dom_iter = rendered_seg
-            .blocks
-            .iter()
-            .filter(|b| map_rendered_kind_to_role(b.kind) == role);
-        let rendered_blocks = dom_iter.clone().count();
-        let rendered_visible_blocks = dom_iter
-            .clone()
-            .filter(|b| b.visibility == RenderedCssVisibility::Visible)
-            .count();
-        let rendered_hidden_blocks = rendered_blocks.saturating_sub(rendered_visible_blocks);
-        let rendered_visible_words: usize = dom_iter
-            .filter(|b| b.visibility == RenderedCssVisibility::Visible)
-            .map(|b| b.visible_text.split_whitespace().count())
-            .sum();
-
+        let entry = role_entry(role, &source_blocks_vec, rendered_seg);
+        source_total_words = source_total_words.saturating_add(entry.source_words);
         rendered_visible_blocks_total =
-            rendered_visible_blocks_total.saturating_add(rendered_visible_blocks);
+            rendered_visible_blocks_total.saturating_add(entry.rendered_visible_blocks);
         rendered_visible_words_total =
-            rendered_visible_words_total.saturating_add(rendered_visible_words);
-
-        let word_delta = i64::try_from(rendered_visible_words).unwrap_or(i64::MAX)
-            - i64::try_from(source_words).unwrap_or(i64::MAX);
-        let client_only = source_blocks == 0 && rendered_visible_blocks > 0;
-        let ssr_only = source_blocks > 0 && rendered_visible_blocks == 0;
-        if client_only {
+            rendered_visible_words_total.saturating_add(entry.rendered_visible_words);
+        if entry.client_only {
             client_only_roles.push(role);
         }
-        if ssr_only {
+        if entry.ssr_only {
             ssr_only_roles.push(role);
         }
 
@@ -273,35 +286,14 @@ pub fn compare_source_and_rendered(
         {
             continue;
         }
-        if filter.only_mismatches && !client_only && !ssr_only && word_delta == 0 {
+        if filter.only_mismatches && !entry.client_only && !entry.ssr_only && entry.word_delta == 0
+        {
             continue;
         }
-
-        roles.push(SourceVsRenderedRoleEntry {
-            role,
-            source_blocks,
-            source_words,
-            rendered_blocks,
-            rendered_visible_blocks,
-            rendered_hidden_blocks,
-            rendered_visible_words,
-            word_delta,
-            client_only,
-            ssr_only,
-        });
+        roles.push(entry);
     }
 
-    let classification = if source_total_words == 0 && rendered_visible_words_total == 0 {
-        SourceVsRenderedClassification::EmptyOrNonTextual
-    } else if source_total_words < 20 && rendered_visible_words_total >= 50 {
-        SourceVsRenderedClassification::ClientRenderedShell
-    } else if rendered_visible_words_total > source_total_words.saturating_mul(3) / 2 {
-        SourceVsRenderedClassification::HybridClientAugmented
-    } else if rendered_visible_words_total.saturating_mul(2) < source_total_words {
-        SourceVsRenderedClassification::RenderedContentReducedOrHidden
-    } else {
-        SourceVsRenderedClassification::ServerRenderedParity
-    };
+    let classification = classify(source_total_words, rendered_visible_words_total);
 
     let denom = i64::try_from(source_total_words.max(1)).unwrap_or(1);
     let diff = i64::try_from(rendered_visible_words_total).unwrap_or(0)
