@@ -494,7 +494,12 @@ pub(super) async fn acquire_resource(
         _ => Vec::new(),
     };
     let mut content_signals = fetch.body_sample.as_deref().map(|sample| {
-        resources::inspect_text_resource(reference.kind, fetch.byte_len.unwrap_or(0), sample)
+        resources::inspect_text_resource(
+            reference.kind,
+            fetch.byte_len.unwrap_or(0),
+            sample,
+            fetch.body_sample_complete,
+        )
     });
     if let (Some(signals), Some(sample)) = (&mut content_signals, fetch.body_sample.as_deref())
         && signals.has_source_map_ref

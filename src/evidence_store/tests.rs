@@ -1135,6 +1135,7 @@ async fn round_trips_resource_intelligence_fields() {
                 source_map_exposed: Some(true),
                 missing_font_display: false,
                 unbalanced_braces: true,
+                sample_complete: true,
             }),
             ..ResourceObservation::default()
         },

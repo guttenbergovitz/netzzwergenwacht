@@ -175,13 +175,13 @@ fn inspects_js_and_css_content_for_minification_source_maps_and_font_display() {
         "{}\n//# sourceMappingURL=app.js.map\n",
         "const x = 1;\n".repeat(60)
     );
-    let js_signals = inspect_text_resource(ResourceKind::Script, 15_000, &js_sample);
+    let js_signals = inspect_text_resource(ResourceKind::Script, 15_000, &js_sample, true);
     assert!(js_signals.unminified);
     assert!(js_signals.has_source_map_ref);
     assert!(!js_signals.missing_font_display);
 
     let css_sample = "@font-face { font-family: 'Inter'; src: url('/inter.woff2'); }";
-    let css_signals = inspect_text_resource(ResourceKind::Stylesheet, 2_000, css_sample);
+    let css_signals = inspect_text_resource(ResourceKind::Stylesheet, 2_000, css_sample, true);
     assert!(css_signals.missing_font_display);
     assert!(!css_signals.unminified);
 
@@ -346,6 +346,7 @@ fn sniffs_binary_formats_detects_duplicates_and_exposed_source_maps() {
                     source_map_exposed: Some(true),
                     missing_font_display: false,
                     unbalanced_braces: false,
+                    sample_complete: true,
                 }),
                 content_hash: Some(0x1234),
                 sniffed_mime: None,
@@ -423,6 +424,7 @@ fn flags_oversized_image_dimensions_and_css_syntax_errors() {
                 cache_control: Some("public, max-age=31536000".to_owned()),
                 content_signals: Some(ResourceContentSignals {
                     unbalanced_braces: true,
+                    sample_complete: true,
                     ..ResourceContentSignals::default()
                 }),
                 ..ResourceObservation::default()
@@ -433,4 +435,119 @@ fn flags_oversized_image_dimensions_and_css_syntax_errors() {
     let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(ids.contains(&RULE_RESOURCE_IMAGE_DIMENSIONS), "{ids:?}");
     assert!(ids.contains(&RULE_RESOURCE_CSS_SYNTAX), "{ids:?}");
+}
+
+#[test]
+fn discovers_es_module_dependencies_in_minified_bundles() {
+    let js_url = AuditTarget::parse(
+        "https://example.com/assets/app.js",
+        TargetPolicy::PublicOnly,
+    )
+    .unwrap();
+    // Production bundles put every statement on one line and drop optional spaces.
+    let js = r#"import{a as b}from"./chunk-a.js";import c from'./chunk-b.js';export*from"./chunk-c.js";import"./side.js";const d=()=>import("./lazy.js");const e="import fake from './not-code.js'";"#;
+    let deps = discover_js_dependencies(&js_url, js, TargetPolicy::PublicOnly);
+    let urls: Vec<&str> = deps.iter().map(|d| d.url.as_str()).collect();
+    for expected in [
+        "https://example.com/assets/chunk-a.js",
+        "https://example.com/assets/chunk-b.js",
+        "https://example.com/assets/chunk-c.js",
+        "https://example.com/assets/side.js",
+        "https://example.com/assets/lazy.js",
+    ] {
+        assert!(urls.contains(&expected), "missing {expected}: {urls:?}");
+    }
+}
+
+#[test]
+fn ignores_import_lookalikes_in_comments_and_member_names() {
+    let js_url = AuditTarget::parse(
+        "https://example.com/assets/app.js",
+        TargetPolicy::PublicOnly,
+    )
+    .unwrap();
+    let js = "// import a from './commented.js'\n/* import('./block.js') */\nconst u = import.meta.url; loader.import('./member.js'); reimport('./ident.js');\nimport real from './real.js';";
+    let deps = discover_js_dependencies(&js_url, js, TargetPolicy::PublicOnly);
+    let urls: Vec<&str> = deps.iter().map(|d| d.url.as_str()).collect();
+    assert_eq!(urls, vec!["https://example.com/assets/real.js"]);
+}
+
+#[test]
+fn truncated_css_sample_proves_extra_braces_but_not_open_blocks_or_missing_descriptors() {
+    let open = "@font-face { font-family: Brand; src: url(a.woff2);";
+    let partial = inspect_text_resource(ResourceKind::Stylesheet, 200_000, open, false);
+    assert!(
+        !partial.unbalanced_braces,
+        "an open block may close after the sample"
+    );
+    assert!(
+        !partial.missing_font_display,
+        "the descriptor may follow after the sample"
+    );
+    assert!(!partial.sample_complete);
+    let whole = inspect_text_resource(ResourceKind::Stylesheet, 60, open, true);
+    assert!(whole.unbalanced_braces && whole.missing_font_display);
+    let extra = inspect_text_resource(ResourceKind::Stylesheet, 200_000, "a { } }", false);
+    assert!(
+        extra.unbalanced_braces,
+        "an extra closing brace is wrong wherever the sample ends"
+    );
+}
+
+#[test]
+fn whole_file_rules_do_not_pass_when_a_stylesheet_sample_is_truncated() {
+    use crate::domain::CheckStatus;
+
+    let css = ResourceObservation {
+        url: "https://example.org/assets/site.css".to_owned(),
+        kind: ResourceKind::Stylesheet,
+        status: ResourceStatus::Fetched,
+        http_status: Some(200),
+        content_type: Some("text/css".to_owned()),
+        content_encoding: Some("gzip".to_owned()),
+        byte_len: Some(300_000),
+        cache_control: Some("public, max-age=31536000".to_owned()),
+        etag_present: Some(true),
+        last_modified_present: Some(false),
+        truncated: false,
+        error: None,
+        content_signals: Some(inspect_text_resource(
+            ResourceKind::Stylesheet,
+            300_000,
+            "body { color: red; } .open {",
+            false,
+        )),
+        content_hash: Some(1),
+        sniffed_mime: None,
+        image_dimensions: None,
+    };
+    let result = analyse_resource_observations_with_coverage(&[css], &[], true);
+    let status = |rule: &str| {
+        result
+            .checks
+            .iter()
+            .find(|c| match c {
+                CheckStatus::Passed { rule_id, .. }
+                | CheckStatus::Failed { rule_id, .. }
+                | CheckStatus::Skipped { rule_id, .. }
+                | CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str() == rule,
+            })
+            .cloned()
+            .expect("rule evaluated")
+    };
+    for rule in [
+        RULE_RESOURCE_CSS_SYNTAX,
+        RULE_RESOURCE_FONT_DISPLAY,
+        RULE_RESOURCE_SOURCE_MAP,
+    ] {
+        assert!(
+            matches!(status(rule), CheckStatus::Skipped { .. }),
+            "{rule} must not pass on a truncated sample: {:?}",
+            status(rule)
+        );
+    }
+    assert!(matches!(
+        status(RULE_RESOURCE_CONTENT_TYPE),
+        CheckStatus::Passed { .. }
+    ));
 }

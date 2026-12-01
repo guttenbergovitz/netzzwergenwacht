@@ -192,29 +192,97 @@ pub fn discover_js_dependencies(
     deps
 }
 
+/// Module specifiers of `import ... from "x"`, `import "x"`, `export ... from "x"` and
+/// `import("x")` in a JavaScript sample.
+///
+/// The scan skips string, template and comment contents, so code quoted inside a string is not
+/// mistaken for a dependency, and it does not rely on line breaks or optional spaces, so
+/// minified bundles (`import{a}from"./a.js";import"./b.js"`) are read like formatted code.
+/// ponytail: a lexical scan, not a parser; regular-expression literals containing quotes can
+/// confuse it. A real JavaScript tokenizer is the upgrade if that shows up in practice.
 fn extract_js_module_specifiers(js_sample: &str) -> Vec<&str> {
+    let bytes = js_sample.as_bytes();
     let mut specs = Vec::new();
-    for line in js_sample.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed
-            .strip_prefix("import ")
-            .or_else(|| trimmed.strip_prefix("export "))
-        {
-            let target = rest.rsplit_once(" from ").map_or(rest, |(_, after)| after);
-            if let Some(spec) = extract_quoted_specifier(target.trim_start()) {
-                specs.push(spec);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                i = js_sample[i..].find('\n').map_or(bytes.len(), |n| i + n);
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                i = js_sample[i + 2..]
+                    .find("*/")
+                    .map_or(bytes.len(), |n| i + 2 + n + 2);
+            }
+            quote @ (b'\'' | b'"' | b'`') => i = skip_js_string(bytes, i + 1, quote),
+            _ => {
+                let keyword = ["import", "export"]
+                    .into_iter()
+                    .find(|k| js_keyword_at(bytes, i, k));
+                if let Some(keyword) = keyword {
+                    let (spec, next) = js_clause_specifier(js_sample, i + keyword.len());
+                    specs.extend(spec);
+                    i = next;
+                } else {
+                    i += 1;
+                }
             }
         }
     }
-    let mut cursor = 0usize;
-    while let Some(rel) = js_sample[cursor..].find("import(") {
-        let start = cursor + rel + "import(".len();
-        if let Some(spec) = extract_quoted_specifier(js_sample[start..].trim_start()) {
-            specs.push(spec);
-        }
-        cursor = start;
-    }
     specs
+}
+
+/// Index just past the string that starts after `quote` at `start`.
+fn skip_js_string(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b if b == quote => return i + 1,
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// Whether `keyword` starts at `i` as a whole identifier, not as part of `a.import` or `reimport`.
+fn js_keyword_at(bytes: &[u8], i: usize, keyword: &str) -> bool {
+    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'$';
+    bytes[i..].starts_with(keyword.as_bytes())
+        && (i == 0 || !(ident(bytes[i - 1]) || bytes[i - 1] == b'.'))
+        && bytes.get(i + keyword.len()).is_none_or(|&b| !ident(b))
+}
+
+/// The specifier of the clause after `import`/`export` at `start`, and where scanning resumes.
+///
+/// Handles `import "x"`, `import("x")` and `... from "x"` within the same statement; a
+/// statement ends at `;` or a line break, and the search is bounded so a stray keyword cannot
+/// swallow the rest of the file.
+fn js_clause_specifier(src: &str, start: usize) -> (Option<&str>, usize) {
+    let bytes = src.as_bytes();
+    let mut i = start;
+    while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+        i += 1;
+    }
+    match bytes.get(i) {
+        Some(b'(') => return (extract_quoted_specifier(src[i + 1..].trim_start()), i + 1),
+        Some(b'\'' | b'"') => return (extract_quoted_specifier(&src[i..]), i),
+        _ => {}
+    }
+    let end = (i + 512).min(bytes.len());
+    let mut j = i;
+    while j < end {
+        match bytes[j] {
+            b';' | b'\n' => break,
+            quote @ (b'\'' | b'"' | b'`') => j = skip_js_string(bytes, j + 1, quote),
+            _ if js_keyword_at(bytes, j, "from") => {
+                let rest = src[j + 4..].trim_start();
+                return (extract_quoted_specifier(rest), j + 4);
+            }
+            _ => j += 1,
+        }
+    }
+    (None, j.max(i))
 }
 
 fn extract_quoted_specifier(snippet: &str) -> Option<&str> {
@@ -303,6 +371,11 @@ pub struct ResourceContentSignals {
     /// True when a CSS stylesheet has unbalanced `{}` braces outside strings and comments.
     #[serde(default)]
     pub unbalanced_braces: bool,
+    /// True when the inspected sample was the whole decoded body. When false, signals that
+    /// describe the whole file (an unclosed block, a missing descriptor, a trailing source map
+    /// comment) are unknown rather than absent, and the rules built on them do not pass.
+    #[serde(default)]
+    pub sample_complete: bool,
 }
 
 /// One resource acquisition, recorded from what the response actually showed.
@@ -519,12 +592,16 @@ pub fn extract_source_map_url(
     (Origin::from_target(&target) == Origin::from_target(base_url)).then_some(target)
 }
 
-/// Extracts compact content-level signals from a bounded JS/CSS body sample.
+/// Extracts compact content-level signals from a bounded, decoded JS/CSS body sample.
+///
+/// `sample_complete` says whether `sample` is the whole body. A truncated sample can still prove
+/// an extra closing brace, but not that a block is left open or that a descriptor is missing.
 #[must_use]
 pub fn inspect_text_resource(
     kind: ResourceKind,
     byte_len: u64,
     sample: &str,
+    sample_complete: bool,
 ) -> ResourceContentSignals {
     let text_kind = matches!(kind, ResourceKind::Script | ResourceKind::Stylesheet);
     if !text_kind {
@@ -539,10 +616,16 @@ pub fn inspect_text_resource(
     } else {
         String::new()
     };
-    let missing_font_display = kind == ResourceKind::Stylesheet
+    let missing_font_display = sample_complete
+        && kind == ResourceKind::Stylesheet
         && lower.contains("@font-face")
         && !lower.contains("font-display");
-    let unbalanced_braces = kind == ResourceKind::Stylesheet && has_unbalanced_css_braces(sample);
+    let unbalanced_braces = kind == ResourceKind::Stylesheet
+        && match css_brace_balance(sample) {
+            BraceBalance::ExtraClosing => true,
+            BraceBalance::Open => sample_complete,
+            BraceBalance::Balanced => false,
+        };
 
     ResourceContentSignals {
         unminified,
@@ -550,6 +633,7 @@ pub fn inspect_text_resource(
         source_map_exposed: None,
         missing_font_display,
         unbalanced_braces,
+        sample_complete,
     }
 }
 
@@ -557,6 +641,20 @@ pub fn inspect_text_resource(
 /// and single/double-quoted strings.
 #[must_use]
 pub fn has_unbalanced_css_braces(css: &str) -> bool {
+    css_brace_balance(css) != BraceBalance::Balanced
+}
+
+/// How the `{}` braces of a CSS text balance, outside comments and strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BraceBalance {
+    Balanced,
+    /// A `}` closed more than was opened: a definite error even in a prefix of the file.
+    ExtraClosing,
+    /// A block is still open at the end: an error only if the text is the whole file.
+    Open,
+}
+
+fn css_brace_balance(css: &str) -> BraceBalance {
     let bytes = css.as_bytes();
     let mut depth: isize = 0;
     let mut i = 0usize;
@@ -600,12 +698,16 @@ pub fn has_unbalanced_css_braces(css: &str) -> bool {
         } else if b == b'}' {
             depth -= 1;
             if depth < 0 {
-                return true;
+                return BraceBalance::ExtraClosing;
             }
         }
         i += 1;
     }
-    depth != 0
+    if depth == 0 {
+        BraceBalance::Balanced
+    } else {
+        BraceBalance::Open
+    }
 }
 
 #[derive(Default)]
@@ -934,10 +1036,20 @@ pub fn analyse_resource_observations_with_coverage(
         return skipped_resource_result();
     }
     let buckets = collect_resource_buckets(&fetched);
+    // Rules about a whole file need every text resource's full, decoded body; a truncated or
+    // undecodable sample leaves them unknown, so they must not pass.
+    let text_samples_complete = fetched
+        .iter()
+        .filter(|r| matches!(r.kind, ResourceKind::Stylesheet | ResourceKind::Script))
+        .all(|r| r.content_signals.is_some_and(|s| s.sample_complete));
 
     for (rule_id, severity, title, summary_prefix, remediation, items) in
         resource_rule_specs(&buckets)
     {
+        let whole_file_rule = matches!(
+            rule_id,
+            RULE_RESOURCE_CSS_SYNTAX | RULE_RESOURCE_FONT_DISPLAY | RULE_RESOURCE_SOURCE_MAP
+        );
         emit_resource_rule(
             rule_id,
             severity,
@@ -946,7 +1058,7 @@ pub fn analyse_resource_observations_with_coverage(
             remediation,
             items,
             page_resources,
-            all_observations_complete,
+            all_observations_complete && (!whole_file_rule || text_samples_complete),
             &mut findings,
             &mut checks,
         );

@@ -106,6 +106,7 @@ pub async fn collect_http_cached(
 /// The body is streamed, counted and discarded: `byte_len` reports the bytes read before the read
 /// stopped, and `truncated` states whether the byte cap was reached, so a truncated read is never
 /// presented as the complete size of the resource.
+#[allow(clippy::struct_excessive_bools)] // Independent observed facts of one response, not a state machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResourceFetch {
     /// Response status code, when a response was received.
@@ -126,14 +127,61 @@ pub struct ResourceFetch {
     pub truncated: bool,
     /// Transport or validation failure, if any.
     pub error: Option<String>,
-    /// Bounded UTF-8 sample (up to 64 KiB) for text JS/CSS content inspection.
+    /// Bounded, decoded UTF-8 sample for text JS/CSS content inspection: the first 64 KiB on the
+    /// wire, decompressed according to `Content-Encoding`. `None` when the body could not be
+    /// decoded, so compressed bytes are never inspected as text.
     pub body_sample: Option<String>,
+    /// Whether `body_sample` holds the whole body. Properties of a whole file (an unclosed block,
+    /// a trailing source map comment) can only be judged from a complete sample.
+    pub body_sample_complete: bool,
     /// 64-bit FNV-1a hash of the streamed bytes for duplicate asset detection.
     pub content_hash: Option<u64>,
     /// Binary magic-byte sniffed MIME type when recognised (for example `image/webp`, `font/woff2`).
     pub sniffed_mime: Option<String>,
     /// Intrinsic `(width, height)` in pixels parsed from PNG, GIF, WebP, or JPEG headers.
     pub image_dimensions: Option<(u32, u32)>,
+}
+
+/// Decodes a resource sample according to its `Content-Encoding`.
+///
+/// Returns the text and whether it is the whole body. An encoded sample that cannot be decoded
+/// yields no text at all, because inspecting compressed bytes as CSS or JavaScript produces
+/// invented findings (random braces) and misses real ones (imports).
+fn decode_resource_sample(
+    wire: &[u8],
+    headers: &reqwest::header::HeaderMap,
+    url: &str,
+    wire_complete: bool,
+) -> (Option<String>, bool) {
+    const DECODED_SAMPLE_CAP: usize = 512 * 1024;
+    let as_header = |name: reqwest::header::HeaderName| {
+        header_text(headers, name.clone()).map(|value| HttpHeader {
+            name: name.as_str().to_owned(),
+            value,
+        })
+    };
+    let pairs: Vec<HttpHeader> = [
+        as_header(reqwest::header::CONTENT_ENCODING),
+        as_header(reqwest::header::CONTENT_TYPE),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let encoded = pairs.iter().any(|h| {
+        h.name == "content-encoding"
+            && ["gzip", "br", "zstd", "deflate"]
+                .iter()
+                .any(|e| h.value.to_ascii_lowercase().contains(e))
+    });
+    let (decoded, decode_truncated) = decode_body_encoding(wire, &pairs, url, DECODED_SAMPLE_CAP);
+    if encoded && decoded == wire {
+        // Decoding failed and the wire bytes came back unchanged.
+        return (None, false);
+    }
+    (
+        Some(String::from_utf8_lossy(&decoded).into_owned()),
+        wire_complete && !decode_truncated,
+    )
 }
 
 /// Acquires one subresource without retaining its body.
@@ -221,10 +269,12 @@ pub async fn fetch_resource(
         }
     }
 
-    let body_sample = if sample_text && !sample_buf.is_empty() {
-        Some(String::from_utf8_lossy(&sample_buf).into_owned())
+    let wire_sample_complete =
+        !truncated && u64::try_from(sample_buf.len()).unwrap_or(u64::MAX) >= observed;
+    let (body_sample, body_sample_complete) = if sample_text && !sample_buf.is_empty() {
+        decode_resource_sample(&sample_buf, &headers, target.as_str(), wire_sample_complete)
     } else {
-        None
+        (None, false)
     };
     let sniffed_mime = sniff_binary_mime(&magic_buf[..magic_len]).map(str::to_owned);
     let image_dimensions = sniff_image_dimensions(&magic_buf[..magic_len]);
@@ -241,6 +291,7 @@ pub async fn fetch_resource(
         truncated,
         error: None,
         body_sample,
+        body_sample_complete,
         content_hash,
         sniffed_mime,
         image_dimensions,

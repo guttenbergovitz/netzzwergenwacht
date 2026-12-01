@@ -947,3 +947,87 @@ fn frontier_leaves_room_to_fill_the_page_budget() {
     assert_eq!(frontier_bound(1), 32);
     assert_eq!(frontier_bound(usize::MAX), 262_144);
 }
+
+/// Most origins compress CSS and JavaScript. The resource sample must be the decoded text, or
+/// every content signal reads compressed bytes: dependencies vanish and random `{`/`}` bytes look
+/// like a syntax error.
+#[tokio::test]
+async fn compressed_stylesheets_are_inspected_as_decoded_text() {
+    use std::io::Write as _;
+
+    let css = "@import url(\"/tokens.css\");\n@font-face { font-family: Brand; src: url(\"/brand.woff2\"); font-display: swap; }\nbody { color: #111; }\n/*# sourceMappingURL=site.css.map */\n";
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(css.as_bytes()).unwrap();
+    let gzipped = Arc::new(encoder.finish().unwrap());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let gzipped = Arc::clone(&gzipped);
+            tokio::spawn(async move {
+                let mut buffer = [0_u8; 2048];
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_owned();
+                let (headers, body): (&str, Vec<u8>) = match path.as_str() {
+                    "/site.css" => ("Content-Type: text/css\r\nContent-Encoding: gzip", gzipped.to_vec()),
+                    "/tokens.css" => ("Content-Type: text/css", b":root { --x: 1; }".to_vec()),
+                    "/brand.woff2" => ("Content-Type: font/woff2", b"wOF2".to_vec()),
+                    "/site.css.map" => ("Content-Type: application/json", b"{}".to_vec()),
+                    "/robots.txt" => ("Content-Type: text/plain", b"User-agent: *\nAllow: /\n".to_vec()),
+                    _ => (
+                        "Content-Type: text/html",
+                        b"<!doctype html><html lang=\"en\"><head><title>Compressed assets</title><link rel=\"stylesheet\" href=\"/site.css\"></head><body><h1>Hi</h1></body></html>".to_vec(),
+                    ),
+                };
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\n{headers}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+
+    let seed = AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let summary = crawl_concurrently(
+        seed,
+        CrawlBudget {
+            max_pages: 2,
+            max_depth: 1,
+            max_duration: Duration::from_secs(20),
+        },
+        ExecutionBudget::default(),
+        TargetPolicy::AllowPrivate,
+        &|_event| {},
+    )
+    .await;
+
+    let urls: Vec<&str> = summary.resources.iter().map(|r| r.url.as_str()).collect();
+    assert!(
+        urls.iter().any(|u| u.ends_with("/tokens.css")),
+        "the @import inside a gzipped stylesheet must be discovered: {urls:?}"
+    );
+    let site = summary
+        .resources
+        .iter()
+        .find(|r| r.url.ends_with("/site.css"))
+        .expect("site.css observed");
+    let signals = site
+        .content_signals
+        .expect("text resource has content signals");
+    assert!(!signals.unbalanced_braces, "decoded CSS is balanced");
+    assert!(!signals.missing_font_display);
+    assert!(
+        signals.has_source_map_ref,
+        "the trailing source map comment is in the sample"
+    );
+}
