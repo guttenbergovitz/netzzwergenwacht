@@ -69,7 +69,8 @@ struct CrawlRun<'a> {
     sitemap_evidences: Vec<super::sitemap::SitemapEvidence>,
     cache: Arc<collection::CrawlHttpCache>,
     pages: Vec<DiscoveredPage>,
-    page_reports: Vec<(AuditTarget, PageType, AuditReport)>,
+    /// Shared with the warm-scan cache entry of the same page, so each report is held once.
+    page_reports: Vec<(AuditTarget, PageType, std::sync::Arc<AuditReport>)>,
     page_diagnostics: Vec<super::PageDiagnostics>,
     page_validators: Vec<super::PageValidator>,
     recovery_errors: Vec<String>,
@@ -642,7 +643,7 @@ impl<'a> CrawlRun<'a> {
                 outcome.http_status,
                 outcome.page_type,
                 outcome.status,
-                outcome.report.as_ref(),
+                outcome.report.as_deref(),
             );
             diag.external_links = outcome.external_links;
             self.page_diagnostics.push(diag);

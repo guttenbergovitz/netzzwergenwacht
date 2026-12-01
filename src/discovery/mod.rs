@@ -617,7 +617,7 @@ pub struct CachedPageEvidence {
     pub graph_input: Option<crate::analysis::graph::GraphPageInput>,
     /// Per-page deterministic audit report from the prior crawl. Its HTTP body text is not
     /// retained (only the analysers are read back); headers, status and sizes are.
-    pub report: Option<crate::analysis::AuditReport>,
+    pub report: Option<std::sync::Arc<crate::analysis::AuditReport>>,
     /// Original HTTP status observed when the page was acquired.
     pub http_status: Option<u16>,
     /// External `<a href>` link targets discovered on this page.
@@ -974,11 +974,12 @@ pub fn classify_page(url: &AuditTarget, obs: &DocumentObservations) -> PageType 
 /// Clusters findings recurring across 2 or more pages into [`SystemicIssue`]s.
 #[must_use]
 pub fn cluster_systemic_issues(
-    page_reports: &[(AuditTarget, PageType, AuditReport)],
+    page_reports: &[(AuditTarget, PageType, impl std::borrow::Borrow<AuditReport>)],
 ) -> Vec<SystemicIssue> {
     type ClusterOccurrences<'a> = Vec<(&'a str, PageType, Severity, DwarfId, &'a str)>;
     let mut by_rule: BTreeMap<(String, Severity), ClusterOccurrences<'_>> = BTreeMap::new();
     for (target, page_type, report) in page_reports {
+        let report: &AuditReport = report.borrow();
         let mut seen_rules_on_page = std::collections::BTreeSet::new();
         for analyser in &report.analysers {
             for finding in &analyser.findings {
@@ -1144,7 +1145,7 @@ pub fn cluster_failed_resource_dependencies(
 /// over observed checks and findings, not estimates.
 #[must_use]
 pub fn aggregate_analysis_totals(
-    page_reports: &[(AuditTarget, PageType, AuditReport)],
+    page_reports: &[(AuditTarget, PageType, impl std::borrow::Borrow<AuditReport>)],
 ) -> Vec<DwarfAnalysisTotal> {
     aggregate_analysis_totals_with_graph(page_reports, &[])
 }
@@ -1152,7 +1153,7 @@ pub fn aggregate_analysis_totals(
 /// Aggregates per-dwarf check and finding totals across crawled pages and site-level graph analysers.
 #[must_use]
 pub fn aggregate_analysis_totals_with_graph(
-    page_reports: &[(AuditTarget, PageType, AuditReport)],
+    page_reports: &[(AuditTarget, PageType, impl std::borrow::Borrow<AuditReport>)],
     graph_results: &[crate::domain::AnalyserResult],
 ) -> Vec<DwarfAnalysisTotal> {
     let mut totals: BTreeMap<DwarfId, DwarfAnalysisTotal> = BTreeMap::new();
@@ -1180,6 +1181,7 @@ pub fn aggregate_analysis_totals_with_graph(
         }
     };
     for (_, _, report) in page_reports {
+        let report: &AuditReport = report.borrow();
         for analyser in &report.analysers {
             accumulate(analyser);
         }

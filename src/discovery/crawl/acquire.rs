@@ -31,7 +31,7 @@ pub(super) struct PageOutcome {
     pub(super) page_type: PageType,
     pub(super) links: Vec<AuditTarget>,
     pub(super) graph_input: Option<GraphPageInput>,
-    pub(super) report: Option<AuditReport>,
+    pub(super) report: Option<std::sync::Arc<AuditReport>>,
     /// HTTP status observed for the page, absent when no response was received.
     pub(super) http_status: Option<u16>,
     /// Same-origin subresources referenced by the captured document.
@@ -406,7 +406,7 @@ pub(super) fn outcome_from_snapshot(
                 page_type,
                 links,
                 Some(graph_input),
-                Some(analyse_for_crawl(snapshot)),
+                Some(std::sync::Arc::new(analyse_for_crawl(snapshot))),
                 page_resources,
                 external_resources,
                 external_links,
@@ -426,7 +426,7 @@ pub(super) fn outcome_from_snapshot(
                 page_type,
                 Vec::new(),
                 Some(graph),
-                Some(report),
+                Some(std::sync::Arc::new(report)),
                 Vec::new(),
                 0,
                 Vec::new(),
