@@ -18,6 +18,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- `nzw scan --no-auto-instruments --strategy rendered` now renders. `--no-auto-instruments` used to override any explicit `--strategy` with HTTP-only crawling; it now only changes the default.
 - The workbench's reconnaissance crawl and the MCP `nzw_scan_site` tool now run the same scan as `nzw scan`: one deadline with a finalisation reserve, rule selection, and for the workbench also the conditional-request cache and crawl checkpoint. Workbench scans are therefore resumable and reuse validated evidence; their evidence write is bounded by the audit deadline. The MCP tool still reads and writes nothing on disk.
 - The workbench's deterministic check and the MCP `nzw_audit_url` tool now run the same audit as `nzw check`. The workbench previously gave each enabled instrument (browser, Lighthouse, axe) the whole audit timeout, so a run could last several times its budget, and skipped origin probes; MCP skipped CAA lookups and the shared deadline.
 - Cached page evidence is reused only under the program version and response size cap that produced it. Previously a scan with a smaller `max_response_bytes` reused an analysis of the full body, and an upgrade that changed rule logic without bumping the cache rules version reused the old analysis. Existing caches are invalidated once by this change.

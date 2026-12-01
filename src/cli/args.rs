@@ -355,9 +355,10 @@ pub(crate) struct ScanArgs {
     /// Disable automatic diagnostic instrument selection (`browser` sampling, `testssl.sh`).
     #[arg(long)]
     pub(crate) no_auto_instruments: bool,
-    /// Crawling strategy for page discovery (`http`, `adaptive`, or `rendered`).
-    #[arg(long, value_enum, default_value_t = CrawlStrategyArg::Adaptive)]
-    pub(crate) strategy: CrawlStrategyArg,
+    /// Crawling strategy for page discovery (`http`, `adaptive`, or `rendered`). Defaults to
+    /// `adaptive`, or to `http` with `--no-auto-instruments`; an explicit value always applies.
+    #[arg(long, value_enum)]
+    pub(crate) strategy: Option<CrawlStrategyArg>,
 }
 
 #[derive(Debug, clap::Args)]

@@ -170,12 +170,14 @@ async fn retain_evidence(
     }
 }
 
-/// Disabling instruments forces the HTTP-only strategy; otherwise the chosen strategy applies.
+/// An explicit `--strategy` always applies. Without one, the crawl is adaptive, or HTTP-only
+/// when automatic instruments are disabled. Previously `--no-auto-instruments` silently
+/// overrode an explicit `--strategy rendered`.
 fn effective_strategy(args: &ScanArgs) -> netzzwergenwacht::discovery::CrawlStrategy {
-    if args.no_auto_instruments {
-        netzzwergenwacht::discovery::CrawlStrategy::Http
-    } else {
-        args.strategy.into_crawl_strategy()
+    match args.strategy {
+        Some(strategy) => strategy.into_crawl_strategy(),
+        None if args.no_auto_instruments => netzzwergenwacht::discovery::CrawlStrategy::Http,
+        None => netzzwergenwacht::discovery::CrawlStrategy::Adaptive,
     }
 }
 
@@ -190,4 +192,31 @@ fn effective_bounds(
         max_pages.unwrap_or(level_pages).max(1),
         max_depth.unwrap_or(level_depth),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_strategy;
+    use crate::cli::args::{Cli, Command};
+    use clap::Parser;
+    use netzzwergenwacht::discovery::CrawlStrategy;
+
+    fn strategy(args: &[&str]) -> CrawlStrategy {
+        let cli = Cli::try_parse_from([&["nzw", "scan", "https://example.org/"], args].concat())
+            .expect("valid scan arguments");
+        let Command::Scan(scan) = cli.command else {
+            panic!("expected the scan command");
+        };
+        effective_strategy(&scan)
+    }
+
+    #[test]
+    fn explicit_strategy_wins_over_disabled_instruments() {
+        assert_eq!(
+            strategy(&["--no-auto-instruments", "--strategy", "rendered"]),
+            CrawlStrategy::Rendered
+        );
+        assert_eq!(strategy(&["--no-auto-instruments"]), CrawlStrategy::Http);
+        assert_eq!(strategy(&[]), CrawlStrategy::Adaptive);
+    }
 }
