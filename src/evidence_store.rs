@@ -415,6 +415,14 @@ fn collect_analyser_totals(
 
 impl EvidenceStore {}
 
+/// Lets the runtime run other tasks, including the audit deadline's timer, between rows.
+///
+/// The store answers in-process, so its awaits usually complete without suspending. A large
+/// write would otherwise run to the end before a deadline could cancel it.
+async fn yield_point() {
+    tokio::task::yield_now().await;
+}
+
 async fn insert_page_validators(
     connection: &turso::Connection,
     application: &str,
@@ -422,6 +430,7 @@ async fn insert_page_validators(
     recorded_at_unix_secs: i64,
 ) -> Result<(), WriteFailure> {
     for v in validators {
+        yield_point().await;
         let cached_json = v
             .cached_page
             .as_ref()
@@ -456,6 +465,7 @@ async fn insert_graph_results(
     graph_results: &[crate::domain::AnalyserResult],
 ) -> Result<(), WriteFailure> {
     for analyser in graph_results {
+        yield_point().await;
         let payload_json = serde_json::to_string(analyser).map_err(|err| {
             WriteFailure::Permanent(StoreError::Database(format!(
                 "failed to serialise graph_results: {err}"

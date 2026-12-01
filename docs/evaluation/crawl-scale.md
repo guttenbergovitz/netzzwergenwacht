@@ -58,12 +58,18 @@ Each finding has its own bead; none is fixed by this measurement.
    run, and a warm run appends another copy (320 MiB after the second 5,100-page run). The cached
    page JSON is about 38 KiB per page, two thirds of it check statuses. Peak memory is about
    300 KiB per page.
-3. **The audit deadline does not bound persistence tightly** (`netzzwergenwacht-k86`). With a
+3. **The audit deadline did not bound persistence tightly** (`netzzwergenwacht-k86`, fixed). With a
    5 s budget the 10,000-page run took 7.5 s, and with 1 s the 1,000-page run took 1.5 s. The
    deadline fires only when the write yields, and it rarely does. The evidence is then correctly
    reported as not stored and acceptance as `error`, so no partial result is presented as
-   complete, but the wall-clock bound is not met. This corrects the earlier claim that
-   persistence is bounded by the audit deadline.
+   complete, but the wall-clock bound was not met. This corrected the earlier claim that
+   persistence was bounded by the audit deadline. The store now yields between rows: with the
+   same 5 s budget (measured under heavy unrelated machine load, load average 27 to 43)
+   persistence stopped 0.004 to 0.64 s after the deadline instead of 2.3 s, and the 1,000-page
+   run with a 1 s budget ended at 1.07 to 1.11 s instead of 1.48 s. Under that load the crawl's
+   own post-acquisition analysis once ran 0.5 s past the deadline; that CPU work is not yet
+   interruptible. A regression test (`large_persistence_stops_near_the_deadline`) fails without
+   the yield points: a 4,000-page write ran 40 s against a 50 ms deadline in a debug build.
 4. **Warm scans reuse at most 256 cached pages** (`netzzwergenwacht-94y`). The cache query is
    limited to 256 rows, without ordering, so on the 1,000-page site only 255 pages revalidated
    and the warm run was no faster than the cold one.

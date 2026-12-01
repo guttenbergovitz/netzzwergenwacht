@@ -574,3 +574,92 @@ async fn observed_check_reports_collectors_and_analysis_through_events() {
         "an instrument that was not requested must not appear to run"
     );
 }
+
+/// A large write must stop close to the audit deadline instead of running to completion: the
+/// store answers in-process, so without explicit yield points the deadline timer never runs.
+#[tokio::test]
+async fn large_persistence_stops_near_the_deadline() {
+    use crate::discovery::{PageCrawlStatus, PageDiagnostics, PageFinding, PageType};
+    use crate::domain::{
+        Confidence, EvidenceRef, EvidenceSource, FindingFingerprint, RuleId, Severity,
+    };
+
+    let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+    let finding = |index: usize| PageFinding {
+        rule_id: RuleId::new("sec.headers.csp"),
+        dwarf_id: crate::brigade::DwarfId::Sicherheits,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!("Finding {index}"),
+        summary: "A synthetic finding with a summary long enough to cost something.".to_owned(),
+        remediation: Some("Remediate it.".to_owned()),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpHeaders,
+            "header=absent",
+        )],
+        fingerprint: FindingFingerprint(format!("{index:016x}")),
+    };
+    let page_diagnostics: Vec<PageDiagnostics> = (0..4000)
+        .map(|page| PageDiagnostics {
+            url: format!("https://example.org/p/{page}"),
+            http_status: Some(200),
+            page_type: PageType::Unknown,
+            status: PageCrawlStatus::Investigated,
+            checks_passed: 10,
+            checks_failed: 10,
+            checks_skipped: 0,
+            checks_unavailable: 0,
+            findings: (0..10).map(finding).collect(),
+            external_links: Vec::new(),
+        })
+        .collect();
+    let summary = CrawlSummary {
+        seed: target.clone(),
+        pages: Vec::new(),
+        systemic_issues: Vec::new(),
+        budget_exhausted: false,
+        graph_results: Vec::new(),
+        coverage: crate::discovery::CrawlCoverage::default(),
+        resources: Vec::new(),
+        page_resources: Vec::new(),
+        analysis_totals: Vec::new(),
+        page_diagnostics,
+        page_validators: Vec::new(),
+        recovery_errors: Vec::new(),
+    };
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-persist-deadline-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db_path = default_evidence_db_path(Some(&dir));
+    // Open once so the bounded call measures the write, not schema creation.
+    drop(EvidenceStore::open(&db_path).await.unwrap());
+
+    let budget = Duration::from_millis(50);
+    let started = std::time::Instant::now();
+    let outcome = persist_crawl_run(
+        &db_path,
+        "scan-deadline",
+        target.as_str(),
+        &summary,
+        1_700_000_000,
+        Some(tokio::time::Instant::now() + budget),
+    )
+    .await;
+    let elapsed = started.elapsed();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        matches!(outcome, Err(PersistError::TimedOut)),
+        "{outcome:?}"
+    );
+    assert!(
+        elapsed < budget + Duration::from_millis(250),
+        "persistence ran {elapsed:?} against a {budget:?} deadline"
+    );
+}

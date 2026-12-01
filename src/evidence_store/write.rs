@@ -108,6 +108,7 @@ impl EvidenceStore {
         record: CrawlRecord<'_>,
     ) -> Result<(), WriteFailure> {
         for page in &record.summary.pages {
+            super::yield_point().await;
             connection
                 .execute(
                     "INSERT INTO pages (run_id, url, depth, page_type, status)
@@ -128,6 +129,7 @@ impl EvidenceStore {
         insert_resources(connection, record.run_id, &record.summary.resources).await?;
 
         for issue in &record.summary.systemic_issues {
+            super::yield_point().await;
             connection
                 .execute(
                     "INSERT INTO systemic_issues
@@ -157,6 +159,7 @@ impl EvidenceStore {
         .await?;
 
         for edge in &record.summary.page_resources {
+            super::yield_point().await;
             connection
                 .execute(
                     "INSERT INTO page_resources (run_id, page_url, resource_url, kind)
@@ -191,6 +194,7 @@ impl EvidenceStore {
         pages: &[crate::discovery::PageDiagnostics],
     ) -> Result<(), WriteFailure> {
         for page in pages {
+            super::yield_point().await;
             for (finding_index, finding) in page.findings.iter().enumerate() {
                 connection
                     .execute(
@@ -248,6 +252,7 @@ impl EvidenceStore {
         totals: &[crate::discovery::DwarfAnalysisTotal],
     ) -> Result<(), WriteFailure> {
         for total in totals {
+            super::yield_point().await;
             connection
                 .execute(
                     "INSERT INTO dwarf_totals (run_id, dwarf, checks_evaluated, checks_passed,
@@ -279,6 +284,7 @@ async fn insert_resources(
     resources: &[crate::discovery::ResourceObservation],
 ) -> Result<(), WriteFailure> {
     for resource in resources {
+        super::yield_point().await;
         let signals_json = resource
             .content_signals
             .as_ref()
