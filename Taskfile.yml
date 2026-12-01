@@ -166,6 +166,12 @@ tasks:
     cmds:
       - cargo test --release --locked --test evidence_store_spike -- --ignored --nocapture --test-threads=1
 
+  bench:fixtures:
+    desc: Score nzw and pinned competitors on nine seeded fixtures, with time, CPU and RSS (REPS=5)
+    cmds:
+      - python3 scripts/benchmark/run.py --self-test
+      - python3 scripts/benchmark/run.py --reps {{.REPS | default "5"}}
+
   bench:crawler:
     desc: Measure crawl wall clock at concurrency 1 and 4 over a loopback fixture (release, ignored)
     cmds:

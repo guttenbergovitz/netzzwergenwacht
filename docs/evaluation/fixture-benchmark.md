@@ -1,0 +1,94 @@
+# Fixture benchmark: detection and resource cost
+
+Date: 2026-12-01. Delivers bead `netzzwergenwacht-31j`. The harness replaces the earlier
+single-fixture smoke script.
+
+## Method
+
+`scripts/benchmark/run.py` (Python standard library only) serves nine controlled fixture sites
+from a local server and runs every tool several times per scenario, each time in a fresh,
+isolated cache directory. Run it with `task bench:fixtures` (or `REPS=10 task bench:fixtures`).
+
+- **Fixtures and ground truth.** `scripts/benchmark/scenarios.json` defines each site page by
+  page. Pages are clean unless a flag seeds a defect, and `truth` lists exactly the seeded
+  defects. "Clean" means clean by every tool's own thresholds: titles are 30 to 60 characters,
+  descriptions 120 to 160, every page has `lang`, an H1 and image alternative text, and the 404
+  page is a well-formed page.
+- **Scoring.** `scripts/benchmark/classes.json` maps nine tool-neutral defect classes to the rules
+  each tool reports them with. The mapping is a human judgement checked against each tool's
+  output on these fixtures. It does not claim the rules are equivalent in general. SquirrelScan
+  entries name the individual check (`rule#check`), so a "title too short" warning is not read
+  as a missing title. A finding of a mapped rule counts as TP if seeded and FP otherwise; a
+  seeded defect without one counts as FN. Unmapped classes are not scored for that tool.
+- **Resource metrics.** Each run executes in its own measuring interpreter, which records wall
+  time, user and system CPU time and peak RSS. Peak RSS is that of the largest single process of
+  the run (for a rendered nzw scan, usually the browser), not a sum. The fixture server counts
+  requests, conditional requests, `304` responses and body bytes.
+- **Honesty rules.** A run that times out (180 s) or produces no parsable output is a failed run,
+  never a result. A tool that is missing or differs from the version pinned in
+  `scripts/benchmark/tools.json` is reported as unverified. A scenario a tool cannot run as
+  specified is reported as unverified for that tool, not as zero findings. Each scenario records
+  whether the score was identical across repetitions.
+- **Raw artefacts.** Every run's command, metrics, stdout, stderr and output file are kept under
+  `target/benchmark/<timestamp>/raw/`, next to `results.json` and `summary.md`.
+- **Self-check.** `python3 scripts/benchmark/run.py --self-test` fails if scoring stops
+  separating TP, FP and FN.
+
+## Scenarios
+
+| Scenario | Seeded defects |
+| --- | --- |
+| `clean` | none (false-positive control) |
+| `seo_metadata` | missing title, missing meta description, missing H1, each on its own page |
+| `accessibility` | image without alternative text, document without `lang` |
+| `broken_links` | internal link to a `404` page |
+| `exposed_secret` | live-looking API key in markup |
+| `redirect_chain` | internal link through two `301` redirects |
+| `duplicate_titles` | two pages sharing a title |
+| `spa_rendered_link` | missing H1 on a page reachable only through a script-inserted link |
+| `warm_revalidation` | the `seo_metadata` site scanned twice with the cache kept |
+
+## Results
+
+macOS 27.0.1 on arm64 with 8 CPUs, 5 repetitions per scenario. nzw `0.2.0-alpha.1` built from
+the checkout (release), crawling `--strategy http` (`rendered` for the SPA scenario). SquirrelScan
+`0.0.191`, run `--offline --http --no-publish`. Both with at most 20 pages and depth 3. Every run
+succeeded and every score was identical across repetitions.
+
+| Tool | TP | FP | FN | Precision | Recall | Scenarios scored |
+| --- | --- | --- | --- | --- | --- | --- |
+| nzw | 13 | 0 | 0 | 1.00 | 1.00 | 9 of 9 |
+| SquirrelScan | 12 | 0 | 0 | 1.00 | 1.00 | 8 of 9 (SPA unverified: its rendering runs only in its cloud service) |
+
+| Tool | Cold wall time, median | Cold CPU time | Peak RSS | Requests per cold scan |
+| --- | --- | --- | --- | --- |
+| nzw, HTTP scenarios | 0.05 to 0.09 s | 0.03 to 0.04 s | 26 MiB | 11 to 13 |
+| nzw, rendered SPA | 3.9 s | 2.7 s | 201 MiB | 16 |
+| SquirrelScan | 0.71 to 1.17 s | 0.93 to 1.37 s | 182 to 203 MiB | 31 to 37 |
+
+Warm revalidation: nzw received three `304` responses (one per child page) and made 13 requests
+in both runs. SquirrelScan received five `304` responses, made 36 requests, and its warm run was
+faster than its cold run (0.56 s against 0.76 s).
+
+## What these results do and do not show
+
+- Both tools detect every seeded defect in the scenarios they ran, without false positives. The
+  fixtures are therefore too easy to separate the tools on detection; harder fixtures (near
+  thresholds, mixed signals, larger sites) are needed before any accuracy comparison.
+- The workloads differ. SquirrelScan evaluates about 259 rules and probes more paths on the
+  audited site (31 to 37 requests against nzw's 11 to 13). The time and memory figures measure
+  each tool doing its own job on these sites. They are not a like-for-like speed comparison and
+  must not be quoted as one.
+- These are tiny loopback sites on one machine. They say nothing about behaviour on real
+  applications, at scale, or over a network.
+- SiteOne Crawler, named in earlier research, was not installed and is not part of this run.
+
+## Findings that changed the product
+
+- `nzw scan --no-auto-instruments --strategy rendered` silently crawled HTTP-only, so the SPA
+  scenario first scored a false negative. An explicit `--strategy` now always applies.
+- With a minimal 404 page, nzw reported a missing title, description and `lang` on the error
+  response itself. The fixture now serves a well-formed 404 page. Whether page metadata rules
+  should run on error responses is tracked separately.
+- The first harness counted only failed SquirrelScan checks and missed its warnings, which
+  understated its recall. Warnings now count, mapped per check.

@@ -1,0 +1,91 @@
+{
+  "note": "Tool-neutral defect classes and the rules each tool reports them with. The mapping is a human judgement from rule documentation and from running each tool on the fixtures; it is not a claim that the rules are equivalent in general. A class a tool has no entry for is not scored for that tool. Scope 'page' scores (class, page) pairs; scope 'site' scores the presence of the class once per scenario. Squirrel entries use 'rule#check' so that, for example, a 'title too short' warning is not read as a missing title; a bare rule id matches any of its checks.",
+  "classes": {
+    "missing_title": {
+      "scope": "page",
+      "nzw": [
+        "a11y.doc.title_presence"
+      ],
+      "squirrel": [
+        "core/meta-title#meta-title",
+        "core/meta-title#document-title"
+      ]
+    },
+    "missing_meta_description": {
+      "scope": "page",
+      "nzw": [
+        "such.meta.description"
+      ],
+      "squirrel": [
+        "core/meta-description#meta-description"
+      ]
+    },
+    "missing_h1": {
+      "scope": "page",
+      "nzw": [
+        "such.meta.h1"
+      ],
+      "squirrel": [
+        "core/h1#h1"
+      ]
+    },
+    "image_missing_alt": {
+      "scope": "page",
+      "nzw": [
+        "a11y.images.alt"
+      ],
+      "squirrel": [
+        "images/alt-text#alt-text-missing"
+      ]
+    },
+    "missing_lang": {
+      "scope": "page",
+      "nzw": [
+        "a11y.doc.lang"
+      ],
+      "squirrel": [
+        "a11y/html-lang-valid#html-has-lang",
+        "i18n/lang-attribute#lang-attribute"
+      ]
+    },
+    "exposed_secret": {
+      "scope": "page",
+      "nzw": [
+        "sec.dom.exposed_secrets"
+      ],
+      "squirrel": [
+        "security/leaked-secrets"
+      ]
+    },
+    "broken_internal_link": {
+      "scope": "site",
+      "nzw": [
+        "graph.links.broken_internal"
+      ],
+      "squirrel": [
+        "links/broken-links#broken-links"
+      ]
+    },
+    "internal_redirect_chain": {
+      "scope": "site",
+      "nzw": [
+        "graph.links.to_redirects",
+        "graph.links.excessive_internal_redirects"
+      ],
+      "squirrel": [
+        "crawl/redirect-chain#redirect-chain",
+        "links/redirect-chains#links-to-redirect"
+      ]
+    },
+    "duplicate_title": {
+      "scope": "site",
+      "nzw": [
+        "graph.content.duplicate_metadata"
+      ],
+      "squirrel": [
+        "content/duplicate-title#duplicate-title",
+        "core/title-unique#title-unique"
+      ]
+    }
+  }
+}

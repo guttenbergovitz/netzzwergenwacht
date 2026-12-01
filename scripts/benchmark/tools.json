@@ -1,0 +1,4 @@
+{
+  "note": "Pinned competitor versions. A tool whose reported version differs is still run, but its results are marked unverified. nzw is always the binary built from the current checkout; its version and commit are recorded.",
+  "squirrel": {"version": "0.0.191", "command": "squirrel"}
+}

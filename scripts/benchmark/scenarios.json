@@ -1,0 +1,109 @@
+{
+  "note": "Nine controlled fixtures. Each page is clean unless its flags seed a defect; 'truth' lists exactly the seeded defects. Page flags: no_title, no_description, no_h1, no_lang, img_no_alt, secret, title (override), links (paths linked from the page). Route kinds: page, missing (404), redirect (301 to 'to'), spa (static shell whose links are inserted by script).",
+  "scenarios": [
+    {
+      "name": "clean",
+      "purpose": "False-positive control: no seeded defect.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/about", "/contact"]},
+        "/about": {"kind": "page"},
+        "/contact": {"kind": "page"}
+      },
+      "truth": []
+    },
+    {
+      "name": "seo_metadata",
+      "purpose": "Missing title, meta description and H1 on separate pages.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/a", "/b", "/c"]},
+        "/a": {"kind": "page", "no_title": true},
+        "/b": {"kind": "page", "no_description": true},
+        "/c": {"kind": "page", "no_h1": true}
+      },
+      "truth": [
+        {"class": "missing_title", "page": "/a"},
+        {"class": "missing_meta_description", "page": "/b"},
+        {"class": "missing_h1", "page": "/c"}
+      ]
+    },
+    {
+      "name": "accessibility",
+      "purpose": "Image without alternative text and document without lang.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/a", "/b"]},
+        "/a": {"kind": "page", "img_no_alt": true},
+        "/b": {"kind": "page", "no_lang": true}
+      },
+      "truth": [
+        {"class": "image_missing_alt", "page": "/a"},
+        {"class": "missing_lang", "page": "/b"}
+      ]
+    },
+    {
+      "name": "broken_links",
+      "purpose": "An internal link to a page that answers 404.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/about", "/gone"]},
+        "/about": {"kind": "page"},
+        "/gone": {"kind": "missing"}
+      },
+      "truth": [{"class": "broken_internal_link"}]
+    },
+    {
+      "name": "exposed_secret",
+      "purpose": "A live-looking API key in page markup.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/a"]},
+        "/a": {"kind": "page", "secret": true}
+      },
+      "truth": [{"class": "exposed_secret", "page": "/a"}]
+    },
+    {
+      "name": "redirect_chain",
+      "purpose": "An internal link through two redirects.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/old"]},
+        "/old": {"kind": "redirect", "to": "/older"},
+        "/older": {"kind": "redirect", "to": "/new"},
+        "/new": {"kind": "page"}
+      },
+      "truth": [{"class": "internal_redirect_chain"}]
+    },
+    {
+      "name": "duplicate_titles",
+      "purpose": "Two pages sharing one title.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/a", "/b"]},
+        "/a": {"kind": "page", "title": "Example Store Shared Product Overview"},
+        "/b": {"kind": "page", "title": "Example Store Shared Product Overview"}
+      },
+      "truth": [{"class": "duplicate_title"}]
+    },
+    {
+      "name": "spa_rendered_link",
+      "purpose": "A defect only reachable through a link inserted by script; needs rendering.",
+      "requires_rendering": true,
+      "routes": {
+        "/": {"kind": "spa", "links": ["/deep"]},
+        "/deep": {"kind": "page", "no_h1": true}
+      },
+      "truth": [{"class": "missing_h1", "page": "/deep"}]
+    },
+    {
+      "name": "warm_revalidation",
+      "purpose": "The seo_metadata site scanned twice with a kept cache; the warm run must keep the diagnosis and may save transfers.",
+      "warm": true,
+      "routes": {
+        "/": {"kind": "page", "links": ["/a", "/b", "/c"]},
+        "/a": {"kind": "page", "no_title": true},
+        "/b": {"kind": "page", "no_description": true},
+        "/c": {"kind": "page", "no_h1": true}
+      },
+      "truth": [
+        {"class": "missing_title", "page": "/a"},
+        {"class": "missing_meta_description", "page": "/b"},
+        {"class": "missing_h1", "page": "/c"}
+      ]
+    }
+  ]
+}
