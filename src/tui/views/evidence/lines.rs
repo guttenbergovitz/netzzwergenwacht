@@ -496,9 +496,9 @@ pub(super) fn build_security_and_privacy_lines(
             c.http_only,
             c.same_site,
             c.third_party
-                .map_or("unobserved".to_owned(), |v| v.to_string()),
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string()),
             c.observed_before_consent
-                .map_or("unobserved".to_owned(), |v| v.to_string())
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string())
         )));
     }
     for tp in third_party.origins.iter().take(5) {
@@ -540,14 +540,14 @@ pub(super) fn build_performance_and_media_lines(
         out.push(Line::from(format!(
             " CLSTotal={} ({} shift regions) | Render-blocking head: {} scripts, {} stylesheets | deferred/async: {} | confirmed bytes: {}",
             attr.total_cls_milli
-                .map_or("unobserved".to_owned(), |v| format!("{v}‰")),
+                .map_or_else(|| "unobserved".to_owned(), |v| format!("{v}‰")),
             attr.cls_shift_regions.len(),
             attr.render_blocking_chain.blocking_head_scripts,
             attr.render_blocking_chain.blocking_head_stylesheets,
             attr.render_blocking_chain.deferred_or_async_script_count,
             attr.render_blocking_chain
                 .confirmed_blocking_transfer_bytes
-                .map_or("unobserved".to_owned(), |v| v.to_string())
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string())
         )));
     }
     out.push(Line::from(""));
@@ -770,20 +770,20 @@ pub(super) fn build_performance_evidence_lines(
         lines.push(Line::from(format!(
             " LCP: {} ms | CLS (milli, max window): {} | TTFB: {} ms",
             perf.lcp_ms
-                .map_or("unobserved".to_owned(), |v| v.to_string()),
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string()),
             perf.cls_thousandths
-                .map_or("unobserved".to_owned(), |v| v.to_string()),
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string()),
             perf.ttfb_ms
-                .map_or("unobserved".to_owned(), |v| v.to_string())
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string())
         )));
         lines.push(Line::from(format!(
             " Long tasks: {} (total {} ms, max {} ms)",
             perf.long_task_count
-                .map_or("unobserved".to_owned(), |v| v.to_string()),
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string()),
             perf.long_task_total_ms
-                .map_or("unobserved".to_owned(), |v| v.to_string()),
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string()),
             perf.max_long_task_ms
-                .map_or("unobserved".to_owned(), |v| v.to_string())
+                .map_or_else(|| "unobserved".to_owned(), |v| v.to_string())
         )));
         let inp_summary = if !perf.event_timing_observer_installed {
             "INP: observer not installed".to_owned()
@@ -809,13 +809,12 @@ pub(super) fn build_performance_evidence_lines(
         };
         lines.push(Line::from(format!(
             " {loaf_summary} | JS heap: {} | DOM delta: {}",
-            perf.js_heap_used_bytes
-                .map_or("unobserved".to_owned(), |b| format!(
-                    "{} MiB",
-                    b / (1024 * 1024)
-                )),
+            perf.js_heap_used_bytes.map_or_else(
+                || "unobserved".to_owned(),
+                |b| format!("{} MiB", b / (1024 * 1024))
+            ),
             perf.dom_node_delta
-                .map_or("unobserved".to_owned(), |d| format!("{d:+}")),
+                .map_or_else(|| "unobserved".to_owned(), |d| format!("{d:+}")),
         )));
     }
     if let Some(ref cpu) = browser.cpu_profile {

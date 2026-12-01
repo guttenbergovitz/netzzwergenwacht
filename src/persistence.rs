@@ -609,7 +609,7 @@ mod tests {
         };
 
         let baseline = CrawlSummary {
-            seed: seed.clone(),
+            seed,
             coverage: CrawlCoverage {
                 discovered_urls: 3,
                 fetched_urls: 3,

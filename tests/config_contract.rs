@@ -253,7 +253,7 @@ fn discovery_prefers_explicit_then_environment_then_working_then_user() {
 
     let discovery = ConfigDiscovery {
         explicit: None,
-        ..discovery.clone()
+        ..discovery
     };
     let loaded = discovery.resolve().expect("environment file wins next");
     assert_eq!(loaded.source, ConfigSource::EnvironmentFile(environment));

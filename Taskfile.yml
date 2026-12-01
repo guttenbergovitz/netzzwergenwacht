@@ -194,6 +194,16 @@ tasks:
     cmds:
       - cargo deny check
 
+  nextest:
+    desc: Run the test suite with cargo-nextest (isolated processes; needs `cargo install cargo-nextest --locked`)
+    cmds:
+      - cargo nextest run --all-targets --locked
+
+  machete:
+    desc: Find unused dependencies (required when Cargo.toml changes; needs `cargo install cargo-machete --locked`)
+    cmds:
+      - cargo machete
+
   check:
     desc: Run the full CI quality gate (format, clippy, rustdoc, and tests)
     deps:

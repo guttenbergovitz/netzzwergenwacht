@@ -784,7 +784,7 @@ pub(super) fn check_runtime_heap_and_dom(
             summary: format!(
                 "Observed JS heap {} bytes and DOM node delta {dom_delta:+} after DOMContentLoaded.",
                 perf.js_heap_used_bytes
-                    .map_or("unobserved".to_owned(), |b| b.to_string())
+                    .map_or_else(|| "unobserved".to_owned(), |b| b.to_string())
             ),
             evidence_refs: vec![EvidenceRef::new(
                 EvidenceSource::BrowserRuntime,

@@ -39,7 +39,7 @@ fn a_crawl_exposes_per_page_findings_and_target_observations() {
         crawl_summary: Some(CrawlSummary {
             seed: target.clone(),
             pages: vec![DiscoveredPage {
-                url: target.clone(),
+                url: target,
                 page_type: PageType::Article,
                 depth: 0,
                 status: PageCrawlStatus::Investigated,

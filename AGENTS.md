@@ -19,8 +19,8 @@ NetzZwergenWacht is an **evidence-driven external web quality and reliability au
 ## 3. Spec-Driven Workflow and Repository Hygiene
 
 - Temporary working specifications, design scratchpads, and agent plans must live exclusively under `.specs/` (which is gitignored). Never scatter temporary markdown plans, notes, or checklists across the repository.
-- Canonical project skills live under `.agents/skills/` (`nzw-feature-slice`, `nzw-architecture-review`, `nzw-security-audit`). Use them when implementing features, reviewing changes, or auditing security boundaries.
-- `.agents/` is the single source of truth for agent configuration. Tool-specific directories (`.claude/`, `.codex/`, `.cursor/`, `.pi/`, `.serena/`) are local-only and gitignored; do not commit them.
+- Canonical project skills live under `.agents/skills/` (`nzw-feature-slice`, `nzw-architecture-review`, `nzw-security-audit`, `nzw-rust-idioms`). Use them when implementing features, reviewing changes, or auditing security boundaries.
+- `.agents/` is the single source of truth for agent configuration. Tool-specific directories (`.claude/`, `.codex/`, `.cursor/`, `.kiro/`, `.pi/`, `.serena/`) are local-only and gitignored; do not commit them.
 - Durable architectural decisions belong in `docs/adr/` following `docs/adr/README.md`.
 - Work in small, verifiable steps. Do not introduce speculative abstractions, unused traits, or unrequested dependencies.
 
@@ -39,8 +39,10 @@ Follow `docs/conventions.md` strictly:
    - Prefer explicit algebraic types (`enum`, newtypes, `Result`) over generic JSON maps or stringly-typed contracts.
 4. **No Arbitrary `.unwrap()` or `.expect()`**:
    - Denied in production code (`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`). Propagate errors explicitly with `Result` and `?`.
-5. **No Gratuitous `.clone()`**:
-   - Design ownership, borrowing, and lifetimes cleanly.
+5. **Idiomatic Ownership, No Needless Heap**:
+   - Never use `.clone()` to appease the borrow checker. Fix the design instead: borrow, restructure, consume `self`, or share with `Arc::clone(&x)`. Clone only at a real ownership boundary.
+   - Do not allocate on the heap at runtime without need: prefer `&str`, slices, iterators, `Cow`, enums and `&'static str` over `String`, `Vec`, `Box<dyn _>`. Use `map_or_else` for allocating fallbacks.
+   - See `.agents/skills/nzw-rust-idioms/SKILL.md`. `redundant_clone`, `clone_on_ref_ptr`, `rc_buffer` and `str_to_string` are enforced by lint.
 6. **Resource Governance**:
    - All network, browser, subprocess, and LLM operations must honour explicit `ExecutionBudget` bounds (concurrency, timeouts, payload caps, cancellation).
 7. **Honest Claims**:
@@ -55,8 +57,16 @@ Run before every commit (or via `task check`):
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
-cargo test --all-targets --locked
+cargo test --all-targets --locked   # or: task nextest
 ```
+
+When `Cargo.toml` or `Cargo.lock` change, also run `task deny` and `task machete`.
+
+## 5a. Agent Tooling
+
+- **Serena** (LSP symbol navigation and edits for Rust via `rust-analyzer`): prefer its symbol tools (`find_symbol`, `find_referencing_symbols`) over grepping whole files. Project config is `.serena/project.yml`; memories stay local.
+- **rtk**: prefix shell commands to keep output compact.
+- **caveman** and **ponytail** (global skills in `~/.agents/skills`): use caveman for terse replies when asked. Ponytail's "minimum code" never overrides the standards in section 4.
 
 Prefer `rtk` (Rust Token Killer) as a command prefix (for example `rtk cargo test ...`, `rtk git status`) whenever available in the shell to keep command output compact.
 

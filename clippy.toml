@@ -1,3 +1,6 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "Use tokio::time::sleep in async code so worker threads are not blocked." },
+]

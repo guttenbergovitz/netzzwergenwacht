@@ -408,7 +408,7 @@ mod tests {
         let mut store = SessionCredentialStore::new();
         let scope = CredentialScope::new(ProviderKind::OpenAi, None);
         store.insert(
-            scope.clone(),
+            scope,
             SessionSecret::new("canary-secret-value").expect("non-empty secret"),
         );
 

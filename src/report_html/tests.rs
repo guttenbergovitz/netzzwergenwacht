@@ -18,7 +18,7 @@ fn audit_html_escapes_hostile_strings_and_includes_verdict_and_findings() {
     let body_html =
         "<html><head><title><script>alert(1)</script></title></head><body>Hi</body></html>";
     let snapshot = EvidenceSnapshot {
-        target: target.clone(),
+        target,
         captured_at_unix_secs: 1_700_000_000,
         http: CollectorOutcome::Captured {
             data: HttpEvidence {

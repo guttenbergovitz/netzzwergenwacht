@@ -348,6 +348,11 @@ fn acquire_catalog_lock(dir: &Path) -> Result<CatalogLockGuard, PersistenceError
             let _ = fs::remove_file(&lock_path);
             continue;
         }
+        // Synchronous lock spin of at most a few hundred milliseconds in blocking code.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "synchronous file lock, not async code"
+        )]
         thread::sleep(Duration::from_millis(10));
     }
     let _ = fs::remove_file(&lock_path);
