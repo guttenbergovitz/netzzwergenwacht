@@ -234,6 +234,12 @@ def path_of(url: str, base: str) -> str:
     return rest or "/"
 
 
+def require(condition: bool, message: str) -> None:
+    """Output that does not match the expected schema fails the run; it is never scored."""
+    if not condition:
+        raise ValueError(message)
+
+
 class Tool:
     name = ""
     version = ""
@@ -275,6 +281,16 @@ class Nzw(Tool):
 
     def rules_by_page(self, output: bytes, base: str) -> set[tuple[str, str | None]]:
         report = json.loads(output)
+        require(isinstance(report.get("run_id"), str), "nzw report has no run_id")
+        coverage = report.get("coverage")
+        require(isinstance(coverage, dict) and isinstance(coverage.get("analysed_urls"), int),
+                "nzw report has no coverage.analysed_urls")
+        require(coverage["analysed_urls"] >= 1, "nzw analysed no page")
+        require(isinstance(report.get("page_diagnostics"), list), "nzw report has no page list")
+        require(isinstance(report.get("graph_results", []), list), "nzw graph_results not a list")
+        for page in report["page_diagnostics"]:
+            require(isinstance(page.get("url"), str) and isinstance(page.get("findings"), list),
+                    "nzw page entry lacks url or findings")
         found: set[tuple[str, str | None]] = set()
         for page in report.get("page_diagnostics", []):
             for finding in page.get("findings", []):
@@ -289,6 +305,7 @@ class Squirrel(Tool):
     name = "squirrel"
 
     def __init__(self, pinned: dict) -> None:
+        self.schema_version = pinned["schema_version"]
         self.binary = shutil.which(pinned["command"])
         if not self.binary:
             self.unverified_reason = "binary not found on PATH"
@@ -321,6 +338,17 @@ class Squirrel(Tool):
 
     def rules_by_page(self, output: bytes, base: str) -> set[tuple[str, str | None]]:
         report = json.loads(output)
+        meta = report.get("meta")
+        require(isinstance(meta, dict), "squirrel report has no meta")
+        require(meta.get("schemaVersion") == self.schema_version,
+                f"squirrel schema {meta.get('schemaVersion')} differs from pinned "
+                f"{self.schema_version}")
+        require(isinstance(meta.get("totalPages"), int) and meta["totalPages"] >= 1,
+                "squirrel audited no page")
+        require(isinstance(report.get("issues"), list), "squirrel report has no issue list")
+        for issue in report["issues"]:
+            require(isinstance(issue.get("ruleId"), str) and isinstance(issue.get("checks"), list),
+                    "squirrel issue lacks ruleId or checks")
         found: set[tuple[str, str | None]] = set()
         for issue in report.get("issues", []):
             for check in issue.get("checks", []):

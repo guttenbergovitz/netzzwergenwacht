@@ -24,8 +24,10 @@ isolated cache directory. Run it with `task bench:fixtures` (or `REPS=10 task be
   time, user and system CPU time and peak RSS. Peak RSS is that of the largest single process of
   the run (for a rendered nzw scan, usually the browser), not a sum. The fixture server counts
   requests, conditional requests, `304` responses and body bytes.
-- **Honesty rules.** A run that times out (180 s) or produces no parsable output is a failed run,
-  never a result. A tool that is missing or differs from the version pinned in
+- **Honesty rules.** A run that times out (180 s), produces no parsable output, or whose output
+  fails the schema check is a failed run, never a result. The schema check requires the fields the
+  scorer reads and at least one analysed page; for SquirrelScan it also requires the report schema
+  version pinned in `tools.json` (1.30). A tool that is missing or differs from the version pinned in
   `scripts/benchmark/tools.json` is reported as unverified. A scenario a tool cannot run as
   specified is reported as unverified for that tool, not as zero findings. Each scenario records
   whether the score was identical across repetitions.

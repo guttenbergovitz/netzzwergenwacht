@@ -1,4 +1,8 @@
 {
-  "note": "Pinned competitor versions. A tool whose reported version differs is still run, but its results are marked unverified. nzw is always the binary built from the current checkout; its version and commit are recorded.",
-  "squirrel": {"version": "0.0.191", "command": "squirrel"}
+  "note": "Pinned competitor versions. A tool whose reported version differs is still run, but its results are marked unverified. nzw is always the binary built from the current checkout; its version and commit are recorded. schema_version is the report schema the parser was written against; any other value fails the run instead of being parsed by guesswork.",
+  "squirrel": {
+    "version": "0.0.191",
+    "command": "squirrel",
+    "schema_version": "1.30"
+  }
 }
