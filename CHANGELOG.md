@@ -12,6 +12,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+## [0.3.0-alpha.1] - 2026-12-01
+
 ### Breaking Changes
 
 - `check`, `patrol` and `investigate` now fail with exit code 2 when their evidence cannot be written to the evidence store, as `scan` already did. The JSON reports (`AuditReport`, `PatrolReport`, `InvestigationReport`) carry the reason in a new optional `store_error` field, and the `check` policy gate lists it as a violation. Previously the failure was silently ignored.
@@ -43,6 +45,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Clippy now warns on `redundant_clone`, `rc_buffer`, `str_to_string` and `or_fun_call`, and the toolchain adds `rust-src`. Four redundant clones and thirteen eager `"unobserved".to_owned()` fallbacks were removed. `std::thread::sleep` is a disallowed method.
+- Agent tooling: new `nzw-rust-idioms` skill, Serena wiring, and `task nextest` and `task machete`.
 - A crawl no longer keeps each page's HTML body after analysing it, neither in memory nor in the warm-scan cache; only the analysis results were ever read back. On 2,000 loopback pages of about 50 KiB each, the evidence store shrank from 208 MiB to 108 MiB and peak memory from about 1.1 GiB to about 0.6 GiB.
 - Writing a scan to the evidence store prepares each insert once per run instead of compiling the SQL for every row. On a 4,000-page loopback scan this cut persistence time by about 25 percent and process CPU time by about 18 percent (three runs each, see `docs/evaluation/crawl-scale.md`).
 

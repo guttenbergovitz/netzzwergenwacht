@@ -82,6 +82,18 @@ NetzZwergenWacht uses **Git Flow** with **Semantic Versioning (`MAJOR.MINOR.PATC
 - `feature/<short-name>` — branched from `develop` (or `rewrite/rust` during the rewrite), merged back into its parent.
 - `release/<version>` / `hotfix/<short-name>` — release preparation and urgent fixes.
 
+### Cutting a release
+
+While the major version is `0`, a breaking change bumps `MINOR` and a compatible change bumps `PATCH`. `develop` carries the next version with an `-alpha.N` or `-beta.N` suffix in `Cargo.toml`.
+
+1. `git flow release start <version>` from `develop`.
+2. Set `version` in `Cargo.toml`, refresh `Cargo.lock`, and turn `[Unreleased]` in `CHANGELOG.md` into `[<version>] - <date>`, followed by a fresh empty `[Unreleased]`.
+3. Run `task check:all`, `task deny` and `task machete`.
+4. Finish the release, then tag `v<version>` on `main`. The `release.yml` workflow builds binaries for `v*` tags.
+5. Merge back into `develop` and raise the next pre-release version.
+
+Pre-release tags such as `v0.3.0-alpha.1` are published as pre-releases.
+
 ## Commit messages (Conventional Commits)
 
 All commits must follow [Conventional Commits](https://www.conventionalcommits.org/):
