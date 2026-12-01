@@ -93,3 +93,15 @@ Phase II transitions NetzZwergenWacht from an evidence-rich diagnostic prototype
 - **P1 — Genuine black-box QA**: Controlled interaction engine, functional assertions, user journey testing, Application Quality Profiles, persistent finding lifecycle, visual regression, cross-run evidence comparison, and extended runtime/accessibility analysis.
 - **P2 — Diagnostic depth**: Repeated performance distributions, multi-state privacy/consent scenarios, advanced multilingual assessment, cross-browser assessment, systemic defect clustering, and dependency failure attribution.
 - **P3 — Continuous technical assurance**: Release-aware baselines, scheduled execution, portfolio-level assessment, synthetic monitoring, regression alerts, longitudinal quality trends, and exportable evidence packages.
+
+## Phase III: Dioxus Business Workbench
+
+A business-facing interface over the same diagnostic authority as the CLI, Ratatui and MCP. Ratatui stays the engineer's workbench. Decisions: [ADR 0041](adr/0041-dioxus-business-workbench-and-single-diagnostic-authority.md), [ADR 0042](adr/0042-desktop-first-application-service-boundary.md), [ADR 0043](adr/0043-managed-diagnostic-runtime.md), [ADR 0044](adr/0044-workbench-visual-language.md) (Geist Mono, Guttenbergovitz light and dark, square corners). Tracked in Beads under the epic labelled `workbench`. Engine hardening (`wi8`, `9th`, `1mo`) runs in parallel and is not a prerequisite.
+
+- **Milestone 0 — Foundations**: Dioxus 0.7 spike, shared run lifecycle with cooperative cancellation, presentation contract inventory, cross-interface equivalence harness, minimal workspace boundary.
+- **Milestone 1 — Business demonstration (desktop)**: shell, product overview, audit configuration, live execution and cancellation, quality domains, findings explorer, evidence inspection, history selection. Real engine only; fixtures are labelled.
+- **Milestone 2 — Investigation Workbench**: agent investigation UI, evidence navigation, hypotheses, targeted follow-ups, regression comparison.
+- **Milestone 3 — Managed desktop distribution**: instrument dependency audit, Runtime Manager, packaging, update documentation.
+- **Milestone 4 — Web deployment**: remote application service, Axum API, job lifecycle, streaming, authentication, isolation, central store, portfolio overview.
+
+A working GUI is not production acceptance. Each milestone records its known limitations.

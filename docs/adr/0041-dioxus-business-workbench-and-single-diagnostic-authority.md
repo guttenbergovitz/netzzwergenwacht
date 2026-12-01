@@ -1,0 +1,33 @@
+# 0041. Dioxus Business Workbench and a single diagnostic authority
+
+## Status
+
+Proposed
+
+## Context
+
+The engine now has shared orchestration (`orchestration::execute_scan_observed`, `execute_check_observed`, ADR 0037), a bounded diagnostic event model (ADR 0011), a durable evidence store (ADR 0033, 0039) and cold/warm scan equivalence. Stakeholder feedback justifies a graphical interface for product managers, owners, technical leadership and QA, in addition to the engineer-facing Ratatui workbench (ADR 0010 to 0015). Engine hardening is still open (`netzzwergenwacht-wi8`, `-9th`, `-1mo`).
+
+Inspection of `develop` shows what a second graphical client would inherit:
+
+- CLI, Ratatui and MCP already call the same `execute_*` functions. The surrounding run lifecycle is not shared: persistence calls (`persist_*_run`), stage ordering and failure mapping are repeated in `src/cli/*`, `src/tui/runtime.rs` and `src/mcp.rs`.
+- Orchestration has a deadline but no cancellation input. The Ratatui runtime implements cancellation itself (a `watch` flag plus `JoinHandle::abort` and a settle deadline in `src/tui/runtime.rs`).
+- Verdict types exist outside the presentation layer (`analysis::assessment::DomainVerdict`, `QualityAssessment`, `config::evaluate_policy`, `investigation::ReleaseReadinessAssessment`). `DomainVerdict` has no "execution error" state.
+- `EvidenceStore` already exposes typed reads (`runs`, `coverage`, `findings`, `pages`, `resources`, `systemic_issues`).
+
+## Decision
+
+1. Dioxus is a second presentation client, not a second engine. There is one diagnostic authority. Identical evidence and configuration must give identical findings, verdicts and readiness in the CLI, Ratatui, MCP and Dioxus. A cross-interface equivalence test enforces this.
+2. The GUI may configure, launch, cancel, observe, filter, sort and display. It must not collect, crawl, compute severity, readiness, regressions or scores, or turn missing evidence into a pass.
+3. Shared use-case code moves into library modules before the GUI depends on it: a run lifecycle that owns execution, persistence, cancellation and failure mapping, consumed by CLI, Ratatui, MCP and Dioxus. Cooperative cancellation becomes part of that contract.
+4. Presentation models are introduced only where an existing domain type cannot be displayed directly. They are derived views over domain results and never hold independent verdict logic. Candidate names from the brief (`ProductOverview`, `ReleaseReadiness`, `AuditComparison` and so on) are inventoried against existing types first.
+5. The verdict vocabulary shown to users is Passed, Failed, Insufficient evidence, Not evaluated and Execution error, and it comes from the engine. Missing evidence never yields a positive verdict. No 0 to 100 quality score is introduced without an empirically justified measurement model (ADR 0016).
+6. Agent conclusions are visually and structurally distinct from deterministic findings and carry evidence references.
+7. A functioning GUI is not production acceptance. Known limitations are documented per milestone.
+
+## Consequences
+
+- Engine hardening and GUI work proceed in parallel. The GUI does not wait for persistence or calibration work, and it makes no readiness claims on its behalf.
+- The first slices are refactors of existing code (shared run lifecycle, cancellation) with characterisation tests, not new UI.
+- Ratatui behaviour must be preserved while its lifecycle code moves. This is the main regression risk.
+- The `DomainVerdict` gap (no execution-error state) needs an engine-level change with its own tests.
