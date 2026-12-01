@@ -24,7 +24,8 @@ use std::time::Instant;
 use tokio::task::JoinSet;
 
 use self::acquire::{
-    PageOutcome, PageSchedule, acquire_page, acquire_resources, origin_key, take_spawnable,
+    CacheLookup, PageOutcome, PageSchedule, PriorPage, acquire_page, acquire_resources, origin_key,
+    take_spawnable,
 };
 pub use self::sampling::sample_browser_on_crawl;
 
@@ -358,7 +359,21 @@ impl<'a> CrawlRun<'a> {
             .known_validators
             .get(target_for_task.as_str())
             .cloned()
-            .zip(self.prior_cache.get(target_for_task.as_str()).cloned());
+            .and_then(|validators| {
+                match (self.prior_cache.get(target_for_task.as_str()), self.store) {
+                    (Some(cached), _) => {
+                        Some(PriorPage::Cached(Box::new((validators, cached.clone()))))
+                    }
+                    (None, Some(store)) => Some(PriorPage::Stored(
+                        validators,
+                        CacheLookup {
+                            store: store.clone(),
+                            application: self.seed.as_str().to_owned(),
+                        },
+                    )),
+                    (None, None) => None,
+                }
+            });
         let handle = self.in_flight.spawn(async move {
             acquire_page(
                 target_for_task,

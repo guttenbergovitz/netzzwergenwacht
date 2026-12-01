@@ -994,7 +994,7 @@ async fn page_validators_round_trip_for_conditional_recrawl() {
         .expect("record");
 
     let loaded = store
-        .page_validators("https://example.org/", 3600, 1_700_000_100)
+        .page_validators("https://example.org/", 3600, 1_700_000_100, 100)
         .await
         .expect("load validators");
     assert_eq!(
@@ -1163,4 +1163,41 @@ async fn round_trips_resource_intelligence_fields() {
     assert_eq!(img.content_hash, Some(0xdead_beef_cafe_1234));
     assert_eq!(img.sniffed_mime.as_deref(), Some("image/png"));
     assert_eq!(img.image_dimensions, Some((1920, 1080)));
+}
+
+/// A warm scan can only reuse pages whose validators it loaded; a 256-row cap once limited every
+/// warm scan to 256 reused pages, whatever the site size.
+#[tokio::test]
+async fn page_validators_are_not_capped_below_the_requested_limit() {
+    let store = EvidenceStore::open(&store_path("validators-many"))
+        .await
+        .expect("open");
+    let mut s = summary();
+    s.page_validators = (0..300)
+        .map(|index| crate::discovery::PageValidator {
+            url: format!("https://example.org/p/{index:03}"),
+            etag: Some(format!("\"v{index}\"")),
+            last_modified: None,
+            cached_page: None,
+        })
+        .collect();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-many",
+            application: "https://example.org/",
+            summary: &s,
+            recorded_at_unix_secs: 1_700_000_000,
+        })
+        .await
+        .expect("record");
+    let loaded = store
+        .page_validators("https://example.org/", 3600, 1_700_000_100, 1_000)
+        .await
+        .expect("load validators");
+    assert_eq!(loaded.len(), 300);
+    let bounded = store
+        .page_validators("https://example.org/", 3600, 1_700_000_100, 10)
+        .await
+        .expect("load bounded validators");
+    assert_eq!(bounded.len(), 10, "an explicit limit still applies");
 }

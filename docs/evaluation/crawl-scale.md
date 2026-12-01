@@ -71,7 +71,10 @@ Each finding has its own bead; none is fixed by this measurement.
    own post-acquisition analysis once ran 0.5 s past the deadline; that CPU work is not yet
    interruptible. A regression test (`large_persistence_stops_near_the_deadline`) fails without
    the yield points: a 4,000-page write ran 40 s against a 50 ms deadline in a debug build.
-4. **Warm scans reuse at most 256 cached pages** (`netzzwergenwacht-94y`). The cache query is
+4. **Warm scans reused at most 256 cached pages** (`netzzwergenwacht-94y`, fixed: validators are
+   loaded for up to the page budget and cached evidence is read per page; 999 of 999 and 9,999 of
+   9,999 child pages now revalidate, though the warm run is barely faster because persistence
+   still dominates). The cache query is
    limited to 256 rows, without ordering, so on the 1,000-page site only 255 pages revalidated
    and the warm run was no faster than the cold one.
 5. **Recovery is correct but not cheaper.** The kill landed during persistence at both larger

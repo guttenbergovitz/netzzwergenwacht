@@ -273,13 +273,16 @@ async fn load_scan_cache(
             return (BTreeMap::new(), BTreeMap::new());
         }
     };
+    // Only validators are loaded up front, one per page the scan may crawl; each page's cached
+    // evidence is read from the same store when that page is acquired (the store is the crawl
+    // checkpoint store, opened whenever the cache is in use).
     match timeout_at(
         deadline,
-        store.page_validators_with_cache(req.target.as_str(), 86_400, now),
+        store.page_validators(req.target.as_str(), 86_400, now, req.crawl_budget.max_pages),
     )
     .await
     {
-        Ok(Ok(validators)) => validators,
+        Ok(Ok(validators)) => (validators, BTreeMap::new()),
         Ok(Err(error)) => {
             tracing::warn!(%error, "cached page validators unreadable; crawling cold");
             (BTreeMap::new(), BTreeMap::new())

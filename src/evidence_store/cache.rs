@@ -198,7 +198,11 @@ impl EvidenceStore {
         self.pages(&run_id, None, MAX_READ_ROWS).await
     }
 
-    /// Loads fresh (`<= max_age_secs`) `ETag` / `Last-Modified` validators for `application`.
+    /// Loads up to `limit` fresh (`<= max_age_secs`) `ETag` / `Last-Modified` validators for
+    /// `application`, ordered by URL.
+    ///
+    /// Validators are a few hundred bytes per page, so a scan can load one for every page it may
+    /// crawl; the heavier cached evidence is read per page with [`Self::cached_page`].
     ///
     /// # Errors
     ///
@@ -208,6 +212,7 @@ impl EvidenceStore {
         application: &str,
         max_age_secs: i64,
         now_unix_secs: i64,
+        limit: usize,
     ) -> Result<std::collections::BTreeMap<String, crate::discovery::HttpValidators>, StoreError>
     {
         let connection = self.database.connect()?;
@@ -216,8 +221,11 @@ impl EvidenceStore {
             .query(
                 "SELECT url, etag, last_modified FROM page_validators
                  WHERE application = ?1 AND recorded_at_unix_secs >= ?2
+                 ORDER BY url
                  LIMIT ?3",
-                (application, min_ts, bounded_limit(MAX_READ_ROWS)),
+                // Not `bounded_limit`: its 256-row cap is meant for heavy rows, and capping
+                // these light ones silently limited warm scans to 256 reused pages.
+                (application, min_ts, super::count(limit)),
             )
             .await?;
         let mut out = std::collections::BTreeMap::new();
@@ -234,6 +242,36 @@ impl EvidenceStore {
             );
         }
         Ok(out)
+    }
+
+    /// Loads the cached evidence of one page of `application`, if it was stored under the
+    /// current rule set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if querying the store fails.
+    pub async fn cached_page(
+        &self,
+        application: &str,
+        url: &str,
+    ) -> Result<Option<crate::discovery::CachedPageEvidence>, StoreError> {
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT cached_page_json FROM page_validators
+                 WHERE application = ?1 AND url = ?2",
+                (application, url),
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        Ok(row
+            .get::<Option<String>>(0)?
+            .and_then(|json| {
+                serde_json::from_str::<crate::discovery::CachedPageEvidence>(&json).ok()
+            })
+            .filter(|page| page.rules_version == crate::discovery::CACHE_RULES_VERSION))
     }
 
     /// Loads persisted HTTP cache validators (`ETag` / `Last-Modified`) together with

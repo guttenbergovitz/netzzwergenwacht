@@ -106,6 +106,47 @@ pub(super) fn take_spawnable(
 
 pub(super) type PriorValidatorCache = (HttpValidators, CachedPageEvidence);
 
+/// What a crawl knows about a page from an earlier run.
+pub(super) enum PriorPage {
+    /// Validators and cached evidence handed to the crawl directly.
+    Cached(Box<PriorValidatorCache>),
+    /// Validators only; the cached evidence is read from the store when the page is acquired,
+    /// so a warm scan does not hold every cached page in memory at once.
+    Stored(HttpValidators, CacheLookup),
+}
+
+/// Where to read one page's cached evidence from.
+pub(super) struct CacheLookup {
+    pub(super) store: crate::evidence_store::EvidenceStore,
+    pub(super) application: String,
+}
+
+impl PriorPage {
+    /// Resolves to validators and cached evidence, or `None` when nothing usable is stored.
+    /// A store failure only costs the cache: the page is then fetched in full.
+    async fn resolve(self, url: &str, within: std::time::Duration) -> Option<PriorValidatorCache> {
+        match self {
+            Self::Cached(prior) => Some(*prior),
+            Self::Stored(validators, lookup) => {
+                let read = tokio::time::timeout(
+                    within,
+                    lookup.store.cached_page(&lookup.application, url),
+                )
+                .await;
+                match read {
+                    Ok(Ok(Some(cached))) => Some((validators, cached)),
+                    Ok(Ok(None)) => None,
+                    Ok(Err(error)) => {
+                        tracing::warn!(%error, url, "cached page unreadable; fetching in full");
+                        None
+                    }
+                    Err(_elapsed) => None,
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn rehydrate_page_outcome(
     target: AuditTarget,
     depth: usize,
@@ -169,7 +210,7 @@ pub(super) async fn acquire_page(
     schedule: PageSchedule,
     in_sitemap: bool,
     cache: Arc<collection::CrawlHttpCache>,
-    prior: Option<PriorValidatorCache>,
+    prior: Option<PriorPage>,
 ) -> PageOutcome {
     let exec_budget = schedule.exec_budget;
     let policy = schedule.policy;
@@ -178,6 +219,10 @@ pub(super) async fn acquire_page(
         audit_timeout: exec_budget.audit_timeout.min(remaining),
         http_timeout: exec_budget.http_timeout.min(remaining),
         ..exec_budget
+    };
+    let prior = match prior {
+        Some(prior) if depth > 0 => prior.resolve(target.as_str(), remaining).await,
+        _ => None,
     };
     if depth > 0
         && let Some((
