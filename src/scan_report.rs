@@ -40,6 +40,17 @@ pub struct ScanReport {
     pub stored_at: Option<String>,
     /// Why evidence could not be retained, when it could not.
     pub store_error: Option<String>,
+    /// Where the run's wall time went, so persistence cost is visible next to the scan itself.
+    pub timings: ScanTimings,
+}
+
+/// Measured durations of one scan run, in milliseconds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ScanTimings {
+    /// Crawl, analysis and optional instruments, up to the finished summary.
+    pub execution_ms: u64,
+    /// Writing the run to the evidence store, including opening it.
+    pub persistence_ms: u64,
 }
 
 impl ScanReport {

@@ -26,25 +26,11 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
 
     let (effective_max_pages, effective_max_depth) =
         effective_bounds(args.level, args.max_pages, args.max_depth);
-    let discovery = config::ConfigDiscovery {
-        explicit: args.config,
-        ..config::ConfigDiscovery::from_process()
-    };
-    let loaded = match discovery.resolve() {
-        Ok(loaded) => loaded,
-        Err(err) => {
-            eprintln!("{err}");
-            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-        }
-    };
-    let policy = target_policy(args.allow_private || loaded.config.policy.allow_private);
-    let target = match AuditTarget::parse(&args.url, policy) {
-        Ok(target) => target,
-        Err(err) => {
-            eprintln!("invalid target: {err}");
-            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-        }
-    };
+    let (loaded, policy, target) =
+        match resolve_config_and_target(args.config, &args.url, args.allow_private) {
+            Ok(resolved) => resolved,
+            Err(code) => return code,
+        };
     let exec_budget = budget_with_overrides(&loaded.config, None, args.audit_timeout_secs, None);
     let crawl_budget = netzzwergenwacht::discovery::CrawlBudget {
         max_pages: effective_max_pages,
@@ -76,8 +62,12 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
     let quality_assessment = exec_result.quality_assessment;
 
     let run_id = scan_run_id(&target);
-    let (stored_at, store_error) =
+    let (stored_at, store_error, persistence_ms) =
         retain_evidence(&directory, &run_id, &target, &summary, audit_deadline).await;
+    let timings = netzzwergenwacht::scan_report::ScanTimings {
+        execution_ms: exec_result.duration_ms,
+        persistence_ms,
+    };
 
     let policy_cfg = merge_policy(&loaded.config.policy, args.allow_private, args.fail_on);
     let acceptance = config::evaluate_crawl_policy(
@@ -101,6 +91,7 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
         external_link_checks,
         stored_at,
         store_error,
+        timings,
     };
     let rendered = match render_scan(&report, &summary, args.format) {
         Ok(rendered) => rendered,
@@ -113,6 +104,35 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
         return code;
     }
     exit_code_for_acceptance(report.acceptance.outcome)
+}
+
+/// Loads the configuration and validates the target under the resulting policy.
+fn resolve_config_and_target(
+    explicit: Option<PathBuf>,
+    url: &str,
+    allow_private: bool,
+) -> Result<
+    (
+        config::LoadedConfig,
+        netzzwergenwacht::domain::TargetPolicy,
+        AuditTarget,
+    ),
+    ExitCode,
+> {
+    let discovery = config::ConfigDiscovery {
+        explicit,
+        ..config::ConfigDiscovery::from_process()
+    };
+    let loaded = discovery.resolve().map_err(|err| {
+        eprintln!("{err}");
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+    })?;
+    let policy = target_policy(allow_private || loaded.config.policy.allow_private);
+    let target = AuditTarget::parse(url, policy).map_err(|err| {
+        eprintln!("invalid target: {err}");
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+    })?;
+    Ok((loaded, policy, target))
 }
 
 /// Builds the rule selection from the ignore file (or a local `.nzwignore`) plus CLI overrides.
@@ -143,7 +163,8 @@ fn load_rule_selection(
     Ok(selection)
 }
 
-/// Persists the crawl run and returns where it was stored, or why it could not be.
+/// Persists the crawl run and returns where it was stored, or why it could not be, and how many
+/// milliseconds that took.
 ///
 /// A storage failure never aborts the scan: the report still reaches the operator and says
 /// plainly that its evidence was not retained.
@@ -153,9 +174,10 @@ async fn retain_evidence(
     target: &AuditTarget,
     summary: &netzzwergenwacht::discovery::CrawlSummary,
     audit_deadline: tokio::time::Instant,
-) -> (Option<String>, Option<String>) {
+) -> (Option<String>, Option<String>, u64) {
+    let started = std::time::Instant::now();
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(Some(directory));
-    match netzzwergenwacht::orchestration::persist_crawl_run(
+    let (stored_at, store_error) = match netzzwergenwacht::orchestration::persist_crawl_run(
         &store_path,
         run_id,
         target.as_str(),
@@ -167,7 +189,9 @@ async fn retain_evidence(
     {
         Ok(()) => (Some(store_path.display().to_string()), None),
         Err(err) => (None, Some(err.to_string())),
-    }
+    };
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    (stored_at, store_error, elapsed_ms)
 }
 
 /// An explicit `--strategy` always applies. Without one, the crawl is adaptive, or HTTP-only
