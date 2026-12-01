@@ -96,7 +96,7 @@ Phase II transitions NetzZwergenWacht from an evidence-rich diagnostic prototype
 
 ## Phase III: Dioxus Business Workbench
 
-A business-facing interface over the same diagnostic authority as the CLI, Ratatui and MCP. Ratatui stays the engineer's workbench. Decisions: [ADR 0041](adr/0041-dioxus-business-workbench-and-single-diagnostic-authority.md), [ADR 0042](adr/0042-desktop-first-application-service-boundary.md), [ADR 0043](adr/0043-managed-diagnostic-runtime.md). Tracked in Beads under the epic labelled `workbench`. Engine hardening (`wi8`, `9th`, `1mo`) runs in parallel and is not a prerequisite.
+A business-facing interface over the same diagnostic authority as the CLI, Ratatui and MCP. Ratatui stays the engineer's workbench. Decisions: [ADR 0041](adr/0041-dioxus-business-workbench-and-single-diagnostic-authority.md), [ADR 0042](adr/0042-desktop-first-application-service-boundary.md), [ADR 0043](adr/0043-managed-diagnostic-runtime.md), [ADR 0044](adr/0044-workbench-visual-language.md) (Geist Mono, Guttenbergovitz light and dark, square corners). Tracked in Beads under the epic labelled `workbench`. Engine hardening (`wi8`, `9th`, `1mo`) runs in parallel and is not a prerequisite.
 
 - **Milestone 0 — Foundations**: Dioxus 0.7 spike, shared run lifecycle with cooperative cancellation, presentation contract inventory, cross-interface equivalence harness, minimal workspace boundary.
 - **Milestone 1 — Business demonstration (desktop)**: shell, product overview, audit configuration, live execution and cancellation, quality domains, findings explorer, evidence inspection, history selection. Real engine only; fixtures are labelled.
