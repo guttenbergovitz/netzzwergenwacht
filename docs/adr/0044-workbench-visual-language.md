@@ -41,6 +41,35 @@ Facts checked on 2026-12-01:
 9. **Reduced motion and zoom.** No decorative animation. Layout works at 200 % zoom. Automated contrast and accessibility checks support but do not prove WCAG conformance, in line with the project's honest-claims rule.
 10. The knowledge base note "UX Design Principle: Cohesive Layout" (shared tokens, one header height, one component set) applies as a principle only. Its typeface and radius do not.
 
+## Token source
+
+Values are copied from `palette.json` version 2.1.0 of `guttenbergovitz/guttenbergovitz-theme` at commit `d06d47d`. The application vendors them. Do not edit by hand.
+
+| Token | Dark | Light |
+|---|---|---|
+| `base.bg` | `#232326` | `#f5f3f0` |
+| `base.bg_dark` | `#1d1d20` | `#eae8e5` |
+| `base.bg_light` | `#2a2a2d` | `#ffffff` |
+| `base.fg` | `#d4be98` | `#5a4a3a` |
+| `base.fg_light` | `#e0d2a6` | `#3a2a1a` |
+| `base.fg_dark` | `#a69a88` | `#7a6a5a` |
+| `base.fg_dim` | `#7c7c7c` | `#a19f9e` |
+| `ui.border` | `#3a3a3d` | `#d8d6d3` |
+| `ui.selection` | `#3a3a3d` | `#e8e6e3` |
+| `ui.line_highlight` | `#2a2a2d` | `#e8e6e3` |
+| `status.error` | `#cc6666` | `#cc6666` |
+| `status.warning` | `#de935f` | `#de935f` |
+| `status.info` | `#81a2be` | `#5e7ea5` |
+| `status.success` | `#b5bd68` | `#6b8860` |
+| `status.hint` | `#9cc5c0` | `#6b958f` |
+| `accents.red` | `#a96b69` | `#8b4c4a` |
+| `accents.green` | `#89a87d` | `#6b8860` |
+| `accents.yellow` | `#d6b986` | `#9c7d3e` |
+| `accents.orange` | `#d79969` | `#b8784c` |
+| `accents.purple` | `#b194a3` | `#956d7e` |
+| `accents.cyan` | `#89b4ac` | `#6b958f` |
+| `accents.blue` | `#7a9ec2` | `#5e7ea5` |
+
 ## Consequences
 
 - A small set of design tokens and base components (table, list, badge, tabs, command palette, panels) must exist before feature views, so views stay consistent.
