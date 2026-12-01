@@ -112,3 +112,90 @@ pub(super) fn header_text(
         .collect();
     (!cleaned.is_empty()).then_some(cleaned)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sniff_image_dimensions;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        out.extend_from_slice(b"IHDR");
+        out.extend_from_slice(&w.to_be_bytes());
+        out.extend_from_slice(&h.to_be_bytes());
+        out.extend_from_slice(&[8, 6, 0, 0, 0]);
+        out
+    }
+
+    fn jpeg_with_app1(app1_len: usize, w: u16, h: u16) -> Vec<u8> {
+        let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        let len = u16::try_from(app1_len + 2).expect("segment length fits");
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend(std::iter::repeat_n(0u8, app1_len));
+        // SOF0: length 17 = 2 (length) + 1 (precision) + 4 (size) + 1 (components) + 3 * 3.
+        out.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08]);
+        out.extend_from_slice(&h.to_be_bytes());
+        out.extend_from_slice(&w.to_be_bytes());
+        out.extend_from_slice(&[0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
+        out
+    }
+
+    #[test]
+    fn reads_png_gif_and_jpeg_dimensions() {
+        assert_eq!(sniff_image_dimensions(&png(1920, 1080)), Some((1920, 1080)));
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&640u16.to_le_bytes());
+        gif.extend_from_slice(&480u16.to_le_bytes());
+        assert_eq!(sniff_image_dimensions(&gif), Some((640, 480)));
+        // A large EXIF block before the frame header is common in camera images.
+        assert_eq!(
+            sniff_image_dimensions(&jpeg_with_app1(4096, 4032, 3024)),
+            Some((4032, 3024))
+        );
+    }
+
+    #[test]
+    fn reads_webp_variants() {
+        let riff = |chunk: &[u8; 4], payload: &[u8]| {
+            let mut out = b"RIFF\0\0\0\0WEBP".to_vec();
+            out.extend_from_slice(chunk);
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(payload);
+            out
+        };
+        // VP8 (lossy): frame tag, start code, then 14-bit width and height.
+        let mut vp8 = vec![0, 0, 0, 0x9D, 0x01, 0x2A];
+        vp8.extend_from_slice(&800u16.to_le_bytes());
+        vp8.extend_from_slice(&600u16.to_le_bytes());
+        assert_eq!(
+            sniff_image_dimensions(&riff(b"VP8 ", &vp8)),
+            Some((800, 600))
+        );
+        // VP8L (lossless): signature 0x2F, then width-1 and height-1 in 14 bits each.
+        let bits: u32 = (300 - 1) | ((200 - 1) << 14);
+        let mut lossless = vec![0x2F];
+        lossless.extend_from_slice(&bits.to_le_bytes());
+        assert_eq!(
+            sniff_image_dimensions(&riff(b"VP8L", &lossless)),
+            Some((300, 200))
+        );
+        // VP8X (extended): flags, reserved, then 24-bit width-1 and height-1.
+        let mut extended = vec![0, 0, 0, 0];
+        extended.extend_from_slice(&(5000u32 - 1).to_le_bytes()[..3]);
+        extended.extend_from_slice(&(3000u32 - 1).to_le_bytes()[..3]);
+        assert_eq!(
+            sniff_image_dimensions(&riff(b"VP8X", &extended)),
+            Some((5000, 3000))
+        );
+    }
+
+    #[test]
+    fn unknown_or_truncated_input_has_no_dimensions() {
+        // Absence of a readable header is not a zero-sized image.
+        assert_eq!(sniff_image_dimensions(b"<svg width=\"10\"/>"), None);
+        assert_eq!(sniff_image_dimensions(&png(10, 10)[..20]), None);
+        assert_eq!(sniff_image_dimensions(&png(0, 10)), None);
+        let jpeg = jpeg_with_app1(4096, 100, 100);
+        assert_eq!(sniff_image_dimensions(&jpeg[..2048]), None);
+        assert_eq!(sniff_image_dimensions(&[]), None);
+    }
+}
