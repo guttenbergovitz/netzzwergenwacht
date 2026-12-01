@@ -42,6 +42,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Writing a scan to the evidence store prepares each insert once per run instead of compiling the SQL for every row. On a 4,000-page loopback scan this cut persistence time by about 25 percent and process CPU time by about 18 percent (three runs each, see `docs/evaluation/crawl-scale.md`).
+
 - The security analyser no longer parses the HTML body a second time or lowercases a copy of it, which cuts bytes allocated by about 30 percent for a source-only audit (measured, see `docs/evaluation/allocation-profile.md`). The cross-origin refresh indicator now considers only the first `<meta http-equiv="refresh">`.
 
 - The MCP server rejects requests that declare a JSON-RPC version other than `2.0` (error `-32600`); requests that omit `jsonrpc` are still accepted. This removes the last `#[allow(dead_code)]` on the request type.

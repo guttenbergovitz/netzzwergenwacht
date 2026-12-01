@@ -81,3 +81,26 @@ Each finding has its own bead; none is fixed by this measurement.
 
 No disk-backed frontier or extra scheduling was added: the measurements point at the frontier
 bound, persistence cost and the cache limit first.
+
+## Follow-up: where persistence time goes (2026-12-01)
+
+A sampling profile (`sample` on macOS) of a 10,000-page write, with a symbol-bearing release
+build, attributed the persistence CPU roughly as: 39 percent Turso's MVCC index (key comparisons
+in its skip list, which grow with the size of the single write transaction), 34 percent memory
+allocation spread across all work, and 11 percent parsing and planning SQL, because every row
+compiled its `INSERT` again.
+
+Preparing each insert once per run removed the parsing cost. On 4,000 pages, three runs each:
+
+| | Process CPU | Persistence |
+| --- | --- | --- |
+| Before | 9.50 to 9.75 s | 7.19 to 7.40 s |
+| After | 7.80 to 7.94 s | 5.21 to 5.97 s |
+
+Scaling is mildly superlinear rather than quadratic. On a quieter machine (load average about
+4.5) each doubling of pages from 2,000 to 8,000 multiplied persistence time by 2.1 to 2.2 and
+execution time by 2.15 to 2.35. The earlier 10,000-page figures (execution 13.9 s, persistence
+41.8 s) were taken under load averages near 40 and overstated the trend. Part of the execution
+growth comes from the Python fixture server, which serves all requests from one process: the
+profile shows the crawler mostly waiting for responses during acquisition.
+

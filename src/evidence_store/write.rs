@@ -107,44 +107,50 @@ impl EvidenceStore {
         connection: &turso::Connection,
         record: CrawlRecord<'_>,
     ) -> Result<(), WriteFailure> {
-        for page in &record.summary.pages {
-            super::yield_point().await;
-            connection
-                .execute(
-                    "INSERT INTO pages (run_id, url, depth, page_type, status)
+        let mut stmt_pages = connection
+            .prepare(
+                "INSERT INTO pages (run_id, url, depth, page_type, status)
                      VALUES (?1, ?2, ?3, ?4, ?5)
                      ON CONFLICT(run_id, url) DO NOTHING",
-                    (
-                        record.run_id,
-                        page.url.as_str(),
-                        count(page.depth),
-                        page_type_label(page.page_type),
-                        page_status_label(page.status),
-                    ),
-                )
+            )
+            .await
+            .map_err(classify)?;
+        for page in &record.summary.pages {
+            super::yield_point().await;
+            stmt_pages
+                .execute((
+                    record.run_id,
+                    page.url.as_str(),
+                    count(page.depth),
+                    page_type_label(page.page_type),
+                    page_status_label(page.status),
+                ))
                 .await
                 .map_err(classify)?;
         }
 
         insert_resources(connection, record.run_id, &record.summary.resources).await?;
 
-        for issue in &record.summary.systemic_issues {
-            super::yield_point().await;
-            connection
-                .execute(
-                    "INSERT INTO systemic_issues
+        let mut stmt_systemic_issues = connection
+            .prepare(
+                "INSERT INTO systemic_issues
                         (run_id, issue_id, rule_id, affected_urls, classification, summary)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                      ON CONFLICT(run_id, issue_id) DO NOTHING",
-                    (
-                        record.run_id,
-                        issue.id.as_str(),
-                        issue.rule_id.to_string(),
-                        count(issue.affected_urls.len()),
-                        systemic_label(issue.classification),
-                        issue.summary.clone(),
-                    ),
-                )
+            )
+            .await
+            .map_err(classify)?;
+        for issue in &record.summary.systemic_issues {
+            super::yield_point().await;
+            stmt_systemic_issues
+                .execute((
+                    record.run_id,
+                    issue.id.as_str(),
+                    issue.rule_id.to_string(),
+                    count(issue.affected_urls.len()),
+                    systemic_label(issue.classification),
+                    issue.summary.clone(),
+                ))
                 .await
                 .map_err(classify)?;
         }
@@ -158,20 +164,23 @@ impl EvidenceStore {
         )
         .await?;
 
-        for edge in &record.summary.page_resources {
-            super::yield_point().await;
-            connection
-                .execute(
-                    "INSERT INTO page_resources (run_id, page_url, resource_url, kind)
+        let mut stmt_page_resources = connection
+            .prepare(
+                "INSERT INTO page_resources (run_id, page_url, resource_url, kind)
                      VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(run_id, page_url, resource_url) DO NOTHING",
-                    (
-                        record.run_id,
-                        edge.page_url.as_str(),
-                        edge.resource_url.as_str(),
-                        resource_kind_label(edge.kind),
-                    ),
-                )
+            )
+            .await
+            .map_err(classify)?;
+        for edge in &record.summary.page_resources {
+            super::yield_point().await;
+            stmt_page_resources
+                .execute((
+                    record.run_id,
+                    edge.page_url.as_str(),
+                    edge.resource_url.as_str(),
+                    resource_kind_label(edge.kind),
+                ))
                 .await
                 .map_err(classify)?;
         }
@@ -193,48 +202,54 @@ impl EvidenceStore {
         run_id: &str,
         pages: &[crate::discovery::PageDiagnostics],
     ) -> Result<(), WriteFailure> {
-        for page in pages {
-            super::yield_point().await;
-            for (finding_index, finding) in page.findings.iter().enumerate() {
-                connection
-                    .execute(
-                        "INSERT INTO page_findings (run_id, page_url, finding_index, rule_id,
+        let mut stmt_page_findings = connection
+            .prepare(
+                "INSERT INTO page_findings (run_id, page_url, finding_index, rule_id,
                             dwarf, severity, confidence, title, summary, remediation)
                          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                          ON CONFLICT(run_id, page_url, finding_index) DO NOTHING",
-                        (
-                            run_id,
-                            page.url.as_str(),
-                            count(finding_index),
-                            finding.rule_id.to_string(),
-                            finding.dwarf_id.config_key(),
-                            severity_label(finding.severity),
-                            confidence_label(finding.confidence),
-                            finding.title.clone(),
-                            finding.summary.clone(),
-                            finding.remediation.clone(),
-                        ),
-                    )
-                    .await
-                    .map_err(classify)?;
-
-                for (evidence_index, reference) in finding.evidence_refs.iter().enumerate() {
-                    connection
-                        .execute(
-                            "INSERT INTO finding_evidence (run_id, page_url, finding_index,
+            )
+            .await
+            .map_err(classify)?;
+        let mut stmt_finding_evidence = connection
+            .prepare(
+                "INSERT INTO finding_evidence (run_id, page_url, finding_index,
                                 evidence_index, source, detail)
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                              ON CONFLICT(run_id, page_url, finding_index, evidence_index)
                                  DO NOTHING",
-                            (
-                                run_id,
-                                page.url.as_str(),
-                                count(finding_index),
-                                count(evidence_index),
-                                evidence_source_label(reference.source),
-                                reference.detail.clone(),
-                            ),
-                        )
+            )
+            .await
+            .map_err(classify)?;
+        for page in pages {
+            super::yield_point().await;
+            for (finding_index, finding) in page.findings.iter().enumerate() {
+                stmt_page_findings
+                    .execute((
+                        run_id,
+                        page.url.as_str(),
+                        count(finding_index),
+                        finding.rule_id.to_string(),
+                        finding.dwarf_id.config_key(),
+                        severity_label(finding.severity),
+                        confidence_label(finding.confidence),
+                        finding.title.clone(),
+                        finding.summary.clone(),
+                        finding.remediation.clone(),
+                    ))
+                    .await
+                    .map_err(classify)?;
+
+                for (evidence_index, reference) in finding.evidence_refs.iter().enumerate() {
+                    stmt_finding_evidence
+                        .execute((
+                            run_id,
+                            page.url.as_str(),
+                            count(finding_index),
+                            count(evidence_index),
+                            evidence_source_label(reference.source),
+                            reference.detail.clone(),
+                        ))
                         .await
                         .map_err(classify)?;
                 }
@@ -251,25 +266,28 @@ impl EvidenceStore {
         run_id: &str,
         totals: &[crate::discovery::DwarfAnalysisTotal],
     ) -> Result<(), WriteFailure> {
-        for total in totals {
-            super::yield_point().await;
-            connection
-                .execute(
-                    "INSERT INTO dwarf_totals (run_id, dwarf, checks_evaluated, checks_passed,
+        let mut stmt_dwarf_totals = connection
+            .prepare(
+                "INSERT INTO dwarf_totals (run_id, dwarf, checks_evaluated, checks_passed,
                         checks_failed, checks_skipped, checks_unavailable, findings_count)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                      ON CONFLICT(run_id, dwarf) DO NOTHING",
-                    (
-                        run_id,
-                        total.dwarf_id.config_key(),
-                        count(total.checks_evaluated),
-                        count(total.checks_passed),
-                        count(total.checks_failed),
-                        count(total.checks_skipped),
-                        count(total.checks_unavailable),
-                        count(total.findings_count),
-                    ),
-                )
+            )
+            .await
+            .map_err(classify)?;
+        for total in totals {
+            super::yield_point().await;
+            stmt_dwarf_totals
+                .execute((
+                    run_id,
+                    total.dwarf_id.config_key(),
+                    count(total.checks_evaluated),
+                    count(total.checks_passed),
+                    count(total.checks_failed),
+                    count(total.checks_skipped),
+                    count(total.checks_unavailable),
+                    count(total.findings_count),
+                ))
                 .await
                 .map_err(classify)?;
         }
@@ -283,6 +301,17 @@ async fn insert_resources(
     run_id: &str,
     resources: &[crate::discovery::ResourceObservation],
 ) -> Result<(), WriteFailure> {
+    let mut stmt_resources = connection
+        .prepare(
+            "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
+                    byte_len, truncated, content_encoding, cache_control, etag_present,
+                    last_modified_present, error, content_signals_json, content_hash,
+                    sniffed_mime, image_width, image_height)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                 ON CONFLICT(run_id, url) DO NOTHING",
+        )
+        .await
+        .map_err(classify)?;
     for resource in resources {
         super::yield_point().await;
         let signals_json = resource
@@ -292,35 +321,27 @@ async fn insert_resources(
         let content_hash_hex = resource.content_hash.map(|h| format!("{h:016x}"));
         let image_width = resource.image_dimensions.map(|(w, _)| i64::from(w));
         let image_height = resource.image_dimensions.map(|(_, h)| i64::from(h));
-        connection
-            .execute(
-                "INSERT INTO resources (run_id, url, kind, status, http_status, content_type,
-                    byte_len, truncated, content_encoding, cache_control, etag_present,
-                    last_modified_present, error, content_signals_json, content_hash,
-                    sniffed_mime, image_width, image_height)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
-                 ON CONFLICT(run_id, url) DO NOTHING",
-                turso::params![
-                    run_id,
-                    resource.url.as_str(),
-                    resource_kind_label(resource.kind),
-                    resource_status_label(resource.status),
-                    resource.http_status.map(i64::from),
-                    resource.content_type.clone(),
-                    resource.byte_len.map(epoch),
-                    flag(resource.truncated),
-                    resource.content_encoding.clone(),
-                    resource.cache_control.clone(),
-                    resource.etag_present.map(i64::from),
-                    resource.last_modified_present.map(i64::from),
-                    resource.error.clone(),
-                    signals_json,
-                    content_hash_hex,
-                    resource.sniffed_mime.clone(),
-                    image_width,
-                    image_height,
-                ],
-            )
+        stmt_resources
+            .execute(turso::params![
+                run_id,
+                resource.url.as_str(),
+                resource_kind_label(resource.kind),
+                resource_status_label(resource.status),
+                resource.http_status.map(i64::from),
+                resource.content_type.clone(),
+                resource.byte_len.map(epoch),
+                flag(resource.truncated),
+                resource.content_encoding.clone(),
+                resource.cache_control.clone(),
+                resource.etag_present.map(i64::from),
+                resource.last_modified_present.map(i64::from),
+                resource.error.clone(),
+                signals_json,
+                content_hash_hex,
+                resource.sniffed_mime.clone(),
+                image_width,
+                image_height,
+            ])
             .await
             .map_err(classify)?;
     }

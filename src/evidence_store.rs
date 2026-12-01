@@ -429,30 +429,33 @@ async fn insert_page_validators(
     validators: &[crate::discovery::PageValidator],
     recorded_at_unix_secs: i64,
 ) -> Result<(), WriteFailure> {
-    for v in validators {
-        yield_point().await;
-        let cached_json = v
-            .cached_page
-            .as_ref()
-            .and_then(|page| serde_json::to_string(page).ok());
-        connection
-            .execute(
-                "INSERT INTO page_validators (application, url, etag, last_modified, cached_page_json, recorded_at_unix_secs)
+    let mut stmt_page_validators = connection
+        .prepare(
+            "INSERT INTO page_validators (application, url, etag, last_modified, cached_page_json, recorded_at_unix_secs)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(application, url) DO UPDATE SET
                    etag = excluded.etag,
                    last_modified = excluded.last_modified,
                    cached_page_json = excluded.cached_page_json,
                    recorded_at_unix_secs = excluded.recorded_at_unix_secs",
-                (
-                    application,
-                    v.url.as_str(),
-                    v.etag.as_deref(),
-                    v.last_modified.as_deref(),
-                    cached_json.as_deref(),
-                    recorded_at_unix_secs,
-                ),
-            )
+        )
+        .await
+        .map_err(classify)?;
+    for v in validators {
+        yield_point().await;
+        let cached_json = v
+            .cached_page
+            .as_ref()
+            .and_then(|page| serde_json::to_string(page).ok());
+        stmt_page_validators
+            .execute((
+                application,
+                v.url.as_str(),
+                v.etag.as_deref(),
+                v.last_modified.as_deref(),
+                cached_json.as_deref(),
+                recorded_at_unix_secs,
+            ))
             .await
             .map_err(classify)?;
     }
@@ -464,6 +467,14 @@ async fn insert_graph_results(
     run_id: &str,
     graph_results: &[crate::domain::AnalyserResult],
 ) -> Result<(), WriteFailure> {
+    let mut stmt_graph_results = connection
+        .prepare(
+            "INSERT INTO graph_results (run_id, dwarf_id, payload_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(run_id, dwarf_id) DO UPDATE SET payload_json = excluded.payload_json",
+        )
+        .await
+        .map_err(classify)?;
     for analyser in graph_results {
         yield_point().await;
         let payload_json = serde_json::to_string(analyser).map_err(|err| {
@@ -471,13 +482,8 @@ async fn insert_graph_results(
                 "failed to serialise graph_results: {err}"
             )))
         })?;
-        connection
-            .execute(
-                "INSERT INTO graph_results (run_id, dwarf_id, payload_json)
-                 VALUES (?1, ?2, ?3)
-                 ON CONFLICT(run_id, dwarf_id) DO UPDATE SET payload_json = excluded.payload_json",
-                (run_id, analyser.dwarf_id.display_name(), payload_json),
-            )
+        stmt_graph_results
+            .execute((run_id, analyser.dwarf_id.display_name(), payload_json))
             .await
             .map_err(classify)?;
     }
