@@ -938,3 +938,12 @@ fn cache_fingerprint_tracks_config_and_browser_freshness_is_independent() {
         &cached, 3600, 20_000
     ));
 }
+
+#[test]
+fn frontier_leaves_room_to_fill_the_page_budget() {
+    // Each page is linked once in a tree, so the frontier must be able to hold the whole
+    // discovery wave of a large budget; a fixed 4,096 cap lost half of a 10,000-page tree.
+    assert!(frontier_bound(10_000) >= 10_000);
+    assert_eq!(frontier_bound(1), 32);
+    assert_eq!(frontier_bound(usize::MAX), 262_144);
+}

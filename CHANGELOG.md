@@ -18,6 +18,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- A crawl with a large page budget could stop at about half of it on a wide site: the frontier was capped at 4,096 queued URLs, and a rejected discovery was lost. The cap is now four times the page budget up to 262,144; a 10,000-page tree that analysed 5,100 pages now analyses all 10,000.
 - `nzw scan --no-auto-instruments --strategy rendered` now renders. `--no-auto-instruments` used to override any explicit `--strategy` with HTTP-only crawling; it now only changes the default.
 - The workbench's reconnaissance crawl and the MCP `nzw_scan_site` tool now run the same scan as `nzw scan`: one deadline with a finalisation reserve, rule selection, and for the workbench also the conditional-request cache and crawl checkpoint. Workbench scans are therefore resumable and reuse validated evidence; their evidence write is bounded by the audit deadline. The MCP tool still reads and writes nothing on disk.
 - The workbench's deterministic check and the MCP `nzw_audit_url` tool now run the same audit as `nzw check`. The workbench previously gave each enabled instrument (browser, Lighthouse, axe) the whole audit timeout, so a run could last several times its budget, and skipped origin probes; MCP skipped CAA lookups and the shared deadline.

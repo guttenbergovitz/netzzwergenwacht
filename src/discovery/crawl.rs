@@ -92,6 +92,16 @@ struct CrawlRun<'a> {
     aborted_in_flight: Vec<super::frontier::FrontierEntry>,
 }
 
+/// Frontier capacity for a crawl of at most `max_pages` pages.
+///
+/// A rejected discovery is lost: on a site where each page is linked once, nothing offers it
+/// again. The bound therefore leaves room for four times the page budget, so a crawl can always
+/// fill its budget, and caps memory at 262,144 queued URLs (tens of MiB). The former cap of 4,096
+/// stopped a wide 10,000-page crawl at about 5,100 pages (`docs/evaluation/crawl-scale.md`).
+pub(super) fn frontier_bound(max_pages: usize) -> usize {
+    max_pages.saturating_mul(4).clamp(32, 262_144)
+}
+
 /// Runs the bounded, concurrent, same-origin crawl described by `request`.
 ///
 /// Optional [`crate::evidence_store::EvidenceStore`] checkpoint persistence provides streaming
@@ -124,7 +134,7 @@ impl<'a> CrawlRun<'a> {
         };
         let started = Instant::now();
         let global_limit = exec_budget.max_concurrency.max(1);
-        let queue_bound = crawl_budget.max_pages.saturating_mul(4).clamp(32, 4096);
+        let queue_bound = frontier_bound(crawl_budget.max_pages);
         Self {
             seed,
             crawl_budget,

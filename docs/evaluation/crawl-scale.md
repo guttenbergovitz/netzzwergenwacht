@@ -47,7 +47,8 @@ clamped to 1,024) is reached and the remaining 4,078 resources are reported as s
 
 Each finding has its own bead; none is fixed by this measurement.
 
-1. **The frontier stops a wide 10,000-page crawl at about 5,100 pages** (`netzzwergenwacht-oe0`).
+1. **The frontier stopped a wide 10,000-page crawl at about 5,100 pages** (`netzzwergenwacht-oe0`,
+   fixed: the cap is now 262,144 queued URLs; a rerun analysed all 10,000 pages).
    The queue bound (`max_pages * 4`, clamped to 4,096) is narrower than the tree's discovery wave,
    so 4,900 discoveries were rejected. The report is truthful (`complete: false`,
    `queue_rejections: 4900`), but `discovered_urls` excludes the rejected URLs, and the page
