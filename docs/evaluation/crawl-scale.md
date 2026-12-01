@@ -104,3 +104,13 @@ execution time by 2.15 to 2.35. The earlier 10,000-page figures (execution 13.9 
 growth comes from the Python fixture server, which serves all requests from one process: the
 profile shows the crawler mostly waiting for responses during acquisition.
 
+### Page bodies in crawl memory and cache
+
+The fixture pages are about 1.4 KiB; real pages are often 30 to 200 KiB. With
+`scale.py --page-kib 50`, 2,000 pages produced a 208.5 MiB store and 1.0 to 1.2 GiB peak RSS,
+because each page report kept in memory and in the warm-scan cache still held the full HTML body,
+although the crawl only reads the analysers back. Dropping the body after analysis gave 108.2 MiB
+and 0.61 to 0.64 GiB, with every cold/warm equivalence and workbench/CLI equivalence test
+unchanged. Time and CPU were not compared: the machine's load average was 50 to 60 during that
+run.
+

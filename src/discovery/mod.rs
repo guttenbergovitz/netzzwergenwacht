@@ -615,7 +615,8 @@ pub struct CachedPageEvidence {
     pub external_resources: usize,
     /// Application-graph input record for this page.
     pub graph_input: Option<crate::analysis::graph::GraphPageInput>,
-    /// Full per-page deterministic audit report from the prior crawl.
+    /// Per-page deterministic audit report from the prior crawl. Its HTTP body text is not
+    /// retained (only the analysers are read back); headers, status and sizes are.
     pub report: Option<crate::analysis::AuditReport>,
     /// Original HTTP status observed when the page was acquired.
     pub http_status: Option<u16>,

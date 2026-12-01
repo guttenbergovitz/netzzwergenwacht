@@ -406,7 +406,7 @@ pub(super) fn outcome_from_snapshot(
                 page_type,
                 links,
                 Some(graph_input),
-                Some(crate::analysis::run_all(snapshot)),
+                Some(analyse_for_crawl(snapshot)),
                 page_resources,
                 external_resources,
                 external_links,
@@ -419,7 +419,7 @@ pub(super) fn outcome_from_snapshot(
             let page_type = classify_page(&effective_target, &observations);
             let graph =
                 build_captured_graph_input(&target, data, &observations, depth, in_sitemap, policy);
-            let report = crate::analysis::run_all(snapshot);
+            let report = analyse_for_crawl(snapshot);
             (
                 PageCrawlStatus::PartiallyInvestigated,
                 Some(effective_target),
@@ -463,6 +463,23 @@ pub(super) fn outcome_from_snapshot(
         browser_captured_at_unix_secs: None,
         validator,
     }
+}
+
+/// Analyses one page and returns the report the crawl keeps.
+///
+/// The crawl only ever reads the analysers of a page report (diagnostics, systemic clusters,
+/// totals, the warm-scan cache), so the HTML body is dropped once analysis has run: it was the
+/// largest part of every kept report, and with it a 2,000-page crawl of 50 KiB pages held about
+/// 1 GiB in memory. Evidence excerpts are already attached to the findings. `body_bytes` and
+/// `body_truncated` still describe the response; `body_text` is empty because it was not kept.
+fn analyse_for_crawl(snapshot: &crate::domain::EvidenceSnapshot) -> AuditReport {
+    let mut report = crate::analysis::run_all(snapshot);
+    if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
+        &mut report.http
+    {
+        data.body_text = String::new();
+    }
+    report
 }
 
 /// Maximum bytes read from any single subresource during reconnaissance.

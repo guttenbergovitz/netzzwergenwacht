@@ -42,6 +42,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- A crawl no longer keeps each page's HTML body after analysing it, neither in memory nor in the warm-scan cache; only the analysis results were ever read back. On 2,000 loopback pages of about 50 KiB each, the evidence store shrank from 208 MiB to 108 MiB and peak memory from about 1.1 GiB to about 0.6 GiB.
 - Writing a scan to the evidence store prepares each insert once per run instead of compiling the SQL for every row. On a 4,000-page loopback scan this cut persistence time by about 25 percent and process CPU time by about 18 percent (three runs each, see `docs/evaluation/crawl-scale.md`).
 
 - The security analyser no longer parses the HTML body a second time or lowercases a copy of it, which cuts bytes allocated by about 30 percent for a source-only audit (measured, see `docs/evaluation/allocation-profile.md`). The cross-origin refresh indicator now considers only the first `<meta http-equiv="refresh">`.

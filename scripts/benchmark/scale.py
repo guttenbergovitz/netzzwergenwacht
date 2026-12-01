@@ -50,6 +50,7 @@ JS = b"document.documentElement.dataset.ready = 'yes';"
 class ScaleServer:
     def __init__(self) -> None:
         self.pages = 0
+        self.padding = ""
         self.requests = 0
         self.not_modified = 0
         self.lock = threading.Lock()
@@ -105,7 +106,7 @@ class ScaleServer:
             f"<title>Scale fixture page number {index} overview</title>"
             f'<meta name="description" content="Page {index} of the deterministic scale fixture.">'
             '<link rel="stylesheet" href="/assets/site.css"></head><body><main>'
-            f"<h1>Page {index}</h1><p>Deterministic content for page {index}.</p>"
+            f"<h1>Page {index}</h1><p>Deterministic content for page {index}.</p>{self.padding}"
             f'<img src="/img/{index}.png" alt="Illustration {index}" width="1" height="1">'
             f"<ul>{links}</ul></main><script src=\"/assets/app.js\"></script></body></html>"
         )
@@ -184,6 +185,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sizes", default="100,1000,10000")
     parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--page-kib", type=int, default=0,
+                        help="pad every page to roughly this many KiB of HTML (real pages are "
+                             "often 30 to 200 KiB)")
     args = parser.parse_args()
 
     subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "nzw"], cwd=REPO,
@@ -194,12 +198,16 @@ def main() -> int:
     version = subprocess.run([str(binary), "--version"], capture_output=True, text=True,
                              check=False).stdout.strip()
     server = ScaleServer()
+    if args.page_kib:
+        paragraph = "<p>Representative body copy that pads the page to a realistic size.</p>"
+        server.padding = paragraph * (args.page_kib * 1024 // len(paragraph))
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     out_dir = REPO / "target" / "benchmark" / f"scale-{stamp}"
     out_dir.mkdir(parents=True, exist_ok=True)
     results = {"environment": {"platform": platform.platform(), "cpu_count": os.cpu_count(),
                                "nzw": f"{version} ({commit})", "started_utc": stamp,
-                               "branching": BRANCHING, "reps": args.reps},
+                               "branching": BRANCHING, "reps": args.reps,
+                               "page_kib": args.page_kib},
                "sizes": {}}
 
     for size in (int(s) for s in args.sizes.split(",")):
