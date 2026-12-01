@@ -81,7 +81,7 @@ faster than its cold run (0.56 s against 0.76 s).
   must not be quoted as one.
 - These are tiny loopback sites on one machine. They say nothing about behaviour on real
   applications, at scale, or over a network.
-- SiteOne Crawler, named in earlier research, was not installed and is not part of this run.
+- SiteOne Crawler, named in earlier research, was not installed; the harness reports it as unverified rather than omitting it.
 
 ## Findings that changed the product
 

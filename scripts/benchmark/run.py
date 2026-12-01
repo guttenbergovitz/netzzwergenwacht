@@ -335,6 +335,19 @@ class Squirrel(Tool):
         return found
 
 
+class SiteOne(Tool):
+    """Named in earlier research; reported, never silently dropped."""
+
+    name = "siteone"
+
+    def __init__(self) -> None:
+        self.binary = shutil.which("siteone-crawler") or shutil.which("crawler")
+        self.unverified_reason = (
+            "no pinned version and no output adapter yet" if self.binary
+            else "binary not found on PATH")
+        self.binary = None
+
+
 # ---------------------------------------------------------------- scoring
 
 
@@ -431,7 +444,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--self-test", action="store_true", help="check scoring and exit")
     parser.add_argument("--reps", type=int, default=5)
-    parser.add_argument("--tools", default="nzw,squirrel")
+    parser.add_argument("--tools", default="nzw,squirrel,siteone")
     parser.add_argument("--scenarios", default="")
     args = parser.parse_args()
     if args.self_test:
@@ -446,7 +459,12 @@ def main() -> int:
     pinned = json.loads((HERE / "tools.json").read_text())
     tools: list[Tool] = []
     for name in args.tools.split(","):
-        tools.append(Nzw() if name == "nzw" else Squirrel(pinned["squirrel"]))
+        if name == "nzw":
+            tools.append(Nzw())
+        elif name == "squirrel":
+            tools.append(Squirrel(pinned["squirrel"]))
+        else:
+            tools.append(SiteOne())
 
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     out_dir = REPO / "target" / "benchmark" / stamp
