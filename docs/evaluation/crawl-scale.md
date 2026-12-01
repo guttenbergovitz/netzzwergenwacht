@@ -1,0 +1,76 @@
+# Crawl scale at 100, 1,000 and 10,000 pages
+
+Date: 2026-12-01. Delivers bead `netzzwergenwacht-hx7`.
+
+## Method
+
+`scripts/benchmark/scale.py` (`task bench:scale`) serves a deterministic tree: page `i` links to
+pages `10i+1` to `10i+10`, so the site is wide and depth grows with size. Every page references two
+shared assets (to measure resource deduplication) and one image of its own (to reach the resource
+bound). For each size it runs the release `nzw scan` binary with `--strategy http
+--no-auto-instruments --max-pages <size> --max-depth 10`:
+
+- **cold**: fresh evidence store, repeated three times;
+- **warm**: the same store again, so unchanged pages can revalidate with `304`;
+- **recovery**: fresh store, killed with `SIGKILL` at half the cold wall time, then run again;
+- **deadline**: fresh store with `--audit-timeout-secs` set to about a third of the cold wall time.
+
+Each run executes in its own measuring interpreter (wall time, CPU, peak RSS of the largest single
+process). Coverage, timings (`execution_ms`, `persistence_ms`, new in the scan report) and the
+store error come from the scan's own JSON report; store size is the `evidence.db*` files on disk.
+
+Environment: macOS 27.0.1, arm64, 8 CPUs, 16 GiB, nzw `0.2.0-alpha.1` (`c27adbd`), loopback
+fixture served by Python's threading HTTP server. These numbers describe this machine and this
+fixture only. They are not product capabilities and must not be quoted as such.
+
+## Results
+
+Medians of three cold runs; the other columns are single runs.
+
+| Pages | Cold wall | CPU | Peak RSS | Analysed | Queue rejections | Complete | Resources fetched / discovered | Store | Execution / persistence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.24 s | 0.21 s | 62 MiB | 100 | 0 | yes | 102 / 102 | 5.0 MiB | 0.04 s / 0.15 s |
+| 1,000 | 2.34 s | 2.30 s | 388 MiB | 1,000 | 0 | yes | 1,002 / 1,002 | 50.5 MiB | 0.4 s / 1.8 s |
+| 10,000 | 13.1 s | 12.9 s | 1,554 MiB | 5,100 | 4,900 | no | 1,024 / 5,102 | 256.9 MiB | 2.2 s / 10.6 s |
+
+| Pages | Warm wall | Warm `304` | Resumed after kill | Deadline run |
+| --- | --- | --- | --- | --- |
+| 100 | 0.25 s | 99 | 0.24 s, 100 analysed | 1 s budget: 0.2 s, complete, stored |
+| 1,000 | 2.50 s | 255 | 2.18 s, 1,000 analysed | 1 s budget: 1.48 s, crawl complete, **evidence not stored** |
+| 10,000 | 15.3 s | 255 | 12.8 s, 5,099 analysed | 5 s budget: 7.53 s, 5,099 analysed, **evidence not stored** |
+
+Resource deduplication works as intended: the two shared assets are fetched once per crawl, so
+1,000 pages cost 1,002 resource fetches. At 10,000 pages the resource bound (`max_pages * 8`,
+clamped to 1,024) is reached and the remaining 4,078 resources are reported as skipped.
+
+## Findings
+
+Each finding has its own bead; none is fixed by this measurement.
+
+1. **The frontier stops a wide 10,000-page crawl at about 5,100 pages** (`netzzwergenwacht-oe0`).
+   The queue bound (`max_pages * 4`, clamped to 4,096) is narrower than the tree's discovery wave,
+   so 4,900 discoveries were rejected. The report is truthful (`complete: false`,
+   `queue_rejections: 4900`), but `discovered_urls` excludes the rejected URLs, and the page
+   budget is not used. Under this backpressure coverage also varied by one page between runs.
+2. **Persistence dominates and grows linearly** (`netzzwergenwacht-5fr`). It takes 55 to 60
+   percent of the wall time at 100 pages and about 80 percent from 1,000 pages up (about 2 ms per
+   page), the store grows by about 50 KiB per page per
+   run, and a warm run appends another copy (320 MiB after the second 5,100-page run). The cached
+   page JSON is about 38 KiB per page, two thirds of it check statuses. Peak memory is about
+   300 KiB per page.
+3. **The audit deadline does not bound persistence tightly** (`netzzwergenwacht-k86`). With a
+   5 s budget the 10,000-page run took 7.5 s, and with 1 s the 1,000-page run took 1.5 s. The
+   deadline fires only when the write yields, and it rarely does. The evidence is then correctly
+   reported as not stored and acceptance as `error`, so no partial result is presented as
+   complete, but the wall-clock bound is not met. This corrects the earlier claim that
+   persistence is bounded by the audit deadline.
+4. **Warm scans reuse at most 256 cached pages** (`netzzwergenwacht-94y`). The cache query is
+   limited to 256 rows, without ordering, so on the 1,000-page site only 255 pages revalidated
+   and the warm run was no faster than the cold one.
+5. **Recovery is correct but not cheaper.** The kill landed during persistence at both larger
+   sizes, so the second run started from a checkpoint without stored evidence and re-acquired
+   everything (as ADR 0039 requires). It completed with the same coverage. Cheaper recovery is
+   tracked in `netzzwergenwacht-wi8`.
+
+No disk-backed frontier or extra scheduling was added: the measurements point at the frontier
+bound, persistence cost and the cache limit first.
