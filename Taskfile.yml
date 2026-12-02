@@ -123,6 +123,16 @@ tasks:
     cmds:
       - cargo clippy --all-targets --locked -- -D warnings
 
+  wasm:
+    desc: Prove the browser-facing crates compile for wasm32 (nzw-contracts, nzw-ui)
+    cmds:
+      - cargo check -p nzw-contracts -p nzw-ui --target wasm32-unknown-unknown --locked
+
+  desktop:check:
+    desc: Lint the native desktop host (needs the platform webview; not part of `check`)
+    cmds:
+      - cargo clippy -p nzw-desktop --all-targets --locked -- -D warnings
+
   test:
     desc: Run the full Rust test suite
     cmds:
@@ -211,6 +221,7 @@ tasks:
       - lint
       - doc
       - test
+      - wasm
 
   check:all:
     desc: Run the engineering gate plus the release build

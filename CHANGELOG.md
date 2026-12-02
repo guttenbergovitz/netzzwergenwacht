@@ -18,6 +18,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Added
 
+- Workbench crates: `nzw-ui` (shared Dioxus components, compiles for `wasm32`, depends only on `nzw-contracts` and Dioxus) and `nzw-desktop` (native host that opens the shell). The shell says that no audit has been run and explains the five verdicts in words. `task wasm` and a CI step prove `nzw-contracts` and `nzw-ui` build for `wasm32-unknown-unknown`, `tests/workspace_boundary.rs` proves they link neither the engine nor the network, TLS, store, terminal or async-runtime crates, and `task desktop:check` lints the desktop host, which is not a default workspace member because it needs a platform webview.
 - `--format llm` and the MCP tools print a `domain_verdicts` line (`domain=verdict` pairs, snake case, as in the JSON reports) after `overall_verdict`, so a reader sees which domain lacks evidence or failed.
 - `tests/interface_equivalence.rs` runs one fixture site through the library, the CLI, the MCP server and the Ratatui workbench (including the verdicts each stored) and requires the same findings, per-domain verdicts and coverage. It covers a scan, a check, and a check of a truncated response.
 - A scan cancelled by request can no longer pass acceptance: `evaluate_crawl_policy` records `scan cancelled by request; results are incomplete` and reports at best `insufficient_evidence`, whether or not complete coverage is required.
@@ -26,10 +27,12 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- `pin-project-lite` is updated from the yanked 0.2.18 to 0.2.19, which `cargo deny` rejects.
 - The MCP `nzw_audit_url` tool assessed a report from its analyser results and treated a truncated HTTP response as complete, so `evidence_coverage` read `not_applicable` where the CLI and the library said `insufficient_evidence`. It now uses the same assessment as every other interface, and `nzw_scan_site` uses the assessment produced by the scan itself.
 
 ### Changed
 
+- The repository is now a Cargo workspace. The engine crate keeps its name, paths and the `nzw` binary; `version`, `edition`, `rust-version`, `license`, `repository` and the lint set are shared through `[workspace.package]` and `[workspace.lints]`, so a release bumps one version. A new crate, `nzw-contracts`, holds the serialisable types an interface needs and compiles for `wasm32`: the run lifecycle (`run_lifecycle`) and the verdict vocabulary (`DomainVerdict`, `QualityDomain`, `aggregate_verdict`). The engine re-exports them under their original paths. The terminal-status mapping of the lifecycle is now the function `tui::state::operational_status`.
 - The documentation of `CrawlSummary.pages` and the `CrawlCoverage` counters now states their relationships: `pages` lists every discovered URL with one outcome (so it exceeds the page budget when a crawl was cut), `analysed_urls` includes reused pages and never exceeds `max_pages`, `fetched_urls` counts only pages fetched afresh, and `cancelled_urls` is a subset of `skipped_budget_urls`. The relationships are now tested for cut, complete, cancelled and warm scans. No behaviour changed.
 - The run lifecycle (`RunLifecycleState`) and its transition rules moved out of the Ratatui state into `run_lifecycle` as a pure state machine (`LifecycleEvent`, `RunLifecycleState::on`, `can_cancel`, `is_active`, `is_finished`), so other interfaces share the same rules. The workbench behaves as before, and `tui::RunLifecycleState` still resolves.
 - The Ratatui workbench now records its live deterministic check, investigation and patrol in the evidence store, as `nzw check`, `nzw investigate` and `nzw patrol` do (check runs use the id scheme `tui-check-<seconds>-<nanoseconds>`). Retention shares the run's deadline through `RunDeadline`, so the audit gets the budget minus the finalisation reserve. A run that cannot be recorded finishes as partially completed, says why, and carries the reason in the report's `store_error`. A cancelled run records nothing.

@@ -30,6 +30,7 @@ The repository is one crate with a library and a `nzw` binary. The brief lists t
 
 ## Consequences
 
+- The first boundary is in place: `nzw-contracts` (run lifecycle and verdict vocabulary, wasm-safe), `nzw-ui` and `nzw-desktop`. The engine re-exports the moved types, so existing callers did not change. Further types move only when an interface needs them.
 - The workspace migration stays small and driven by the spike result. Existing CLI, Ratatui and MCP code keep their paths.
 - A wasm-compatibility check for the UI crate becomes a CI gate once the crate exists.
 - The native WebView renderer (Dioxus desktop default) works on macOS. Linux and Windows behaviour is checked before the milestone 1 demonstration.

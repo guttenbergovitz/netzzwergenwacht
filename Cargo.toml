@@ -1,11 +1,43 @@
-[package]
-name = "netzzwergenwacht"
+[workspace]
+members = ["crates/nzw-contracts", "crates/nzw-ui", "crates/nzw-desktop"]
+# The desktop host links a native webview, which a plain CI runner does not have. It is built
+# explicitly (`task desktop:check`); everything else follows the default gates.
+default-members = [".", "crates/nzw-contracts", "crates/nzw-ui"]
+
+[workspace.package]
 version = "0.3.0-alpha.1"
 edition = "2024"
 rust-version = "1.100"
-description = "Evidence-driven external web quality and reliability auditing engine with optional AI-assisted analysis."
 license = "MIT"
 repository = "https://github.com/guttenbergovitz/netzzwergenwacht"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+clone_on_ref_ptr = "deny"
+# Allocation hygiene: a clone must be a deliberate ownership transfer, never a borrow-checker workaround.
+redundant_clone = "warn"
+rc_buffer = "warn"
+str_to_string = "warn"
+or_fun_call = "warn"
+
+[package]
+name = "netzzwergenwacht"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Evidence-driven external web quality and reliability auditing engine with optional AI-assisted analysis."
+license.workspace = true
+repository.workspace = true
 readme = "README.md"
 publish = false
 
@@ -14,6 +46,7 @@ name = "nzw"
 path = "src/main.rs"
 
 [dependencies]
+nzw-contracts = { path = "crates/nzw-contracts", version = "0.3.0-alpha.1" }
 brotli = "9"
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.29"
@@ -42,24 +75,8 @@ zstd = "0.14"
 lto = "thin"
 strip = "symbols"
 
-[lints.rust]
-unsafe_code = "forbid"
-missing_docs = "warn"
-
-[lints.clippy]
-pedantic = { level = "warn", priority = -1 }
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-todo = "deny"
-unimplemented = "deny"
-dbg_macro = "deny"
-clone_on_ref_ptr = "deny"
-# Allocation hygiene: a clone must be a deliberate ownership transfer, never a borrow-checker workaround.
-redundant_clone = "warn"
-rc_buffer = "warn"
-str_to_string = "warn"
-or_fun_call = "warn"
+[lints]
+workspace = true
 
 [dev-dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }

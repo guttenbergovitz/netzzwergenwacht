@@ -47,6 +47,7 @@ pub use self::types::TargetSurfaceRow;
 pub use self::types::ToolActivityRow;
 pub use self::types::TopologyNodeRow;
 pub use self::types::WorkbenchView;
+pub use self::types::operational_status;
 
 impl From<&DiagnosticHypothesis> for HypothesisRow {
     fn from(h: &DiagnosticHypothesis) -> Self {
