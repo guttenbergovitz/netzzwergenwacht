@@ -128,6 +128,13 @@ tasks:
     cmds:
       - cargo check -p nzw-contracts -p nzw-ui --target wasm32-unknown-unknown --locked
 
+  desktop:
+    desc: Open the desktop Workbench over the evidence store `nzw` writes (optional EVIDENCE_DIR=.nzw/evidence)
+    env:
+      NZW_EVIDENCE_DIR: '{{.EVIDENCE_DIR | default ".nzw/evidence"}}'
+    cmds:
+      - cargo run --quiet --locked -p nzw-desktop
+
   desktop:check:
     desc: Lint the native desktop host (needs the platform webview; not part of `check`)
     cmds:
