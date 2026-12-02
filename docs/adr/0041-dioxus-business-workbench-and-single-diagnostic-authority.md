@@ -10,7 +10,7 @@ The engine now has shared orchestration (`orchestration::execute_scan_observed`,
 
 Inspection of `develop` shows what a second graphical client would inherit:
 
-- CLI, Ratatui and MCP already call the same `execute_*` functions. The surrounding run lifecycle is not shared: persistence calls (`persist_*_run`), stage ordering and failure mapping are repeated in `src/cli/*`, `src/tui/runtime.rs` and `src/mcp.rs`.
+- CLI, Ratatui and MCP already call the same `execute_*` functions and the `persist_*_run` functions live in `orchestration`. What differs is the lifecycle around them. The CLI persists `check`, `investigate`, `patrol` and `scan` runs to the evidence store and records a store failure on the report. Ratatui persists only its reconnaissance crawl to the store. Its live check, investigation and patrol write nothing there, and its report export appends to a separate JSON history file. MCP persists nothing by design. Each CLI command also computed its own deadline reserve (now `orchestration::RunDeadline`).
 - Orchestration has a deadline but no cancellation input. The Ratatui runtime implements cancellation itself (a `watch` flag plus `JoinHandle::abort` and a settle deadline in `src/tui/runtime.rs`).
 - Verdict types exist outside the presentation layer (`analysis::assessment::DomainVerdict`, `QualityAssessment`, `config::evaluate_policy`, `investigation::ReleaseReadinessAssessment`). `DomainVerdict` has no "execution error" state.
 - `EvidenceStore` already exposes typed reads (`runs`, `coverage`, `findings`, `pages`, `resources`, `systemic_issues`).

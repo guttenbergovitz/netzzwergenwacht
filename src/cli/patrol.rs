@@ -73,11 +73,11 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
     };
     // One absolute deadline covers the patrol and its evidence persistence; the patrol gets
     // the budget minus a small reserve so persistence still fits inside it.
-    let deadline = tokio::time::Instant::now() + exec_budget.audit_timeout;
+    let run_deadline =
+        netzzwergenwacht::orchestration::RunDeadline::start(exec_budget.audit_timeout);
+    let deadline = run_deadline.absolute();
     let exec_budget = netzzwergenwacht::domain::ExecutionBudget {
-        audit_timeout: exec_budget.audit_timeout.saturating_sub(
-            netzzwergenwacht::orchestration::finalisation_headroom(exec_budget.audit_timeout),
-        ),
+        audit_timeout: run_deadline.work_budget(),
         ..exec_budget
     };
     let mut report = Box::pin(netzzwergenwacht::patrol::run_patrol_with_router(

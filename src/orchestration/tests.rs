@@ -663,3 +663,23 @@ async fn large_persistence_stops_near_the_deadline() {
         "persistence ran {elapsed:?} against a {budget:?} deadline"
     );
 }
+
+#[test]
+fn run_deadline_leaves_the_finalisation_headroom_outside_the_work_budget() {
+    for total in [
+        Duration::ZERO,
+        Duration::from_millis(500),
+        Duration::from_secs(60),
+    ] {
+        let before = Instant::now();
+        let deadline = RunDeadline::start(total);
+        let after = Instant::now();
+        assert_eq!(
+            deadline.work_budget(),
+            total.saturating_sub(finalisation_headroom(total)),
+            "work budget for {total:?}"
+        );
+        assert!(deadline.absolute() >= before + total);
+        assert!(deadline.absolute() <= after + total);
+    }
+}

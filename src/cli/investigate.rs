@@ -130,13 +130,9 @@ pub(crate) async fn run_investigate(
     let mut budget = netzzwergenwacht::investigation::InvestigationBudget::default();
     // One absolute deadline covers the investigation and its evidence persistence; the
     // investigation gets the budget minus a small reserve so persistence still fits.
-    let deadline = tokio::time::Instant::now() + budget.max_duration;
-    budget.max_duration =
-        budget
-            .max_duration
-            .saturating_sub(netzzwergenwacht::orchestration::finalisation_headroom(
-                budget.max_duration,
-            ));
+    let run_deadline = netzzwergenwacht::orchestration::RunDeadline::start(budget.max_duration);
+    let deadline = run_deadline.absolute();
+    budget.max_duration = run_deadline.work_budget();
     let mut report = netzzwergenwacht::investigation::run_investigation(
         target, objective, policy, budget, backend, &llm,
     )

@@ -105,6 +105,41 @@ pub fn finalisation_headroom(total: Duration) -> Duration {
     (total / 10).min(Duration::from_millis(150))
 }
 
+/// One absolute deadline for a run and its evidence persistence, with the part of the budget
+/// the run itself may spend.
+///
+/// Every entry point that runs, retains and reports an audit, investigation or patrol creates
+/// one at the start. The run is given [`RunDeadline::work_budget`]; persistence is bounded by
+/// [`RunDeadline::absolute`], so the whole operation never outlives the total budget.
+#[derive(Debug, Clone, Copy)]
+pub struct RunDeadline {
+    absolute: Instant,
+    work: Duration,
+}
+
+impl RunDeadline {
+    /// Starts the clock for a run with `total` time, reserving [`finalisation_headroom`].
+    #[must_use]
+    pub fn start(total: Duration) -> Self {
+        Self {
+            absolute: Instant::now() + total,
+            work: total.saturating_sub(finalisation_headroom(total)),
+        }
+    }
+
+    /// The instant by which the run and its persistence must both be finished.
+    #[must_use]
+    pub const fn absolute(self) -> Instant {
+        self.absolute
+    }
+
+    /// The time the run itself may use, leaving the headroom for persistence.
+    #[must_use]
+    pub const fn work_budget(self) -> Duration {
+        self.work
+    }
+}
+
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {

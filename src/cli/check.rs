@@ -105,10 +105,9 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
         budget_with_overrides(&app_cfg, timeout_secs, audit_timeout_secs, max_redirects);
     // One absolute deadline covers collection and evidence persistence; collection gets the
     // budget minus a small reserve so persistence still fits inside it.
-    let audit_deadline = tokio::time::Instant::now() + budget.audit_timeout;
-    budget.audit_timeout = budget.audit_timeout.saturating_sub(
-        netzzwergenwacht::orchestration::finalisation_headroom(budget.audit_timeout),
-    );
+    let run_deadline = netzzwergenwacht::orchestration::RunDeadline::start(budget.audit_timeout);
+    let audit_deadline = run_deadline.absolute();
+    budget.audit_timeout = run_deadline.work_budget();
 
     let mut report = netzzwergenwacht::orchestration::execute_check(
         &netzzwergenwacht::orchestration::CheckExecutionRequest {
