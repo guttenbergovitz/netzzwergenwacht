@@ -202,3 +202,158 @@ async fn workbench_check_reaches_the_cli_check_findings() {
     assert_eq!(identities(&cli), identities(&workbench));
     assert_eq!(cli.summary, workbench.summary);
 }
+
+async fn stored_runs(dir: &std::path::Path) -> Vec<netzzwergenwacht::evidence_store::StoredRun> {
+    let store = netzzwergenwacht::evidence_store::EvidenceStore::open(
+        &netzzwergenwacht::orchestration::default_evidence_db_path(Some(dir)),
+    )
+    .await
+    .expect("open the workbench evidence store");
+    store.runs(20).await.expect("list stored runs")
+}
+
+#[tokio::test]
+async fn workbench_check_is_retained_in_the_evidence_store_with_its_verdicts() {
+    let address = spawn_site().await;
+    let target = AuditTarget::parse(&format!("http://{address}/"), TargetPolicy::AllowPrivate)
+        .expect("fixture target");
+    let dir = evidence_dir("tui-check-retained");
+
+    let artefacts = Box::pin(execute_diagnostic_run(
+        spec(target, DiagnosticRunMode::DeterministicCheck, dir.clone()),
+        TargetPolicy::AllowPrivate,
+        budget(),
+        String::new(),
+        DiagnosticEventSink::noop(),
+    ))
+    .await
+    .expect("workbench check");
+    let report = artefacts.audit_report.expect("a check yields a report");
+    assert_eq!(report.store_error, None);
+
+    let runs = stored_runs(&dir).await;
+    assert_eq!(runs.len(), 1, "the finished check is recorded once");
+    assert!(runs[0].run_id.starts_with("tui-check-"));
+    let store = netzzwergenwacht::evidence_store::EvidenceStore::open(
+        &netzzwergenwacht::orchestration::default_evidence_db_path(Some(&dir)),
+    )
+    .await
+    .expect("open store");
+    let verdicts = store
+        .run_verdicts(&runs[0].run_id)
+        .await
+        .expect("read verdicts")
+        .expect("the check was stored with its verdicts");
+    assert_eq!(
+        verdicts.assessment,
+        netzzwergenwacht::analysis::assessment::assess_audit_report(&report)
+    );
+    assert_eq!(
+        verdicts.acceptance, None,
+        "the workbench evaluates no policy"
+    );
+}
+
+#[tokio::test]
+async fn workbench_check_says_so_when_its_evidence_cannot_be_retained() {
+    let address = spawn_site().await;
+    let target = AuditTarget::parse(&format!("http://{address}/"), TargetPolicy::AllowPrivate)
+        .expect("fixture target");
+    // A directory below a regular file can never be created.
+    let blocker = evidence_dir("tui-check-blocked").join("not-a-directory");
+    std::fs::write(&blocker, b"x").expect("create blocker file");
+    let (sink, mut events) = netzzwergenwacht::events::diagnostic_event_channel(
+        netzzwergenwacht::events::RunId::new("blocked"),
+    );
+
+    let artefacts = Box::pin(execute_diagnostic_run(
+        spec(
+            target,
+            DiagnosticRunMode::DeterministicCheck,
+            blocker.join("store"),
+        ),
+        TargetPolicy::AllowPrivate,
+        budget(),
+        String::new(),
+        sink,
+    ))
+    .await
+    .expect("the check itself still completes");
+
+    let report = artefacts.audit_report.expect("a check yields a report");
+    assert!(
+        report.store_error.is_some(),
+        "the report records why the run was not retained"
+    );
+    let mut told_the_operator = false;
+    while let Ok(event) = events.try_recv() {
+        if let netzzwergenwacht::events::DiagnosticEventPayload::RunPartiallyCompleted { reason } =
+            event.payload
+        {
+            told_the_operator |= reason.contains("evidence was not retained");
+        }
+    }
+    assert!(
+        told_the_operator,
+        "the operator is told the run was not retained"
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_workbench_run_records_nothing() {
+    let address = spawn_site().await;
+    let target = AuditTarget::parse(&format!("http://{address}/"), TargetPolicy::AllowPrivate)
+        .expect("fixture target");
+    let dir = evidence_dir("tui-cancelled");
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+    cancel_tx.send(true).expect("pre-cancel the run");
+
+    let outcome = Box::pin(netzzwergenwacht::tui::execute_diagnostic_run_cancellable(
+        spec(target, DiagnosticRunMode::DeterministicCheck, dir.clone()),
+        TargetPolicy::AllowPrivate,
+        budget(),
+        String::new(),
+        DiagnosticEventSink::noop(),
+        cancel_rx,
+        &dir.join("memory"),
+        std::sync::Arc::new(netzzwergenwacht::intelligence::EmptyProviderRouter),
+    ))
+    .await;
+
+    assert!(matches!(
+        outcome,
+        Err(netzzwergenwacht::tui::TuiError::Cancelled { .. })
+    ));
+    assert!(
+        !netzzwergenwacht::orchestration::default_evidence_db_path(Some(&dir)).exists(),
+        "a cancelled run must not create or write the evidence store"
+    );
+}
+
+#[tokio::test]
+async fn workbench_patrol_is_retained_in_the_evidence_store() {
+    let address = spawn_site().await;
+    let target = AuditTarget::parse(&format!("http://{address}/"), TargetPolicy::AllowPrivate)
+        .expect("fixture target");
+    let dir = evidence_dir("tui-patrol-retained");
+    let (_keep_alive, cancel_rx) = tokio::sync::watch::channel(false);
+
+    Box::pin(netzzwergenwacht::tui::execute_diagnostic_run_cancellable(
+        spec(target, DiagnosticRunMode::AutonomousPatrol, dir.clone()),
+        TargetPolicy::AllowPrivate,
+        budget(),
+        String::new(),
+        DiagnosticEventSink::noop(),
+        cancel_rx,
+        &dir.join("memory"),
+        std::sync::Arc::new(netzzwergenwacht::intelligence::EmptyProviderRouter),
+    ))
+    .await
+    .expect("workbench patrol");
+
+    let runs = stored_runs(&dir).await;
+    assert!(
+        runs.iter().any(|run| run.run_id.starts_with("patrol-")),
+        "the patrol is recorded like `nzw patrol` records it, got {runs:?}"
+    );
+}

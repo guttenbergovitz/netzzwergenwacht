@@ -45,7 +45,7 @@ Resolved by schema version 9 (ADR 0041, point 10): verdicts are stored with the 
 
 ## Retention differs by interface
 
-Ratatui's live check, investigation and patrol write nothing to the store, so a store-backed history does not contain them (see ADR 0041 and the retention decision bead).
+Resolved (ADR 0041, point 8): Ratatui's live check, investigation and patrol are now recorded in the store like the CLI's, and a cancelled run records nothing. The MCP audit and scan tools remain side-effect free by design.
 
 ## Consequences for the plan
 

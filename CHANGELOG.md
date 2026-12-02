@@ -20,6 +20,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- The Ratatui workbench now records its live deterministic check, investigation and patrol in the evidence store, as `nzw check`, `nzw investigate` and `nzw patrol` do (check runs use the id scheme `tui-check-<seconds>-<nanoseconds>`). Retention shares the run's deadline through `RunDeadline`, so the audit gets the budget minus the finalisation reserve. A run that cannot be recorded finishes as partially completed, says why, and carries the reason in the report's `store_error`. A cancelled run records nothing.
 - Cancelling a Ratatui `check` or reconnaissance crawl now stops the engine. Previously the run kept going until it completed and the result was then discarded. A cancelled reconnaissance crawl is not recorded as a finished run.
 
 ## [0.3.0-alpha.1] - 2026-12-01

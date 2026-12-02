@@ -1,6 +1,7 @@
 //! Asynchronous event loop, background diagnostic runner, and file loader for Zwergenleitstand.
 
 mod crawl;
+mod retention;
 
 use crate::analysis::AuditReport;
 use crate::domain::{AuditTarget, ExecutionBudget, TargetError, TargetPolicy};
@@ -184,8 +185,8 @@ pub enum TuiError {
         /// Stage that had not started yet.
         stage: &'static str,
     },
-    /// Reconnaissance evidence could not be retained.
-    #[error("reconnaissance evidence not stored at {}: {source}", path.display())]
+    /// A finished run could not be retained in the evidence store.
+    #[error("evidence not stored at {}: {source}", path.display())]
     EvidenceNotStored {
         /// Store location.
         path: PathBuf,
@@ -957,10 +958,14 @@ pub async fn execute_diagnostic_run_cancellable(
             Box::pin(run_reconnaissance_crawl(request, start, &cancel, &sink)).await
         }
         DiagnosticRunMode::AgenticInvestigation => {
-            run_agentic_investigation(&ctx, target, objective, router.as_ref()).await
+            run_agentic_investigation(&ctx, target, objective, router.as_ref(), &spec.evidence_dir)
+                .await
         }
         DiagnosticRunMode::AutonomousPatrol => {
-            run_autonomous_patrol(&ctx, target, &spec, budget, memory_dir).await
+            Box::pin(run_autonomous_patrol(
+                &ctx, target, &spec, budget, memory_dir,
+            ))
+            .await
         }
     }
 }
@@ -994,6 +999,13 @@ async fn run_deterministic_check(
             stage: "acquisition",
         });
     }
+    // One absolute deadline covers collection and evidence retention; the audit gets the budget
+    // minus a small reserve so retention still fits inside it, as in `nzw check`.
+    let run_deadline = crate::orchestration::RunDeadline::start(budget.audit_timeout);
+    let budget = ExecutionBudget {
+        audit_timeout: run_deadline.work_budget(),
+        ..budget
+    };
     // The workbench runs the same audit as `nzw check`: one deadline across collection,
     // instruments, origin probes and analysis.
     let requested_instruments = [
@@ -1012,7 +1024,7 @@ async fn run_deterministic_check(
     .collect();
     let crate::orchestration::CheckExecution {
         snapshot,
-        report,
+        mut report,
         cancelled,
     } = crate::orchestration::execute_check_observed(
         &crate::orchestration::CheckExecutionRequest {
@@ -1031,18 +1043,28 @@ async fn run_deterministic_check(
     if cancelled {
         return Err(TuiError::Cancelled { stage: "analysis" });
     }
+    let stored = retention::retain_check(
+        &spec.evidence_dir,
+        &mut report,
+        run_deadline.absolute(),
+        sink,
+    )
+    .await;
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let total_findings = report.summary.critical_findings
         + report.summary.high_findings
         + report.summary.medium_findings
         + report.summary.low_findings
         + report.summary.info_findings;
+    let summary =
+        format!("Completed deterministic check with {total_findings} findings in {elapsed_ms} ms");
     sink.emit(
         EventContext::new().with_target(target_str),
-        DiagnosticEventPayload::RunCompleted {
-            summary: format!(
-                "Completed deterministic check with {total_findings} findings in {elapsed_ms} ms"
-            ),
+        match &stored {
+            Ok(()) => DiagnosticEventPayload::RunCompleted { summary },
+            Err(error) => DiagnosticEventPayload::RunPartiallyCompleted {
+                reason: format!("{summary}, but the evidence was not retained: {error}"),
+            },
         },
     );
 
@@ -1066,6 +1088,7 @@ async fn run_agentic_investigation(
     target: AuditTarget,
     objective: String,
     router: &dyn crate::intelligence::ProviderRouter,
+    evidence_dir: &Path,
 ) -> Result<DiagnosticArtefacts, TuiError> {
     let RunContext {
         start,
@@ -1086,8 +1109,14 @@ async fn run_agentic_investigation(
         return Err(TuiError::NoInvestigationModel);
     }
     let backend = Arc::new(LiveDiagnosticBackend);
-    let inv_budget = InvestigationBudget::default();
-    let inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
+    // One absolute deadline covers the investigation and its evidence retention.
+    let run_deadline =
+        crate::orchestration::RunDeadline::start(InvestigationBudget::default().max_duration);
+    let inv_budget = InvestigationBudget {
+        max_duration: run_deadline.work_budget(),
+        ..InvestigationBudget::default()
+    };
+    let mut inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
         target,
         objective,
         policy,
@@ -1098,6 +1127,26 @@ async fn run_agentic_investigation(
         sink,
     ))
     .await;
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled {
+            stage: "investigation",
+        });
+    }
+    if let Err(error) = retention::retain_investigation(
+        evidence_dir,
+        &mut inv_report,
+        run_deadline.absolute(),
+        sink,
+    )
+    .await
+    {
+        sink.emit(
+            EventContext::new().with_target(target_str),
+            DiagnosticEventPayload::RunPartiallyCompleted {
+                reason: format!("the evidence was not retained: {error}"),
+            },
+        );
+    }
 
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(DiagnosticArtefacts {
@@ -1112,6 +1161,38 @@ async fn run_agentic_investigation(
         regression_report: None,
         elapsed_ms,
     })
+}
+
+/// Reports what a patrol observed besides its findings: memory limitations and the pages it saw.
+fn emit_patrol_observations(target_str: &str, report: &PatrolReport, sink: &DiagnosticEventSink) {
+    for limitation in [
+        report.memory_load_error.as_deref(),
+        report.memory_save_error.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        sink.emit(
+            EventContext::new().with_target(target_str),
+            DiagnosticEventPayload::Warning {
+                message: format!("patrol memory unavailable: {limitation}"),
+            },
+        );
+    }
+
+    for url in &report.application_map.discovered_urls {
+        sink.emit(
+            EventContext::new()
+                .with_target(target_str)
+                .with_page(url.as_str()),
+            DiagnosticEventPayload::TargetDiscovered {
+                url: url.clone(),
+                source: String::from("patrol"),
+                depth: 0,
+                status: String::from("completed"),
+            },
+        );
+    }
 }
 
 /// Autonomous patrol with institutional memory in `memory_dir`.
@@ -1144,8 +1225,14 @@ async fn run_autonomous_patrol(
         enable_level2: spec.enable_browser,
         ..PatrolBudget::default()
     };
+    // One absolute deadline covers the patrol and its evidence retention.
+    let run_deadline = crate::orchestration::RunDeadline::start(budget.audit_timeout);
+    let budget = ExecutionBudget {
+        audit_timeout: run_deadline.work_budget(),
+        ..budget
+    };
     let backend: Arc<dyn investigation::DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
-    let patrol_report = Box::pin(patrol::run_patrol_with_router(
+    let mut patrol_report = Box::pin(patrol::run_patrol_with_router(
         target,
         policy,
         budget,
@@ -1155,35 +1242,18 @@ async fn run_autonomous_patrol(
         backend,
     ))
     .await;
-
-    for limitation in [
-        patrol_report.memory_load_error.as_deref(),
-        patrol_report.memory_save_error.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        sink.emit(
-            EventContext::new().with_target(target_str),
-            DiagnosticEventPayload::Warning {
-                message: format!("patrol memory unavailable: {limitation}"),
-            },
-        );
+    if *cancel.borrow() {
+        return Err(TuiError::Cancelled { stage: "patrol" });
     }
+    let stored = retention::retain_patrol(
+        &spec.evidence_dir,
+        &mut patrol_report,
+        run_deadline.absolute(),
+        sink,
+    )
+    .await;
 
-    for url in &patrol_report.application_map.discovered_urls {
-        sink.emit(
-            EventContext::new()
-                .with_target(target_str)
-                .with_page(url.as_str()),
-            DiagnosticEventPayload::TargetDiscovered {
-                url: url.clone(),
-                source: String::from("patrol"),
-                depth: 0,
-                status: String::from("completed"),
-            },
-        );
-    }
+    emit_patrol_observations(target_str, &patrol_report, sink);
 
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let first_inv = patrol_report.investigation.clone();
@@ -1200,12 +1270,15 @@ async fn run_autonomous_patrol(
                 + r.summary.info_findings
         });
 
+    let summary =
+        format!("Completed autonomous patrol with {total_findings} findings in {elapsed_ms} ms");
     sink.emit(
         EventContext::new().with_target(target_str),
-        DiagnosticEventPayload::RunCompleted {
-            summary: format!(
-                "Completed autonomous patrol with {total_findings} findings in {elapsed_ms} ms"
-            ),
+        match &stored {
+            Ok(()) => DiagnosticEventPayload::RunCompleted { summary },
+            Err(error) => DiagnosticEventPayload::RunPartiallyCompleted {
+                reason: format!("{summary}, but the evidence was not retained: {error}"),
+            },
         },
     );
 
