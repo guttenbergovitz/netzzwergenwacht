@@ -13,6 +13,23 @@ use crate::domain::Measurement;
 const OPEN_UNTRUSTED: &str = "<untrusted_audit_evidence>";
 const CLOSE_UNTRUSTED: &str = "</untrusted_audit_evidence>";
 
+/// Lists every domain with its verdict, so a reader sees which domain lacks evidence or failed
+/// and not only the aggregate. Names match the JSON reports (snake case).
+fn domain_verdicts(assessment: &QualityAssessment) -> String {
+    fn name<T: serde::Serialize>(value: &T) -> String {
+        match serde_json::to_value(value) {
+            Ok(serde_json::Value::String(text)) => text,
+            _ => String::from("unknown"),
+        }
+    }
+    assessment
+        .domains
+        .iter()
+        .map(|d| format!("{}={}", name(&d.domain), name(&d.verdict)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Renders a single-URL [`AuditReport`] in compact `--format llm` markdown with fix prompts.
 ///
 /// Untrusted web-originating text is wrapped in `<untrusted_audit_evidence>` delimiters.
@@ -40,6 +57,7 @@ pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) ->
         report.target.as_str()
     );
     let _ = writeln!(out, "overall_verdict: {:?}", assessment.overall_verdict);
+    let _ = writeln!(out, "domain_verdicts: {}", domain_verdicts(assessment));
     let _ = writeln!(
         out,
         "health_score: {score_label} (observed_checks={}, unobserved_checks={})",
@@ -127,6 +145,7 @@ pub fn render_scan_llm(
         summary.coverage.skipped_budget_urls
     );
     let _ = writeln!(out, "overall_verdict: {:?}", assessment.overall_verdict);
+    let _ = writeln!(out, "domain_verdicts: {}", domain_verdicts(assessment));
     let _ = writeln!(out, "\n## Grouped Fix Prompts ({})", groups.len());
 
     for group in groups.iter().take(40) {

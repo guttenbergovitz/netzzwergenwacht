@@ -9,9 +9,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::analysis::assessment::{assess_crawl_summary, assess_from_analysers};
+use crate::analysis::assessment::assess_audit_report;
 use crate::discovery::{CrawlBudget, PageCrawlStatus, ResourceKind};
-use crate::domain::{AuditTarget, CollectorOutcome, ExecutionBudget, Severity, TargetPolicy};
+use crate::domain::{AuditTarget, ExecutionBudget, Severity, TargetPolicy};
 use crate::evidence_store::EvidenceStore;
 
 #[derive(Debug, Deserialize)]
@@ -332,11 +332,9 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
                     check_external: false,
                 })
                 .await;
-            let http_ok = matches!(
-                report.http,
-                CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. }
-            );
-            let assessment = assess_from_analysers(&report.analysers, http_ok, Vec::new());
+            // The assessment every other interface shows for this report, so a truncated response
+            // reads as incomplete here too.
+            let assessment = assess_audit_report(&report);
             let text = crate::report_llm::render_audit_llm(&report, &assessment);
             ok_response(id, json!({ "content": [{ "type": "text", "text": text }] }))
         }
@@ -356,7 +354,7 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
             let exec_budget = ExecutionBudget::default();
             // Same scan engine and deadline as `nzw scan`. Without the cache nothing is read
             // from or written to disk, so the tool stays side-effect free.
-            let summary =
+            let scan =
                 crate::orchestration::execute_scan(&crate::orchestration::ScanExecutionRequest {
                     target: target.clone(),
                     crawl_budget: CrawlBudget {
@@ -374,10 +372,12 @@ async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> Jso
                     check_external: false,
                     evidence_dir: std::path::PathBuf::new(),
                 })
-                .await
-                .summary;
-            let assessment = assess_crawl_summary(&summary);
-            let text = crate::report_llm::render_scan_llm(target.as_str(), &summary, &assessment);
+                .await;
+            let text = crate::report_llm::render_scan_llm(
+                target.as_str(),
+                &scan.summary,
+                &scan.quality_assessment,
+            );
             ok_response(id, json!({ "content": [{ "type": "text", "text": text }] }))
         }
         other => err_response(id, -32601, format!("Unknown tool: {other}")),

@@ -17,7 +17,7 @@ Inspection of `develop` shows what a second graphical client would inherit:
 
 ## Decision
 
-1. Dioxus is a second presentation client, not a second engine. There is one diagnostic authority. Identical evidence and configuration must give identical findings, verdicts and readiness in the CLI, Ratatui, MCP and Dioxus. A cross-interface equivalence test enforces this.
+1. Dioxus is a second presentation client, not a second engine. There is one diagnostic authority. Identical evidence and configuration must give identical findings, verdicts and readiness in the CLI, Ratatui, MCP and Dioxus. A cross-interface equivalence test enforces this (`tests/interface_equivalence.rs`), and each new interface adds itself to it.
 2. The GUI may configure, launch, cancel, observe, filter, sort and display. It must not collect, crawl, compute severity, readiness, regressions or scores, or turn missing evidence into a pass.
 3. Shared use-case code moves into library modules before the GUI depends on it: a run lifecycle that owns execution, persistence, cancellation and failure mapping, consumed by CLI, Ratatui, MCP and Dioxus. Cooperative cancellation becomes part of that contract.
 4. Presentation models are introduced only where an existing domain type cannot be displayed directly. They are derived views over domain results and never hold independent verdict logic. Candidate names from the brief (`ProductOverview`, `ReleaseReadiness`, `AuditComparison` and so on) are inventoried against existing types first.
