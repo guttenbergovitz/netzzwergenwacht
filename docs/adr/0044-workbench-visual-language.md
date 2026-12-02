@@ -70,6 +70,12 @@ Values are copied from `palette.json` version 2.1.0 of `guttenbergovitz/guttenbe
 | `accents.cyan` | `#89b4ac` | `#6b958f` |
 | `accents.blue` | `#7a9ec2` | `#5e7ea5` |
 
+## Derived roles
+
+The contrast audit (2026-12-02) found that these raw tokens, taken as text colours on the hardest of the four surfaces (`bg`, `bg_dark`, `bg_light`, `selection`), fall below 4.5:1: `fg_dark` on both variants, `status.error`, `status.info` and `accents.blue` on both, and `status.warning`, `status.success` on the light variant. `ui.border` is 1.0 to 1.2:1 against 3:1 needed for a control boundary. `fg_dim` and `comment` are dim on purpose and are decorative only.
+
+The application therefore uses *derived roles* (`secondary`, `error`, `warning`, `info`, `success`, `accent`, `control_border`): the raw token's hue and saturation with only the lightness moved until the threshold holds on all four surfaces. They live in `nzw-ui` (`palette.rs`), where tests check every role against every surface, check that each derived role keeps its source hue, and check that each is still needed, so a fix upstream is noticed and the derivation removed. The proposal to add them to the theme is [guttenbergovitz-theme#14](https://github.com/guttenbergovitz/guttenbergovitz-theme/issues/14). Meeting a ratio is a necessary check, not a claim of WCAG conformance.
+
 ## Consequences
 
 - A small set of design tokens and base components (table, list, badge, tabs, command palette, panels) must exist before feature views, so views stay consistent.

@@ -5,6 +5,8 @@
 //! filesystem or starts a process, so it compiles for `wasm32`; a host supplies those
 //! capabilities. Components show what the engine says and decide nothing about it.
 
+pub mod palette;
+
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
 
