@@ -72,6 +72,23 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 cargo test --all-targets --locked
 ```
 
+## Workspace layout
+
+The repository is a Cargo workspace. The engine crate `netzzwergenwacht` stays at the root with its library, the `nzw` binary and its integration tests. Crates under `crates/` hold what an interface needs without the engine:
+
+| Crate | Purpose | Depends on |
+|---|---|---|
+| `nzw-contracts` | Serialisable types shared by every interface (run lifecycle, verdict vocabulary). Compiles for `wasm32`. | `serde`, `schemars` |
+| `nzw-ui` | Shared Dioxus components. Compiles for `wasm32`. | `nzw-contracts`, Dioxus |
+| `nzw-desktop` | Native host: the window, and later the local application service. | `nzw-ui`, Dioxus desktop |
+
+Rules:
+
+- A type moves into `nzw-contracts` only when an interface that cannot link the engine needs it. The engine re-exports it under its original path, so callers do not change.
+- `nzw-contracts` and `nzw-ui` never depend on the engine, the network or TLS stacks, the evidence store, the terminal or the async runtime. `tests/workspace_boundary.rs` enforces it.
+- Version, edition, `rust-version`, licence, repository and lints are inherited from the workspace root (`[workspace.package]`, `[workspace.lints]`). A release bumps one version.
+- `default-members` excludes `nzw-desktop`, because it needs the platform webview; use `task desktop:check` for it. `task wasm` is part of `task check`.
+
 ## Branching and releases (Git Flow + SemVer)
 
 NetzZwergenWacht uses **Git Flow** with **Semantic Versioning (`MAJOR.MINOR.PATCH`)**:
@@ -87,7 +104,7 @@ NetzZwergenWacht uses **Git Flow** with **Semantic Versioning (`MAJOR.MINOR.PATC
 While the major version is `0`, a breaking change bumps `MINOR` and a compatible change bumps `PATCH`. `develop` carries the next version with an `-alpha.N` or `-beta.N` suffix in `Cargo.toml`.
 
 1. `git flow release start <version>` from `develop`.
-2. Set `version` in `Cargo.toml`, refresh `Cargo.lock`, and turn `[Unreleased]` in `CHANGELOG.md` into `[<version>] - <date>`, followed by a fresh empty `[Unreleased]`.
+2. Set `version` in the root `Cargo.toml` (`[workspace.package]`, shared by every crate), refresh `Cargo.lock`, and turn `[Unreleased]` in `CHANGELOG.md` into `[<version>] - <date>`, followed by a fresh empty `[Unreleased]`.
 3. Run `task check:all`, `task deny` and `task machete`.
 4. Finish the release, then tag `v<version>` on `main`. The `release.yml` workflow builds binaries for `v*` tags.
 5. Merge back into `develop` and raise the next pre-release version.

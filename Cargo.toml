@@ -1,5 +1,8 @@
 [workspace]
-members = ["crates/nzw-contracts"]
+members = ["crates/nzw-contracts", "crates/nzw-ui", "crates/nzw-desktop"]
+# The desktop host links a native webview, which a plain CI runner does not have. It is built
+# explicitly (`task desktop:check`); everything else follows the default gates.
+default-members = [".", "crates/nzw-contracts", "crates/nzw-ui"]
 
 [workspace.package]
 version = "0.3.0-alpha.1"

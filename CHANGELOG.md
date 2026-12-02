@@ -18,6 +18,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Added
 
+- Workbench crates: `nzw-ui` (shared Dioxus components, compiles for `wasm32`, depends only on `nzw-contracts` and Dioxus) and `nzw-desktop` (native host that opens the shell). The shell says that no audit has been run and explains the five verdicts in words. `task wasm` and a CI step prove `nzw-contracts` and `nzw-ui` build for `wasm32-unknown-unknown`, `tests/workspace_boundary.rs` proves they link neither the engine nor the network, TLS, store, terminal or async-runtime crates, and `task desktop:check` lints the desktop host, which is not a default workspace member because it needs a platform webview.
 - `--format llm` and the MCP tools print a `domain_verdicts` line (`domain=verdict` pairs, snake case, as in the JSON reports) after `overall_verdict`, so a reader sees which domain lacks evidence or failed.
 - `tests/interface_equivalence.rs` runs one fixture site through the library, the CLI, the MCP server and the Ratatui workbench (including the verdicts each stored) and requires the same findings, per-domain verdicts and coverage. It covers a scan, a check, and a check of a truncated response.
 - A scan cancelled by request can no longer pass acceptance: `evaluate_crawl_policy` records `scan cancelled by request; results are incomplete` and reports at best `insufficient_evidence`, whether or not complete coverage is required.
@@ -26,6 +27,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- `pin-project-lite` is updated from the yanked 0.2.18 to 0.2.19, which `cargo deny` rejects.
 - The MCP `nzw_audit_url` tool assessed a report from its analyser results and treated a truncated HTTP response as complete, so `evidence_coverage` read `not_applicable` where the CLI and the library said `insufficient_evidence`. It now uses the same assessment as every other interface, and `nzw_scan_site` uses the assessment produced by the scan itself.
 
 ### Changed

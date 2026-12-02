@@ -1,0 +1,19 @@
+[package]
+name = "nzw-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared Dioxus components for the NetzZwergenWacht Workbench; builds for wasm32 and links no engine code."
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+dioxus = { version = "0.7", default-features = false, features = ["macro", "hooks", "signals", "html"] }
+nzw-contracts = { path = "../nzw-contracts", version = "0.3.0-alpha.1" }
+
+[dev-dependencies]
+dioxus-ssr = "0.7"
+
+[lints]
+workspace = true
