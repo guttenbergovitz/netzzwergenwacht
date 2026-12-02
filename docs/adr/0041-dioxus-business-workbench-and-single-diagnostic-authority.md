@@ -24,6 +24,8 @@ Inspection of `develop` shows what a second graphical client would inherit:
 5. The verdict vocabulary shown to users is Passed, Failed, Insufficient evidence, Not evaluated and Execution error, and it comes from the engine. Missing evidence never yields a positive verdict. No 0 to 100 quality score is introduced without an empirically justified measurement model (ADR 0016).
 6. Agent conclusions are visually and structurally distinct from deterministic findings and carry evidence references.
 7. A functioning GUI is not production acceptance. Known limitations are documented per milestone.
+8. **Retention.** Every interface that runs a check, investigation, patrol or scan records it in the evidence store under the same run identifiers as the CLI, so a store-backed history shows runs from every interface. Ratatui is aligned with the CLI. The MCP audit and scan tools stay side-effect free by design, and are labelled as such. Cancelled runs are not recorded as finished runs.
+9. **Release readiness.** For scans and checks the product overview shows the policy acceptance outcome (`AcceptanceOutcome`) as the readiness verdict, together with the evaluated policy, and shows each quality domain's `DomainVerdict` beside it. The investigation's `ReleaseReadinessState` appears only in investigation views, labelled as an investigation assessment. The three vocabularies are not merged and the GUI maps none of them to another. A run with no acceptance outcome, for example one that was never audited, is shown as not audited.
 
 ## Consequences
 
