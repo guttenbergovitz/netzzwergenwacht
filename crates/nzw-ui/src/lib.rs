@@ -8,16 +8,21 @@
 
 pub mod audit;
 pub mod components;
+pub mod domains;
 pub mod nav;
 pub mod overview;
 pub mod palette;
 pub mod theme;
+
+#[cfg(test)]
+mod testing;
 
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
 use nzw_contracts::workbench::RunRequest;
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
+pub use crate::domains::QualityDomains;
 pub use crate::overview::{OverviewState, ProductOverview};
 
 use crate::components::{Tabs, ThemeSwitch};
@@ -78,19 +83,22 @@ pub(crate) const LEGEND: [DomainVerdict; 5] = [
 pub enum WorkbenchView {
     /// What is known about the product.
     Overview,
+    /// How each quality domain fared, and why.
+    Domains,
     /// Start an audit and follow it.
     Audit,
 }
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 2] = [Self::Overview, Self::Audit];
+    pub const ALL: [Self; 3] = [Self::Overview, Self::Domains, Self::Audit];
 
     /// The words in the navigation.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
+            Self::Domains => "Domains",
             Self::Audit => "Audit",
         }
     }
@@ -125,6 +133,7 @@ pub fn Shell(
                 }
                 match view {
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
+                    WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
@@ -198,7 +207,7 @@ mod tests {
     #[test]
     fn the_navigation_lists_every_screen_once() {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["Overview", "Audit"]);
+        assert_eq!(labels, ["Overview", "Domains", "Audit"]);
     }
 
     #[test]

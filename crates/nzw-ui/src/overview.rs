@@ -115,26 +115,36 @@ fn findings_rows(findings: &[FindingView]) -> Element {
     }
 }
 
-/// The overview of the product's latest audit.
-#[component]
-pub fn ProductOverview(state: OverviewState) -> Element {
+/// What a screen shows while there is no recorded run to show. A screen that has no run claims
+/// nothing about the product: no verdict, and nothing green.
+pub(crate) fn not_loaded(state: &OverviewState, title: &str) -> Element {
+    let title = title.to_owned();
     match state {
         OverviewState::Loading => rsx! {
-            Panel { title: "Product".to_owned(), p { "Reading the evidence store…" } }
+            Panel { title, p { "Reading the evidence store…" } }
         },
         OverviewState::Unavailable(reason) => rsx! {
-            Panel { title: "Product".to_owned(),
+            Panel { title,
                 p { "The evidence store could not be read, so nothing is known about this product." }
                 p { class: "nzw-notice", "{reason}" }
             }
         },
         OverviewState::NeverAudited => rsx! {
-            Panel { title: "Product".to_owned(),
+            Panel { title,
                 h3 { "Not audited" }
                 p { "No audit has been run. Nothing is known about this product yet." }
             }
         },
+        OverviewState::Loaded(_) => rsx! {},
+    }
+}
+
+/// The overview of the product's latest audit.
+#[component]
+pub fn ProductOverview(state: OverviewState) -> Element {
+    match state {
         OverviewState::Loaded(overview) => loaded(&overview),
+        other => not_loaded(&other, "Product"),
     }
 }
 
@@ -256,8 +266,6 @@ fn domains(overview: &OverviewView) -> Element {
                                 th { scope: "col", "Domain" }
                                 th { scope: "col", "Verdict" }
                                 th { scope: "col", "Critical or high" }
-                                th { scope: "col", "Medium" }
-                                th { scope: "col", "Why" }
                             }
                         }
                         tbody {
@@ -266,12 +274,11 @@ fn domains(overview: &OverviewView) -> Element {
                                     td { "{domain.domain.label()}" }
                                     td { VerdictBadge { verdict: domain.verdict } }
                                     td { "{domain.critical_high}" }
-                                    td { "{domain.medium}" }
-                                    td { "{domain.rationale}" }
                                 }
                             }
                         }
                     }
+                    p { "The Domains screen gives the reason for each verdict." }
                 },
             }
         }
@@ -303,10 +310,7 @@ fn limitations(overview: &OverviewView) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nzw_contracts::verdict::{DomainVerdict, QualityDomain};
-    use nzw_contracts::workbench::{
-        AcceptanceView, DomainView, RunDetailView, RunRef, RunSummaryView, VerdictsView,
-    };
+    use crate::testing::{coverage, fixture};
 
     #[test]
     fn unix_seconds_are_written_as_utc_dates() {
@@ -339,27 +343,6 @@ mod tests {
         assert_eq!(severities.len(), 5);
     }
 
-    fn coverage(
-        complete: bool,
-        budget_exhausted: bool,
-        deadline: Option<bool>,
-        cancelled: Option<bool>,
-    ) -> CoverageView {
-        CoverageView {
-            discovered: 5,
-            fetched: 4,
-            analysed: 4,
-            failed: 0,
-            skipped_budget: 1,
-            cancelled: 0,
-            robots_blocked: 0,
-            complete,
-            budget_exhausted,
-            deadline_reached: deadline,
-            cancelled_by_request: cancelled,
-        }
-    }
-
     #[test]
     fn the_stop_cause_is_only_stated_when_it_was_recorded() {
         assert_eq!(
@@ -383,57 +366,6 @@ mod tests {
             "Why the crawl stopped was not recorded for this run.",
             "an older run's cause is unknown, not 'completed'"
         );
-    }
-
-    fn fixture(acceptance: Option<AcceptanceOutcome>, with_verdicts: bool) -> OverviewView {
-        let summary = RunSummaryView {
-            run: RunRef("app-scan-1".to_owned()),
-            application: "http://example.test/".to_owned(),
-            seed_url: "http://example.test/".to_owned(),
-            recorded_at_unix_secs: 1_700_000_000,
-            complete: false,
-            discovered_urls: 5,
-            overall: Some(DomainVerdict::Fail),
-            acceptance,
-        };
-        let verdicts = VerdictsView {
-            overall: DomainVerdict::Fail,
-            domains: vec![DomainView {
-                domain: QualityDomain::SurfaceSecurity,
-                verdict: DomainVerdict::Fail,
-                critical_high: 2,
-                medium: 1,
-                low_info: 0,
-                checks_unavailable: 0,
-                rationale: "2 critical/high and 1 medium finding(s) observed.".to_owned(),
-            }],
-            blockers: vec!["Surface Security: 2 critical/high finding(s)".to_owned()],
-            limitations: vec!["Bounded crawl covered 4/5 discovered URL(s).".to_owned()],
-            acceptance: acceptance.map(|outcome| AcceptanceView {
-                outcome,
-                violations: vec!["1 critical finding exceeds the threshold".to_owned()],
-                waived_findings: 0,
-            }),
-        };
-        OverviewView {
-            run: RunDetailView {
-                summary,
-                coverage: coverage(false, true, Some(false), Some(false)),
-                verdicts: with_verdicts.then_some(verdicts),
-            },
-            serious_findings: vec![FindingView {
-                page_url: "http://example.test/".to_owned(),
-                rule_id: "sec.headers.csp".to_owned(),
-                dwarf: "SicherheitsZwerg".to_owned(),
-                severity: Severity::High,
-                confidence: nzw_contracts::finding::Confidence::High,
-                title: "Content-Security-Policy is missing".to_owned(),
-                summary: String::new(),
-                remediation: None,
-                evidence: Vec::new(),
-            }],
-            serious_findings_truncated: false,
-        }
     }
 
     fn render(state: OverviewState) -> String {
@@ -475,7 +407,6 @@ mod tests {
             "Policy outcome",
             "verdict-fail",
             "Surface Security",
-            "2 critical/high and 1 medium finding(s) observed.",
             "Content-Security-Policy is missing",
             "sec.headers.csp",
             "4 of 5 discovered",

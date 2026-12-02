@@ -155,6 +155,7 @@ animation:none;transition:none;}\
 .nzw-choice legend{padding:0 4px;color:var(--nzw-text-secondary);}\
 .nzw-choice label{display:block;}\
 .nzw-actions{display:flex;gap:8px;}\
+.nzw-tally{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px;padding:0;list-style:none;}\
 .nzw-root p{max-width:72ch;margin:0 0 12px;}\
 .nzw-root :focus-visible{outline:2px solid var(--nzw-accent);outline-offset:2px;}\
 .nzw-panel{margin:0 0 16px;padding:12px 16px;background:var(--nzw-raised);border:1px solid var(--nzw-hairline);}\
