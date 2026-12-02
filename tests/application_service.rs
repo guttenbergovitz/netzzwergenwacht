@@ -1,0 +1,378 @@
+//! The Workbench application service over the local engine.
+//!
+//! A scan or a check started through the service must run the shared engine, be recorded with
+//! the verdicts it was given, report its progress, stop on request and read back unchanged.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use nzw_contracts::finding::Severity;
+use nzw_contracts::run_lifecycle::RunLifecycleState;
+use nzw_contracts::verdict::{AcceptanceOutcome, DomainVerdict};
+use nzw_contracts::workbench::{
+    CheckRequest, FindingQuery, RunEvent, RunRef, RunRequest, ScanRequest,
+};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use netzzwergenwacht::application::{LocalWorkbench, ServiceError, StartedRun, WorkbenchConfig};
+use netzzwergenwacht::config::PolicyConfig;
+use netzzwergenwacht::domain::ExecutionBudget;
+
+async fn spawn_site() -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buffer = [0_u8; 2048];
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let body = match path {
+                    "/" => {
+                        "<!doctype html><html lang=\"en\"><head><title>Home Page</title></head><body><h1>Home</h1><a href=\"/about\">About</a><img src=\"/logo.png\"></body></html>"
+                    }
+                    "/about" => {
+                        "<!doctype html><html lang=\"en\"><head><title>About Us</title></head><body><main><h1>About</h1></main></body></html>"
+                    }
+                    "/robots.txt" => "User-agent: *\nAllow: /\n",
+                    _ => "",
+                };
+                let status = if body.is_empty() {
+                    "404 Not Found"
+                } else {
+                    "200 OK"
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    address
+}
+
+/// Accepts connections and never answers.
+async fn spawn_silent_site() -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    address
+}
+
+fn service_in(label: &str) -> (LocalWorkbench, std::path::PathBuf) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-application-{label}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let workbench = LocalWorkbench::new(WorkbenchConfig {
+        evidence_dir: dir.clone(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(20),
+            http_timeout: Duration::from_secs(5),
+            ..ExecutionBudget::default()
+        },
+        policy: PolicyConfig::default(),
+    });
+    (workbench, dir)
+}
+
+fn service(label: &str) -> LocalWorkbench {
+    service_in(label).0
+}
+
+fn scan(address: std::net::SocketAddr) -> RunRequest {
+    RunRequest::Scan(ScanRequest {
+        url: format!("http://{address}/"),
+        max_pages: 10,
+        max_depth: 2,
+        allow_private: true,
+    })
+}
+
+/// Reads every event up to and including the final one.
+async fn follow(mut started: StartedRun) -> Vec<RunEvent> {
+    let mut events = Vec::new();
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(30), started.events.recv())
+        .await
+        .expect("the run keeps emitting until it finishes")
+    {
+        let last = matches!(event, RunEvent::Finished { .. });
+        events.push(event);
+        if last {
+            break;
+        }
+    }
+    events
+}
+
+fn lifecycle_states(events: &[RunEvent]) -> Vec<RunLifecycleState> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::Lifecycle { state } => Some(*state),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scan_is_followed_recorded_and_read_back() {
+    let address = spawn_site().await;
+    let workbench = service("scan");
+
+    let started = workbench.start(scan(address)).expect("start the scan");
+    let run = started.run.clone();
+    let events = follow(started).await;
+
+    let states = lifecycle_states(&events);
+    assert_eq!(states.first(), Some(&RunLifecycleState::Running));
+    assert!(
+        matches!(
+            states.last(),
+            Some(RunLifecycleState::Completed | RunLifecycleState::Partial)
+        ),
+        "a finished scan ends completed or partial: {states:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, RunEvent::Progress { .. })),
+        "pages are reported as they complete"
+    );
+    let Some(RunEvent::Finished {
+        run: Some(summary),
+        error: None,
+    }) = events.last()
+    else {
+        panic!(
+            "the last event reports the recorded run: {:?}",
+            events.last()
+        );
+    };
+    assert_eq!(summary.run, run);
+    assert!(
+        summary.overall.is_some(),
+        "the run was recorded with verdicts"
+    );
+    assert!(summary.acceptance.is_some());
+
+    // Read back.
+    let listed = workbench.runs(10).await.expect("list runs");
+    assert_eq!(listed, vec![summary.clone()]);
+    let detail = workbench
+        .run(&run)
+        .await
+        .expect("read the run")
+        .expect("the run is recorded");
+    assert_eq!(detail.summary, *summary);
+    assert_eq!(detail.coverage.analysed, 2);
+    assert_eq!(detail.coverage.cancelled_by_request, Some(false));
+    let verdicts = detail.verdicts.expect("verdicts were recorded");
+    assert_eq!(Some(verdicts.overall), summary.overall);
+    assert_eq!(
+        verdicts.acceptance.map(|a| a.outcome),
+        summary.acceptance,
+        "the acceptance outcome is the one stored"
+    );
+
+    let findings = workbench
+        .findings(
+            &run,
+            &FindingQuery {
+                page_url: None,
+                severity: None,
+                limit: 200,
+            },
+        )
+        .await
+        .expect("list findings");
+    assert_ne!(findings, Vec::new(), "the scan raised findings");
+    assert!(
+        findings
+            .iter()
+            .all(|f| !f.rule_id.is_empty() && !f.dwarf.is_empty()),
+        "every finding names its rule and its specialist"
+    );
+    let narrowed = workbench
+        .findings(
+            &run,
+            &FindingQuery {
+                page_url: None,
+                severity: Some(Severity::Critical),
+                limit: 200,
+            },
+        )
+        .await
+        .expect("narrow findings");
+    assert!(narrowed.iter().all(|f| f.severity == Severity::Critical));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_is_followed_recorded_and_read_back() {
+    let address = spawn_site().await;
+    let workbench = service("check");
+
+    let started = workbench
+        .start(RunRequest::Check(CheckRequest {
+            url: format!("http://{address}/"),
+            allow_private: true,
+        }))
+        .expect("start the check");
+    let run = started.run.clone();
+    assert!(run.as_str().starts_with("app-check-"));
+    let events = follow(started).await;
+
+    assert!(
+        events.iter().any(
+            |event| matches!(event, RunEvent::Progress { detail, .. } if detail.contains("HTTP"))
+        ),
+        "collectors are reported as they finish: {events:?}"
+    );
+    let detail = workbench
+        .run(&run)
+        .await
+        .expect("read the run")
+        .expect("the check is recorded");
+    let verdicts = detail.verdicts.expect("verdicts were recorded");
+    assert_ne!(
+        verdicts.overall,
+        DomainVerdict::Pass,
+        "an unhardened page does not pass"
+    );
+    assert!(verdicts.acceptance.is_some());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_run_stops_promptly_and_records_nothing() {
+    let address = spawn_silent_site().await;
+    let workbench = service("cancel");
+
+    let mut started = workbench.start(scan(address)).expect("start the scan");
+    let run = started.run.clone();
+    // The run is under way once it has said so.
+    let first = started.events.recv().await.expect("a first event");
+    assert_eq!(
+        first,
+        RunEvent::Lifecycle {
+            state: RunLifecycleState::Running
+        }
+    );
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let requested = std::time::Instant::now();
+    assert!(workbench.cancel(&run), "the run was running");
+    let events = follow(started).await;
+
+    assert!(
+        requested.elapsed() < Duration::from_secs(5),
+        "cancellation took {:?}",
+        requested.elapsed()
+    );
+    let states = lifecycle_states(&events);
+    assert_eq!(states.first(), Some(&RunLifecycleState::Cancelling));
+    assert_eq!(states.last(), Some(&RunLifecycleState::Cancelled));
+    assert_eq!(
+        events.last(),
+        Some(&RunEvent::Finished {
+            run: None,
+            error: None
+        }),
+        "a cancelled run reports no recorded run"
+    );
+    assert_eq!(workbench.runs(10).await.expect("list"), Vec::new());
+    assert!(
+        !workbench.cancel(&run),
+        "a finished run is no longer running"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_target_starts_nothing() {
+    let workbench = service("refused");
+    // Loopback is private, and private targets are off unless the request says otherwise.
+    let refused = workbench.start(RunRequest::Scan(ScanRequest {
+        url: "http://127.0.0.1:9/".to_owned(),
+        max_pages: 5,
+        max_depth: 1,
+        allow_private: false,
+    }));
+    assert!(matches!(refused, Err(ServiceError::InvalidTarget(_))));
+    assert!(matches!(
+        workbench.start(RunRequest::Check(CheckRequest {
+            url: "not a url".to_owned(),
+            allow_private: true,
+        })),
+        Err(ServiceError::InvalidTarget(_))
+    ));
+}
+
+#[tokio::test]
+async fn reading_an_empty_service_creates_nothing_and_finds_nothing() {
+    let (workbench, dir) = service_in("empty");
+    assert_eq!(workbench.runs(10).await.expect("list"), Vec::new());
+    let unknown = RunRef("never-recorded".to_owned());
+    assert!(workbench.run(&unknown).await.expect("read").is_none());
+    assert_eq!(
+        workbench
+            .findings(
+                &unknown,
+                &FindingQuery {
+                    page_url: None,
+                    severity: None,
+                    limit: 10,
+                }
+            )
+            .await
+            .expect("findings"),
+        Vec::new()
+    );
+    // Reading must not create the evidence database.
+    assert!(!dir.exists(), "reading must not create {}", dir.display());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_scan_that_acquires_nothing_is_an_execution_error_not_a_pass() {
+    let workbench = service("unreachable");
+    // Port 9 (discard) on loopback is closed.
+    let started = workbench
+        .start(RunRequest::Scan(ScanRequest {
+            url: "http://127.0.0.1:9/".to_owned(),
+            max_pages: 3,
+            max_depth: 1,
+            allow_private: true,
+        }))
+        .expect("start the scan");
+    let run = started.run.clone();
+    let events = follow(started).await;
+    assert!(matches!(
+        events.last(),
+        Some(RunEvent::Finished { error: None, .. })
+    ));
+
+    let detail = workbench
+        .run(&run)
+        .await
+        .expect("read the run")
+        .expect("the run is recorded");
+    let verdicts = detail.verdicts.expect("verdicts were recorded");
+    assert_eq!(verdicts.overall, DomainVerdict::ExecutionError);
+    assert_eq!(
+        verdicts.acceptance.map(|a| a.outcome),
+        Some(AcceptanceOutcome::Error)
+    );
+}

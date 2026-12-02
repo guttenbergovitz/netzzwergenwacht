@@ -1,0 +1,488 @@
+//! Local application service of the Workbench.
+//!
+//! The one place an interface that runs the engine in its own process goes through: start a
+//! scan or a check, follow it, cancel it, and read back what was recorded. It owns no diagnostic
+//! logic. Runs go through the shared orchestration, each is recorded in the evidence store with
+//! the verdicts it was given, and everything it returns is a `nzw-contracts` type, so an
+//! interface that cannot link the engine can show it.
+//!
+//! This is a concrete service. A remote implementation, when one exists, will need the same
+//! methods, and the trait that joins the two is added with it, not before.
+
+mod views;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
+use nzw_contracts::workbench::{
+    FindingQuery, FindingView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
+    ScanRequest,
+};
+use tokio::sync::mpsc;
+
+use crate::analysis::assessment::assess_audit_report;
+use crate::cancellation::{CancellationHandle, CancellationSignal};
+use crate::config::{PolicyConfig, evaluate_crawl_policy, evaluate_policy};
+use crate::discovery::{CrawlBudget, CrawlProgressEvent, CrawlStrategy};
+use crate::domain::{AuditTarget, ExecutionBudget, TargetError, TargetPolicy};
+use crate::events::{
+    DEFAULT_EVENT_CHANNEL_CAPACITY, DiagnosticEventPayload, RunId, diagnostic_event_channel,
+};
+use crate::evidence_store::{EvidenceStore, RunVerdicts, StoreError};
+use crate::orchestration::{
+    CheckExecutionRequest, RunDeadline, ScanExecutionRequest, default_evidence_db_path,
+    execute_check_observed, execute_scan_observed, persist_audit_run, persist_crawl_run,
+    unique_run_id,
+};
+
+/// How long a run waits to hand its final events to a consumer that has stopped reading.
+const FINAL_EVENT_PATIENCE: Duration = Duration::from_secs(5);
+
+/// Settings of a local service.
+#[derive(Debug, Clone)]
+pub struct WorkbenchConfig {
+    /// Directory holding `evidence.db`.
+    pub evidence_dir: PathBuf,
+    /// Execution budget of every run.
+    pub budget: ExecutionBudget,
+    /// Policy the acceptance outcome of every run is evaluated under.
+    pub policy: PolicyConfig,
+}
+
+/// Why the service could not do what was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    /// The target was refused: malformed, or private while private targets are off.
+    #[error("target refused: {0}")]
+    InvalidTarget(#[from] TargetError),
+    /// The evidence store could not be read.
+    #[error("{0}")]
+    Store(#[from] StoreError),
+}
+
+/// A run that was started, and the events it will emit.
+#[derive(Debug)]
+pub struct StartedRun {
+    /// The run's identifier; also its identifier in the evidence store.
+    pub run: RunRef,
+    /// Lifecycle changes, progress and the final event. Dropping it does not stop the run.
+    pub events: mpsc::Receiver<RunEvent>,
+}
+
+#[derive(Debug)]
+struct ActiveRun {
+    cancel: CancellationHandle,
+    events: mpsc::Sender<RunEvent>,
+}
+
+/// How a run ended, before it is reported.
+enum Outcome {
+    /// Recorded in the store. `degraded` means its coverage or evidence is partial.
+    Recorded { degraded: bool },
+    /// Stopped on request. Nothing is recorded.
+    Cancelled,
+    /// Finished but could not be recorded.
+    NotRecorded(String),
+}
+
+/// The Workbench service over the local engine and evidence store.
+#[derive(Debug, Clone)]
+pub struct LocalWorkbench {
+    config: Arc<WorkbenchConfig>,
+    active: Arc<Mutex<HashMap<RunRef, ActiveRun>>>,
+}
+
+impl LocalWorkbench {
+    /// Creates a service over `config`.
+    #[must_use]
+    pub fn new(config: WorkbenchConfig) -> Self {
+        Self {
+            config: Arc::new(config),
+            active: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn active(&self) -> MutexGuard<'_, HashMap<RunRef, ActiveRun>> {
+        // A poisoned map still holds valid entries: each is inserted and removed whole.
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Starts a run and returns at once. Must be called from inside a Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::InvalidTarget`] when the target is refused, before anything runs.
+    pub fn start(&self, request: RunRequest) -> Result<StartedRun, ServiceError> {
+        let (url, allow_private, prefix) = match &request {
+            RunRequest::Scan(r) => (r.url.as_str(), r.allow_private, "app-scan"),
+            RunRequest::Check(r) => (r.url.as_str(), r.allow_private, "app-check"),
+        };
+        let policy = if allow_private {
+            TargetPolicy::AllowPrivate
+        } else {
+            TargetPolicy::PublicOnly
+        };
+        let target = AuditTarget::parse(url, policy)?;
+        let run = RunRef(unique_run_id(prefix));
+        let (handle, signal) = CancellationSignal::channel();
+        let (events_tx, events_rx) = mpsc::channel(DEFAULT_EVENT_CHANNEL_CAPACITY);
+        self.active().insert(
+            run.clone(),
+            ActiveRun {
+                cancel: handle,
+                events: events_tx.clone(),
+            },
+        );
+
+        let service = self.clone();
+        let started = run.clone();
+        tokio::spawn(Box::pin(async move {
+            service
+                .drive(&started, request, target, policy, signal, events_tx)
+                .await;
+            service.active().remove(&started);
+        }));
+        Ok(StartedRun {
+            run,
+            events: events_rx,
+        })
+    }
+
+    /// Asks a running run to stop. Returns whether the run was running.
+    ///
+    /// A cancelled run records nothing, and its last event says so.
+    #[must_use]
+    pub fn cancel(&self, run: &RunRef) -> bool {
+        let active = self.active();
+        let Some(running) = active.get(run) else {
+            return false;
+        };
+        running.cancel.cancel();
+        let _ = running.events.try_send(RunEvent::Lifecycle {
+            state: RunLifecycleState::Cancelling,
+        });
+        true
+    }
+
+    /// Lists recorded runs, newest first, with the verdicts each was recorded with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn runs(&self, limit: usize) -> Result<Vec<RunSummaryView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(Vec::new());
+        };
+        let mut summaries = Vec::new();
+        for run in store.runs(limit).await? {
+            let verdicts = store.run_verdicts(&run.run_id).await?;
+            summaries.push(views::summary(&run, verdicts.as_ref()));
+        }
+        Ok(summaries)
+    }
+
+    /// Reads one recorded run, or `None` when it was never recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn run(&self, run: &RunRef) -> Result<Option<RunDetailView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(None);
+        };
+        let Some(stored) = store.run(run.as_str()).await? else {
+            return Ok(None);
+        };
+        let verdicts = store.run_verdicts(run.as_str()).await?;
+        let coverage = store.coverage(run.as_str()).await?;
+        Ok(coverage.map(|coverage| RunDetailView {
+            summary: views::summary(&stored, verdicts.as_ref()),
+            coverage: views::coverage(&coverage),
+            verdicts: verdicts.as_ref().map(views::verdicts),
+        }))
+    }
+
+    /// Lists findings of a recorded run, with the evidence references recorded with them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn findings(
+        &self,
+        run: &RunRef,
+        query: &FindingQuery,
+    ) -> Result<Vec<FindingView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(Vec::new());
+        };
+        let found = store
+            .findings(
+                run.as_str(),
+                query.page_url.as_deref(),
+                query.severity,
+                query.limit,
+            )
+            .await?;
+        Ok(found.into_iter().map(views::finding).collect())
+    }
+
+    /// Opens the store, or reports `None` when nothing was ever recorded, so reading never
+    /// creates a database.
+    async fn open_store(&self) -> Result<Option<EvidenceStore>, ServiceError> {
+        let path = default_evidence_db_path(Some(&self.config.evidence_dir));
+        if !path.exists() {
+            return Ok(None);
+        }
+        Ok(Some(EvidenceStore::open(&path).await?))
+    }
+
+    async fn drive(
+        &self,
+        run: &RunRef,
+        request: RunRequest,
+        target: AuditTarget,
+        policy: TargetPolicy,
+        signal: CancellationSignal,
+        events: mpsc::Sender<RunEvent>,
+    ) {
+        let state = RunLifecycleState::Idle.on(LifecycleEvent::Started);
+        deliver(&events, RunEvent::Lifecycle { state }).await;
+        let outcome = match request {
+            RunRequest::Scan(scan) => {
+                Box::pin(self.scan(run, &scan, target, policy, &signal, &events)).await
+            }
+            RunRequest::Check(_) => {
+                Box::pin(self.check(run, target, policy, &signal, &events)).await
+            }
+        };
+
+        let (final_state, recorded, error) = match outcome {
+            Outcome::Cancelled => (
+                state.on(LifecycleEvent::CancellationSettled { escalated: false }),
+                None,
+                None,
+            ),
+            Outcome::NotRecorded(reason) => (
+                state.on(LifecycleEvent::PartiallyCompleted),
+                None,
+                Some(reason),
+            ),
+            Outcome::Recorded { degraded } => match self.recorded_summary(run).await {
+                Ok(summary) => (
+                    state.on(LifecycleEvent::Finished { degraded }),
+                    summary,
+                    None,
+                ),
+                Err(error) => (
+                    state.on(LifecycleEvent::PartiallyCompleted),
+                    None,
+                    Some(error.to_string()),
+                ),
+            },
+        };
+        deliver(&events, RunEvent::Lifecycle { state: final_state }).await;
+        deliver(
+            &events,
+            RunEvent::Finished {
+                run: recorded,
+                error,
+            },
+        )
+        .await;
+    }
+
+    /// What the store now holds for a run this service just recorded.
+    async fn recorded_summary(&self, run: &RunRef) -> Result<Option<RunSummaryView>, ServiceError> {
+        Ok(self.run(run).await?.map(|detail| detail.summary))
+    }
+
+    async fn scan(
+        &self,
+        run: &RunRef,
+        request: &ScanRequest,
+        target: AuditTarget,
+        policy: TargetPolicy,
+        signal: &CancellationSignal,
+        events: &mpsc::Sender<RunEvent>,
+    ) -> Outcome {
+        let max_pages = request.max_pages.max(1);
+        let budget = self.config.budget;
+        let scan_request = ScanExecutionRequest {
+            target: target.clone(),
+            crawl_budget: CrawlBudget {
+                max_pages,
+                max_depth: request.max_depth,
+                max_duration: budget.audit_timeout,
+            },
+            exec_budget: budget,
+            policy,
+            strategy: CrawlStrategy::Http,
+            rule_selection: crate::analysis::RuleSelection::default(),
+            use_cache: true,
+            auto_instruments: false,
+            browser_sample: 0,
+            check_external: false,
+            evidence_dir: self.config.evidence_dir.clone(),
+        };
+        let progress = events.clone();
+        let observer = move |event: CrawlProgressEvent| match event {
+            CrawlProgressEvent::PageCompleted {
+                url,
+                completed_pages,
+                ..
+            } => {
+                let _ = progress.try_send(RunEvent::Progress {
+                    completed: completed_pages,
+                    total: Some(max_pages),
+                    detail: url,
+                });
+            }
+            CrawlProgressEvent::InternalError { message } => {
+                let _ = progress.try_send(RunEvent::Warning { message });
+            }
+            CrawlProgressEvent::Discovered { .. } => {}
+        };
+        let scan = Box::pin(execute_scan_observed(&scan_request, &observer, signal)).await;
+        if scan.cancelled {
+            return Outcome::Cancelled;
+        }
+
+        let acceptance = evaluate_crawl_policy(
+            &scan.summary,
+            &self.config.policy,
+            scan.deadline_exceeded,
+            None,
+        );
+        let stored = persist_crawl_run(
+            &default_evidence_db_path(Some(&self.config.evidence_dir)),
+            run.as_str(),
+            target.as_str(),
+            &scan.summary,
+            unix_now_secs(),
+            Some(RunVerdicts {
+                assessment: &scan.quality_assessment,
+                acceptance: Some(&acceptance),
+            }),
+            Some(scan.audit_deadline),
+        )
+        .await;
+        match stored {
+            Ok(()) => Outcome::Recorded {
+                degraded: !scan.summary.coverage.complete,
+            },
+            Err(error) => Outcome::NotRecorded(format!("the scan was not recorded: {error}")),
+        }
+    }
+
+    async fn check(
+        &self,
+        run: &RunRef,
+        target: AuditTarget,
+        policy: TargetPolicy,
+        signal: &CancellationSignal,
+        events: &mpsc::Sender<RunEvent>,
+    ) -> Outcome {
+        // One absolute deadline covers the audit and its recording, as in `nzw check`.
+        let deadline = RunDeadline::start(self.config.budget.audit_timeout);
+        let check_request = CheckExecutionRequest {
+            target,
+            budget: ExecutionBudget {
+                audit_timeout: deadline.work_budget(),
+                ..self.config.budget
+            },
+            policy,
+            caa_doh_endpoint: None,
+            requested_instruments: std::collections::BTreeSet::new(),
+            auto_instruments: false,
+            check_external: false,
+        };
+        let (sink, mut diagnostic) = diagnostic_event_channel(RunId::new(run.as_str()));
+        let forward = events.clone();
+        let forwarder = tokio::spawn(async move {
+            let mut completed = 0_usize;
+            while let Some(event) = diagnostic.recv().await {
+                if let Some(mapped) = map_diagnostic(&event.payload, &mut completed) {
+                    let _ = forward.try_send(mapped);
+                }
+            }
+        });
+        let execution = Box::pin(execute_check_observed(&check_request, &sink, signal)).await;
+        drop(sink);
+        let _ = forwarder.await;
+        if execution.cancelled {
+            return Outcome::Cancelled;
+        }
+
+        let report = execution.report;
+        let assessment = assess_audit_report(&report);
+        let acceptance = evaluate_policy(&report, &self.config.policy);
+        let stored = persist_audit_run(
+            &default_evidence_db_path(Some(&self.config.evidence_dir)),
+            run.as_str(),
+            &report,
+            Some(RunVerdicts {
+                assessment: &assessment,
+                acceptance: Some(&acceptance),
+            }),
+            deadline.absolute(),
+        )
+        .await;
+        match stored {
+            Ok(()) => Outcome::Recorded {
+                degraded: !matches!(
+                    report.http,
+                    crate::domain::CollectorOutcome::Captured { .. }
+                ),
+            },
+            Err(error) => Outcome::NotRecorded(format!("the check was not recorded: {error}")),
+        }
+    }
+}
+
+/// Hands a lifecycle or final event to the consumer, waiting a little for a slow one and then
+/// giving up, so a consumer that stopped reading cannot hold a run open forever.
+async fn deliver(events: &mpsc::Sender<RunEvent>, event: RunEvent) {
+    let _ = tokio::time::timeout(FINAL_EVENT_PATIENCE, events.send(event)).await;
+}
+
+/// The engine events an operator following a check cares about.
+fn map_diagnostic(payload: &DiagnosticEventPayload, completed: &mut usize) -> Option<RunEvent> {
+    let mut progress = |detail: String| {
+        *completed += 1;
+        Some(RunEvent::Progress {
+            completed: *completed,
+            total: None,
+            detail,
+        })
+    };
+    match payload {
+        DiagnosticEventPayload::CollectionCompleted {
+            collector, partial, ..
+        } => progress(format!(
+            "{} {}",
+            collector.label(),
+            if *partial { "partial" } else { "captured" }
+        )),
+        DiagnosticEventPayload::CollectionSkipped { collector, reason } => {
+            progress(format!("{} skipped: {reason}", collector.label()))
+        }
+        DiagnosticEventPayload::CollectionFailed { collector, error } => Some(RunEvent::Warning {
+            message: format!("{} failed: {error}", collector.label()),
+        }),
+        DiagnosticEventPayload::Warning { message } => Some(RunEvent::Warning {
+            message: message.clone(),
+        }),
+        _ => None,
+    }
+}
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}

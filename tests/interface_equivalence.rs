@@ -382,6 +382,77 @@ async fn stored_assessment(dir: &std::path::Path, prefix: &str) -> QualityAssess
         .assessment
 }
 
+/// The Workbench application service records what it ran and reads it back; it must agree.
+async fn assert_service_matches(reference: &Diagnosis, url: &str) {
+    let workbench = netzzwergenwacht::application::LocalWorkbench::new(
+        netzzwergenwacht::application::WorkbenchConfig {
+            evidence_dir: scratch_dir("service"),
+            budget: budget(),
+            policy: netzzwergenwacht::config::PolicyConfig::default(),
+        },
+    );
+    let mut started = workbench
+        .start(nzw_contracts::workbench::RunRequest::Scan(
+            nzw_contracts::workbench::ScanRequest {
+                url: url.to_owned(),
+                max_pages: 10,
+                max_depth: 2,
+                allow_private: true,
+            },
+        ))
+        .expect("the service starts a scan");
+    let run = started.run.clone();
+    while let Some(event) = started.events.recv().await {
+        if matches!(event, nzw_contracts::workbench::RunEvent::Finished { .. }) {
+            break;
+        }
+    }
+    let detail = workbench
+        .run(&run)
+        .await
+        .expect("read the run")
+        .expect("the run is recorded");
+    let verdicts = detail.verdicts.expect("verdicts were recorded");
+    assert_eq!(
+        Some(json_string(&verdicts.overall)),
+        reference.overall_verdict,
+        "service overall verdict"
+    );
+    assert_eq!(
+        verdicts
+            .domains
+            .iter()
+            .map(|d| (json_string(&d.domain), json_string(&d.verdict)))
+            .collect::<BTreeMap<_, _>>(),
+        reference.domain_verdicts,
+        "service domain verdicts"
+    );
+    assert_eq!(Some(detail.coverage.analysed), reference.analysed_pages);
+    let served: BTreeSet<_> = workbench
+        .findings(
+            &run,
+            &nzw_contracts::workbench::FindingQuery {
+                page_url: None,
+                severity: None,
+                limit: 1000,
+            },
+        )
+        .await
+        .expect("list findings")
+        .into_iter()
+        .map(|f| (f.page_url, f.rule_id, json_string(&f.severity)))
+        .collect();
+    let expected: BTreeSet<_> = reference
+        .findings
+        .iter()
+        .flatten()
+        // Application-level findings are not attached to a page in the store's page findings.
+        .filter(|f| !f.0.is_empty())
+        .map(|f| (f.0.clone(), f.1.clone(), f.2.clone()))
+        .collect();
+    assert_eq!(served, expected, "service findings");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_interface_reaches_the_same_scan_diagnosis() {
     let address = spawn_site().await;
@@ -471,6 +542,8 @@ async fn every_interface_reaches_the_same_scan_diagnosis() {
         &from_summary(&tui_summary, &tui_assessment),
         "Ratatui scan",
     );
+
+    assert_service_matches(&reference, &url).await;
 
     // The CLI stored the verdicts it showed.
     let cli_stored = stored_assessment(&cli_store, "scan-").await;

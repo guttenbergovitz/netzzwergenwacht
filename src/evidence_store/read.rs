@@ -102,6 +102,34 @@ impl EvidenceStore {
         }))
     }
 
+    /// Reads one recorded run, or `None` when it was never recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the query fails.
+    pub async fn run(&self, run_id: &str) -> Result<Option<StoredRun>, StoreError> {
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT run_id, application, seed_url, recorded_at_unix_secs, complete,
+                        discovered_urls
+                 FROM runs WHERE run_id = ?1",
+                (run_id,),
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        Ok(Some(StoredRun {
+            run_id: row.get::<String>(0)?,
+            application: row.get::<String>(1)?,
+            seed_url: row.get::<String>(2)?,
+            recorded_at_unix_secs: non_negative(&row, 3)?,
+            complete: row.get::<i64>(4)? != 0,
+            discovered_urls: positive(&row, 5)?,
+        }))
+    }
+
     /// Lists recorded runs, newest first.
     ///
     /// # Errors

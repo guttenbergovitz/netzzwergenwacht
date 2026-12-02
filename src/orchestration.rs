@@ -870,6 +870,15 @@ async fn apply_check_vnu_and_testssl(
     }
 }
 
+/// Identifies one run by wall-clock instant, so concurrent runs cannot collide.
+#[must_use]
+pub fn unique_run_id(prefix: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{prefix}-{}-{:09}", now.as_secs(), now.subsec_nanos())
+}
+
 /// Returns the canonical `evidence.db` path inside `evidence_dir` (defaulting to
 /// `.nzw/evidence/evidence.db`).
 #[must_use]

@@ -21,14 +21,6 @@ use crate::patrol::PatrolReport;
 
 use super::TuiError;
 
-/// Identifies one workbench run by wall-clock instant, so concurrent runs cannot collide.
-pub(super) fn unique_run_id(prefix: &str) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    format!("{prefix}-{}-{:09}", now.as_secs(), now.subsec_nanos())
-}
-
 /// Records a deterministic check. The assessment is stored with it; no acceptance policy is
 /// evaluated in the workbench, so none is recorded.
 pub(super) async fn retain_check(
@@ -41,7 +33,7 @@ pub(super) async fn retain_check(
     let assessment = assess_audit_report(report);
     let stored = persist_audit_run(
         &path,
-        &unique_run_id("tui-check"),
+        &crate::orchestration::unique_run_id("tui-check"),
         report,
         Some(RunVerdicts {
             assessment: &assessment,

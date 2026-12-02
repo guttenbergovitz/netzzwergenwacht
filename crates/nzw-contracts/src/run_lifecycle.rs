@@ -5,8 +5,11 @@
 //! the Ratatui workbench and the Dioxus workbench cannot disagree about them. Nothing in this
 //! module knows about terminals, windows or the engine.
 
+use serde::{Deserialize, Serialize};
+
 /// Lifecycle state of a diagnostic run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunLifecycleState {
     /// No run started; waiting in the launcher or exploring loaded files.
     Idle,

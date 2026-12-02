@@ -78,7 +78,7 @@ The repository is a Cargo workspace. The engine crate `netzzwergenwacht` stays a
 
 | Crate | Purpose | Depends on |
 |---|---|---|
-| `nzw-contracts` | Serialisable types shared by every interface (run lifecycle, verdict vocabulary). Compiles for `wasm32`. | `serde`, `schemars` |
+| `nzw-contracts` | Serialisable types shared by every interface (run lifecycle, verdict and finding vocabulary, the Workbench service's requests, views and events). Compiles for `wasm32`. | `serde`, `schemars` |
 | `nzw-ui` | Shared Dioxus components. Compiles for `wasm32`. | `nzw-contracts`, Dioxus |
 | `nzw-desktop` | Native host: the window, and later the local application service. | `nzw-ui`, Dioxus desktop |
 

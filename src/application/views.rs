@@ -1,0 +1,97 @@
+//! Views of what the evidence store holds, in the types an interface can use without the engine.
+//!
+//! Each function copies facts; none of them computes a verdict. A value the store does not hold
+//! stays absent.
+
+use nzw_contracts::workbench::{
+    AcceptanceView, CoverageView, DomainView, EvidenceView, FindingView, RunRef, RunSummaryView,
+    VerdictsView,
+};
+
+use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
+
+/// A summary of a stored run, with the verdicts it was recorded with when it has any.
+pub(super) fn summary(run: &StoredRun, verdicts: Option<&StoredVerdicts>) -> RunSummaryView {
+    RunSummaryView {
+        run: RunRef(run.run_id.clone()),
+        application: run.application.clone(),
+        seed_url: run.seed_url.clone(),
+        recorded_at_unix_secs: run.recorded_at_unix_secs,
+        complete: run.complete,
+        discovered_urls: run.discovered_urls,
+        overall: verdicts.map(|v| v.assessment.overall_verdict),
+        acceptance: verdicts
+            .and_then(|v| v.acceptance.as_ref())
+            .map(|acceptance| acceptance.outcome),
+    }
+}
+
+/// The page counts of a stored run.
+pub(super) const fn coverage(stored: &StoredCoverage) -> CoverageView {
+    CoverageView {
+        discovered: stored.discovered_urls,
+        fetched: stored.fetched_urls,
+        analysed: stored.analysed_urls,
+        failed: stored.failed_urls,
+        skipped_budget: stored.skipped_budget_urls,
+        cancelled: stored.cancelled_urls,
+        robots_blocked: stored.robots_blocked_urls,
+        complete: stored.complete,
+        budget_exhausted: stored.budget_exhausted,
+        deadline_reached: stored.deadline_reached,
+        cancelled_by_request: stored.cancelled_by_request,
+    }
+}
+
+/// The verdicts a run was recorded with.
+pub(super) fn verdicts(stored: &StoredVerdicts) -> VerdictsView {
+    VerdictsView {
+        overall: stored.assessment.overall_verdict,
+        domains: stored
+            .assessment
+            .domains
+            .iter()
+            .map(|d| DomainView {
+                domain: d.domain,
+                verdict: d.verdict,
+                critical_high: d.critical_high_count,
+                medium: d.medium_count,
+                low_info: d.low_info_count,
+                checks_unavailable: d.checks_unavailable,
+                rationale: d.rationale.clone(),
+            })
+            .collect(),
+        blockers: stored.assessment.blockers.clone(),
+        limitations: stored.assessment.limitations.clone(),
+        acceptance: stored.acceptance.as_ref().map(|a| AcceptanceView {
+            outcome: a.outcome,
+            violations: a.violations.clone(),
+            waived_findings: a.waived_findings,
+        }),
+    }
+}
+
+/// A stored finding with the evidence references recorded with it.
+pub(super) fn finding(stored: StoredFinding) -> FindingView {
+    FindingView {
+        page_url: stored.page_url,
+        rule_id: stored.rule_id,
+        dwarf: stored.dwarf_id.display_name().to_owned(),
+        severity: stored.severity,
+        confidence: stored.confidence,
+        title: stored.title,
+        summary: stored.summary,
+        remediation: stored.remediation,
+        evidence: stored
+            .evidence_refs
+            .into_iter()
+            .map(|reference| EvidenceView {
+                source: match serde_json::to_value(reference.source) {
+                    Ok(serde_json::Value::String(name)) => name,
+                    _ => String::from("unknown"),
+                },
+                detail: reference.detail,
+            })
+            .collect(),
+    }
+}

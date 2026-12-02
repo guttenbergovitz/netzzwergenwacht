@@ -153,3 +153,18 @@ pub fn aggregate_verdict(
         DomainVerdict::Pass
     }
 }
+
+/// Canonical release acceptance verdict distinct from raw finding counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AcceptanceOutcome {
+    /// All acceptance requirements and coverage gates satisfied.
+    #[default]
+    Pass,
+    /// Confirmed policy violations (unwaived findings or failed required gates).
+    Fail,
+    /// Required discovery, collector, or rule coverage was not established.
+    InsufficientEvidence,
+    /// Execution, transport, or persistence failure prevented an authoritative audit.
+    Error,
+}

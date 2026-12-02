@@ -1,0 +1,301 @@
+//! Requests, responses and events of the Workbench application service.
+//!
+//! An interface that cannot link the engine talks to it through these types only. They carry
+//! no native handle, no path and no engine type, and each is a view of what the engine already
+//! decided: nothing here computes a verdict, a severity or a readiness. A field the engine did
+//! not record is `None`, never a default that reads as a result.
+
+use serde::{Deserialize, Serialize};
+
+use crate::finding::{Confidence, Severity};
+use crate::run_lifecycle::RunLifecycleState;
+use crate::verdict::{AcceptanceOutcome, DomainVerdict, QualityDomain};
+
+/// Identifies a run in the evidence store.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RunRef(pub String);
+
+impl RunRef {
+    /// The identifier as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Crawl an application, bounded by pages and depth.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanRequest {
+    /// Seed URL.
+    pub url: String,
+    /// Page budget.
+    pub max_pages: usize,
+    /// Link depth budget.
+    pub max_depth: usize,
+    /// Whether loopback and private addresses may be audited. Off unless the operator says so.
+    pub allow_private: bool,
+}
+
+/// Audit a single page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckRequest {
+    /// Page URL.
+    pub url: String,
+    /// Whether loopback and private addresses may be audited. Off unless the operator says so.
+    pub allow_private: bool,
+}
+
+/// What to run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunRequest {
+    /// An application scan.
+    Scan(ScanRequest),
+    /// A single page check.
+    Check(CheckRequest),
+}
+
+/// A run that was started. Events arrive on a channel the host holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunStarted {
+    /// The new run's identifier; also its identifier in the evidence store.
+    pub run: RunRef,
+}
+
+/// What happened during a run, as an operator would follow it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum RunEvent {
+    /// The run moved to a new lifecycle state.
+    Lifecycle {
+        /// The state it is in now.
+        state: RunLifecycleState,
+    },
+    /// Work completed. Progress is coalesced: a consumer that falls behind misses some of these,
+    /// never a lifecycle change or the end of the run.
+    Progress {
+        /// Units completed so far.
+        completed: usize,
+        /// Total units, when the run knows a bound.
+        total: Option<usize>,
+        /// A short note about the latest unit.
+        detail: String,
+    },
+    /// Something an operator should know that did not stop the run.
+    Warning {
+        /// What happened.
+        message: String,
+    },
+    /// The run ended. Always the last event.
+    Finished {
+        /// The recorded run, when it was recorded. Absent for a cancelled run, which records
+        /// nothing, and when recording failed.
+        run: Option<RunSummaryView>,
+        /// Why the run did not complete, when it did not.
+        error: Option<String>,
+    },
+}
+
+/// One recorded run in a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunSummaryView {
+    /// The run.
+    pub run: RunRef,
+    /// Application identity.
+    pub application: String,
+    /// Seed URL.
+    pub seed_url: String,
+    /// When the run was recorded, in Unix seconds.
+    pub recorded_at_unix_secs: u64,
+    /// Whether the crawl acquired everything it discovered.
+    pub complete: bool,
+    /// Discovered URLs.
+    pub discovered_urls: usize,
+    /// The overall verdict the run was given, when it was recorded with one.
+    pub overall: Option<DomainVerdict>,
+    /// The policy acceptance outcome the run was given, when a policy was evaluated.
+    pub acceptance: Option<AcceptanceOutcome>,
+}
+
+/// Page counts of a run. See `CrawlCoverage` in the engine for how the counters relate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // Independent facts of one stored record, not a state machine.
+pub struct CoverageView {
+    /// Discovered URLs, including those never acquired.
+    pub discovered: usize,
+    /// URLs fetched afresh.
+    pub fetched: usize,
+    /// URLs with analysed evidence.
+    pub analysed: usize,
+    /// URLs whose acquisition failed.
+    pub failed: usize,
+    /// URLs left unacquired by a bound.
+    pub skipped_budget: usize,
+    /// URLs whose acquisition was in flight when the crawl was stopped.
+    pub cancelled: usize,
+    /// URLs refused by `robots.txt`.
+    pub robots_blocked: usize,
+    /// Whether the crawl acquired everything it discovered.
+    pub complete: bool,
+    /// Whether the crawl ended early on its budget.
+    pub budget_exhausted: bool,
+    /// Whether the deadline stopped acquisition; `None` when the run predates the record.
+    pub deadline_reached: Option<bool>,
+    /// Whether a cancellation request stopped acquisition; `None` when the run predates the
+    /// record.
+    pub cancelled_by_request: Option<bool>,
+}
+
+/// One quality domain's verdict.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DomainView {
+    /// The domain.
+    pub domain: QualityDomain,
+    /// Its verdict.
+    pub verdict: DomainVerdict,
+    /// Critical or high findings.
+    pub critical_high: usize,
+    /// Medium findings.
+    pub medium: usize,
+    /// Low or info findings.
+    pub low_info: usize,
+    /// Checks skipped or unavailable.
+    pub checks_unavailable: usize,
+    /// Why the domain got this verdict.
+    pub rationale: String,
+}
+
+/// The policy outcome of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptanceView {
+    /// The outcome.
+    pub outcome: AcceptanceOutcome,
+    /// What the policy found wanting.
+    pub violations: Vec<String>,
+    /// Findings suppressed by active waivers.
+    pub waived_findings: usize,
+}
+
+/// Every verdict a run was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerdictsView {
+    /// The aggregate, which never hides a failure.
+    pub overall: DomainVerdict,
+    /// Each domain.
+    pub domains: Vec<DomainView>,
+    /// Blocking issues.
+    pub blockers: Vec<String>,
+    /// What the assessment could not establish.
+    pub limitations: Vec<String>,
+    /// The policy outcome, when a policy was evaluated.
+    pub acceptance: Option<AcceptanceView>,
+}
+
+/// A recorded run in full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunDetailView {
+    /// The run's summary.
+    pub summary: RunSummaryView,
+    /// Its page counts.
+    pub coverage: CoverageView,
+    /// Its verdicts; `None` when it was recorded without them. They are never recomputed.
+    pub verdicts: Option<VerdictsView>,
+}
+
+/// One piece of evidence behind a finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceView {
+    /// Where in the captured evidence it comes from.
+    pub source: String,
+    /// What was observed.
+    pub detail: String,
+}
+
+/// One finding of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingView {
+    /// The page it was raised for.
+    pub page_url: String,
+    /// The rule that raised it.
+    pub rule_id: String,
+    /// The specialist that owns the rule.
+    pub dwarf: String,
+    /// Impact.
+    pub severity: Severity,
+    /// Confidence in it.
+    pub confidence: Confidence,
+    /// Headline.
+    pub title: String,
+    /// Explanation grounded in the evidence.
+    pub summary: String,
+    /// Guidance, when the rule has any.
+    pub remediation: Option<String>,
+    /// The evidence references recorded with it. A stored finding keeps a source and a detail
+    /// for each, not the original excerpt.
+    pub evidence: Vec<EvidenceView>,
+}
+
+/// Which findings of a run to list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingQuery {
+    /// Only this page, when set.
+    pub page_url: Option<String>,
+    /// Only this severity, when set.
+    pub severity: Option<Severity>,
+    /// At most this many.
+    pub limit: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_names_its_kind_on_the_wire() {
+        let request = RunRequest::Scan(ScanRequest {
+            url: "https://example.org/".to_owned(),
+            max_pages: 10,
+            max_depth: 2,
+            allow_private: false,
+        });
+        let json = serde_json::to_value(&request).expect("serialise");
+        assert_eq!(json["kind"], "scan");
+        assert_eq!(
+            serde_json::from_value::<RunRequest>(json).expect("deserialise"),
+            request
+        );
+    }
+
+    #[test]
+    fn the_last_event_of_a_run_round_trips_without_inventing_a_run() {
+        let event = RunEvent::Finished {
+            run: None,
+            error: Some("cancelled".to_owned()),
+        };
+        let json = serde_json::to_string(&event).expect("serialise");
+        assert!(json.contains("\"event\":\"finished\""), "{json}");
+        assert_eq!(
+            serde_json::from_str::<RunEvent>(&json).expect("deserialise"),
+            event
+        );
+    }
+
+    #[test]
+    fn an_unrecorded_stop_cause_stays_unknown_on_the_wire() {
+        let coverage = CoverageView {
+            discovered: 3,
+            fetched: 3,
+            analysed: 2,
+            failed: 1,
+            skipped_budget: 0,
+            cancelled: 0,
+            robots_blocked: 0,
+            complete: false,
+            budget_exhausted: false,
+            deadline_reached: None,
+            cancelled_by_request: None,
+        };
+        let json = serde_json::to_value(&coverage).expect("serialise");
+        assert!(json["deadline_reached"].is_null() && json["cancelled_by_request"].is_null());
+    }
+}
