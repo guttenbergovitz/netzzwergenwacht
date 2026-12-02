@@ -6,6 +6,7 @@
 //! capabilities and hands the components plain data. Components show what the engine says and
 //! decide nothing about it.
 
+pub mod audit;
 pub mod components;
 pub mod nav;
 pub mod overview;
@@ -14,7 +15,9 @@ pub mod theme;
 
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
+use nzw_contracts::workbench::RunRequest;
 
+pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::overview::{OverviewState, ProductOverview};
 
 use crate::components::{Tabs, ThemeSwitch};
@@ -75,17 +78,20 @@ pub(crate) const LEGEND: [DomainVerdict; 5] = [
 pub enum WorkbenchView {
     /// What is known about the product.
     Overview,
+    /// Start an audit and follow it.
+    Audit,
 }
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 1] = [Self::Overview];
+    pub const ALL: [Self; 2] = [Self::Overview, Self::Audit];
 
     /// The words in the navigation.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
+            Self::Audit => "Audit",
         }
     }
 }
@@ -93,7 +99,12 @@ impl WorkbenchView {
 /// The Workbench shell: the colour switch, the navigation and the current screen. The host
 /// supplies what the overview shows.
 #[component]
-pub fn Shell(overview: OverviewState) -> Element {
+pub fn Shell(
+    overview: OverviewState,
+    audit: AuditProgress,
+    onstart: EventHandler<RunRequest>,
+    oncancel: EventHandler<()>,
+) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
     let view = WorkbenchView::ALL
@@ -114,6 +125,9 @@ pub fn Shell(overview: OverviewState) -> Element {
                 }
                 match view {
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
+                    WorkbenchView::Audit => rsx! {
+                        AuditWorkbench { progress: audit, onstart, oncancel }
+                    },
                 }
             }
         }
@@ -151,7 +165,14 @@ mod tests {
     #[test]
     fn the_shell_of_an_unaudited_product_says_so_and_offers_the_overview() {
         fn shell() -> Element {
-            rsx! { Shell { overview: OverviewState::NeverAudited } }
+            rsx! {
+                Shell {
+                    overview: OverviewState::NeverAudited,
+                    audit: AuditProgress::new(),
+                    onstart: |_| {},
+                    oncancel: |()| {},
+                }
+            }
         }
         let html = render(shell);
         assert!(
@@ -177,7 +198,7 @@ mod tests {
     #[test]
     fn the_navigation_lists_every_screen_once() {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["Overview"]);
+        assert_eq!(labels, ["Overview", "Audit"]);
     }
 
     #[test]

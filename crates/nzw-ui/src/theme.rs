@@ -150,6 +150,11 @@ animation:none;transition:none;}\
 .nzw-facts{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0;}\
 .nzw-facts dt{color:var(--nzw-text-secondary);}.nzw-facts dd{margin:0;}\
 .nzw-notice{padding:4px 8px;border-left:3px solid var(--nzw-warning);}\
+.nzw-form{display:grid;gap:12px;max-width:560px;}\
+.nzw-choice{margin:0;padding:8px 12px;border:1px solid var(--nzw-hairline);}\
+.nzw-choice legend{padding:0 4px;color:var(--nzw-text-secondary);}\
+.nzw-choice label{display:block;}\
+.nzw-actions{display:flex;gap:8px;}\
 .nzw-root p{max-width:72ch;margin:0 0 12px;}\
 .nzw-root :focus-visible{outline:2px solid var(--nzw-accent);outline-offset:2px;}\
 .nzw-panel{margin:0 0 16px;padding:12px 16px;background:var(--nzw-raised);border:1px solid var(--nzw-hairline);}\
