@@ -10,6 +10,12 @@ coordinator — investigate the results without ever inventing a measurement.
 The brigade consists of eleven dwarfs (`Die Zwergenbrigade`). Each one owns one competency, and
 every finding they publish points back to the evidence it was derived from.
 
+**Status: pre-release `0.3.0-alpha.1`.** The command line, the MCP server and the terminal
+workbench (Zwergenleitstand) are the established interfaces. The desktop Workbench is an early
+alpha: it starts an audit and shows what was recorded, and it does not yet browse findings or
+evidence. See [Known limitations](#known-limitations). Nothing here has been validated against a
+corpus of real applications.
+
 ## What is NetzZwergenWacht?
 
 NetzZwergenWacht answers one question honestly: *what can we actually observe about this web
@@ -60,6 +66,7 @@ cd netzzwergenwacht
 task setup      # fetch and build the crate, print toolchain versions
 task doctor     # report which instruments and configuration are available
 task tui        # launch the Zwergenleitstand workbench
+task desktop    # open the desktop Workbench (early alpha)
 ```
 
 The same flow without Task:
@@ -92,6 +99,10 @@ Requirements:
 - Chromium, Google Chrome or a compatible binary for browser-backed collectors. Set
   `NZW_CHROMIUM_BIN` if it is not discoverable on `PATH`.
 - Optional: `axe` for `axe-core` checks and `lighthouse` for Lighthouse metrics.
+- The desktop Workbench only: the platform webview (WKWebView on macOS, WebView2 on Windows,
+  WebKitGTK on Linux). It is built and checked on macOS. Linux and Windows are not yet verified.
+  `rust-toolchain.toml` also installs the `wasm32-unknown-unknown` target, which the browser-facing
+  crates are checked against.
 
 `nzw doctor` reports each of these as `ready`, `optional`, `missing` or `unsupported`, with a hint
 for anything that blocks the modes you intend to use.
@@ -123,6 +134,35 @@ honest EAA / WCAG 2.1 AA automated signals, and an interactive Executive Domain 
 any specialist), while `Findings` and `Evidence` render `cargo`-style source excerpts for observed
 defects. Press `e` to export a self-contained HTML report.
 See `docs/user-guide/zwergenleitstand.md` for the full keymap.
+
+## Starting the desktop Workbench
+
+```bash
+task desktop                          # reads .nzw/evidence, the store `nzw` writes
+task desktop EVIDENCE_DIR=/some/dir   # read another store
+```
+
+The Workbench is for product owners and engineers who need a decision rather than a diagnostic
+session. It runs the same engine as the command line and the terminal workbench, so the same
+evidence and configuration give the same findings and verdicts in every interface. A test that runs
+one fixture through the library, the CLI, MCP, Ratatui and the Workbench's service enforces it.
+
+| Screen | What it shows |
+| --- | --- |
+| Overview | The latest recorded run as recorded: application, policy outcome and violations, overall and per-domain verdicts, critical and high findings, page counts and why the crawl ended, known limitations |
+| Domains | Every quality domain with its verdict, counts and the engine's reason, and what each verdict means |
+| Audit | Start a scan of an application or a check of one page, follow its progress, cancel it, and see how it ended |
+
+Verdicts are `Passed`, `Failed`, `Insufficient evidence`, `Not evaluated` and `Execution error`, plus
+`Not applicable` and `Waived`. A domain whose checks never ran is `Not evaluated`; one whose
+evidence could not be collected is `Execution error`. Neither is a pass, and there is no score. A
+product that was never audited reads "Not audited" and shows no verdict. A cancelled run records
+nothing.
+
+The interface uses Geist Mono and the dark or light variant of the
+[Guttenbergovitz theme](https://github.com/guttenbergovitz/guttenbergovitz-theme), following the
+system preference with a manual switch. The font is embedded, so it needs no network.
+See `docs/user-guide/workbench.md`.
 
 ## Deterministic audits
 
@@ -260,7 +300,10 @@ flowchart LR
     subgraph Present["Presentation"]
         TUI["Zwergenleitstand (Ratatui)"]
         CLI["nzw CLI and stored reports"]
+        WB["Workbench (Dioxus desktop)"]
     end
+
+    STORE["Evidence store"]
 
     HTTP --> SNAP
     BROWSER --> SNAP
@@ -275,11 +318,28 @@ flowchart LR
     REPORT --> MEMORY
     REPORT --> TUI
     REPORT --> CLI
+    REPORT --> STORE
+    STORE -- "application service" --> WB
     SNAP --> TUI
 ```
 
 The evidence snapshot is authoritative. Analysis, investigation, offline exploration and the
 workbench all read from it; nothing re-derives a measurement from a different source.
+
+The repository is a Cargo workspace. The engine crate `netzzwergenwacht` stays at the root, with the
+`nzw` binary and its tests. The crates under `crates/` hold what an interface needs without the
+engine:
+
+| Crate | Purpose |
+| --- | --- |
+| `nzw-contracts` | Serialisable types shared by every interface: run lifecycle, verdict and finding vocabulary, and the Workbench service's requests, views and events. Compiles for `wasm32`. |
+| `nzw-ui` | Shared Dioxus components, the design system and the screens. Links no engine, network or terminal code, and compiles for `wasm32`. |
+| `nzw-desktop` | The native host: the window and the local application service. |
+
+The engine's `application::LocalWorkbench` is the one service an interface goes through to start a
+run, follow it, cancel it and read back what was recorded. Every interface that runs a check,
+investigation, patrol or scan records it in the evidence store with the verdicts it was given, and
+the stored verdicts are read back, never recomputed. The decisions are in ADR 0041 to 0044.
 
 ## Security and privacy
 
@@ -310,6 +370,13 @@ workbench all read from it; nothing re-derives a measurement from a different so
   queried hostname only, and does not model full CAA inheritance.
 - No empirical validation of detection quality has been published. The reports describe what was
   observed; they do not claim measured accuracy against a real-world corpus.
+- The desktop Workbench is an early alpha. It has no findings explorer, no evidence explorer, no
+  history view and no comparison between runs, and it cannot start an investigation or a patrol.
+  It cannot yet configure a crawl strategy, instruments or budgets beyond pages and depth. Its
+  look in a live window, keyboard handling there, and its behaviour on Linux and Windows are
+  unverified.
+- A cancelled run records nothing, and cancellation currently reaches `check` and `scan`. An
+  investigation or a patrol is stopped by aborting it.
 - Not yet implemented: initiator stack frames, INP and full Event Timing, long animation frames,
   main-thread breakdowns, media binary inspection, PDF reports, multi-engine browser coverage and
   historical query surfaces beyond the patrol catalogue.
@@ -318,8 +385,13 @@ workbench all read from it; nothing re-derives a measurement from a different so
 
 ```bash
 task setup        # fetch and build
-task check        # fmt:check, clippy -D warnings, rustdoc -D warnings, tests
+task check        # fmt:check, clippy -D warnings, rustdoc -D warnings, tests, wasm32 check
 task check:all    # the above plus a release build
+task nextest      # the test suite with cargo-nextest
+task deny         # advisories, licences, bans and sources; required when Cargo.* changes
+task machete      # unused dependencies; required when Cargo.* changes
+task wasm         # nzw-contracts and nzw-ui compile for wasm32
+task desktop:check # lint the desktop host (needs the platform webview)
 task test:browser # ignored live Chromium suites (needs Chromium and Node 22+)
 task audit        # cargo audit
 ```
@@ -345,7 +417,15 @@ cargo clippy --all-targets --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
 cargo test --all-targets --locked
 cargo build --release --locked
+cargo check -p nzw-contracts -p nzw-ui --target wasm32-unknown-unknown --locked
 ```
+
+The gates cover the engine, `nzw-contracts` and `nzw-ui`. `nzw-desktop` is not a default workspace
+member because it needs a platform webview; lint it with `task desktop:check`.
+
+Work follows Git Flow with Conventional Commits, and tasks are tracked with Beads (`bd ready`). See
+`docs/conventions.md` for branching, releases and the workspace rules, and `AGENTS.md` for the
+engineering standards.
 
 Architectural decisions live in `docs/adr/`. Temporary design notes belong in `.specs/`, which is
 not committed.
@@ -355,11 +435,15 @@ not committed.
 | Document | Purpose |
 | --- | --- |
 | [CONFIG.md](CONFIG.md) | Configuration discovery, schema, routing, credentials and troubleshooting |
-| `docs/user-guide/zwergenleitstand.md` | Workbench views, launcher and keymap |
+| `docs/user-guide/zwergenleitstand.md` | Terminal workbench views, launcher and keymap |
+| `docs/user-guide/workbench.md` | Desktop Workbench screens, verdicts and limits |
+| `docs/conventions.md` | Branching, releases, commits and the workspace layout |
+| `docs/architecture/workbench-presentation-contracts.md` | How the Workbench's views map to the engine's types, and the verdict vocabularies |
 | `docs/architecture/collection-engine.md` | Collector design, bounds and evidence semantics |
 | `docs/research/collector-capability-matrix.md` | What each collector observes and with what limits |
 | `docs/roadmap.md` | Honest status per observation family |
-| `docs/adr/` | Architecture decision records |
+| `docs/adr/` | Architecture decision records, including the Workbench (0041 to 0044) |
+| `CHANGELOG.md` | What changed in each release |
 
 ## Licence
 

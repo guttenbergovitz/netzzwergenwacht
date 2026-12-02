@@ -1,0 +1,77 @@
+# Desktop Workbench
+
+The desktop Workbench is an early alpha. It starts an audit, follows it, and shows what the engine
+recorded. It is built on the same engine as the command line and the terminal workbench
+(`docs/user-guide/zwergenleitstand.md`), so it never reaches a different verdict from the same
+evidence.
+
+## Opening it
+
+```bash
+task desktop                          # reads .nzw/evidence
+task desktop EVIDENCE_DIR=/some/dir   # reads another evidence store
+```
+
+It reads the evidence store that `nzw check`, `nzw scan` and the terminal workbench write, and it
+writes there when you start an audit from the Audit screen. The window needs the platform webview.
+It is built on macOS; Linux and Windows are not yet verified.
+
+Use the **System / Dark / Light** switch at the top to follow the operating system or fix a variant.
+
+## Screens
+
+**Overview** shows the latest recorded run:
+
+- the application, the seed and when the run was recorded;
+- the release readiness: the policy outcome with its violations, and the overall verdict;
+- the quality domains in brief, the critical and high findings (with a note when the list is cut),
+  the page counts and why the crawl ended, and the known limitations and blockers.
+
+It does not compare the run with an earlier one yet, and says so.
+
+**Domains** lists every quality domain the engine assessed with its verdict, the number of critical
+and high, medium and low findings, the checks that did not run, and the engine's reason. Below it,
+each verdict is explained.
+
+**Audit** starts a run:
+
+- *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth
+  budget (0 to 20).
+- *Check one page* audits a single address.
+- *Allow loopback and private addresses* is off by default and must be set deliberately.
+
+While a run is under way the screen shows its state, progress and warnings, and **Cancel** is
+available. When it ends the screen says whether it was recorded, cancelled with nothing recorded, or
+not recorded and why. The Overview then refreshes.
+
+## Reading a verdict
+
+| Verdict | Meaning |
+| --- | --- |
+| Passed | No blocking defect was observed and the evidence needed was captured. |
+| Failed | At least one critical or high finding was observed. |
+| Insufficient evidence | Some results exist, but checks are missing, so a pass cannot be asserted. |
+| Not evaluated | None of the checks in the domain ran. A gap in coverage, not a pass. |
+| Execution error | The evidence could not be collected because a collector failed. A fault in the audit that says nothing about the product. |
+| Not applicable | No rule applies to this run. |
+| Waived | Findings were waived under a documented exception. |
+
+Every verdict is shown in words as well as colour. There is no score. The overall verdict never
+hides a failure. A product that was never audited reads "Not audited" and shows no verdict, and a
+store that cannot be read says so instead of showing an empty product.
+
+Automated accessibility checks cannot prove conformance with WCAG or the European Accessibility
+Act, and the Domains screen says so beside the accessibility domain.
+
+## Keyboard
+
+`Tab` and `Shift+Tab` move between controls, and the arrow keys move between tabs. The focus
+indicator is always visible. A list component also accepts `j` and `k`, `g` and `G`, `Home` and
+`End`, and `Enter`; no screen uses a list yet. The command palette exists as a component and is not
+yet connected to a screen.
+
+## Not yet there
+
+A findings explorer, an evidence explorer, a history view and comparison between runs, an
+investigation interface, crawl strategy, instrument and budget settings beyond pages and depth, and
+a managed installation of the diagnostic instruments. The roadmap is in `docs/roadmap.md` (Phase III).
