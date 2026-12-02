@@ -423,7 +423,9 @@ pub fn initialise_state(
             }
         })?;
         state.launcher.open = false;
-        state.lifecycle = RunLifecycleState::Running;
+        state.lifecycle = state
+            .lifecycle
+            .on(crate::run_lifecycle::LifecycleEvent::Started);
         validated.as_str().clone_into(&mut state.target_url);
         state.run_mode = options.mode;
         let spec = RunLaunchSpec {

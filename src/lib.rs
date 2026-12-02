@@ -35,5 +35,6 @@ pub mod report_ci;
 pub mod report_html;
 pub mod report_llm;
 pub mod report_sarif;
+pub mod run_lifecycle;
 pub mod scan_report;
 pub mod tui;

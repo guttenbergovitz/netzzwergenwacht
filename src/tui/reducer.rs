@@ -13,6 +13,7 @@ use crate::events::{CollectorId, DiagnosticEvent, DiagnosticEventPayload, Diagno
 use crate::intelligence::ConnectionOutcome;
 use crate::investigation::HypothesisStatus;
 use crate::investigation::evidence_query::PAGE_SIZE;
+use crate::run_lifecycle::LifecycleEvent;
 use crate::tui::action::{AppAction, AppEffect, RunLaunchSpec, UserAction};
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 use crate::tui::state::{
@@ -55,14 +56,16 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
         }
         AppAction::RunFailed(err) => {
             let clean = sanitize_line(&err, 140);
-            state.lifecycle = RunLifecycleState::Failed;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Failed);
             state.push_activity(&format!("Run failed: {clean}"));
             state.status_message = format!("Diagnostic run failed: {clean}");
             Vec::new()
         }
         AppAction::CancellationSettled { escalated } => {
+            state.lifecycle = state
+                .lifecycle
+                .on(LifecycleEvent::CancellationSettled { escalated });
             if escalated {
-                state.lifecycle = RunLifecycleState::TerminationEscalated;
                 state.push_activity(
                     "Cancellation deadline exceeded; background task force-terminated.",
                 );
@@ -70,7 +73,6 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
                     "Cancellation escalated: task cleanup did not confirm before the deadline.",
                 );
             } else {
-                state.lifecycle = RunLifecycleState::Cancelled;
                 state.push_activity("Run cancelled; background task and child processes stopped.");
                 state.status_message = String::from("Run cancelled.");
             }
@@ -188,8 +190,8 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
             state.review_open = !state.review_open;
         }
         UserAction::CancelRun => {
-            if state.lifecycle == RunLifecycleState::Running {
-                state.lifecycle = RunLifecycleState::Cancelling;
+            if state.lifecycle.can_cancel() {
+                state.lifecycle = state.lifecycle.on(LifecycleEvent::CancelRequested);
                 state.push_activity("Cancellation requested by operator...");
                 state.status_message =
                     String::from("Cancelling active diagnostic run and terminating child tasks...");
@@ -402,7 +404,7 @@ fn toggle_glyphs(state: &mut AppState) {
 
 /// `q`: arm the quit while a run is active, otherwise stop (cancelling the run if needed).
 fn request_quit(state: &mut AppState) -> Vec<AppEffect> {
-    if state.lifecycle == RunLifecycleState::Running && !state.quit_armed {
+    if state.lifecycle.can_cancel() && !state.quit_armed {
         state.quit_armed = true;
         state.status_message = String::from(
             "Run still in progress — press q again to cancel and quit, or Esc to cancel run only.",
@@ -735,7 +737,7 @@ fn try_launch_from_launcher(state: &mut AppState) -> Vec<AppEffect> {
             state.launcher.error_message = None;
             state.target_url = sanitize_url_for_display(target.as_str(), 120);
             state.run_mode = state.launcher.mode;
-            state.lifecycle = RunLifecycleState::Running;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
             state.active_view = WorkbenchView::Overview;
             state.brigade_rows = BrigadeActivityRow::initial_brigade();
             state.findings.clear();
@@ -1034,22 +1036,22 @@ fn reduce_run_event(state: &mut AppState, payload: DiagnosticEventPayload) {
         DiagnosticEventPayload::RunStarted { mode, target } => {
             state.run_mode = mode;
             state.target_url = sanitize_url_for_display(&target, 120);
-            state.lifecycle = RunLifecycleState::Running;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
             state.push_activity(&format!("Run started ({}) for {}", mode.label(), target));
         }
         DiagnosticEventPayload::RunCompleted { summary } => {
             state.push_activity(&format!("Run completed: {summary}"));
         }
         DiagnosticEventPayload::RunPartiallyCompleted { reason } => {
-            state.lifecycle = RunLifecycleState::Partial;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::PartiallyCompleted);
             state.push_activity(&format!("Run partially completed: {reason}"));
         }
         DiagnosticEventPayload::RunFailed { error } => {
-            state.lifecycle = RunLifecycleState::Failed;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Failed);
             state.push_activity(&format!("Run failed: {error}"));
         }
         DiagnosticEventPayload::RunCancelled { reason } => {
-            state.lifecycle = RunLifecycleState::Cancelled;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Cancelled);
             state.push_activity(&format!("Run cancelled: {reason}"));
         }
         _ => {}

@@ -84,29 +84,7 @@ pub enum EvidenceCategory {
     Axe,
 }
 
-/// Lifecycle state of the diagnostic workbench run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RunLifecycleState {
-    /// No run started; waiting in Launcher or exploring loaded files.
-    Idle,
-    /// Operator is configuring a new run in the Launcher dialog.
-    Configuring,
-    /// Background diagnostic run is actively executing.
-    Running,
-    /// Cancellation has been requested; waiting for background task shutdown.
-    Cancelling,
-    /// Diagnostic run completed cleanly; exploring results.
-    Completed,
-    /// Diagnostic run completed with partial evidence or warnings.
-    Partial,
-    /// Diagnostic run failed with an error.
-    Failed,
-    /// Diagnostic run was cancelled by the operator and cleanup has been confirmed.
-    Cancelled,
-    /// Cancellation was requested but the task did not stop before the deadline and
-    /// had to be force-terminated. Cleanup is not confirmed.
-    TerminationEscalated,
-}
+pub use crate::run_lifecycle::RunLifecycleState;
 
 /// Interactive fields in the Launcher setup modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -653,23 +653,14 @@ impl AppState {
             self.regression = Some(reg);
         }
 
-        self.lifecycle = match self.lifecycle {
-            RunLifecycleState::Failed | RunLifecycleState::Cancelled => self.lifecycle,
-            _ => {
-                let any_partial =
-                    self.system_metrics
-                        .collector_statuses
-                        .iter()
-                        .any(|(_, st, _)| {
-                            matches!(st, OperationalStatus::Partial | OperationalStatus::Failed)
-                        });
-                if any_partial {
-                    RunLifecycleState::Partial
-                } else {
-                    RunLifecycleState::Completed
-                }
-            }
-        };
+        let degraded = self
+            .system_metrics
+            .collector_statuses
+            .iter()
+            .any(|(_, st, _)| matches!(st, OperationalStatus::Partial | OperationalStatus::Failed));
+        self.lifecycle = self
+            .lifecycle
+            .on(crate::run_lifecycle::LifecycleEvent::Finished { degraded });
     }
 
     fn update_collectors_from_snapshot(&mut self, snapshot: &EvidenceSnapshot) {
