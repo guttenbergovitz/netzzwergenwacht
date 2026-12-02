@@ -399,6 +399,8 @@ async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
         "warm scan must reuse persisted evidence: {:?}",
         warm.summary.coverage
     );
+    assert_page_counts_are_consistent(&cold.summary);
+    assert_page_counts_are_consistent(&warm.summary);
     let differences = crate::discovery::canonical::CanonicalCrawl::of(&cold.summary).differences(
         &crate::discovery::canonical::CanonicalCrawl::of(&warm.summary),
     );
@@ -1019,4 +1021,185 @@ async fn a_cancelled_scan_never_passes_acceptance_even_without_a_coverage_requir
             .iter()
             .any(|violation| violation.contains("cancelled by request"))
     );
+}
+
+/// Serves a binary tree of pages (`/p/N` links to `/p/2N+1` and `/p/2N+2`, up to `pages`), a
+/// `robots.txt` that disallows `/private`, and a `/private` page that the seed links to.
+async fn tree_site(pages: usize) -> std::net::SocketAddr {
+    use std::fmt::Write as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/")
+                    .to_owned();
+                let body = if path == "/robots.txt" {
+                    "User-agent: *\nDisallow: /private\n".to_owned()
+                } else {
+                    let index: usize = path
+                        .strip_prefix("/p/")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(0);
+                    let mut links = String::new();
+                    if index == 0 {
+                        links.push_str("<a href=\"/private\">private</a>");
+                    }
+                    for child in [2 * index + 1, 2 * index + 2] {
+                        if child < pages {
+                            let _ = write!(links, "<a href=\"/p/{child}\">c</a>");
+                        }
+                    }
+                    format!(
+                        "<!doctype html><html lang=\"en\"><head><title>Page {index}</title></head><body><h1>Page {index}</h1>{links}</body></html>"
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n{body}",
+                    if path == "/robots.txt" {
+                        "text/plain"
+                    } else {
+                        "text/html"
+                    },
+                    body.len()
+                );
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+/// The relationships between a crawl's page list and its coverage counters that an interface may
+/// rely on when it shows page counts.
+fn assert_page_counts_are_consistent(summary: &CrawlSummary) {
+    use crate::discovery::PageCrawlStatus as Status;
+    let coverage = &summary.coverage;
+    let count = |wanted: &[Status]| {
+        summary
+            .pages
+            .iter()
+            .filter(|page| wanted.contains(&page.status))
+            .count()
+    };
+    let analysed = count(&[
+        Status::Investigated,
+        Status::PartiallyInvestigated,
+        Status::ReusedEvidence,
+    ]);
+    let failed = count(&[Status::Unreachable]);
+    let skipped = count(&[Status::SkippedBudget]);
+    let unknown = count(&[Status::Unknown]);
+    let excluded = count(&[Status::Excluded]);
+
+    assert_eq!(
+        coverage.discovered_urls,
+        summary.pages.len() + coverage.robots_blocked_urls,
+        "discovered = listed pages + pages refused by robots.txt"
+    );
+    assert_eq!(coverage.analysed_urls, analysed, "analysed");
+    assert_eq!(coverage.failed_urls, failed, "failed");
+    assert_eq!(coverage.skipped_budget_urls, skipped, "skipped by budget");
+    assert_eq!(coverage.unknown_urls, unknown, "unknown");
+    assert_eq!(
+        summary.pages.len(),
+        analysed + failed + skipped + unknown + excluded,
+        "every listed page has exactly one outcome"
+    );
+    assert_eq!(
+        coverage.fetched_urls,
+        count(&[Status::Investigated, Status::PartiallyInvestigated]) + failed,
+        "fetched = pages fetched afresh, whether or not they were then analysed"
+    );
+    assert!(
+        coverage.analysed_urls <= coverage.max_pages,
+        "no more pages are analysed than the page budget allows"
+    );
+    assert!(
+        coverage.cancelled_urls <= coverage.skipped_budget_urls,
+        "a cancelled acquisition is also counted as skipped"
+    );
+}
+
+fn tree_scan_request(addr: std::net::SocketAddr, max_pages: usize) -> ScanExecutionRequest {
+    ScanExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/p/0"), TargetPolicy::AllowPrivate)
+            .unwrap(),
+        crawl_budget: CrawlBudget {
+            max_pages,
+            max_depth: 12,
+            max_duration: Duration::from_secs(20),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(20),
+            http_timeout: Duration::from_secs(5),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: std::env::temp_dir().join("nzw-orch-page-counts-test"),
+    }
+}
+
+#[tokio::test]
+async fn a_scan_cut_by_the_page_budget_lists_every_discovered_page_with_its_outcome() {
+    let addr = tree_site(200).await;
+    let result = execute_scan(&tree_scan_request(addr, 20)).await;
+    let coverage = &result.summary.coverage;
+
+    assert_eq!(
+        coverage.analysed_urls, 20,
+        "the budget bounds analysed pages"
+    );
+    assert!(
+        result.summary.pages.len() > coverage.max_pages,
+        "the page list also holds discovered pages that were never fetched ({} listed)",
+        result.summary.pages.len()
+    );
+    assert!(coverage.skipped_budget_urls > 0 && !coverage.complete);
+    assert_eq!(
+        coverage.robots_blocked_urls, 1,
+        "/private is refused by robots.txt"
+    );
+    assert_page_counts_are_consistent(&result.summary);
+}
+
+#[tokio::test]
+async fn a_scan_that_finishes_inside_its_budget_has_nothing_skipped() {
+    let addr = tree_site(7).await;
+    let result = execute_scan(&tree_scan_request(addr, 20)).await;
+
+    assert_eq!(result.summary.coverage.analysed_urls, 7);
+    assert_eq!(result.summary.coverage.skipped_budget_urls, 0);
+    assert_eq!(result.summary.pages.len(), 7);
+    assert_page_counts_are_consistent(&result.summary);
+}
+
+#[tokio::test]
+async fn a_cancelled_scan_keeps_its_page_counts_consistent() {
+    let addr = silent_server().await;
+    let mut request = tree_scan_request(addr, 5);
+    request.crawl_budget.max_duration = Duration::from_secs(30);
+    request.exec_budget.audit_timeout = Duration::from_secs(30);
+    request.exec_budget.http_timeout = Duration::from_secs(30);
+    let result =
+        execute_scan_observed(&request, &|_| {}, &cancel_after(Duration::from_millis(150))).await;
+
+    assert!(result.cancelled);
+    assert_page_counts_are_consistent(&result.summary);
 }

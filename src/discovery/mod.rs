@@ -325,17 +325,20 @@ impl PageDiagnostics {
 /// eligible URL reports `complete = false`; a partial crawl must not be presented as a full one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrawlCoverage {
-    /// URLs observed during discovery, including those never acquired.
+    /// URLs observed during discovery, including those never acquired: the listed pages plus
+    /// the URLs refused by `robots.txt`.
     pub discovered_urls: usize,
-    /// URLs handed to an acquisition worker.
+    /// URLs fetched afresh, whether they were then analysed or failed. Pages whose prior
+    /// evidence was reused are not counted.
     pub fetched_urls: usize,
-    /// URLs whose HTML was successfully analysed.
+    /// URLs with analysed evidence, fetched afresh or reused. Never more than `max_pages`.
     pub analysed_urls: usize,
     /// URLs whose acquisition failed or was unreachable.
     pub failed_urls: usize,
     /// URLs left unacquired because a page, depth, time or queue bound was reached.
     pub skipped_budget_urls: usize,
-    /// URLs whose acquisition was cancelled when the crawl deadline expired.
+    /// URLs whose acquisition was in flight when the crawl was stopped by its deadline or by a
+    /// cancellation request. They are also counted in `skipped_budget_urls`.
     pub cancelled_urls: usize,
     /// URLs whose acquisition was refused by the origin's robots exclusion rules.
     ///
@@ -665,7 +668,13 @@ pub struct PageValidator {
 pub struct CrawlSummary {
     /// Seed target URL.
     pub seed: AuditTarget,
-    /// All discovered URLs with explicit coverage status.
+    /// One entry per discovered URL, in URL order, each with exactly one outcome.
+    ///
+    /// This is not the list of analysed pages. A URL that was discovered but never acquired
+    /// because a page, depth, time or queue bound was reached is listed as `SkippedBudget`, so
+    /// with a page budget of 1,000 the list can hold more than 1,000 entries. URLs refused by
+    /// `robots.txt` are counted in [`CrawlCoverage::robots_blocked_urls`] and are not listed.
+    /// Use the [`CrawlCoverage`] counters to show counts.
     pub pages: Vec<DiscoveredPage>,
     /// Clustered issues appearing across 2 or more investigated pages.
     pub systemic_issues: Vec<SystemicIssue>,

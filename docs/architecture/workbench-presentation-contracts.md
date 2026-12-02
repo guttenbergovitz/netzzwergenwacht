@@ -39,6 +39,15 @@ Meaning of the new domain verdicts:
 
 Still open: none of the three vocabularies represents a cancelled single-page check, because `AuditReport` does not record cancellation. A cancelled scan is covered: its coverage says `cancelled_by_request` and the acceptance outcome cannot pass. `Waived` and the investigation readiness states have no counterpart in the required set and are shown with their own labels.
 
+## Page counts
+
+`CrawlSummary.pages` lists every discovered URL with one outcome, so it is longer than the page budget when the crawl was cut (a 1,000 page budget over a 2,000 page site lists about 2,000 entries). It is not a count of analysed pages. An interface shows counts from `CrawlCoverage`, whose relationships hold in every scan and are tested (`assert_page_counts_are_consistent`):
+
+- `discovered_urls` = listed pages + `robots_blocked_urls`.
+- Every listed page has exactly one outcome: `analysed_urls` (fetched afresh or reused) + `failed_urls` + `skipped_budget_urls` + `unknown_urls` + excluded.
+- `fetched_urls` = pages fetched afresh (analysed fully or partially) + failed; reused pages are not counted.
+- `analysed_urls` ≤ `max_pages`; `cancelled_urls` ≤ `skipped_budget_urls`.
+
 ## Stored runs
 
 Resolved by schema version 9 (ADR 0041, point 10): verdicts are stored with the run. The text below records the problem it solved.
