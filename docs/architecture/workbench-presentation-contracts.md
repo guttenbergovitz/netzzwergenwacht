@@ -22,20 +22,22 @@ The Business Workbench must not become a second diagnostic domain model. The rul
 
 ## Verdict vocabularies
 
-The engine already has three, and the required user-facing set is Passed, Failed, Insufficient evidence, Not evaluated and Execution error.
+The required user-facing set is Passed, Failed, Insufficient evidence, Not evaluated and Execution error. The engine now provides all five per domain, and the aggregate follows the same precedence.
 
 | Type | Values |
 |---|---|
-| `DomainVerdict` (per domain and overall) | `Pass`, `Fail`, `InsufficientEvidence`, `NotApplicable`, `Waived` |
+| `DomainVerdict` (per domain and overall) | `Pass`, `Fail`, `InsufficientEvidence`, `NotEvaluated`, `ExecutionError`, plus `NotApplicable` and `Waived` |
 | `AcceptanceOutcome` (policy gate) | `Pass`, `Fail`, `InsufficientEvidence`, `Error` |
 | `ReleaseReadinessState` (investigation) | `NoBlockingFindingsWithinScope`, `MaterialConcerns`, `PotentialReleaseBlockers`, `InsufficientEvidence` |
 
-Observations:
+Meaning of the new domain verdicts:
 
-- Execution error exists at the acceptance level (`AcceptanceOutcome::Error`) but not per domain. A domain whose collector failed is currently `InsufficientEvidence`.
-- `NotApplicable` (the domain does not apply) is not the same as "not evaluated" (it applies but was not run).
-- None of them represents a cancelled run. Since cancellation was added to `check` and `scan`, a cancelled run has incomplete coverage, so it should read as insufficient evidence, but `evaluate_crawl_policy` is not told it was cancelled.
-- `Waived` and the investigation readiness states have no counterpart in the required set. They are shown as they are, with their own labels.
+- `NotEvaluated`: the domain has rules, but every check was skipped or unavailable, or none ran, and no collector failed. A coverage gap.
+- `ExecutionError`: a collector the domain draws from failed and nothing else was established in the domain. A fault in the audit. A skipped or partial collector never produces it. Every domain draws from HTTP; instrument-backed domains also draw from their instrument (browser: functional integrity, runtime stability, visual quality, privacy, performance; Lighthouse: performance; axe: accessibility). A crawl that acquired no page counts as an HTTP failure.
+- `InsufficientEvidence`: some results exist in the domain, but checks are missing.
+- The aggregate is `Fail` if any domain failed, otherwise `ExecutionError` if any domain had a fault, otherwise `InsufficientEvidence` if any domain lacks evidence or collection was incomplete, otherwise `Pass`. A confirmed defect is never hidden by a fault.
+
+Still open: none of the three vocabularies represents a cancelled single-page check, because `AuditReport` does not record cancellation. A cancelled scan is covered: its coverage says `cancelled_by_request` and the acceptance outcome cannot pass. `Waived` and the investigation readiness states have no counterpart in the required set and are shown with their own labels.
 
 ## Stored runs
 

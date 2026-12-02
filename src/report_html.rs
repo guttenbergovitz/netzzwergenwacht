@@ -917,7 +917,10 @@ const fn verdict_class(verdict: DomainVerdict) -> &'static str {
         DomainVerdict::Pass => "sev-pass",
         DomainVerdict::Fail => "sev-crit",
         DomainVerdict::InsufficientEvidence => "sev-med",
-        DomainVerdict::NotApplicable | DomainVerdict::Waived => "sev-low",
+        DomainVerdict::ExecutionError => "sev-high",
+        DomainVerdict::NotEvaluated | DomainVerdict::NotApplicable | DomainVerdict::Waived => {
+            "sev-low"
+        }
     }
 }
 

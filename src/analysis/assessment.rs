@@ -2,17 +2,18 @@
 //!
 //! Quality is never collapsed into an arbitrary `0–100` score. Instead, each
 //! quality domain receives an explicit [`DomainVerdict`] (`Pass`, `Fail`,
-//! `InsufficientEvidence`, `NotApplicable`, or `Waived`) grounded in observed
-//! collector outcomes, check statuses, and deterministic findings.
+//! `InsufficientEvidence`, `NotEvaluated`, `ExecutionError`, `NotApplicable`, or `Waived`)
+//! grounded in observed collector outcomes, check statuses, and deterministic findings.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::AuditReport;
+use crate::analysis::Level2Collector;
 use crate::brigade::DwarfId;
 use crate::domain::{
-    AnalyserResult, CheckStatus, CollectorOutcome, Confidence, Measurement, MeasurementUnit,
-    Severity,
+    AnalyserResult, CheckStatus, CollectorOutcome, CollectorState, Confidence, Measurement,
+    MeasurementUnit, Severity,
 };
 
 /// Quality dimensions evaluated by `NetzZwergenWacht` (Phase II §8).
@@ -96,9 +97,25 @@ pub enum DomainVerdict {
     NotApplicable,
     /// Observed defects were explicitly waived under a documented exception.
     Waived,
+    /// The domain has rules, but none of them was evaluated: every check was skipped or
+    /// unavailable, or none ran. No collector failed, so this is a gap in coverage, not a fault.
+    NotEvaluated,
+    /// Evidence acquisition for the domain failed, so nothing was established about it. This is
+    /// a fault in the audit, which says nothing about the target.
+    ExecutionError,
 }
 
 impl DomainVerdict {
+    /// Whether the verdict says the evidence needed to judge the domain is missing, for
+    /// whatever reason, so a pass cannot be asserted.
+    #[must_use]
+    pub const fn lacks_evidence(self) -> bool {
+        matches!(
+            self,
+            Self::InsufficientEvidence | Self::NotEvaluated | Self::ExecutionError
+        )
+    }
+
     /// Short uppercase badge suitable for tables and terminal summaries.
     #[must_use]
     pub const fn badge(self) -> &'static str {
@@ -108,7 +125,119 @@ impl DomainVerdict {
             Self::InsufficientEvidence => "INSUFF",
             Self::NotApplicable => "N/A",
             Self::Waived => "WAIVED",
+            Self::NotEvaluated => "N/EVAL",
+            Self::ExecutionError => "ERROR",
         }
+    }
+}
+
+/// Folds domain verdicts into one aggregate that never hides a failure.
+///
+/// A confirmed defect (`Fail`) outranks everything. An audit fault (`ExecutionError`) outranks a
+/// gap in coverage, and any gap (or an incomplete primary collection, `incomplete_collection`)
+/// outranks `Pass`. `NotApplicable` and `Waived` do not affect the aggregate.
+#[must_use]
+pub fn aggregate_verdict(
+    verdicts: impl IntoIterator<Item = DomainVerdict>,
+    incomplete_collection: bool,
+) -> DomainVerdict {
+    let mut any_fail = false;
+    let mut any_error = false;
+    let mut any_gap = incomplete_collection;
+    for verdict in verdicts {
+        match verdict {
+            DomainVerdict::Fail => any_fail = true,
+            DomainVerdict::ExecutionError => any_error = true,
+            DomainVerdict::InsufficientEvidence | DomainVerdict::NotEvaluated => any_gap = true,
+            DomainVerdict::Pass | DomainVerdict::NotApplicable | DomainVerdict::Waived => {}
+        }
+    }
+    if any_fail {
+        DomainVerdict::Fail
+    } else if any_error {
+        DomainVerdict::ExecutionError
+    } else if any_gap {
+        DomainVerdict::InsufficientEvidence
+    } else {
+        DomainVerdict::Pass
+    }
+}
+
+/// Evidence sources that failed outright, as opposed to being skipped, unavailable or partial.
+///
+/// A failed source turns a domain with nothing else established into `ExecutionError`. A skipped
+/// or partial one never does: that is a coverage gap.
+#[allow(clippy::struct_excessive_bools)] // Independent facts about four separate collectors, not a state machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct FailedCollectors {
+    http: bool,
+    browser: bool,
+    lighthouse: bool,
+    axe: bool,
+}
+
+impl FailedCollectors {
+    /// Reads the collector states recorded on an audit report.
+    fn from_report(report: &AuditReport) -> Self {
+        let failed = |collector: Level2Collector| {
+            report.level2_collectors.iter().any(|status| {
+                status.collector == collector && status.state == CollectorState::Failed
+            })
+        };
+        Self {
+            http: matches!(report.http, CollectorOutcome::Failed { .. }),
+            browser: failed(Level2Collector::Browser),
+            lighthouse: failed(Level2Collector::Lighthouse),
+            axe: failed(Level2Collector::Axe),
+        }
+    }
+
+    /// A crawl that acquired pages but analysed none of them never obtained the HTTP evidence
+    /// every domain starts from, which is the same fault as a failed single-page collection.
+    fn from_crawl(summary: &crate::discovery::CrawlSummary) -> Self {
+        Self {
+            http: summary.coverage.analysed_urls == 0 && summary.coverage.failed_urls > 0,
+            ..Self::default()
+        }
+    }
+
+    /// The failed sources a domain draws its evidence from. Every domain starts from the HTTP
+    /// document; the instrument-backed ones also depend on their instrument.
+    fn affecting(self, domain: QualityDomain) -> Vec<&'static str> {
+        let mut sources = Vec::new();
+        if self.http {
+            sources.push("http");
+        }
+        let browser_backed = matches!(
+            domain,
+            QualityDomain::FunctionalIntegrity
+                | QualityDomain::RuntimeStability
+                | QualityDomain::VisualQuality
+                | QualityDomain::Privacy
+                | QualityDomain::Performance
+        );
+        if self.browser && browser_backed {
+            sources.push("browser");
+        }
+        if self.lighthouse && domain == QualityDomain::Performance {
+            sources.push("lighthouse");
+        }
+        if self.axe && domain == QualityDomain::Accessibility {
+            sources.push("axe");
+        }
+        sources
+    }
+
+    fn names(self) -> Vec<&'static str> {
+        [
+            (self.http, "http"),
+            (self.browser, "browser"),
+            (self.lighthouse, "lighthouse"),
+            (self.axe, "axe"),
+        ]
+        .into_iter()
+        .filter_map(|(failed, name)| failed.then_some(name))
+        .collect()
     }
 }
 
@@ -246,7 +375,8 @@ pub fn assess_audit_report(report: &AuditReport) -> QualityAssessment {
         }
     }
 
-    assess_from_analysers(&report.analysers, http_complete, limitations)
+    let failed = FailedCollectors::from_report(report);
+    assess_analysers(&report.analysers, http_complete, limitations, failed)
 }
 
 /// Computes a multi-dimensional [`QualityAssessment`] from an application-wide
@@ -333,21 +463,40 @@ pub fn assess_crawl_summary(summary: &crate::discovery::CrawlSummary) -> Quality
     }
 
     let http_complete = summary.coverage.analysed_urls > 0 && !summary.budget_exhausted;
-    let mut assessment = finalise_assessment(accs, http_complete, limitations);
+    let failed = FailedCollectors::from_crawl(summary);
+    let mut assessment = finalise_assessment(accs, http_complete, limitations, failed);
     assessment.fix_first = prioritise_crawl_remediations(summary);
     assessment
 }
 
 /// Computes a multi-dimensional [`QualityAssessment`] from raw analyser results
 /// and HTTP completeness.
+///
+/// Only analyser results and one completeness flag are known here, so no collector can be
+/// reported as failed and no domain becomes `ExecutionError`. Use [`assess_audit_report`] when
+/// the collector states are available.
 #[must_use]
 pub fn assess_from_analysers(
     analysers: &[AnalyserResult],
     http_complete: bool,
     limitations: Vec<String>,
 ) -> QualityAssessment {
+    assess_analysers(
+        analysers,
+        http_complete,
+        limitations,
+        FailedCollectors::default(),
+    )
+}
+
+fn assess_analysers(
+    analysers: &[AnalyserResult],
+    http_complete: bool,
+    limitations: Vec<String>,
+    failed: FailedCollectors,
+) -> QualityAssessment {
     let accs = accumulate_domains(analysers);
-    let mut assessment = finalise_assessment(accs, http_complete, limitations);
+    let mut assessment = finalise_assessment(accs, http_complete, limitations, failed);
     assessment.fix_first = prioritise_analyser_remediations(analysers);
     assessment
 }
@@ -611,43 +760,39 @@ fn finalise_assessment(
     accs: [(QualityDomain, DomainAccumulator); 11],
     http_complete: bool,
     mut limitations: Vec<String>,
+    failed: FailedCollectors,
 ) -> QualityAssessment {
     let mut domains = Vec::with_capacity(accs.len());
     let mut blockers = Vec::new();
-    let mut any_fail = false;
-    let mut any_insufficient = !http_complete;
 
     for (domain, acc) in accs {
-        let assessment = build_domain_assessment(domain, &acc, http_complete);
-        match assessment.verdict {
-            DomainVerdict::Fail => {
-                any_fail = true;
-                blockers.push(format!(
-                    "{}: {} critical/high finding(s)",
-                    domain.label(),
-                    acc.critical_high
-                ));
-            }
-            DomainVerdict::InsufficientEvidence => any_insufficient = true,
-            DomainVerdict::Pass | DomainVerdict::NotApplicable | DomainVerdict::Waived => {}
+        let assessment = build_domain_assessment(domain, &acc, http_complete, failed);
+        if assessment.verdict == DomainVerdict::Fail {
+            blockers.push(format!(
+                "{}: {} critical/high finding(s)",
+                domain.label(),
+                acc.critical_high
+            ));
         }
         domains.push(assessment);
     }
 
-    if limitations.is_empty() && any_insufficient {
+    let failed_names = failed.names();
+    if !failed_names.is_empty() {
+        limitations.push(format!(
+            "Evidence acquisition failed for: {}. A domain with nothing else established reports an execution error, not a pass.",
+            failed_names.join(", ")
+        ));
+    }
+    let any_gap = domains.iter().any(|d| d.verdict.lacks_evidence());
+    if limitations.is_empty() && (any_gap || !http_complete) {
         limitations.push(
             "One or more quality domains lack complete evidence (uncollected or skipped checks)."
                 .to_owned(),
         );
     }
 
-    let overall_verdict = if any_fail {
-        DomainVerdict::Fail
-    } else if any_insufficient {
-        DomainVerdict::InsufficientEvidence
-    } else {
-        DomainVerdict::Pass
-    };
+    let overall_verdict = aggregate_verdict(domains.iter().map(|d| d.verdict), !http_complete);
 
     QualityAssessment {
         domains,
@@ -728,17 +873,22 @@ fn build_domain_assessment(
     domain: QualityDomain,
     acc: &DomainAccumulator,
     http_complete: bool,
+    failed: FailedCollectors,
 ) -> DomainAssessment {
+    let established = acc.passed_checks > 0 || acc.medium > 0 || acc.low_info > 0;
+    let failed_sources = failed.affecting(domain);
     let verdict = if acc.critical_high > 0 {
         DomainVerdict::Fail
+    } else if !established && !failed_sources.is_empty() {
+        DomainVerdict::ExecutionError
     } else if domain == QualityDomain::EvidenceCoverage && !http_complete {
         DomainVerdict::InsufficientEvidence
-    } else if acc.passed_checks == 0 && acc.medium == 0 && acc.low_info == 0 {
+    } else if !established {
         if acc.skipped_or_unavailable > 0
             || !http_complete
             || domain == QualityDomain::FunctionalIntegrity
         {
-            DomainVerdict::InsufficientEvidence
+            DomainVerdict::NotEvaluated
         } else {
             DomainVerdict::NotApplicable
         }
@@ -764,6 +914,20 @@ fn build_domain_assessment(
             }
         }
         DomainVerdict::NotApplicable => "No rules applicable in this run.".to_owned(),
+        DomainVerdict::NotEvaluated => {
+            if acc.skipped_or_unavailable > 0 {
+                format!(
+                    "None of this domain's checks was evaluated ({} skipped or unavailable).",
+                    acc.skipped_or_unavailable
+                )
+            } else {
+                "No check in this domain ran.".to_owned()
+            }
+        }
+        DomainVerdict::ExecutionError => format!(
+            "Evidence acquisition failed ({}); nothing was established about this domain.",
+            failed_sources.join(", ")
+        ),
         DomainVerdict::Waived => "Findings explicitly waived.".to_owned(),
         DomainVerdict::Pass => {
             if acc.medium > 0 {

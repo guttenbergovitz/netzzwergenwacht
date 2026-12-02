@@ -57,32 +57,6 @@ fn critical_finding_causes_fail_and_never_hides_behind_other_passes() {
 }
 
 #[test]
-fn skipped_checks_produce_insufficient_evidence_never_pass() {
-    let analysers = vec![AnalyserResult {
-        dwarf_id: DwarfId::Zugaenglichkeits,
-        checks: vec![CheckStatus::skipped(
-            "a11y.axe.violations",
-            EvidenceLevel::Rendered,
-            "axe-core not installed".to_owned(),
-        )],
-        findings: vec![],
-    }];
-
-    let assessment = assess_from_analysers(&analysers, true, vec![]);
-    assert_eq!(
-        assessment.overall_verdict,
-        DomainVerdict::InsufficientEvidence
-    );
-    let a11y = assessment
-        .domains
-        .iter()
-        .find(|d| d.domain == QualityDomain::Accessibility)
-        .expect("a11y domain");
-    assert_eq!(a11y.verdict, DomainVerdict::InsufficientEvidence);
-    assert_eq!(a11y.checks_unavailable, 1);
-}
-
-#[test]
 fn failed_http_forces_evidence_coverage_insufficient() {
     let assessment = assess_from_analysers(&[], false, vec![]);
     assert_eq!(
@@ -166,4 +140,226 @@ fn health_score_excludes_unobserved_checks_and_computes_grade() {
         .expect("a11y group");
     assert!(matches!(a11y_group.score, Measurement::Unavailable { .. }));
     assert_eq!(a11y_group.grade, None);
+}
+
+fn snapshot_with_http_and_browser(
+    http: CollectorOutcome<crate::domain::HttpEvidence>,
+    browser: CollectorOutcome<crate::domain::BrowserEvidence>,
+) -> crate::domain::EvidenceSnapshot {
+    crate::domain::EvidenceSnapshot {
+        target: crate::domain::AuditTarget::parse(
+            "https://example.org/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .expect("valid target"),
+        captured_at_unix_secs: 1_700_000_000,
+        http,
+        tls: CollectorOutcome::default(),
+        browser,
+        lighthouse: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
+    }
+}
+
+fn domain_verdict(assessment: &QualityAssessment, domain: QualityDomain) -> DomainVerdict {
+    assessment
+        .domains
+        .iter()
+        .find(|d| d.domain == domain)
+        .expect("every domain is assessed")
+        .verdict
+}
+
+#[test]
+fn a_domain_whose_checks_never_ran_is_not_evaluated_and_never_passes() {
+    let analysers = vec![AnalyserResult {
+        dwarf_id: DwarfId::Zugaenglichkeits,
+        checks: vec![CheckStatus::skipped(
+            "a11y.axe.violations",
+            EvidenceLevel::Rendered,
+            "axe-core not installed".to_owned(),
+        )],
+        findings: vec![],
+    }];
+
+    let assessment = assess_from_analysers(&analysers, true, vec![]);
+    assert_eq!(
+        domain_verdict(&assessment, QualityDomain::Accessibility),
+        DomainVerdict::NotEvaluated,
+        "skipped checks mean the domain was not evaluated, not that evidence was insufficient"
+    );
+    assert_eq!(
+        assessment.overall_verdict,
+        DomainVerdict::InsufficientEvidence,
+        "an unevaluated domain still stops the aggregate from passing"
+    );
+}
+
+#[test]
+fn a_domain_with_some_results_and_skipped_checks_is_insufficient_evidence() {
+    let analysers = vec![AnalyserResult {
+        dwarf_id: DwarfId::Zugaenglichkeits,
+        checks: vec![CheckStatus::skipped(
+            "a11y.axe.violations",
+            EvidenceLevel::Rendered,
+            "axe-core not installed".to_owned(),
+        )],
+        findings: vec![finding(
+            "a11y.img.alt",
+            FindingCategory::Accessibility,
+            Severity::Medium,
+        )],
+    }];
+
+    let assessment = assess_from_analysers(&analysers, true, vec![]);
+    assert_eq!(
+        domain_verdict(&assessment, QualityDomain::Accessibility),
+        DomainVerdict::InsufficientEvidence
+    );
+}
+
+#[test]
+fn a_failed_primary_collection_is_an_execution_error_not_insufficient_evidence() {
+    let snapshot = snapshot_with_http_and_browser(
+        CollectorOutcome::Failed {
+            error: "connection refused".to_owned(),
+        },
+        CollectorOutcome::default(),
+    );
+    let report = crate::analysis::run_all(&snapshot);
+    let assessment = assess_audit_report(&report);
+
+    assert_eq!(assessment.overall_verdict, DomainVerdict::ExecutionError);
+    assert_eq!(
+        domain_verdict(&assessment, QualityDomain::EvidenceCoverage),
+        DomainVerdict::ExecutionError
+    );
+    assert!(
+        assessment
+            .limitations
+            .iter()
+            .any(|limitation| limitation.contains("http")),
+        "the failed source is named: {:?}",
+        assessment.limitations
+    );
+}
+
+#[test]
+fn a_skipped_primary_collection_is_a_coverage_gap_not_an_execution_error() {
+    let snapshot = snapshot_with_http_and_browser(
+        CollectorOutcome::Skipped {
+            reason: "disabled".to_owned(),
+        },
+        CollectorOutcome::default(),
+    );
+    let assessment = assess_audit_report(&crate::analysis::run_all(&snapshot));
+
+    assert_eq!(
+        assessment.overall_verdict,
+        DomainVerdict::InsufficientEvidence
+    );
+    assert!(
+        assessment
+            .domains
+            .iter()
+            .all(|d| d.verdict != DomainVerdict::ExecutionError),
+        "a skipped collector is never reported as a fault"
+    );
+}
+
+#[test]
+fn a_failed_browser_only_marks_the_domains_that_depend_on_it() {
+    let snapshot = snapshot_with_http_and_browser(
+        CollectorOutcome::Skipped {
+            reason: "not needed for this probe".to_owned(),
+        },
+        CollectorOutcome::Failed {
+            error: "chromium crashed".to_owned(),
+        },
+    );
+    let assessment = assess_audit_report(&crate::analysis::run_all(&snapshot));
+
+    assert_eq!(
+        domain_verdict(&assessment, QualityDomain::RuntimeStability),
+        DomainVerdict::ExecutionError
+    );
+    assert_ne!(
+        domain_verdict(&assessment, QualityDomain::Accessibility),
+        DomainVerdict::ExecutionError,
+        "accessibility does not depend on the browser"
+    );
+}
+
+#[test]
+fn the_aggregate_never_hides_a_failure_and_ranks_faults_above_gaps() {
+    use DomainVerdict::{
+        ExecutionError, Fail, InsufficientEvidence, NotApplicable, NotEvaluated, Pass, Waived,
+    };
+    let aggregate = |verdicts: &[DomainVerdict], incomplete: bool| {
+        aggregate_verdict(verdicts.iter().copied(), incomplete)
+    };
+
+    assert_eq!(aggregate(&[], false), Pass);
+    assert_eq!(aggregate(&[Pass, NotApplicable, Waived], false), Pass);
+    assert_eq!(
+        aggregate(&[Pass, NotEvaluated], false),
+        InsufficientEvidence
+    );
+    assert_eq!(aggregate(&[Pass], true), InsufficientEvidence);
+    assert_eq!(
+        aggregate(&[InsufficientEvidence, ExecutionError], false),
+        ExecutionError
+    );
+    assert_eq!(
+        aggregate(&[ExecutionError, Fail, NotEvaluated], true),
+        Fail,
+        "a confirmed defect is never hidden by an audit fault"
+    );
+}
+
+#[test]
+fn only_missing_evidence_verdicts_lack_evidence() {
+    use DomainVerdict::{
+        ExecutionError, Fail, InsufficientEvidence, NotApplicable, NotEvaluated, Pass, Waived,
+    };
+    for verdict in [InsufficientEvidence, NotEvaluated, ExecutionError] {
+        assert!(verdict.lacks_evidence(), "{verdict:?}");
+    }
+    for verdict in [Pass, Fail, NotApplicable, Waived] {
+        assert!(!verdict.lacks_evidence(), "{verdict:?}");
+    }
+}
+
+#[test]
+fn every_verdict_has_a_distinct_badge() {
+    use DomainVerdict::{
+        ExecutionError, Fail, InsufficientEvidence, NotApplicable, NotEvaluated, Pass, Waived,
+    };
+    let badges: std::collections::BTreeSet<_> = [
+        Pass,
+        Fail,
+        InsufficientEvidence,
+        NotApplicable,
+        Waived,
+        NotEvaluated,
+        ExecutionError,
+    ]
+    .into_iter()
+    .map(DomainVerdict::badge)
+    .collect();
+    assert_eq!(badges.len(), 7);
+}
+
+#[test]
+fn new_verdicts_serialise_in_snake_case() {
+    assert_eq!(
+        serde_json::to_string(&DomainVerdict::NotEvaluated).expect("serialise"),
+        "\"not_evaluated\""
+    );
+    assert_eq!(
+        serde_json::to_string(&DomainVerdict::ExecutionError).expect("serialise"),
+        "\"execution_error\""
+    );
 }

@@ -287,21 +287,8 @@ fn check_required_collectors(
 }
 
 fn recompute_overall_verdict(assessment: &mut QualityAssessment) {
-    let any_fail = assessment
-        .domains
-        .iter()
-        .any(|d| d.verdict == DomainVerdict::Fail);
-    let any_insufficient = assessment
-        .domains
-        .iter()
-        .any(|d| d.verdict == DomainVerdict::InsufficientEvidence);
-    assessment.overall_verdict = if any_fail {
-        DomainVerdict::Fail
-    } else if any_insufficient {
-        DomainVerdict::InsufficientEvidence
-    } else {
-        DomainVerdict::Pass
-    };
+    assessment.overall_verdict =
+        super::assessment::aggregate_verdict(assessment.domains.iter().map(|d| d.verdict), false);
 }
 
 #[cfg(test)]

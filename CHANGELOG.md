@@ -12,10 +12,14 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Breaking Changes
+
+- `DomainVerdict` gains `not_evaluated` and `execution_error` in every JSON report that carries a quality assessment (`overall_verdict` and each domain's `verdict`). A domain whose checks were all skipped or unavailable, or none ran, is now `not_evaluated` where it was `insufficient_evidence`. A domain with nothing established whose collector failed (HTTP for every domain; the browser, Lighthouse or axe for the domains that depend on them) is `execution_error`, and so is an aggregate that has no failed domain but at least one faulted one. A scan that acquired no page is `execution_error` overall. Consumers that match verdicts exhaustively must handle the two new values. The coverage gate `require_complete_coverage` treats both like `insufficient_evidence`.
+
 ### Added
 
+- A scan cancelled by request can no longer pass acceptance: `evaluate_crawl_policy` records `scan cancelled by request; results are incomplete` and reports at best `insufficient_evidence`, whether or not complete coverage is required.
 - Cooperative cancellation for `check` and `scan` runs. `CancellationSignal` is passed to `execute_check_observed` and `execute_scan_observed`; when it fires, the collector in flight is dropped (adapter process groups are terminated), later phases are skipped with the reason `cancelled by request`, and the partial result is returned with `cancelled` set. A cancelled crawl still saves its checkpoint so it can resume. Crawl coverage gains `cancelled_by_request`, kept apart from `deadline_reached` (additive, defaults to `false` for stored runs).
-
 - Evidence store schema version 9 stores each run's quality assessment and policy acceptance outcome with the run (`run_verdicts`), read back unchanged by `EvidenceStore::run_verdicts`, and records whether the crawl deadline or a cancellation request stopped a crawl (`deadline_reached`, `cancelled_by_request`, `None` for older runs). `nzw check`, `nzw scan` and the Ratatui crawl store the verdicts they show; investigation and patrol store the assessment of their initial audit.
 
 ### Changed

@@ -167,11 +167,13 @@ fn domain_summary_line(state: &AppState, assessment: &QualityAssessment) -> Line
         .lighthouse_performance_score()
         .map_or_else(String::new, |s| format!(" | Lighthouse Perf: {s}/100"));
     Line::from(format!(
-        " Domains: PASS {}/{} | FAIL {} | INSUFF {}{lighthouse}",
+        " Domains: PASS {}/{} | FAIL {} | INSUFF {} | N/EVAL {} | ERROR {}{lighthouse}",
         count(DomainVerdict::Pass),
         assessment.domains.len(),
         count(DomainVerdict::Fail),
         count(DomainVerdict::InsufficientEvidence),
+        count(DomainVerdict::NotEvaluated),
+        count(DomainVerdict::ExecutionError),
     ))
 }
 
@@ -304,10 +306,11 @@ fn collector_lines<'a>(
                     DomainVerdict::InsufficientEvidence => {
                         state.theme.severity_style(Severity::Medium)
                     }
+                    DomainVerdict::ExecutionError => state.theme.severity_style(Severity::High),
                     DomainVerdict::Pass => state.theme.status_style(OperationalStatus::Done),
-                    DomainVerdict::NotApplicable | DomainVerdict::Waived => {
-                        state.theme.muted_style()
-                    }
+                    DomainVerdict::NotEvaluated
+                    | DomainVerdict::NotApplicable
+                    | DomainVerdict::Waived => state.theme.muted_style(),
                 };
                 spans.push(Span::raw(format!(
                     " {:<18} ",

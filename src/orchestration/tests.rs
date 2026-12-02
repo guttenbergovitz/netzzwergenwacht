@@ -928,3 +928,95 @@ async fn a_stored_scan_returns_the_verdicts_the_live_scan_produced() {
     assert_eq!(coverage.deadline_reached, Some(false));
     assert_eq!(coverage.cancelled_by_request, Some(false));
 }
+
+#[tokio::test]
+async fn a_scan_that_acquires_nothing_is_an_execution_error_in_every_verdict() {
+    // Port 9 (discard) on loopback is closed, so the seed cannot be acquired.
+    let req = ScanExecutionRequest {
+        target: AuditTarget::parse("http://127.0.0.1:9/", TargetPolicy::AllowPrivate).unwrap(),
+        crawl_budget: CrawlBudget {
+            max_pages: 3,
+            max_depth: 1,
+            max_duration: Duration::from_secs(5),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(1),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: std::env::temp_dir().join("nzw-orch-unreachable-test"),
+    };
+    let result = execute_scan(&req).await;
+    assert_eq!(result.summary.coverage.analysed_urls, 0);
+    assert_eq!(
+        result.quality_assessment.overall_verdict,
+        crate::analysis::assessment::DomainVerdict::ExecutionError,
+        "a seed that could not be acquired is an audit fault, not merely missing evidence"
+    );
+    let acceptance = crate::config::evaluate_crawl_policy(
+        &result.summary,
+        &crate::config::PolicyConfig::default(),
+        result.deadline_exceeded,
+        None,
+    );
+    assert_eq!(acceptance.outcome, crate::config::AcceptanceOutcome::Error);
+}
+
+#[tokio::test]
+async fn a_cancelled_scan_never_passes_acceptance_even_without_a_coverage_requirement() {
+    let addr = silent_server().await;
+    let req = ScanExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap(),
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 1,
+            max_duration: Duration::from_secs(30),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(30),
+            http_timeout: Duration::from_secs(30),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: std::env::temp_dir().join("nzw-orch-cancel-acceptance-test"),
+    };
+    let result =
+        execute_scan_observed(&req, &|_| {}, &cancel_after(Duration::from_millis(150))).await;
+    assert!(result.cancelled);
+
+    let lenient = crate::config::PolicyConfig {
+        require_complete_coverage: false,
+        ..crate::config::PolicyConfig::default()
+    };
+    let acceptance = crate::config::evaluate_crawl_policy(
+        &result.summary,
+        &lenient,
+        result.deadline_exceeded,
+        None,
+    );
+    assert_ne!(
+        acceptance.outcome,
+        crate::config::AcceptanceOutcome::Pass,
+        "{:?}",
+        acceptance.violations
+    );
+    assert!(
+        acceptance
+            .violations
+            .iter()
+            .any(|violation| violation.contains("cancelled by request"))
+    );
+}

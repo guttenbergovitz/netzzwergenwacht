@@ -438,15 +438,12 @@ pub fn evaluate_policy_at(
     }
 
     let assessment = crate::analysis::assessment::assess_audit_report(report);
-    if policy.require_complete_coverage
-        && assessment.overall_verdict
-            == crate::analysis::assessment::DomainVerdict::InsufficientEvidence
-    {
+    if policy.require_complete_coverage && assessment.overall_verdict.lacks_evidence() {
         coverage_insufficient = true;
-        violations.push(
-            "coverage-aware gate failed: overall quality verdict is InsufficientEvidence"
-                .to_owned(),
-        );
+        violations.push(format!(
+            "coverage-aware gate failed: overall quality verdict is {:?}",
+            assessment.overall_verdict
+        ));
     }
 
     let outcome = resolve_acceptance_outcome(
@@ -518,6 +515,10 @@ pub fn evaluate_crawl_policy_at(
         coverage_insufficient = true;
         violations.push("audit deadline exceeded; results are incomplete".to_owned());
     }
+    if summary.coverage.cancelled_by_request {
+        coverage_insufficient = true;
+        violations.push("scan cancelled by request; results are incomplete".to_owned());
+    }
 
     let (active_waivers, expired_waivers) = partition_waivers(
         &policy.waivers,
@@ -575,15 +576,12 @@ pub fn evaluate_crawl_policy_at(
     }
 
     let assessment = crate::analysis::assessment::assess_crawl_summary(summary);
-    if policy.require_complete_coverage
-        && assessment.overall_verdict
-            == crate::analysis::assessment::DomainVerdict::InsufficientEvidence
-    {
+    if policy.require_complete_coverage && assessment.overall_verdict.lacks_evidence() {
         coverage_insufficient = true;
-        violations.push(
-            "coverage-aware gate failed: overall quality verdict is InsufficientEvidence"
-                .to_owned(),
-        );
+        violations.push(format!(
+            "coverage-aware gate failed: overall quality verdict is {:?}",
+            assessment.overall_verdict
+        ));
     }
 
     let outcome = resolve_acceptance_outcome(
