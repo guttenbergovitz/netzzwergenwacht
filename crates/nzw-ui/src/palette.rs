@@ -140,6 +140,9 @@ pub struct Theme {
     pub text: TextRoles,
     /// The edge of an input, a button or a table.
     pub control_border: Colour,
+    /// A separator between groups. Decorative: it carries no information, so it is the raw
+    /// theme border and is not held to a contrast threshold.
+    pub hairline: Colour,
 }
 
 /// The dark variant.
@@ -162,6 +165,7 @@ pub const DARK: Theme = Theme {
         accent: Colour::derived("#86a7c8", "#7a9ec2"),
     },
     control_border: Colour::derived("#838389", "#3a3a3d"),
+    hairline: Colour::token("#3a3a3d"),
 };
 
 /// The light variant.
@@ -184,6 +188,7 @@ pub const LIGHT: Theme = Theme {
         accent: Colour::derived("#4e698b", "#5e7ea5"),
     },
     control_border: Colour::derived("#8a837a", "#d8d6d3"),
+    hairline: Colour::token("#d8d6d3"),
 };
 
 /// Theme tokens the Workbench never uses for text, because the theme dims them on purpose.
@@ -365,6 +370,72 @@ mod tests {
         assert!(
             worst("#a19f9e", &LIGHT) < TEXT_CONTRAST,
             "fg_dim on the light variant"
+        );
+    }
+
+    const VENDORED: &str = include_str!("../assets/palette.json");
+
+    fn token<'a>(json: &'a serde_json::Value, variant: &str, group: &str, name: &str) -> &'a str {
+        json[variant][group][name]
+            .as_str()
+            .unwrap_or_else(|| panic!("palette.json has {variant}.{group}.{name}"))
+    }
+
+    #[test]
+    fn the_colours_match_the_vendored_theme_file() {
+        let json: serde_json::Value = serde_json::from_str(VENDORED).expect("palette.json parses");
+        assert_eq!(
+            json["meta"]["version"].as_str(),
+            Some(THEME_VERSION),
+            "THEME_VERSION names the vendored file"
+        );
+        for (theme, variant) in [(&DARK, "dark"), (&LIGHT, "light")] {
+            let t = |group: &str, name: &str| token(&json, variant, group, name);
+            assert_eq!(theme.surfaces.page, t("base", "bg"), "{variant} page");
+            assert_eq!(
+                theme.surfaces.recessed,
+                t("base", "bg_dark"),
+                "{variant} recessed"
+            );
+            assert_eq!(
+                theme.surfaces.raised,
+                t("base", "bg_light"),
+                "{variant} raised"
+            );
+            assert_eq!(
+                theme.surfaces.selected,
+                t("ui", "selection"),
+                "{variant} selected"
+            );
+            assert_eq!(
+                theme.hairline.value,
+                t("ui", "border"),
+                "{variant} hairline"
+            );
+            assert_eq!(
+                theme.control_border.raw,
+                t("ui", "border"),
+                "{variant} border"
+            );
+            for (name, colour) in theme.text.all() {
+                let source = match name {
+                    "primary" => t("base", "fg"),
+                    "strong" => t("base", "fg_light"),
+                    "secondary" => t("base", "fg_dark"),
+                    "error" => t("status", "error"),
+                    "warning" => t("status", "warning"),
+                    "info" => t("status", "info"),
+                    "success" => t("status", "success"),
+                    "accent" => t("accents", "blue"),
+                    other => panic!("unmapped role {other}"),
+                };
+                assert_eq!(colour.raw, source, "{variant} {name}");
+            }
+        }
+        assert_eq!(DECORATIVE_ONLY[0].1, token(&json, "dark", "base", "fg_dim"));
+        assert_eq!(
+            DECORATIVE_ONLY[1].1,
+            token(&json, "dark", "semantic", "comment")
         );
     }
 

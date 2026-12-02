@@ -1,0 +1,281 @@
+//! The Workbench stylesheet: colour tokens, Geist Mono and the base component styles.
+//!
+//! Everything is generated from [`crate::palette`], so the stylesheet cannot drift from the
+//! checked colour roles. The font is embedded, so rendering needs no network. The visual rules
+//! (ADR 0044) are enforced by tests on the generated text: square corners everywhere, no
+//! shadows, a visible focus indicator, no decorative animation and no external resource.
+
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use crate::palette::{DARK, LIGHT, Theme};
+
+/// Geist Mono, variable weight, as released by Vercel (SIL Open Font License 1.1, see
+/// `assets/fonts/OFL.txt`).
+const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.woff2");
+
+/// Which colour variant the operator wants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemeChoice {
+    /// Follow the operating system.
+    #[default]
+    System,
+    /// Always dark.
+    Dark,
+    /// Always light.
+    Light,
+}
+
+impl ThemeChoice {
+    /// Every choice, in the order a switch lists them.
+    pub const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+
+    /// The value of the root's `data-theme` attribute; absent when following the system.
+    #[must_use]
+    pub const fn attribute(self) -> Option<&'static str> {
+        match self {
+            Self::System => None,
+            Self::Dark => Some("dark"),
+            Self::Light => Some("light"),
+        }
+    }
+
+    /// The words on the switch.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+}
+
+/// Encodes bytes as standard base64 with padding (RFC 4648).
+#[must_use]
+pub fn base64_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let [a, b, c] = [
+            chunk.first().copied().unwrap_or(0),
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let group = (u32::from(a) << 16) | (u32::from(b) << 8) | u32::from(c);
+        let sextet = |shift: u32| ALPHABET[usize::try_from((group >> shift) & 0x3f).unwrap_or(0)];
+        out.push(char::from(sextet(18)));
+        out.push(char::from(sextet(12)));
+        out.push(if chunk.len() > 1 {
+            char::from(sextet(6))
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            char::from(sextet(0))
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// The custom properties of one variant.
+fn declarations(theme: &Theme) -> String {
+    let mut css = String::new();
+    let text = &theme.text;
+    for (name, value) in [
+        ("page", theme.surfaces.page),
+        ("recessed", theme.surfaces.recessed),
+        ("raised", theme.surfaces.raised),
+        ("selected", theme.surfaces.selected),
+        ("hairline", theme.hairline.value),
+        ("text", text.primary.value),
+        ("text-strong", text.strong.value),
+        ("text-secondary", text.secondary.value),
+        ("error", text.error.value),
+        ("warning", text.warning.value),
+        ("info", text.info.value),
+        ("success", text.success.value),
+        ("accent", text.accent.value),
+        ("control-border", theme.control_border.value),
+    ] {
+        let _ = write!(css, "--nzw-{name}:{value};");
+    }
+    css
+}
+
+fn build() -> String {
+    let mut css = String::new();
+    let _ = write!(
+        css,
+        "@font-face{{font-family:\"Geist Mono\";font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,{}) format(\"woff2\");}}",
+        base64_encode(GEIST_MONO)
+    );
+    // Dark is the theme's default; the system preference and an explicit choice override it.
+    let _ = write!(
+        css,
+        ".nzw-root{{{}color-scheme:dark;}}\
+         @media (prefers-color-scheme: light){{.nzw-root:not([data-theme]){{{}color-scheme:light;}}}}\
+         .nzw-root[data-theme=\"dark\"]{{{}color-scheme:dark;}}\
+         .nzw-root[data-theme=\"light\"]{{{}color-scheme:light;}}",
+        declarations(&DARK),
+        declarations(&LIGHT),
+        declarations(&DARK),
+        declarations(&LIGHT),
+    );
+    css.push_str(BASE_STYLES);
+    css
+}
+
+/// The complete stylesheet.
+#[must_use]
+pub fn stylesheet() -> &'static str {
+    static CSS: OnceLock<String> = OnceLock::new();
+    CSS.get_or_init(build)
+}
+
+/// Layout, typography and component rules. Colour comes only from the custom properties above.
+/// Corners are square and nothing casts a shadow; depth comes from the surface colours and one
+/// pixel hairlines. Nothing animates.
+const BASE_STYLES: &str = "\
+.nzw-root{min-height:100vh;margin:0;padding:24px;background:var(--nzw-page);color:var(--nzw-text);\
+font-family:\"Geist Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;\
+line-height:1.5;font-variant-numeric:tabular-nums;}\
+.nzw-root *,.nzw-root *::before,.nzw-root *::after{box-sizing:border-box;border-radius:0;\
+animation:none;transition:none;}\
+.nzw-root h1,.nzw-root h2{margin:0 0 8px;font-weight:500;color:var(--nzw-text-strong);}\
+.nzw-root h1{font-size:18px;}.nzw-root h2{font-size:14px;}\
+.nzw-root p{max-width:72ch;margin:0 0 12px;}\
+.nzw-root :focus-visible{outline:2px solid var(--nzw-accent);outline-offset:2px;}\
+.nzw-panel{margin:0 0 16px;padding:12px 16px;background:var(--nzw-raised);border:1px solid var(--nzw-hairline);}\
+.nzw-label{display:block;margin:0 0 4px;color:var(--nzw-text-secondary);}\
+.nzw-button,.nzw-input,.nzw-tab{font:inherit;color:var(--nzw-text);}\
+.nzw-button{padding:4px 12px;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);cursor:pointer;}\
+.nzw-button:hover:not(:disabled){background:var(--nzw-selected);}\
+.nzw-button:disabled{color:var(--nzw-text-secondary);border-style:dashed;cursor:not-allowed;}\
+.nzw-input{width:100%;padding:4px 8px;background:var(--nzw-recessed);border:1px solid var(--nzw-control-border);}\
+.nzw-table{width:100%;border-collapse:collapse;}\
+.nzw-table caption{padding:0 0 4px;text-align:left;color:var(--nzw-text-secondary);}\
+.nzw-table th,.nzw-table td{padding:4px 12px;text-align:left;border-bottom:1px solid var(--nzw-hairline);}\
+.nzw-table th{font-weight:500;color:var(--nzw-text-secondary);}\
+.nzw-tabs{display:flex;border-bottom:1px solid var(--nzw-hairline);}\
+.nzw-tab{padding:4px 12px;background:none;border:0;border-bottom:2px solid transparent;cursor:pointer;}\
+.nzw-tab[aria-selected=\"true\"]{color:var(--nzw-text-strong);border-bottom-color:var(--nzw-accent);}\
+.nzw-list{margin:0;padding:0;list-style:none;border:1px solid var(--nzw-control-border);}\
+.nzw-option{padding:4px 12px;border-left:3px solid transparent;cursor:pointer;}\
+.nzw-option[aria-selected=\"true\"]{background:var(--nzw-selected);border-left-color:var(--nzw-accent);color:var(--nzw-text-strong);}\
+.nzw-palette{max-width:560px;padding:12px;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);}\
+.nzw-switch{display:inline-flex;margin:0 0 16px;border:1px solid var(--nzw-control-border);}\
+.nzw-switch .nzw-button{border:0;}\
+.nzw-switch .nzw-button[aria-pressed=\"true\"]{background:var(--nzw-selected);color:var(--nzw-text-strong);}\
+.verdict{display:inline-block;padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
+.verdict-pass{border-left-color:var(--nzw-success);}\
+.verdict-fail{border-left-color:var(--nzw-error);}\
+.verdict-execution-error{border-left:6px double var(--nzw-error);}\
+.verdict-insufficient-evidence{border-left-color:var(--nzw-warning);}\
+.verdict-not-evaluated{border-left-style:dashed;}\
+";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_follows_rfc_4648() {
+        for (input, encoded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64_encode(input.as_bytes()), encoded, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn the_font_is_embedded_unmodified_and_ships_with_its_licence() {
+        assert_eq!(&GEIST_MONO[..4], b"wOF2", "a WOFF2 file");
+        let licence = include_str!("../assets/fonts/OFL.txt");
+        assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        assert!(licence.contains("Geist Project Authors"));
+        let css = stylesheet();
+        assert!(css.contains("font-family:\"Geist Mono\""));
+        assert!(css.contains("font-display:swap"));
+        assert!(
+            css.contains("data:font/woff2;base64,d09GMg"),
+            "the base64 of `wOF2`"
+        );
+    }
+
+    #[test]
+    fn every_corner_is_square_and_nothing_casts_a_shadow() {
+        let css = stylesheet();
+        assert!(!css.contains("box-shadow"), "surfaces are flat");
+        assert!(!css.contains("text-shadow"));
+        let mut radii = 0;
+        for part in css.split("border-radius:").skip(1) {
+            radii += 1;
+            assert!(
+                part.starts_with("0;") || part.starts_with("0}"),
+                "a non-zero radius: {}",
+                &part[..part.len().min(20)]
+            );
+        }
+        assert!(radii >= 1, "the reset states it");
+    }
+
+    #[test]
+    fn the_stylesheet_needs_no_network_and_nothing_moves() {
+        let css = stylesheet();
+        assert!(!css.contains("http://") && !css.contains("https://"));
+        assert!(!css.contains("@import"));
+        assert!(!css.contains("@keyframes"));
+        assert!(css.contains("animation:none") && css.contains("transition:none"));
+        // The only url() is the embedded font.
+        assert_eq!(css.matches("url(").count(), 1);
+    }
+
+    #[test]
+    fn focus_is_always_visible() {
+        let css = stylesheet();
+        assert!(css.contains(":focus-visible{outline:2px solid var(--nzw-accent)"));
+        assert!(!css.contains("outline:none") && !css.contains("outline:0"));
+    }
+
+    #[test]
+    fn both_variants_are_defined_with_the_checked_roles() {
+        let css = stylesheet();
+        for theme in [&DARK, &LIGHT] {
+            for value in [
+                theme.surfaces.page,
+                theme.text.primary.value,
+                theme.text.error.value,
+                theme.text.accent.value,
+                theme.control_border.value,
+                theme.hairline.value,
+            ] {
+                assert!(css.contains(value), "{value} is in the stylesheet");
+            }
+        }
+        assert!(css.contains("@media (prefers-color-scheme: light)"));
+        assert!(css.contains(".nzw-root[data-theme=\"dark\"]"));
+        assert!(css.contains(".nzw-root[data-theme=\"light\"]"));
+    }
+
+    #[test]
+    fn a_choice_maps_to_the_root_attribute() {
+        assert_eq!(ThemeChoice::default(), ThemeChoice::System);
+        assert_eq!(ThemeChoice::System.attribute(), None);
+        assert_eq!(ThemeChoice::Dark.attribute(), Some("dark"));
+        assert_eq!(ThemeChoice::Light.attribute(), Some("light"));
+        let labels: std::collections::BTreeSet<_> = ThemeChoice::ALL
+            .into_iter()
+            .map(ThemeChoice::label)
+            .collect();
+        assert_eq!(labels.len(), 3);
+    }
+}

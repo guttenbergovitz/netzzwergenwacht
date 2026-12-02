@@ -4201,6 +4201,7 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "nzw-contracts",
+ "serde_json",
 ]
 
 [[package]]

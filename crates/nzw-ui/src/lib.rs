@@ -5,10 +5,16 @@
 //! filesystem or starts a process, so it compiles for `wasm32`; a host supplies those
 //! capabilities. Components show what the engine says and decide nothing about it.
 
+pub mod components;
+pub mod nav;
 pub mod palette;
+pub mod theme;
 
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
+
+use crate::components::ThemeSwitch;
+use crate::theme::ThemeChoice;
 
 /// The words an operator reads for a verdict. Colour is never the only signal, so every badge
 /// carries this text.
@@ -64,14 +70,19 @@ const LEGEND: [DomainVerdict; 5] = [
 /// healthy.
 #[component]
 pub fn App() -> Element {
+    let mut choice = use_signal(ThemeChoice::default);
     rsx! {
-        main {
-            h1 { "NetzZwergenWacht Workbench" }
-            p { "No audit has been run. Nothing is known about this product yet." }
-            h2 { "How to read a verdict" }
-            ul {
-                for verdict in LEGEND {
-                    li { key: "{verdict_slug(verdict)}", VerdictBadge { verdict } }
+        div { class: "nzw-root", "data-theme": choice().attribute(),
+            style { dangerous_inner_html: theme::stylesheet() }
+            main {
+                h1 { "NetzZwergenWacht Workbench" }
+                ThemeSwitch { choice: choice(), onchange: move |next| choice.set(next) }
+                p { "No audit has been run. Nothing is known about this product yet." }
+                h2 { "How to read a verdict" }
+                ul {
+                    for verdict in LEGEND {
+                        li { key: "{verdict_slug(verdict)}", VerdictBadge { verdict } }
+                    }
                 }
             }
         }
@@ -122,6 +133,36 @@ mod tests {
                 verdict_label(verdict)
             );
         }
+    }
+
+    #[test]
+    fn the_shell_carries_the_stylesheet_and_follows_the_system_until_told_otherwise() {
+        let html = render(App);
+        assert!(
+            html.starts_with("<div class=\"nzw-root\"><style>"),
+            "no theme override by default"
+        );
+        assert!(html.contains("@font-face"), "the font is embedded");
+        assert!(
+            html.contains("--nzw-page:#232326;") && html.contains("--nzw-page:#f5f3f0;"),
+            "both variants are defined"
+        );
+        assert!(
+            !html.contains("&gt;") && !html.contains("&amp;"),
+            "the CSS is not escaped"
+        );
+    }
+
+    #[test]
+    fn an_explicit_choice_is_written_to_the_root() {
+        fn dark() -> Element {
+            rsx! { div { class: "nzw-root", "data-theme": ThemeChoice::Dark.attribute() } }
+        }
+        fn system() -> Element {
+            rsx! { div { class: "nzw-root", "data-theme": ThemeChoice::System.attribute() } }
+        }
+        assert!(render(dark).contains("data-theme=\"dark\""));
+        assert!(!render(system).contains("data-theme"));
     }
 
     #[test]
