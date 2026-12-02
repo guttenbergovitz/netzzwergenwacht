@@ -619,18 +619,21 @@ impl EvidenceCategory {
     }
 }
 
-impl RunLifecycleState {
-    /// Maps the run lifecycle state to a semantic [`OperationalStatus`].
-    #[must_use]
-    pub const fn operational_status(self) -> OperationalStatus {
-        match self {
-            Self::Idle | Self::Configuring => OperationalStatus::Waiting,
-            Self::Running | Self::Cancelling => OperationalStatus::Running,
-            Self::Completed => OperationalStatus::Done,
-            Self::Partial => OperationalStatus::Partial,
-            Self::Failed | Self::TerminationEscalated => OperationalStatus::Failed,
-            Self::Cancelled => OperationalStatus::Cancelled,
+/// Maps the run lifecycle state to a semantic [`OperationalStatus`].
+///
+/// A free function rather than a method: the lifecycle type lives in `nzw-contracts`, and the
+/// terminal status is a presentation concern of this interface only.
+#[must_use]
+pub const fn operational_status(lifecycle: RunLifecycleState) -> OperationalStatus {
+    match lifecycle {
+        RunLifecycleState::Idle | RunLifecycleState::Configuring => OperationalStatus::Waiting,
+        RunLifecycleState::Running | RunLifecycleState::Cancelling => OperationalStatus::Running,
+        RunLifecycleState::Completed => OperationalStatus::Done,
+        RunLifecycleState::Partial => OperationalStatus::Partial,
+        RunLifecycleState::Failed | RunLifecycleState::TerminationEscalated => {
+            OperationalStatus::Failed
         }
+        RunLifecycleState::Cancelled => OperationalStatus::Cancelled,
     }
 }
 

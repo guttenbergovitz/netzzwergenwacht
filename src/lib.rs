@@ -35,6 +35,8 @@ pub mod report_ci;
 pub mod report_html;
 pub mod report_llm;
 pub mod report_sarif;
-pub mod run_lifecycle;
 pub mod scan_report;
 pub mod tui;
+
+/// The run lifecycle state machine, defined in `nzw-contracts` so every interface shares it.
+pub use nzw_contracts::run_lifecycle;

@@ -2331,6 +2331,7 @@ dependencies = [
  "crossterm",
  "encoding_rs",
  "flate2",
+ "nzw-contracts",
  "ratatui",
  "reqwest 0.12.28",
  "rig-core",
@@ -2454,6 +2455,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "nzw-contracts"
+version = "0.3.0-alpha.1"
+dependencies = [
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 use super::*;
 use crate::events::{DiagnosticEvent, DiagnosticEventPayload, EventContext, RunId};
+use crate::tui::state::operational_status;
 
 fn event(sequence: u64, dropped_events: u64) -> DiagnosticEvent {
     DiagnosticEvent {
@@ -46,7 +47,7 @@ fn cancellation_is_only_reported_after_the_task_settles() {
     assert_eq!(state.lifecycle, RunLifecycleState::Cancelled);
     assert_eq!(effects.len(), 0, "settlement must not request new effects");
     assert_eq!(
-        state.lifecycle.operational_status(),
+        operational_status(state.lifecycle),
         crate::tui::theme::OperationalStatus::Cancelled
     );
 }
@@ -65,7 +66,7 @@ fn cancellation_that_outlives_the_deadline_is_reported_as_escalated() {
 
     assert_eq!(state.lifecycle, RunLifecycleState::TerminationEscalated);
     assert_eq!(
-        state.lifecycle.operational_status(),
+        operational_status(state.lifecycle),
         crate::tui::theme::OperationalStatus::Failed
     );
 }

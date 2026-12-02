@@ -1,7 +1,7 @@
 //! Frame chrome: header, navigation bar, footer and layout helpers.
 
 use crate::brigade::MOTTO;
-use crate::tui::state::{AppState, WorkbenchView};
+use crate::tui::state::{AppState, WorkbenchView, operational_status};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -24,7 +24,7 @@ pub(super) fn render_header(frame: &mut Frame<'_>, area: Rect, state: &AppState)
     let secs = state.system_metrics.elapsed_ms / 1000;
     let mins = secs / 60;
     let rem_secs = secs % 60;
-    let status = state.lifecycle.operational_status();
+    let status = operational_status(state.lifecycle);
 
     let line1 = Line::from(vec![
         Span::styled(
