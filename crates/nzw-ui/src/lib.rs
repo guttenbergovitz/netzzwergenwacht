@@ -3,17 +3,21 @@
 //! This crate is the part of the Workbench that every host shares: desktop now, a browser build
 //! later. It depends on `nzw-contracts` and Dioxus only. It never links the engine, reads the
 //! filesystem or starts a process, so it compiles for `wasm32`; a host supplies those
-//! capabilities. Components show what the engine says and decide nothing about it.
+//! capabilities and hands the components plain data. Components show what the engine says and
+//! decide nothing about it.
 
 pub mod components;
 pub mod nav;
+pub mod overview;
 pub mod palette;
 pub mod theme;
 
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
 
-use crate::components::ThemeSwitch;
+pub use crate::overview::{OverviewState, ProductOverview};
+
+use crate::components::{Tabs, ThemeSwitch};
 use crate::theme::ThemeChoice;
 
 /// The words an operator reads for a verdict. Colour is never the only signal, so every badge
@@ -58,7 +62,7 @@ pub fn VerdictBadge(verdict: DomainVerdict) -> Element {
 }
 
 /// The verdicts an audit can give a domain, in the order the Workbench explains them.
-const LEGEND: [DomainVerdict; 5] = [
+pub(crate) const LEGEND: [DomainVerdict; 5] = [
     DomainVerdict::Pass,
     DomainVerdict::Fail,
     DomainVerdict::InsufficientEvidence,
@@ -66,23 +70,50 @@ const LEGEND: [DomainVerdict; 5] = [
     DomainVerdict::ExecutionError,
 ];
 
-/// The Workbench shell. No audit is loaded yet, and an unaudited product is never shown as
-/// healthy.
+/// The screens of the Workbench.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkbenchView {
+    /// What is known about the product.
+    Overview,
+}
+
+impl WorkbenchView {
+    /// Every screen, in navigation order.
+    pub const ALL: [Self; 1] = [Self::Overview];
+
+    /// The words in the navigation.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+        }
+    }
+}
+
+/// The Workbench shell: the colour switch, the navigation and the current screen. The host
+/// supplies what the overview shows.
 #[component]
-pub fn App() -> Element {
+pub fn Shell(overview: OverviewState) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
+    let mut active = use_signal(|| 0_usize);
+    let view = WorkbenchView::ALL
+        .get(active())
+        .copied()
+        .unwrap_or(WorkbenchView::Overview);
     rsx! {
         div { class: "nzw-root", "data-theme": choice().attribute(),
             style { dangerous_inner_html: theme::stylesheet() }
             main {
                 h1 { "NetzZwergenWacht Workbench" }
                 ThemeSwitch { choice: choice(), onchange: move |next| choice.set(next) }
-                p { "No audit has been run. Nothing is known about this product yet." }
-                h2 { "How to read a verdict" }
-                ul {
-                    for verdict in LEGEND {
-                        li { key: "{verdict_slug(verdict)}", VerdictBadge { verdict } }
-                    }
+                Tabs {
+                    label: "Views".to_owned(),
+                    tabs: WorkbenchView::ALL.iter().map(|v| v.label().to_owned()).collect::<Vec<_>>(),
+                    active: active(),
+                    onselect: move |index| active.set(index),
+                }
+                match view {
+                    WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                 }
             }
         }
@@ -118,26 +149,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_says_nothing_has_been_audited() {
-        let html = render(App);
-        assert!(html.contains("No audit has been run"), "{html}");
-    }
-
-    #[test]
-    fn the_shell_explains_every_verdict_in_words() {
-        let html = render(App);
-        for verdict in LEGEND {
-            assert!(
-                html.contains(verdict_label(verdict)),
-                "{} is explained: {html}",
-                verdict_label(verdict)
-            );
+    fn the_shell_of_an_unaudited_product_says_so_and_offers_the_overview() {
+        fn shell() -> Element {
+            rsx! { Shell { overview: OverviewState::NeverAudited } }
         }
-    }
-
-    #[test]
-    fn the_shell_carries_the_stylesheet_and_follows_the_system_until_told_otherwise() {
-        let html = render(App);
+        let html = render(shell);
+        assert!(
+            html.contains("Not audited"),
+            "an unaudited product is not shown as healthy"
+        );
+        assert!(html.contains("role=\"tablist\"") && html.contains(">Overview<"));
         assert!(
             html.starts_with("<div class=\"nzw-root\"><style>"),
             "no theme override by default"
@@ -151,6 +172,12 @@ mod tests {
             !html.contains("&gt;") && !html.contains("&amp;"),
             "the CSS is not escaped"
         );
+    }
+
+    #[test]
+    fn the_navigation_lists_every_screen_once() {
+        let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
+        assert_eq!(labels, ["Overview"]);
     }
 
     #[test]

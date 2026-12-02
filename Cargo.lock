@@ -4191,6 +4191,8 @@ name = "nzw-desktop"
 version = "0.3.0-alpha.1"
 dependencies = [
  "dioxus",
+ "netzzwergenwacht",
+ "nzw-contracts",
  "nzw-ui",
 ]
 

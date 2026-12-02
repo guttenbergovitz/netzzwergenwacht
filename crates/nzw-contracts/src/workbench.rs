@@ -235,6 +235,20 @@ pub struct FindingView {
     pub evidence: Vec<EvidenceView>,
 }
 
+/// What the product overview shows: the latest recorded run and its most serious findings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewView {
+    /// The latest run, whichever kind it was.
+    pub run: RunDetailView,
+    /// Its critical findings, then its high findings, up to [`OVERVIEW_FINDINGS`] of each.
+    pub serious_findings: Vec<FindingView>,
+    /// Whether either list was cut at the bound, so the overview says it is not complete.
+    pub serious_findings_truncated: bool,
+}
+
+/// How many critical and how many high findings the overview lists.
+pub const OVERVIEW_FINDINGS: usize = 20;
+
 /// Which findings of a run to list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingQuery {

@@ -16,10 +16,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::workbench::{
-    FindingQuery, FindingView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
-    ScanRequest,
+    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RunDetailView, RunEvent, RunRef,
+    RunRequest, RunSummaryView, ScanRequest,
 };
 use tokio::sync::mpsc;
 
@@ -204,6 +205,42 @@ impl LocalWorkbench {
             summary: views::summary(&stored, verdicts.as_ref()),
             coverage: views::coverage(&coverage),
             verdicts: verdicts.as_ref().map(views::verdicts),
+        }))
+    }
+
+    /// The latest recorded run with its critical and high findings, or `None` when nothing was
+    /// ever recorded: a product that was never audited has no overview to show.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn overview(&self) -> Result<Option<OverviewView>, ServiceError> {
+        let Some(latest) = self.runs(1).await?.into_iter().next() else {
+            return Ok(None);
+        };
+        let Some(run) = self.run(&latest.run).await? else {
+            return Ok(None);
+        };
+        let mut serious_findings = Vec::new();
+        let mut truncated = false;
+        for severity in [Severity::Critical, Severity::High] {
+            let found = self
+                .findings(
+                    &latest.run,
+                    &FindingQuery {
+                        page_url: None,
+                        severity: Some(severity),
+                        limit: OVERVIEW_FINDINGS,
+                    },
+                )
+                .await?;
+            truncated |= found.len() >= OVERVIEW_FINDINGS;
+            serious_findings.extend(found);
+        }
+        Ok(Some(OverviewView {
+            run,
+            serious_findings,
+            serious_findings_truncated: truncated,
         }))
     }
 

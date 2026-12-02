@@ -146,6 +146,10 @@ line-height:1.5;font-variant-numeric:tabular-nums;}\
 animation:none;transition:none;}\
 .nzw-root h1,.nzw-root h2{margin:0 0 8px;font-weight:500;color:var(--nzw-text-strong);}\
 .nzw-root h1{font-size:18px;}.nzw-root h2{font-size:14px;}\
+.nzw-root h3{margin:0 0 8px;font-size:13px;font-weight:500;color:var(--nzw-text-strong);}\
+.nzw-facts{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0;}\
+.nzw-facts dt{color:var(--nzw-text-secondary);}.nzw-facts dd{margin:0;}\
+.nzw-notice{padding:4px 8px;border-left:3px solid var(--nzw-warning);}\
 .nzw-root p{max-width:72ch;margin:0 0 12px;}\
 .nzw-root :focus-visible{outline:2px solid var(--nzw-accent);outline-offset:2px;}\
 .nzw-panel{margin:0 0 16px;padding:12px 16px;background:var(--nzw-raised);border:1px solid var(--nzw-hairline);}\

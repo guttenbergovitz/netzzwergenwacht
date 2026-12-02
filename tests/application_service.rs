@@ -376,3 +376,46 @@ async fn a_scan_that_acquires_nothing_is_an_execution_error_not_a_pass() {
         Some(AcceptanceOutcome::Error)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_overview_is_the_latest_run_with_only_its_most_serious_findings() {
+    let address = spawn_site().await;
+    let workbench = service("overview");
+    assert_eq!(
+        workbench.overview().await.expect("overview of nothing"),
+        None,
+        "a product that was never audited has no overview"
+    );
+
+    let started = workbench.start(scan(address)).expect("start the scan");
+    let run = started.run.clone();
+    follow(started).await;
+
+    let overview = workbench
+        .overview()
+        .await
+        .expect("overview")
+        .expect("a run was recorded");
+    assert_eq!(overview.run.summary.run, run);
+    assert_eq!(overview.run, workbench.run(&run).await.unwrap().unwrap());
+    assert!(
+        overview
+            .serious_findings
+            .iter()
+            .all(|f| matches!(f.severity, Severity::Critical | Severity::High)),
+        "only critical and high findings"
+    );
+    let severities: Vec<_> = overview
+        .serious_findings
+        .iter()
+        .map(|f| f.severity)
+        .collect();
+    assert!(
+        severities.windows(2).all(|pair| pair[0] >= pair[1]),
+        "critical findings come before high ones: {severities:?}"
+    );
+    assert!(
+        !overview.serious_findings_truncated,
+        "a small site fits the bound"
+    );
+}
