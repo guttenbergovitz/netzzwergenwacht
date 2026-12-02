@@ -219,6 +219,7 @@ async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
         &cold.summary,
         now_secs,
         None,
+        None,
     )
     .await
     .unwrap();

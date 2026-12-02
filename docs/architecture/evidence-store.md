@@ -9,7 +9,7 @@ survive the process that produced them.
 Implementation: `src/evidence_store.rs`. Engine decision: ADR 0032, amended by
 ADR 0033 (Turso Database, MVCC).
 
-## What is stored in schema version 4
+## What is stored (schema version 9)
 
 | Table | Contents |
 | --- | --- |
@@ -21,6 +21,7 @@ ADR 0033 (Turso Database, MVCC).
 | `page_findings` | One row per finding raised on a page: rule, owning specialist, severity, confidence, title, summary and optional remediation |
 | `finding_evidence` | One row per evidence reference supporting a finding, ordered so the reference list reads back exactly as it was produced |
 | `dwarf_totals` | Per-specialist verdict counts: evaluated, passed, failed, skipped and unevaluable, plus the finding count |
+| `run_verdicts` | The `QualityAssessment` and, when a policy was evaluated, the `PolicyEvaluation` the run was given when it was recorded, as typed JSON. Written in the run's own transaction |
 
 `PRAGMA user_version` carries the schema version. Migrations are forward-only: a
 store written by a newer build is refused with an explicit version pair rather than
@@ -32,6 +33,13 @@ dropped. Its header flags are nullable rather than defaulted, so a row written b
 version 1 reads back as *not stored* instead of claiming that a response carried no
 `ETag`. The reader keeps that distinction: `etag_present == Some(false)` is an
 observed absence, `None` is an absence of evidence.
+
+Version 9 records the verdicts of a run and why its crawl stopped. Verdicts are stored as the
+caller computed and showed them, because the policy and instruments that applied to a run
+cannot be recovered from its evidence, and a recomputation could disagree with the live run.
+`EvidenceStore::run_verdicts` returns `None` for a run recorded without them and never
+recomputes. `runs.deadline_reached` and `runs.cancelled_by_request` are nullable for the same
+reason as the header flags above: an older run reads back as `None`, not as `false`.
 
 ## Contracts
 

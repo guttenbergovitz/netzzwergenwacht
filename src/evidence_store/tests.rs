@@ -1,4 +1,7 @@
-use super::schema::{MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, SCHEMA_V1};
+use super::schema::{
+    MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V6, MIGRATION_V7,
+    MIGRATION_V8, SCHEMA_V1,
+};
 use super::{CrawlRecord, EvidenceStore, SCHEMA_VERSION, StoreError};
 use crate::brigade::DwarfId;
 use crate::discovery::{
@@ -223,6 +226,7 @@ async fn coverage_is_read_back_exactly_as_recorded() {
             application: "https://example.org",
             summary: &summary,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -267,6 +271,7 @@ async fn pages_resources_and_clusters_are_queryable_and_bounded() {
             application: "https://example.org",
             summary: &summary,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -320,6 +325,7 @@ async fn runs_recorded_within_one_second_list_the_latest_insertion_first() {
                 application: "https://example.org",
                 summary: &summary,
                 recorded_at_unix_secs: 1_700_000_000,
+                verdicts: None,
             })
             .await
             .expect("record");
@@ -341,6 +347,7 @@ async fn recording_the_same_run_twice_is_refused_without_partial_rows() {
         application: "https://example.org",
         summary: &summary,
         recorded_at_unix_secs: 1_700_000_000,
+        verdicts: None,
     };
     store.record_crawl(record).await.expect("first");
     match store.record_crawl(record).await {
@@ -391,6 +398,7 @@ async fn resource_detail_survives_the_round_trip() {
             application: "https://example.org",
             summary: &summary,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -486,6 +494,7 @@ async fn concurrent_runs_are_persisted_independently() {
                     application: "https://example.org",
                     summary: &summary,
                     recorded_at_unix_secs: 1_700_000_000 + u64::try_from(index).unwrap_or(0),
+                    verdicts: None,
                 })
                 .await
         }));
@@ -517,6 +526,7 @@ async fn page_resource_edges_attribute_a_shared_resource_to_its_dependents() {
             application: "https://example.org",
             summary: &summary(),
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -621,6 +631,7 @@ async fn findings_and_their_evidence_survive_the_round_trip() {
             application: "https://example.org",
             summary: &summary(),
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -666,6 +677,7 @@ async fn findings_can_be_narrowed_by_page_and_severity_without_widening_the_limi
             application: "https://example.org",
             summary: &summary(),
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -721,6 +733,7 @@ async fn each_dwarf_verdict_outcome_is_stored_separately() {
             application: "https://example.org",
             summary: &summary(),
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -907,7 +920,13 @@ async fn record_audit_report_persists_single_page_findings_and_totals() {
     };
     let report = crate::analysis::run_all(&snapshot);
     store
-        .record_audit_report("check-1", "https://example.org/", &report, 1_700_000_000)
+        .record_audit_report(
+            "check-1",
+            "https://example.org/",
+            &report,
+            1_700_000_000,
+            None,
+        )
         .await
         .expect("record audit report");
 
@@ -990,6 +1009,7 @@ async fn page_validators_round_trip_for_conditional_recrawl() {
             application: "https://example.org/",
             summary: &s,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -1039,6 +1059,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
             application: "https://example.org/",
             summary: &s1,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record s1");
@@ -1062,6 +1083,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
             application: "https://example.org/",
             summary: &s2,
             recorded_at_unix_secs: 1_700_000_020,
+            verdicts: None,
         })
         .await
         .expect("record s2");
@@ -1094,6 +1116,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
             application: "https://example.org/",
             summary: &s3,
             recorded_at_unix_secs: 1_700_000_040,
+            verdicts: None,
         })
         .await
         .expect("record s3");
@@ -1147,6 +1170,7 @@ async fn round_trips_resource_intelligence_fields() {
             application: "https://example.org/",
             summary: &s,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -1188,6 +1212,7 @@ async fn page_validators_are_not_capped_below_the_requested_limit() {
             application: "https://example.org/",
             summary: &s,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .expect("record");
@@ -1201,4 +1226,207 @@ async fn page_validators_are_not_capped_below_the_requested_limit() {
         .await
         .expect("load bounded validators");
     assert_eq!(bounded.len(), 10, "an explicit limit still applies");
+}
+
+fn assessed(
+    summary: &CrawlSummary,
+) -> (
+    crate::analysis::assessment::QualityAssessment,
+    crate::config::PolicyEvaluation,
+) {
+    (
+        crate::analysis::assessment::assess_crawl_summary(summary),
+        crate::config::evaluate_crawl_policy_at(
+            summary,
+            &crate::config::PolicyConfig::default(),
+            false,
+            None,
+            1_700_000_000,
+        ),
+    )
+}
+
+#[tokio::test]
+async fn verdicts_are_stored_with_the_run_and_read_back_unchanged() {
+    let store = EvidenceStore::open(&store_path("verdicts"))
+        .await
+        .expect("open");
+    let summary = summary();
+    let (assessment, acceptance) = assessed(&summary);
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-1",
+            application: "https://example.org",
+            summary: &summary,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: Some(super::RunVerdicts {
+                assessment: &assessment,
+                acceptance: Some(&acceptance),
+            }),
+        })
+        .await
+        .expect("record");
+
+    let stored = store
+        .run_verdicts("run-1")
+        .await
+        .expect("read")
+        .expect("present");
+    assert_eq!(stored.assessment, assessment);
+    assert_eq!(stored.acceptance, Some(acceptance));
+    assert!(store.run_verdicts("absent").await.expect("read").is_none());
+}
+
+#[tokio::test]
+async fn a_run_recorded_without_verdicts_reads_none_rather_than_a_default() {
+    let store = EvidenceStore::open(&store_path("no-verdicts"))
+        .await
+        .expect("open");
+    let summary = summary();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-1",
+            application: "https://example.org",
+            summary: &summary,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+    assert!(store.run_verdicts("run-1").await.expect("read").is_none());
+}
+
+#[tokio::test]
+async fn a_verdict_recorded_without_acceptance_stays_without_it() {
+    let store = EvidenceStore::open(&store_path("assessment-only"))
+        .await
+        .expect("open");
+    let summary = summary();
+    let (assessment, _) = assessed(&summary);
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-1",
+            application: "https://example.org",
+            summary: &summary,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: Some(super::RunVerdicts {
+                assessment: &assessment,
+                acceptance: None,
+            }),
+        })
+        .await
+        .expect("record");
+    let stored = store
+        .run_verdicts("run-1")
+        .await
+        .expect("read")
+        .expect("present");
+    assert_eq!(stored.assessment, assessment);
+    assert_eq!(stored.acceptance, None);
+}
+
+#[tokio::test]
+async fn coverage_records_whether_the_clock_or_an_operator_stopped_the_crawl() {
+    let store = EvidenceStore::open(&store_path("stop-cause"))
+        .await
+        .expect("open");
+    let mut cancelled = summary();
+    cancelled.coverage.cancelled_by_request = true;
+    cancelled.coverage.complete = false;
+    let mut timed_out = summary();
+    timed_out.coverage.deadline_reached = true;
+    timed_out.coverage.complete = false;
+    for (run_id, run) in [("cancelled", &cancelled), ("timed-out", &timed_out)] {
+        store
+            .record_crawl(CrawlRecord {
+                run_id,
+                application: "https://example.org",
+                summary: run,
+                recorded_at_unix_secs: 1_700_000_000,
+                verdicts: None,
+            })
+            .await
+            .expect("record");
+    }
+    let by_operator = store
+        .coverage("cancelled")
+        .await
+        .expect("read")
+        .expect("present");
+    assert_eq!(by_operator.cancelled_by_request, Some(true));
+    assert_eq!(by_operator.deadline_reached, Some(false));
+    let by_clock = store
+        .coverage("timed-out")
+        .await
+        .expect("read")
+        .expect("present");
+    assert_eq!(by_clock.cancelled_by_request, Some(false));
+    assert_eq!(by_clock.deadline_reached, Some(true));
+}
+
+#[tokio::test]
+async fn a_version_eight_store_gains_verdicts_and_keeps_unknown_causes_unknown() {
+    let path = store_path("migrate-v8");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).expect("create directory");
+    }
+    let location = path.to_str().expect("UTF-8 path");
+    let database = turso::Builder::new_local(location)
+        .build()
+        .await
+        .expect("build legacy store");
+    let connection = database.connect().expect("connection");
+    for schema in [
+        SCHEMA_V1,
+        MIGRATION_V2,
+        MIGRATION_V3,
+        MIGRATION_V4,
+        MIGRATION_V5,
+        MIGRATION_V6,
+        MIGRATION_V7,
+        MIGRATION_V8,
+    ] {
+        connection
+            .execute_batch(schema)
+            .await
+            .expect("legacy schema");
+    }
+    connection
+        .execute("PRAGMA user_version = 8", ())
+        .await
+        .expect("legacy version");
+    connection
+        .execute(
+            "INSERT INTO runs (run_id, application, seed_url, recorded_at_unix_secs, complete,
+                budget_exhausted, robots, discovered_urls, fetched_urls, analysed_urls,
+                failed_urls, skipped_budget_urls, cancelled_urls, robots_blocked_urls,
+                queue_rejections, duplicate_offers, max_pages, max_depth, resources_discovered,
+                resources_fetched, resources_failed, resources_skipped, resources_cancelled,
+                resources_truncated, resources_external_refused, resources_max)
+             VALUES ('legacy', 'https://example.org', 'https://example.org/', 1700000000, 0, 0,
+                'absent', 3, 3, 2, 1, 0, 0, 0, 0, 0, 10, 2, 0, 0, 0, 0, 0, 0, 0, 0)",
+            (),
+        )
+        .await
+        .expect("legacy run");
+    drop(connection);
+    drop(database);
+
+    let store = EvidenceStore::open(&path).await.expect("migrate");
+    assert_eq!(
+        store.schema_version().await.expect("version"),
+        SCHEMA_VERSION
+    );
+    let coverage = store
+        .coverage("legacy")
+        .await
+        .expect("read")
+        .expect("present");
+    assert_eq!(coverage.discovered_urls, 3, "existing rows are kept");
+    assert_eq!(
+        coverage.deadline_reached, None,
+        "an unrecorded cause is unknown"
+    );
+    assert_eq!(coverage.cancelled_by_request, None);
+    assert!(store.run_verdicts("legacy").await.expect("read").is_none());
 }

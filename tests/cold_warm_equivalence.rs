@@ -273,6 +273,7 @@ async fn record(store: &Store, target: &AuditTarget, summary: &CrawlSummary, at:
         summary,
         at,
         None,
+        None,
     )
     .await
     .expect("record scan");

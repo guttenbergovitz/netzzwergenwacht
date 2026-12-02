@@ -151,6 +151,7 @@ pub(super) async fn store_crawl_evidence(
     run_id: &str,
     application: &str,
     crawl: &crate::discovery::CrawlSummary,
+    assessment: &crate::analysis::assessment::QualityAssessment,
     deadline: tokio::time::Instant,
     sink: &DiagnosticEventSink,
 ) -> Result<(), TuiError> {
@@ -163,6 +164,11 @@ pub(super) async fn store_crawl_evidence(
         application,
         crawl,
         recorded_at,
+        // The workbench evaluates no acceptance policy, so none is recorded.
+        Some(crate::evidence_store::RunVerdicts {
+            assessment,
+            acceptance: None,
+        }),
         Some(deadline),
     ))
     .await;
@@ -270,6 +276,7 @@ pub(super) async fn run_reconnaissance_crawl(
     }
     let audit_deadline = scan.audit_deadline;
     let crawl = scan.summary;
+    let assessment = scan.quality_assessment;
 
     emit_crawled_pages(&target_str, &crawl, sink);
     emit_crawl_completion(&target_str, &crawl, sink);
@@ -281,6 +288,7 @@ pub(super) async fn run_reconnaissance_crawl(
         &run_id,
         &target_str,
         &crawl,
+        &assessment,
         audit_deadline,
         sink,
     )

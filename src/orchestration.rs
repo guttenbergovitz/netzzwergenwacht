@@ -24,7 +24,7 @@ use crate::discovery::{
 use crate::domain::{
     AnalyserResult, AuditTarget, CollectorOutcome, EvidenceSnapshot, ExecutionBudget, TargetPolicy,
 };
-use crate::evidence_store::{CrawlRecord, EvidenceStore};
+use crate::evidence_store::{CrawlRecord, EvidenceStore, RunVerdicts};
 use crate::investigation::InvestigationReport;
 use crate::patrol::PatrolReport;
 
@@ -900,12 +900,16 @@ pub enum PersistError {
 ///
 /// Returns a [`PersistError`] if the store cannot be opened, the write fails, or
 /// the bounded finalisation timeout expires.
+///
+/// `verdicts` are stored with the run, so a later reader gets the ones the caller showed rather
+/// than a recomputation. Pass `None` only for a run that was not assessed.
 pub async fn persist_crawl_run(
     db_path: &Path,
     run_id: &str,
     application: &str,
     summary: &CrawlSummary,
     recorded_at_unix_secs: u64,
+    verdicts: Option<RunVerdicts<'_>>,
     deadline: Option<Instant>,
 ) -> Result<(), PersistError> {
     let persistence = async {
@@ -916,6 +920,7 @@ pub async fn persist_crawl_run(
                 application,
                 summary,
                 recorded_at_unix_secs,
+                verdicts,
             })
             .await?;
         // Recovery state is removed only after the completed run is durable. A failure to
@@ -945,10 +950,13 @@ pub async fn persist_crawl_run(
 ///
 /// Returns a [`PersistError`] if the store cannot be opened, the report write fails, or
 /// `deadline` passes first.
+///
+/// `verdicts` are stored with the run, as in [`persist_crawl_run`].
 pub async fn persist_audit_run(
     db_path: &Path,
     run_id: &str,
     report: &AuditReport,
+    verdicts: Option<RunVerdicts<'_>>,
     deadline: Instant,
 ) -> Result<(), PersistError> {
     let persistence = async {
@@ -959,6 +967,7 @@ pub async fn persist_audit_run(
                 report.target.as_str(),
                 report,
                 report.captured_at_unix_secs,
+                verdicts,
             )
             .await
             .map_err(PersistError::from)
@@ -983,7 +992,12 @@ pub async fn persist_investigation_run(
         return Ok(());
     };
     let run_id = format!("investigate-{}", report.id.0);
-    persist_audit_run(db_path, &run_id, initial, deadline).await
+    let assessment = crate::analysis::assessment::assess_audit_report(initial);
+    let verdicts = RunVerdicts {
+        assessment: &assessment,
+        acceptance: None,
+    };
+    persist_audit_run(db_path, &run_id, initial, Some(verdicts), deadline).await
 }
 
 /// Persists a `patrol` run's embedded investigation report (when present) or
@@ -1004,7 +1018,12 @@ pub async fn persist_patrol_run(
         .and_then(|inv| inv.initial_report.as_ref())
     {
         let run_id = format!("patrol-{}", report.patrol_id);
-        return persist_audit_run(db_path, &run_id, initial, deadline).await;
+        let assessment = crate::analysis::assessment::assess_audit_report(initial);
+        let verdicts = RunVerdicts {
+            assessment: &assessment,
+            acceptance: None,
+        };
+        return persist_audit_run(db_path, &run_id, initial, Some(verdicts), deadline).await;
     }
     if report.graph_results.is_empty() {
         return Ok(());
@@ -1040,7 +1059,8 @@ pub async fn persist_patrol_run(
     let mut audit = analysis::run_all(&snapshot);
     audit.analysers = report.graph_results.clone();
     let run_id = format!("patrol-{}", report.patrol_id);
-    persist_audit_run(db_path, &run_id, &audit, deadline).await
+    // A synthetic report that only carries graph findings was never assessed as an audit.
+    persist_audit_run(db_path, &run_id, &audit, None, deadline).await
 }
 
 #[cfg(test)]

@@ -62,14 +62,26 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
     let quality_assessment = exec_result.quality_assessment;
 
     let run_id = scan_run_id(&target);
-    let (stored_at, store_error, persistence_ms) =
-        retain_evidence(&directory, &run_id, &target, &summary, audit_deadline).await;
+    let policy_cfg = merge_policy(&loaded.config.policy, args.allow_private, args.fail_on);
+    // The verdicts shown to the operator are the ones stored with the run. A persistence failure
+    // means nothing was stored, and the acceptance reported below then includes it.
+    let stored_acceptance =
+        config::evaluate_crawl_policy(&summary, &policy_cfg, exec_result.deadline_exceeded, None);
+    let (stored_at, store_error, persistence_ms) = retain_evidence(
+        &directory,
+        &run_id,
+        &target,
+        &summary,
+        &quality_assessment,
+        &stored_acceptance,
+        audit_deadline,
+    )
+    .await;
     let timings = netzzwergenwacht::scan_report::ScanTimings {
         execution_ms: exec_result.duration_ms,
         persistence_ms,
     };
 
-    let policy_cfg = merge_policy(&loaded.config.policy, args.allow_private, args.fail_on);
     let acceptance = config::evaluate_crawl_policy(
         &summary,
         &policy_cfg,
@@ -173,9 +185,15 @@ async fn retain_evidence(
     run_id: &str,
     target: &AuditTarget,
     summary: &netzzwergenwacht::discovery::CrawlSummary,
+    assessment: &netzzwergenwacht::analysis::assessment::QualityAssessment,
+    acceptance: &config::PolicyEvaluation,
     audit_deadline: tokio::time::Instant,
 ) -> (Option<String>, Option<String>, u64) {
     let started = std::time::Instant::now();
+    let verdicts = netzzwergenwacht::evidence_store::RunVerdicts {
+        assessment,
+        acceptance: Some(acceptance),
+    };
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(Some(directory));
     let (stored_at, store_error) = match netzzwergenwacht::orchestration::persist_crawl_run(
         &store_path,
@@ -183,6 +201,7 @@ async fn retain_evidence(
         target.as_str(),
         summary,
         unix_now_secs(),
+        Some(verdicts),
         Some(audit_deadline),
     )
     .await

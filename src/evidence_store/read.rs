@@ -3,11 +3,12 @@
 use super::{
     DwarfId, EvidenceRef, EvidenceStore, PageCrawlStatus, ResourceKind, ResourceObservation,
     Severity, StoreError, StoredCoverage, StoredDependent, StoredDwarfTotal, StoredFinding,
-    StoredPage, StoredResourceCoverage, StoredRun, StoredSystemicIssue, bounded_limit,
-    confidence_from_label, count, evidence_source_from_label, non_negative, optional_flag,
-    optional_u16, optional_u64, page_status_from_label, page_status_label, page_type_from_label,
-    positive, resource_kind_from_label, resource_kind_label, resource_status_from_label,
-    robots_from_label, severity_from_label, severity_label, unknown_value,
+    StoredPage, StoredResourceCoverage, StoredRun, StoredSystemicIssue, StoredVerdicts,
+    bounded_limit, confidence_from_label, count, evidence_source_from_label, non_negative,
+    optional_flag, optional_u16, optional_u64, page_status_from_label, page_status_label,
+    page_type_from_label, positive, resource_kind_from_label, resource_kind_label,
+    resource_status_from_label, robots_from_label, severity_from_label, severity_label,
+    unknown_value,
 };
 
 impl EvidenceStore {
@@ -28,7 +29,8 @@ impl EvidenceStore {
                         duplicate_offers, complete, budget_exhausted,
                         resources_discovered, resources_fetched, resources_failed,
                         resources_skipped, resources_cancelled, resources_truncated,
-                        resources_external_refused, resources_max
+                        resources_external_refused, resources_max,
+                        deadline_reached, cancelled_by_request
                  FROM runs WHERE run_id = ?1",
                 (run_id,),
             )
@@ -53,6 +55,8 @@ impl EvidenceStore {
             duplicate_offers: positive(&row, 9)?,
             complete: row.get::<i64>(10)? != 0,
             budget_exhausted: row.get::<i64>(11)? != 0,
+            deadline_reached: optional_flag(&row, 20),
+            cancelled_by_request: optional_flag(&row, 21),
             robots,
             resources: StoredResourceCoverage {
                 discovered_resources: positive(&row, 12)?,
@@ -64,6 +68,37 @@ impl EvidenceStore {
                 external_refused: positive(&row, 18)?,
                 max_resources: positive(&row, 19)?,
             },
+        }))
+    }
+
+    /// Reads the verdicts a run was given when it was recorded.
+    ///
+    /// Returns `None` when the run has none: it was recorded without them, or before the store
+    /// captured them. Verdicts are never recomputed here, so a missing one stays visibly missing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the query fails or a stored payload cannot be decoded.
+    pub async fn run_verdicts(&self, run_id: &str) -> Result<Option<StoredVerdicts>, StoreError> {
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT assessment_json, acceptance_json FROM run_verdicts WHERE run_id = ?1",
+                (run_id,),
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        let decode = |error: serde_json::Error| StoreError::Verdicts(error.to_string());
+        let assessment = serde_json::from_str(&row.get::<String>(0)?).map_err(decode)?;
+        let acceptance = match row.get::<Option<String>>(1)? {
+            Some(json) => Some(serde_json::from_str(&json).map_err(decode)?),
+            None => None,
+        };
+        Ok(Some(StoredVerdicts {
+            assessment,
+            acceptance,
         }))
     }
 

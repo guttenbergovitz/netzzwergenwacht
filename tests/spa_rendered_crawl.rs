@@ -156,6 +156,7 @@ async fn rendered_crawl_with_cache_reaches_the_cold_diagnosis() {
         &first.summary,
         now,
         None,
+        None,
     )
     .await
     .expect("record first rendered scan");

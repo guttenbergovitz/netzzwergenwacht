@@ -122,29 +122,49 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
     )
     .await;
 
+    // The verdicts shown to the operator are the ones stored with the run, so they are computed
+    // before the evidence is written.
+    let mut eval = config::evaluate_policy(&report, &policy_cfg);
+    let mut assessment =
+        netzzwergenwacht::analysis::profile::assess_with_profile(&report, quality_profile.as_ref());
     let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let check_run_id = format!("check-{}", report.captured_at_unix_secs);
     if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
         &default_store,
         &check_run_id,
         &report,
+        Some(netzzwergenwacht::evidence_store::RunVerdicts {
+            assessment: &assessment,
+            acceptance: Some(&eval),
+        }),
         audit_deadline,
     )
     .await
     {
-        // Recorded on the report so JSON consumers see it and the policy gate fails on it.
+        // Recorded on the report so JSON consumers see it and the policy gate fails on it. The
+        // run was not stored, so the verdicts are recomputed with the failure included.
         report.store_error = Some(err.to_string());
+        eval = config::evaluate_policy(&report, &policy_cfg);
+        assessment = netzzwergenwacht::analysis::profile::assess_with_profile(
+            &report,
+            quality_profile.as_ref(),
+        );
     }
 
     if let Some(history_path) = history
-        && let Err(code) = persist_check_history(history_path, &report).await
+        && let Err(code) = persist_check_history(
+            history_path,
+            &report,
+            netzzwergenwacht::evidence_store::RunVerdicts {
+                assessment: &assessment,
+                acceptance: Some(&eval),
+            },
+        )
+        .await
     {
         return code;
     }
 
-    let eval = config::evaluate_policy(&report, &policy_cfg);
-    let assessment =
-        netzzwergenwacht::analysis::profile::assess_with_profile(&report, quality_profile.as_ref());
     let code = exit_code_for_report(&report, &eval);
 
     if ai {
@@ -171,6 +191,7 @@ pub(crate) fn load_optional_profile(
 pub(crate) async fn persist_check_history(
     history_path: &Path,
     report: &analysis::AuditReport,
+    verdicts: netzzwergenwacht::evidence_store::RunVerdicts<'_>,
 ) -> Result<(), ExitCode> {
     if let Err(err) = persistence::append_report(history_path, report) {
         eprintln!(
@@ -188,6 +209,7 @@ pub(crate) async fn persist_check_history(
                 report.target.as_str(),
                 report,
                 report.captured_at_unix_secs,
+                Some(verdicts),
             )
             .await;
     }

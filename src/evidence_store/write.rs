@@ -32,6 +32,11 @@ impl EvidenceStore {
             return Err(failure);
         }
 
+        if let Err(failure) = insert_verdicts(connection, record).await {
+            rollback(connection).await;
+            return Err(failure);
+        }
+
         match connection.execute("COMMIT", ()).await {
             Ok(_) => Ok(()),
             Err(error) => {
@@ -62,9 +67,10 @@ impl EvidenceStore {
                     skipped_budget_urls, cancelled_urls, robots_blocked_urls, queue_rejections,
                     duplicate_offers, max_pages, max_depth, resources_discovered,
                     resources_fetched, resources_failed, resources_skipped, resources_cancelled,
-                    resources_truncated, resources_external_refused, resources_max
+                    resources_truncated, resources_external_refused, resources_max,
+                    deadline_reached, cancelled_by_request
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)";
+                    ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)";
         connection
             .execute(
                 statement,
@@ -95,6 +101,8 @@ impl EvidenceStore {
                     count(resources.truncated_resources),
                     count(resources.external_refused),
                     count(resources.max_resources),
+                    flag(coverage.deadline_reached),
+                    flag(coverage.cancelled_by_request),
                 ],
             )
             .await
@@ -345,5 +353,34 @@ async fn insert_resources(
             .await
             .map_err(classify)?;
     }
+    Ok(())
+}
+
+/// Writes the verdicts a run was given, inside the run's own transaction, so a stored run either
+/// has the verdicts its caller supplied or none were supplied.
+async fn insert_verdicts(
+    connection: &turso::Connection,
+    record: CrawlRecord<'_>,
+) -> Result<(), WriteFailure> {
+    let Some(verdicts) = record.verdicts else {
+        return Ok(());
+    };
+    let encode = |error: serde_json::Error| {
+        WriteFailure::Permanent(super::StoreError::Verdicts(error.to_string()))
+    };
+    let assessment = serde_json::to_string(verdicts.assessment).map_err(encode)?;
+    let acceptance = verdicts
+        .acceptance
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(encode)?;
+    connection
+        .execute(
+            "INSERT INTO run_verdicts (run_id, assessment_json, acceptance_json)
+             VALUES (?1, ?2, ?3)",
+            turso::params![record.run_id, assessment, acceptance],
+        )
+        .await
+        .map_err(classify)?;
     Ok(())
 }

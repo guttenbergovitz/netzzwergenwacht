@@ -39,6 +39,8 @@ Observations:
 
 ## Stored runs
 
+Resolved by schema version 9 (ADR 0041, point 10): verdicts are stored with the run. The text below records the problem it solved.
+
 `assess_crawl_summary` and `evaluate_crawl_policy` take a `CrawlSummary`. The store keeps its parts (pages, findings, graph results, per-specialist totals, systemic issues, coverage) but offers no way to rebuild a `CrawlSummary` or read a stored assessment. A history view that recomputes verdicts from store reads would risk disagreeing with the live run, which breaks ADR 0041. Either the run's assessment and acceptance outcome are persisted with the run, or one function rebuilds the summary and a test proves the rebuilt assessment equals the live one.
 
 ## Retention differs by interface

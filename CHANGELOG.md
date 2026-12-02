@@ -16,6 +16,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 - Cooperative cancellation for `check` and `scan` runs. `CancellationSignal` is passed to `execute_check_observed` and `execute_scan_observed`; when it fires, the collector in flight is dropped (adapter process groups are terminated), later phases are skipped with the reason `cancelled by request`, and the partial result is returned with `cancelled` set. A cancelled crawl still saves its checkpoint so it can resume. Crawl coverage gains `cancelled_by_request`, kept apart from `deadline_reached` (additive, defaults to `false` for stored runs).
 
+- Evidence store schema version 9 stores each run's quality assessment and policy acceptance outcome with the run (`run_verdicts`), read back unchanged by `EvidenceStore::run_verdicts`, and records whether the crawl deadline or a cancellation request stopped a crawl (`deadline_reached`, `cancelled_by_request`, `None` for older runs). `nzw check`, `nzw scan` and the Ratatui crawl store the verdicts they show; investigation and patrol store the assessment of their initial audit.
+
 ### Changed
 
 - Cancelling a Ratatui `check` or reconnaissance crawl now stops the engine. Previously the run kept going until it completed and the result was then discarded. A cancelled reconnaissance crawl is not recorded as a finished run.

@@ -83,6 +83,13 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
             .map_err(StoreError::from)?;
         version = 8;
     }
+    if version < 9 {
+        connection
+            .execute_batch(MIGRATION_V9)
+            .await
+            .map_err(StoreError::from)?;
+        version = 9;
+    }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
         .await
@@ -284,4 +291,19 @@ ALTER TABLE resources ADD COLUMN content_hash TEXT;
 ALTER TABLE resources ADD COLUMN sniffed_mime TEXT;
 ALTER TABLE resources ADD COLUMN image_width INTEGER;
 ALTER TABLE resources ADD COLUMN image_height INTEGER;
+";
+
+/// Records why a run stopped and the verdicts it was given when it was recorded.
+///
+/// `deadline_reached` and `cancelled_by_request` are nullable: a run recorded before this
+/// migration did not capture them, and an unknown cause must not read as "no".
+pub(super) const MIGRATION_V9: &str = "
+ALTER TABLE runs ADD COLUMN deadline_reached INTEGER;
+ALTER TABLE runs ADD COLUMN cancelled_by_request INTEGER;
+
+CREATE TABLE IF NOT EXISTS run_verdicts (
+    run_id TEXT PRIMARY KEY REFERENCES runs(run_id) ON DELETE CASCADE,
+    assessment_json TEXT NOT NULL,
+    acceptance_json TEXT
+);
 ";

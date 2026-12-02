@@ -48,6 +48,7 @@ use self::labels::{
     systemic_label,
 };
 pub use self::records::CrawlRecord;
+pub use self::records::RunVerdicts;
 pub use self::records::StoredCoverage;
 pub use self::records::StoredDependent;
 pub use self::records::StoredDwarfTotal;
@@ -56,6 +57,7 @@ pub use self::records::StoredPage;
 pub use self::records::StoredResourceCoverage;
 pub use self::records::StoredRun;
 pub use self::records::StoredSystemicIssue;
+pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
 
 mod cache;
@@ -66,7 +68,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -114,6 +116,9 @@ pub enum StoreError {
     /// The operation did not finish before the caller's deadline.
     #[error("evidence store operation exceeded the audit deadline")]
     TimedOut,
+    /// A run's verdicts could not be encoded or decoded.
+    #[error("evidence verdicts could not be encoded or decoded: {0}")]
+    Verdicts(String),
 }
 
 impl From<turso::Error> for StoreError {
@@ -264,6 +269,7 @@ impl EvidenceStore {
         application: &str,
         report: &crate::analysis::AuditReport,
         recorded_at_unix_secs: u64,
+        verdicts: Option<RunVerdicts<'_>>,
     ) -> Result<(), StoreError> {
         let summary = audit_report_to_summary(report);
         self.record_crawl(CrawlRecord {
@@ -271,6 +277,7 @@ impl EvidenceStore {
             application,
             summary: &summary,
             recorded_at_unix_secs,
+            verdicts,
         })
         .await
     }

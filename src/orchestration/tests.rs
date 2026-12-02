@@ -98,6 +98,7 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
         &db_path,
         "check-1700000000",
         &report,
+        None,
         tokio::time::Instant::now() + Duration::from_secs(10),
     )
     .await
@@ -123,6 +124,7 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
         target.as_str(),
         &summary,
         1_700_000_001,
+        None,
         None,
     )
     .await
@@ -237,6 +239,7 @@ async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
         target.as_str(),
         &resumed.summary,
         1_700_000_002,
+        None,
         None,
     )
     .await
@@ -376,6 +379,7 @@ async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
         target.as_str(),
         &cold.summary,
         now_secs,
+        None,
         None,
     )
     .await
@@ -648,6 +652,7 @@ async fn large_persistence_stops_near_the_deadline() {
         target.as_str(),
         &summary,
         1_700_000_000,
+        None,
         Some(tokio::time::Instant::now() + budget),
     )
     .await;
@@ -815,4 +820,111 @@ async fn cancelling_a_scan_keeps_partial_coverage_and_says_why() {
             .any(|limitation| limitation.contains("cancelled by request")),
         "the assessment states that the scan was cancelled"
     );
+}
+
+/// Serves a small two-page site with a stylesheet.
+async fn small_site() -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = tokio::io::AsyncReadExt::read(&mut sock, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let (kind, body) = if head.starts_with("GET /robots.txt") {
+                    ("text/plain", "User-agent: *\nAllow: /\n")
+                } else if head.starts_with("GET /about") {
+                    (
+                        "text/html",
+                        "<!doctype html><html lang=\"en\"><head><title>About</title></head><body><h1>About</h1></body></html>",
+                    )
+                } else {
+                    (
+                        "text/html",
+                        "<!doctype html><html lang=\"en\"><head><title>Home</title></head><body><h1>Home</h1><a href=\"/about\">About</a></body></html>",
+                    )
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_stored_scan_returns_the_verdicts_the_live_scan_produced() {
+    let addr = small_site().await;
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-verdicts-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let req = ScanExecutionRequest {
+        target: target.clone(),
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 2,
+            max_duration: Duration::from_secs(5),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: dir.clone(),
+    };
+    let live = execute_scan(&req).await;
+    let acceptance = crate::config::evaluate_crawl_policy(
+        &live.summary,
+        &crate::config::PolicyConfig::default(),
+        live.deadline_exceeded,
+        None,
+    );
+
+    let db_path = default_evidence_db_path(Some(&dir));
+    persist_crawl_run(
+        &db_path,
+        "scan-verdicts",
+        target.as_str(),
+        &live.summary,
+        1_700_000_000,
+        Some(RunVerdicts {
+            assessment: &live.quality_assessment,
+            acceptance: Some(&acceptance),
+        }),
+        None,
+    )
+    .await
+    .expect("persist scan");
+
+    let store = EvidenceStore::open(&db_path).await.unwrap();
+    let stored = store
+        .run_verdicts("scan-verdicts")
+        .await
+        .unwrap()
+        .expect("verdicts were stored with the run");
+    assert_eq!(stored.assessment, live.quality_assessment);
+    assert_eq!(stored.acceptance, Some(acceptance));
+    let coverage = store.coverage("scan-verdicts").await.unwrap().unwrap();
+    assert_eq!(coverage.deadline_reached, Some(false));
+    assert_eq!(coverage.cancelled_by_request, Some(false));
 }

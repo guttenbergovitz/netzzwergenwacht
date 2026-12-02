@@ -26,6 +26,7 @@ Inspection of `develop` shows what a second graphical client would inherit:
 7. A functioning GUI is not production acceptance. Known limitations are documented per milestone.
 8. **Retention.** Every interface that runs a check, investigation, patrol or scan records it in the evidence store under the same run identifiers as the CLI, so a store-backed history shows runs from every interface. Ratatui is aligned with the CLI. The MCP audit and scan tools stay side-effect free by design, and are labelled as such. Cancelled runs are not recorded as finished runs.
 9. **Release readiness.** For scans and checks the product overview shows the policy acceptance outcome (`AcceptanceOutcome`) as the readiness verdict, together with the evaluated policy, and shows each quality domain's `DomainVerdict` beside it. The investigation's `ReleaseReadinessState` appears only in investigation views, labelled as an investigation assessment. The three vocabularies are not merged and the GUI maps none of them to another. A run with no acceptance outcome, for example one that was never audited, is shown as not audited.
+10. **Stored verdicts.** A run's assessment and acceptance outcome are stored with the run, as the caller computed them, and read back unchanged. They are not recomputed from partial evidence on read. A run recorded without verdicts has none, and the interface says so.
 
 ## Consequences
 

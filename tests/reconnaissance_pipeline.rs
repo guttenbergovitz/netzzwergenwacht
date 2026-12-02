@@ -208,6 +208,7 @@ async fn crawl_persists_coverage_findings_and_shared_resource_dependents() {
             application: seed.as_str(),
             summary: &summary,
             recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
         })
         .await
         .unwrap();

@@ -15,6 +15,29 @@ pub struct CrawlRecord<'a> {
     pub summary: &'a CrawlSummary,
     /// When the observations were recorded, in Unix seconds.
     pub recorded_at_unix_secs: u64,
+    /// The verdicts the run was given, recorded with it so a later reader gets the same ones.
+    pub verdicts: Option<RunVerdicts<'a>>,
+}
+
+/// The assessment and policy outcome a run was given when it was recorded.
+///
+/// They are stored as computed by the caller rather than recomputed on read: the policy and
+/// the instruments that applied to that run are not recoverable from its stored evidence.
+#[derive(Debug, Clone, Copy)]
+pub struct RunVerdicts<'a> {
+    /// Multi-dimensional quality assessment of the run.
+    pub assessment: &'a crate::analysis::assessment::QualityAssessment,
+    /// Policy acceptance outcome, when a policy was evaluated for the run.
+    pub acceptance: Option<&'a crate::config::PolicyEvaluation>,
+}
+
+/// Verdicts read back from the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredVerdicts {
+    /// Multi-dimensional quality assessment of the run.
+    pub assessment: crate::analysis::assessment::QualityAssessment,
+    /// Policy acceptance outcome, when a policy was evaluated for the run.
+    pub acceptance: Option<crate::config::PolicyEvaluation>,
 }
 
 /// Coverage counters read back from the store.
@@ -42,6 +65,12 @@ pub struct StoredCoverage {
     pub complete: bool,
     /// Whether the crawl terminated early on its budget.
     pub budget_exhausted: bool,
+    /// Whether the crawl deadline stopped acquisition. `None` for a run recorded before the
+    /// store captured it.
+    pub deadline_reached: Option<bool>,
+    /// Whether a cancellation request stopped acquisition. `None` for a run recorded before
+    /// the store captured it.
+    pub cancelled_by_request: Option<bool>,
     /// How robots rules were obtained for the seed origin.
     pub robots: RobotsOutcome,
     /// Subresource accounting for the run.
