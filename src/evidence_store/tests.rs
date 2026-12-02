@@ -62,6 +62,7 @@ fn summary() -> CrawlSummary {
         max_depth: 2,
         complete: false,
         deadline_reached: false,
+        cancelled_by_request: false,
         resources: ResourceCoverage {
             discovered_resources: 4,
             fetched_resources: 2,

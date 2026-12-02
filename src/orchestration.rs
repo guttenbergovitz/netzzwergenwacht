@@ -16,6 +16,7 @@ use crate::adapters::{
 use crate::analysis::assessment::{QualityAssessment, assess_crawl_summary};
 use crate::analysis::{self, AuditReport, RuleSelection};
 use crate::brigade::DwarfId;
+use crate::cancellation::CancellationSignal;
 use crate::collection::{self, ExternalLinkCheck};
 use crate::discovery::{
     CrawlBudget, CrawlRequest, CrawlStrategy, CrawlSummary, crawl, sample_browser_on_crawl,
@@ -65,6 +66,9 @@ pub struct ScanExecutionResult {
     pub quality_assessment: QualityAssessment,
     /// True when the shared end-to-end [`ExecutionBudget::audit_timeout`] ceiling fired.
     pub deadline_exceeded: bool,
+    /// True when the caller's [`CancellationSignal`] stopped the scan. The summary then holds
+    /// only what was collected before that, and its coverage is not complete.
+    pub cancelled: bool,
     /// Total elapsed wall-clock duration in milliseconds.
     pub duration_ms: u64,
     /// Absolute shared deadline for collection and final evidence persistence.
@@ -143,15 +147,19 @@ impl RunDeadline {
 /// Executes a bounded domain scan under one strict end-to-end deadline
 /// (`exec_budget.audit_timeout`).
 pub async fn execute_scan(req: &ScanExecutionRequest) -> ScanExecutionResult {
-    execute_scan_observed(req, &|_| {}).await
+    execute_scan_observed(req, &|_| {}, &CancellationSignal::never()).await
 }
 
 /// Same scan as [`execute_scan`], reporting crawl progress to `observer` as pages are admitted
 /// and completed. Every entry point that scans a site goes through here, so they share one
 /// deadline, cache, checkpoint and rule selection.
+///
+/// When `cancel` fires, in-flight acquisitions and the remaining optional phases are dropped and
+/// the result keeps what was collected with [`ScanExecutionResult::cancelled`] set.
 pub async fn execute_scan_observed(
     req: &ScanExecutionRequest,
     observer: crate::discovery::CrawlObserver<'_>,
+    cancel: &CancellationSignal,
 ) -> ScanExecutionResult {
     let started = Instant::now();
     let deadline = started + req.exec_budget.audit_timeout;
@@ -193,7 +201,8 @@ pub async fn execute_scan_observed(
         )
         .with_cache(&known_validators, &prior_cache)
         .with_strategy(req.strategy)
-        .with_observer(observer);
+        .with_observer(observer)
+        .with_cancellation(cancel.clone());
         match checkpoint_store.as_ref() {
             Some(store) => request.with_checkpoint(store, None),
             None => request,
@@ -204,28 +213,26 @@ pub async fn execute_scan_observed(
         deadline_exceeded = true;
     }
 
-    let auto_plan = select_scan_instruments(req, deadline, &mut deadline_exceeded).await;
-    run_scan_browser_sampling(
-        req,
-        auto_plan.as_ref(),
-        deadline,
-        &mut summary,
-        &mut deadline_exceeded,
-    )
-    .await;
-    run_scan_testssl(
-        req,
-        auto_plan.as_ref(),
-        deadline,
-        &mut summary,
-        &mut deadline_exceeded,
-    )
-    .await;
+    // Optional phases run only while nobody has asked to stop. A phase that is interrupted
+    // keeps whatever it had already added to the summary; the result is flagged as cancelled.
+    if !cancel.is_cancelled() {
+        tokio::select! {
+            () = run_scan_optional_phases(req, deadline, &mut summary, &mut deadline_exceeded) => {}
+            () = cancel.cancelled() => {}
+        }
+    }
 
     analysis::apply_rule_selection_to_crawl(&mut summary, &req.rule_selection);
 
-    let external_link_checks =
-        run_scan_external_links(req, &summary, deadline, &mut deadline_exceeded).await;
+    let external_link_checks = if cancel.is_cancelled() {
+        Vec::new()
+    } else {
+        tokio::select! {
+            checks = run_scan_external_links(req, &summary, deadline, &mut deadline_exceeded) => checks,
+            () = cancel.cancelled() => Vec::new(),
+        }
+    };
+    let cancelled = cancel.is_cancelled() || summary.coverage.cancelled_by_request;
 
     let mut quality_assessment = assess_crawl_summary(&summary);
     quality_assessment.limitations.extend(
@@ -240,6 +247,12 @@ pub async fn execute_scan_observed(
                 .to_owned(),
         );
     }
+    if cancelled {
+        quality_assessment.limitations.push(
+            "Scan cancelled by request; coverage is partial and optional phases were skipped."
+                .to_owned(),
+        );
+    }
 
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     ScanExecutionResult {
@@ -247,9 +260,38 @@ pub async fn execute_scan_observed(
         external_link_checks,
         quality_assessment,
         deadline_exceeded,
+        cancelled,
         duration_ms,
         audit_deadline: deadline,
     }
+}
+
+/// Runs the instrument phases that follow a crawl: instrument selection, the browser sample and
+/// `testssl.sh`. Dropping this future (on cancellation) keeps whatever it already added to
+/// `summary`.
+async fn run_scan_optional_phases(
+    req: &ScanExecutionRequest,
+    deadline: Instant,
+    summary: &mut CrawlSummary,
+    deadline_exceeded: &mut bool,
+) {
+    let auto_plan = select_scan_instruments(req, deadline, deadline_exceeded).await;
+    run_scan_browser_sampling(
+        req,
+        auto_plan.as_ref(),
+        deadline,
+        summary,
+        deadline_exceeded,
+    )
+    .await;
+    run_scan_testssl(
+        req,
+        auto_plan.as_ref(),
+        deadline,
+        summary,
+        deadline_exceeded,
+    )
+    .await;
 }
 
 /// Opens the evidence store used for crawl checkpoints, bounded by the audit deadline.
@@ -475,9 +517,13 @@ async fn run_scan_external_links(
 /// Executes a bounded single-target audit (`nzw check`) under one strict
 /// end-to-end deadline (`budget.audit_timeout`).
 pub async fn execute_check(req: &CheckExecutionRequest) -> AuditReport {
-    execute_check_observed(req, &crate::events::DiagnosticEventSink::noop())
-        .await
-        .report
+    execute_check_observed(
+        req,
+        &crate::events::DiagnosticEventSink::noop(),
+        &CancellationSignal::never(),
+    )
+    .await
+    .report
 }
 
 /// What a single-target audit collected and concluded.
@@ -487,14 +533,24 @@ pub struct CheckExecution {
     pub snapshot: EvidenceSnapshot,
     /// Analysis of that evidence.
     pub report: AuditReport,
+    /// True when the caller's [`CancellationSignal`] fired during the audit. Collectors that
+    /// had not finished are recorded as skipped, so the report is partial and must not be read
+    /// as a verdict on the target. A cancellation that arrives after the last collector
+    /// finished still sets this flag, which is the conservative reading.
+    pub cancelled: bool,
 }
 
 /// Same audit as [`execute_check`], streaming collector and analysis events to `sink` and
 /// returning the collected snapshot alongside the report. Every entry point that runs a
 /// single-target audit goes through here, so they share one deadline and one instrument plan.
+///
+/// When `cancel` fires, the collector in flight is dropped (terminating any instrument process
+/// group), later collectors are skipped with a cancellation reason, and the partial evidence is
+/// still analysed and returned with [`CheckExecution::cancelled`] set.
 pub async fn execute_check_observed(
     req: &CheckExecutionRequest,
     sink: &crate::events::DiagnosticEventSink,
+    cancel: &CancellationSignal,
 ) -> CheckExecution {
     use crate::events::CollectorId;
     let target_str = req.target.as_str();
@@ -503,19 +559,23 @@ pub async fn execute_check_observed(
     if target_str.starts_with("https://") {
         sink.emit_collection_started(target_str, CollectorId::Tls);
     }
-    let mut snapshot = collection::collect_http_with_caa_endpoint(
-        &req.target,
-        &req.budget,
-        req.policy,
-        req.caa_doh_endpoint.as_deref(),
-    )
-    .await;
+    let collected = tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        snapshot = collection::collect_http_with_caa_endpoint(
+            &req.target,
+            &req.budget,
+            req.policy,
+            req.caa_doh_endpoint.as_deref(),
+        ) => Some(snapshot),
+    };
+    let mut snapshot = collected.unwrap_or_else(|| cancelled_snapshot(&req.target));
     sink.emit_collector_outcome(target_str, CollectorId::Http, &snapshot.http);
     sink.emit_collector_outcome(target_str, CollectorId::Tls, &snapshot.tls);
 
     let plan = if req.auto_instruments {
         if let Some(rem) = remaining_until(deadline) {
-            if let Ok(caps) = timeout_at(deadline, probe_runtime_capabilities()).await {
+            if let Ok(caps) = bounded(deadline, cancel, probe_runtime_capabilities()).await {
                 let rem_budget = ExecutionBudget {
                     audit_timeout: rem,
                     ..req.budget
@@ -536,35 +596,7 @@ pub async fn execute_check_observed(
         None
     };
 
-    let should_run = |inst: DiagnosticInstrument| {
-        req.requested_instruments.contains(&inst)
-            || plan.as_ref().is_some_and(|p| p.is_selected(inst))
-    };
-
-    if should_run(DiagnosticInstrument::Lighthouse) {
-        sink.emit_collection_started(target_str, CollectorId::Lighthouse);
-        snapshot.lighthouse = run_bounded_adapter(deadline, |rem| {
-            crate::adapters::lighthouse::run_lighthouse_with_policy(&req.target, rem, req.policy)
-        })
-        .await;
-        sink.emit_collector_outcome(target_str, CollectorId::Lighthouse, &snapshot.lighthouse);
-    }
-    if should_run(DiagnosticInstrument::Browser) {
-        sink.emit_collection_started(target_str, CollectorId::Browser);
-        snapshot.browser = run_bounded_adapter(deadline, |rem| {
-            crate::adapters::browser::run_browser_with_policy(&req.target, rem, req.policy)
-        })
-        .await;
-        sink.emit_collector_outcome(target_str, CollectorId::Browser, &snapshot.browser);
-    }
-    if should_run(DiagnosticInstrument::Axe) {
-        sink.emit_collection_started(target_str, CollectorId::Axe);
-        snapshot.axe = run_bounded_adapter(deadline, |rem| {
-            crate::adapters::axe::run_axe(&req.target, rem)
-        })
-        .await;
-        sink.emit_collector_outcome(target_str, CollectorId::Axe, &snapshot.axe);
-    }
+    collect_check_instruments(req, plan.as_ref(), &mut snapshot, deadline, cancel, sink).await;
 
     collection::hydrate_browser_tls_and_caa(&mut snapshot);
 
@@ -573,8 +605,9 @@ pub async fn execute_check_observed(
             audit_timeout: rem,
             ..req.budget
         };
-        timeout_at(
+        bounded(
             deadline,
+            cancel,
             collection::ProbeCollector::default().collect_origin_probes(
                 &req.target,
                 req.policy,
@@ -588,28 +621,139 @@ pub async fn execute_check_observed(
         None
     };
 
-    snapshot.external_links = collect_check_external_links(req, &snapshot, deadline).await;
+    snapshot.external_links = collect_check_external_links(req, &snapshot, deadline, cancel).await;
 
     let mut report =
         analysis::run_all_with_events_and_probes(&snapshot, origin_probes.as_ref(), sink);
-    apply_check_vnu_and_testssl(req, &snapshot, plan.as_ref(), deadline, &mut report).await;
-    CheckExecution { snapshot, report }
+    apply_check_vnu_and_testssl(req, &snapshot, plan.as_ref(), deadline, cancel, &mut report).await;
+    CheckExecution {
+        snapshot,
+        report,
+        cancelled: cancel.is_cancelled(),
+    }
 }
 
-async fn run_bounded_adapter<T, F, Fut>(deadline: Instant, f: F) -> CollectorOutcome<T>
+/// Runs the requested or auto-selected instruments one after another, each bounded by the shared
+/// deadline and the cancellation signal, and records each outcome in `snapshot`.
+async fn collect_check_instruments(
+    req: &CheckExecutionRequest,
+    plan: Option<&InstrumentPlan>,
+    snapshot: &mut EvidenceSnapshot,
+    deadline: Instant,
+    cancel: &CancellationSignal,
+    sink: &crate::events::DiagnosticEventSink,
+) {
+    use crate::events::CollectorId;
+    let target_str = req.target.as_str();
+    let should_run = |inst: DiagnosticInstrument| {
+        req.requested_instruments.contains(&inst) || plan.is_some_and(|p| p.is_selected(inst))
+    };
+
+    if should_run(DiagnosticInstrument::Lighthouse) {
+        sink.emit_collection_started(target_str, CollectorId::Lighthouse);
+        snapshot.lighthouse = run_bounded_adapter(deadline, cancel, |rem| {
+            crate::adapters::lighthouse::run_lighthouse_with_policy(&req.target, rem, req.policy)
+        })
+        .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Lighthouse, &snapshot.lighthouse);
+    }
+    if should_run(DiagnosticInstrument::Browser) {
+        sink.emit_collection_started(target_str, CollectorId::Browser);
+        snapshot.browser = run_bounded_adapter(deadline, cancel, |rem| {
+            crate::adapters::browser::run_browser_with_policy(&req.target, rem, req.policy)
+        })
+        .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Browser, &snapshot.browser);
+    }
+    if should_run(DiagnosticInstrument::Axe) {
+        sink.emit_collection_started(target_str, CollectorId::Axe);
+        snapshot.axe = run_bounded_adapter(deadline, cancel, |rem| {
+            crate::adapters::axe::run_axe(&req.target, rem)
+        })
+        .await;
+        sink.emit_collector_outcome(target_str, CollectorId::Axe, &snapshot.axe);
+    }
+}
+
+/// Why a bounded phase did not finish.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Interrupted {
+    /// The shared audit deadline passed.
+    Deadline,
+    /// The caller requested cancellation.
+    Cancelled,
+}
+
+impl Interrupted {
+    /// The reason recorded on a collector outcome that was skipped for this cause.
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::Deadline => DEADLINE_REASON,
+            Self::Cancelled => CANCELLED_REASON,
+        }
+    }
+}
+
+const DEADLINE_REASON: &str = "shared audit_timeout budget exhausted";
+const CANCELLED_REASON: &str = "cancelled by request";
+
+/// Runs `fut` until it finishes, the shared `deadline` passes, or `cancel` fires. Cancellation
+/// wins when both are ready, so a cancelled run never starts new work.
+///
+/// The phase future is boxed: collectors and instrument adapters have large state machines, and
+/// keeping them inline would make every caller's future exceed the `large_futures` bound.
+async fn bounded<T>(
+    deadline: Instant,
+    cancel: &CancellationSignal,
+    fut: impl std::future::Future<Output = T>,
+) -> Result<T, Interrupted> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(Interrupted::Cancelled),
+        out = timeout_at(deadline, Box::pin(fut)) => out.map_err(|_| Interrupted::Deadline),
+    }
+}
+
+/// A snapshot in which nothing was collected because the run was cancelled first.
+fn cancelled_snapshot(target: &AuditTarget) -> EvidenceSnapshot {
+    fn skipped<T>() -> CollectorOutcome<T> {
+        CollectorOutcome::Skipped {
+            reason: CANCELLED_REASON.to_owned(),
+        }
+    }
+    EvidenceSnapshot {
+        target: target.clone(),
+        captured_at_unix_secs: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs()),
+        http: skipped(),
+        tls: skipped(),
+        browser: skipped(),
+        lighthouse: skipped(),
+        axe: skipped(),
+        external_links: skipped(),
+        user_agent_comparisons: skipped(),
+    }
+}
+
+async fn run_bounded_adapter<T, F, Fut>(
+    deadline: Instant,
+    cancel: &CancellationSignal,
+    f: F,
+) -> CollectorOutcome<T>
 where
     F: FnOnce(Duration) -> Fut,
     Fut: std::future::Future<Output = CollectorOutcome<T>>,
 {
     let Some(rem) = remaining_until(deadline) else {
         return CollectorOutcome::Skipped {
-            reason: "shared audit_timeout budget exhausted".to_owned(),
+            reason: DEADLINE_REASON.to_owned(),
         };
     };
-    timeout_at(deadline, f(rem))
+    bounded(deadline, cancel, f(rem))
         .await
-        .unwrap_or_else(|_| CollectorOutcome::Skipped {
-            reason: "shared audit_timeout budget exhausted".to_owned(),
+        .unwrap_or_else(|why| CollectorOutcome::Skipped {
+            reason: why.reason().to_owned(),
         })
 }
 
@@ -617,6 +761,7 @@ async fn collect_check_external_links(
     req: &CheckExecutionRequest,
     snapshot: &EvidenceSnapshot,
     deadline: Instant,
+    cancel: &CancellationSignal,
 ) -> CollectorOutcome<crate::domain::ExternalLinksEvidence> {
     if !req.check_external {
         return CollectorOutcome::Skipped {
@@ -639,7 +784,7 @@ async fn collect_check_external_links(
     }
     let Some(rem) = remaining_until(deadline) else {
         return CollectorOutcome::Skipped {
-            reason: "shared audit_timeout budget exhausted".to_owned(),
+            reason: DEADLINE_REASON.to_owned(),
         };
     };
     let obs = analysis::document::DocumentObservations::from_html(&data.body_text);
@@ -655,8 +800,9 @@ async fn collect_check_external_links(
         .ok()
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_default();
-    timeout_at(
+    bounded(
         deadline,
+        cancel,
         collection::external_links::ExternalLinkCollector::default().check_links_with_policy(
             &origin_host,
             hrefs,
@@ -665,8 +811,8 @@ async fn collect_check_external_links(
         ),
     )
     .await
-    .unwrap_or_else(|_| CollectorOutcome::Skipped {
-        reason: "shared audit_timeout budget exhausted".to_owned(),
+    .unwrap_or_else(|why| CollectorOutcome::Skipped {
+        reason: why.reason().to_owned(),
     })
 }
 
@@ -675,6 +821,7 @@ async fn apply_check_vnu_and_testssl(
     snapshot: &EvidenceSnapshot,
     plan: Option<&InstrumentPlan>,
     deadline: Instant,
+    cancel: &CancellationSignal,
     report: &mut AuditReport,
 ) {
     let Some(plan) = plan else {
@@ -684,8 +831,9 @@ async fn apply_check_vnu_and_testssl(
         && let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
             &snapshot.http
         && let Some(rem) = remaining_until(deadline)
-        && let Ok(vnu_outcome) = timeout_at(
+        && let Ok(vnu_outcome) = bounded(
             deadline,
+            cancel,
             crate::adapters::vnu::run_vnu_on_html(&data.body_text, rem),
         )
         .await
@@ -703,8 +851,9 @@ async fn apply_check_vnu_and_testssl(
     if plan.is_selected(DiagnosticInstrument::Testssl)
         && let Ok(parsed_url) = url::Url::parse(req.target.as_str())
         && let Some(rem) = remaining_until(deadline)
-        && let Ok(testssl_outcome) = timeout_at(
+        && let Ok(testssl_outcome) = bounded(
             deadline,
+            cancel,
             crate::adapters::testssl::run_testssl_on_target(&parsed_url, rem),
         )
         .await

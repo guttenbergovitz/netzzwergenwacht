@@ -366,6 +366,12 @@ pub struct CrawlCoverage {
     /// limit and a page bound call for different follow-ups.
     #[serde(default)]
     pub deadline_reached: bool,
+    /// Whether acquisition stopped because the caller requested cancellation.
+    ///
+    /// Kept apart from `deadline_reached` so a report never blames the clock for an operator's
+    /// decision, or the reverse.
+    #[serde(default)]
+    pub cancelled_by_request: bool,
     /// Subresource accounting for this crawl, kept separate because a page-level bound and a
     /// resource-level bound are different limitations.
     #[serde(default)]
@@ -462,6 +468,7 @@ pub struct CrawlRequest<'a> {
     prior_cache: &'a PriorPageCache,
     checkpoint: Option<(&'a crate::evidence_store::EvidenceStore, Option<&'a str>)>,
     observer: CrawlObserver<'a>,
+    cancel: crate::cancellation::CancellationSignal,
 }
 
 impl<'a> CrawlRequest<'a> {
@@ -483,6 +490,7 @@ impl<'a> CrawlRequest<'a> {
             prior_cache: &NO_PRIOR_CACHE,
             checkpoint: None,
             observer: &ignore_progress,
+            cancel: crate::cancellation::CancellationSignal::never(),
         }
     }
 
@@ -523,6 +531,17 @@ impl<'a> CrawlRequest<'a> {
     #[must_use]
     pub fn with_observer(mut self, observer: CrawlObserver<'a>) -> Self {
         self.observer = observer;
+        self
+    }
+
+    /// Stops the crawl early when `cancel` fires.
+    ///
+    /// In-flight acquisitions are aborted, nothing further is scheduled, and the summary keeps
+    /// what was collected with `coverage.cancelled_by_request` set and `coverage.complete`
+    /// cleared. The checkpoint is still saved so a later crawl can resume.
+    #[must_use]
+    pub fn with_cancellation(mut self, cancel: crate::cancellation::CancellationSignal) -> Self {
+        self.cancel = cancel;
         self
     }
 }

@@ -50,6 +50,7 @@ struct CrawlRun<'a> {
     known_validators: &'a super::KnownValidators,
     prior_cache: &'a super::PriorPageCache,
     observer: super::CrawlObserver<'a>,
+    cancel: crate::cancellation::CancellationSignal,
     store: Option<&'a crate::evidence_store::EvidenceStore>,
     run_id: Option<&'a str>,
     started: Instant,
@@ -91,6 +92,8 @@ struct CrawlRun<'a> {
     seen_final_urls: HashSet<String>,
     budget_exhausted: bool,
     deadline_reached: bool,
+    /// Set when the caller's cancellation signal fired; stops scheduling like a deadline does.
+    cancelled_by_request: bool,
     aborted_in_flight: Vec<super::frontier::FrontierEntry>,
 }
 
@@ -129,6 +132,7 @@ impl<'a> CrawlRun<'a> {
             prior_cache,
             checkpoint,
             observer,
+            cancel,
         } = request;
         let (store, run_id) = match checkpoint {
             Some((evidence_store, run_id)) => (Some(evidence_store), run_id),
@@ -146,6 +150,7 @@ impl<'a> CrawlRun<'a> {
             known_validators,
             prior_cache,
             observer,
+            cancel,
             store,
             run_id,
             started,
@@ -185,6 +190,7 @@ impl<'a> CrawlRun<'a> {
             seen_final_urls: HashSet::new(),
             budget_exhausted: false,
             deadline_reached: false,
+            cancelled_by_request: false,
             aborted_in_flight: Vec::new(),
         }
     }
@@ -253,19 +259,24 @@ impl<'a> CrawlRun<'a> {
     async fn prepare(&mut self) {
         // The exclusion file is consulted once per crawl, before any page is fetched. A failure to
         // retrieve it is recorded rather than assumed to mean "everything is allowed".
-        let (robots_outcome, robots_rules, robots_evidence) = match tokio::time::timeout_at(
-            self.crawl_deadline,
-            robots::fetch_robots_with_evidence(&self.seed, &self.exec_budget, self.policy),
-        )
-        .await
-        {
-            Ok(res) => res,
-            Err(_) => (
+        let cancel = self.cancel.clone();
+        let fetched = tokio::select! {
+            res = tokio::time::timeout_at(
+                self.crawl_deadline,
+                robots::fetch_robots_with_evidence(&self.seed, &self.exec_budget, self.policy),
+            ) => res.ok(),
+            () = cancel.cancelled() => {
+                self.cancelled_by_request = true;
+                None
+            }
+        };
+        let (robots_outcome, robots_rules, robots_evidence) = fetched.unwrap_or_else(|| {
+            (
                 super::robots::RobotsOutcome::Unavailable,
                 super::robots::RobotsRules::parse(""),
                 super::robots::RobotsEvidence::default(),
-            ),
-        };
+            )
+        });
         self.robots_outcome = robots_outcome;
         self.robots_rules = Arc::new(robots_rules);
         self.robots_evidence = robots_evidence;
@@ -278,19 +289,30 @@ impl<'a> CrawlRun<'a> {
             depth: 0,
             source: DiscoverySource::Seed,
         });
-        if self.crawl_budget.max_depth > 0
+        let sitemap = if self.crawl_budget.max_depth > 0
             && self.crawl_budget.max_pages > 1
-            && let Ok((seeded_urls, evidences)) = tokio::time::timeout_at(
-                self.crawl_deadline,
-                super::seed_sitemap_urls_and_evidence_with_robots(
-                    &self.seed,
-                    self.robots_rules.sitemaps(),
-                    self.exec_budget,
-                    self.policy,
-                ),
-            )
-            .await
+            && !self.cancelled_by_request
         {
+            let cancel = self.cancel.clone();
+            tokio::select! {
+                res = tokio::time::timeout_at(
+                    self.crawl_deadline,
+                    super::seed_sitemap_urls_and_evidence_with_robots(
+                        &self.seed,
+                        self.robots_rules.sitemaps(),
+                        self.exec_budget,
+                        self.policy,
+                    ),
+                ) => res.ok(),
+                () = cancel.cancelled() => {
+                    self.cancelled_by_request = true;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some((seeded_urls, evidences)) = sitemap {
             self.sitemap_evidences = evidences;
             for url in seeded_urls {
                 self.sitemap_urls.insert(url.as_str().to_owned());
@@ -332,8 +354,14 @@ impl<'a> CrawlRun<'a> {
             self.deadline_reached = true;
             return false;
         }
-        tokio::time::sleep((until - now).min(remaining)).await;
-        true
+        let cancel = self.cancel.clone();
+        tokio::select! {
+            () = tokio::time::sleep((until - now).min(remaining)) => true,
+            () = cancel.cancelled() => {
+                self.cancelled_by_request = true;
+                false
+            }
+        }
     }
 
     /// Starts one acquisition for `entry` and tracks it as in flight.
@@ -396,6 +424,7 @@ impl<'a> CrawlRun<'a> {
     async fn fill_workers(&mut self) {
         // Fill the worker pool while budget, backpressure, and origin capacity allow.
         while !self.deadline_reached
+            && !self.cancelled_by_request
             && self.in_flight.len() < self.effective_limit
             && self.fetched < self.crawl_budget.max_pages
         {
@@ -439,7 +468,15 @@ impl<'a> CrawlRun<'a> {
             let remaining = if self.fetched > 0
                 && let Some(delay) = self.robots_rules.crawl_delay()
             {
-                tokio::time::sleep(delay.min(remaining)).await;
+                let cancel = self.cancel.clone();
+                tokio::select! {
+                    () = tokio::time::sleep(delay.min(remaining)) => {}
+                    () = cancel.cancelled() => {
+                        self.cancelled_by_request = true;
+                        self.pending.push(entry);
+                        break;
+                    }
+                }
                 let left = self.remaining_budget();
                 if left.is_zero() {
                     self.deadline_reached = true;
@@ -481,18 +518,30 @@ impl<'a> CrawlRun<'a> {
             if self.started.elapsed() >= self.crawl_budget.max_duration {
                 self.deadline_reached = true;
             }
+            if self.cancel.is_cancelled() {
+                self.cancelled_by_request = true;
+            }
             self.fill_workers().await;
             if self.in_flight.is_empty() {
                 break;
             }
-            if self.deadline_reached {
+            if self.deadline_reached || self.cancelled_by_request {
                 self.abort_in_flight().await;
                 break;
             }
-            let Ok(next) =
-                tokio::time::timeout_at(self.crawl_deadline, self.in_flight.join_next_with_id())
-                    .await
-            else {
+            let cancel = self.cancel.clone();
+            let next = tokio::select! {
+                next = tokio::time::timeout_at(
+                    self.crawl_deadline,
+                    self.in_flight.join_next_with_id(),
+                ) => next,
+                () = cancel.cancelled() => {
+                    self.cancelled_by_request = true;
+                    self.abort_in_flight().await;
+                    break;
+                }
+            };
+            let Ok(next) = next else {
                 self.deadline_reached = true;
                 self.abort_in_flight().await;
                 break;
@@ -859,7 +908,10 @@ impl<'a> CrawlRun<'a> {
             .sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
         self.page_reports
             .sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
-        let complete = !self.budget_exhausted && !self.deadline_reached && self.cancelled == 0;
+        let complete = !self.budget_exhausted
+            && !self.deadline_reached
+            && !self.cancelled_by_request
+            && self.cancelled == 0;
 
         let (resource_observations, resource_coverage) = self.acquire_shared_resources().await;
         let coverage = self.coverage(complete, resource_coverage);
@@ -919,7 +971,10 @@ impl<'a> CrawlRun<'a> {
             .max_duration
             .saturating_sub(self.started.elapsed());
         let (mut resource_observations, resource_cancelled, resource_unscheduled, css_dep_edges) =
-            if remaining_for_resources.is_zero() || queued_resources.is_empty() {
+            if remaining_for_resources.is_zero()
+                || queued_resources.is_empty()
+                || self.cancelled_by_request
+            {
                 (Vec::new(), 0, queued_resources.len(), Vec::new())
             } else {
                 acquire_resources(
@@ -1035,6 +1090,7 @@ impl<'a> CrawlRun<'a> {
             max_depth: self.crawl_budget.max_depth,
             complete,
             deadline_reached: self.deadline_reached,
+            cancelled_by_request: self.cancelled_by_request,
             resources: resource_coverage,
         }
     }
@@ -1061,17 +1117,21 @@ impl<'a> CrawlRun<'a> {
         };
         // The probes must not outlive the audit: past the hard deadline they are reported as
         // not collected, and the site rules that need them mark themselves unavailable.
-        let origin_probes = tokio::time::timeout_at(
-            self.hard_deadline,
-            crate::collection::ProbeCollector::default().collect_origin_probes(
-                &self.seed,
-                self.policy,
-                &probe_budget,
-                &[],
-            ),
-        )
-        .await
-        .ok();
+        let origin_probes = if self.cancelled_by_request {
+            None
+        } else {
+            tokio::time::timeout_at(
+                self.hard_deadline,
+                crate::collection::ProbeCollector::default().collect_origin_probes(
+                    &self.seed,
+                    self.policy,
+                    &probe_budget,
+                    &[],
+                ),
+            )
+            .await
+            .ok()
+        };
 
         let graph = ApplicationGraph::from_pages(&self.graph_inputs, complete);
         let mut graph_results = crate::analysis::graph::analyse_with_site_evidence(

@@ -627,6 +627,7 @@ mod tests {
                 max_depth: 2,
                 complete: true,
                 deadline_reached: false,
+                cancelled_by_request: false,
                 resources: crate::discovery::ResourceCoverage::default(),
             },
             budget_exhausted: false,

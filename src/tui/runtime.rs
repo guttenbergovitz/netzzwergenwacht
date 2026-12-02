@@ -1010,21 +1010,25 @@ async fn run_deterministic_check(
     .into_iter()
     .filter_map(|(enabled, instrument)| enabled.then_some(instrument))
     .collect();
-    let crate::orchestration::CheckExecution { snapshot, report } =
-        crate::orchestration::execute_check_observed(
-            &crate::orchestration::CheckExecutionRequest {
-                target: target.clone(),
-                budget,
-                policy,
-                caa_doh_endpoint: None,
-                requested_instruments,
-                auto_instruments: false,
-                check_external: false,
-            },
-            sink,
-        )
-        .await;
-    if *cancel.borrow() {
+    let crate::orchestration::CheckExecution {
+        snapshot,
+        report,
+        cancelled,
+    } = crate::orchestration::execute_check_observed(
+        &crate::orchestration::CheckExecutionRequest {
+            target: target.clone(),
+            budget,
+            policy,
+            caa_doh_endpoint: None,
+            requested_instruments,
+            auto_instruments: false,
+            check_external: false,
+        },
+        sink,
+        &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
+    )
+    .await;
+    if cancelled {
         return Err(TuiError::Cancelled { stage: "analysis" });
     }
     let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);

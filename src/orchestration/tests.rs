@@ -533,7 +533,7 @@ async fn observed_check_reports_collectors_and_analysis_through_events() {
         auto_instruments: false,
         check_external: false,
     };
-    let execution = execute_check_observed(&req, &sink).await;
+    let execution = execute_check_observed(&req, &sink, &CancellationSignal::never()).await;
     drop(sink);
     let mut payloads = Vec::new();
     while let Some(event) = rx.recv().await {
@@ -682,4 +682,137 @@ fn run_deadline_leaves_the_finalisation_headroom_outside_the_work_budget() {
         assert!(deadline.absolute() >= before + total);
         assert!(deadline.absolute() <= after + total);
     }
+}
+
+/// Accepts connections and never answers, so a run against it can only end by deadline or
+/// cancellation.
+async fn silent_server() -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+    addr
+}
+
+fn cancel_after(delay: Duration) -> CancellationSignal {
+    let (handle, signal) = CancellationSignal::channel();
+    tokio::spawn(async move {
+        tokio::time::sleep(delay).await;
+        handle.cancel();
+    });
+    signal
+}
+
+#[tokio::test]
+async fn cancelling_a_check_stops_it_promptly_and_marks_the_evidence_skipped() {
+    let addr = silent_server().await;
+    let req = CheckExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(30),
+            http_timeout: Duration::from_secs(30),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        caa_doh_endpoint: None,
+        requested_instruments: std::collections::BTreeSet::new(),
+        auto_instruments: false,
+        check_external: false,
+    };
+    let started = std::time::Instant::now();
+    let execution = execute_check_observed(
+        &req,
+        &crate::events::DiagnosticEventSink::noop(),
+        &cancel_after(Duration::from_millis(100)),
+    )
+    .await;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancellation took {:?}",
+        started.elapsed()
+    );
+    assert!(execution.cancelled);
+    assert!(
+        matches!(
+            &execution.snapshot.http,
+            CollectorOutcome::Skipped { reason } if reason == CANCELLED_REASON
+        ),
+        "an unfinished collector is recorded as skipped by cancellation, not as passed"
+    );
+}
+
+#[tokio::test]
+async fn an_uncancelled_check_reports_that_it_was_not_cancelled() {
+    let req = CheckExecutionRequest {
+        target: AuditTarget::parse("http://127.0.0.1:9/", TargetPolicy::AllowPrivate).unwrap(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(2),
+            http_timeout: Duration::from_secs(1),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        caa_doh_endpoint: None,
+        requested_instruments: std::collections::BTreeSet::new(),
+        auto_instruments: false,
+        check_external: false,
+    };
+    let execution = execute_check_observed(
+        &req,
+        &crate::events::DiagnosticEventSink::noop(),
+        &CancellationSignal::never(),
+    )
+    .await;
+    assert!(!execution.cancelled);
+}
+
+#[tokio::test]
+async fn cancelling_a_scan_keeps_partial_coverage_and_says_why() {
+    let addr = silent_server().await;
+    let req = ScanExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap(),
+        crawl_budget: CrawlBudget {
+            max_pages: 5,
+            max_depth: 1,
+            max_duration: Duration::from_secs(30),
+        },
+        exec_budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(30),
+            http_timeout: Duration::from_secs(30),
+            ..ExecutionBudget::default()
+        },
+        policy: TargetPolicy::AllowPrivate,
+        strategy: CrawlStrategy::Http,
+        rule_selection: RuleSelection::default(),
+        use_cache: false,
+        auto_instruments: false,
+        browser_sample: 0,
+        check_external: false,
+        evidence_dir: std::env::temp_dir().join("nzw-orch-cancel-test"),
+    };
+    let started = std::time::Instant::now();
+    let result =
+        execute_scan_observed(&req, &|_| {}, &cancel_after(Duration::from_millis(150))).await;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "cancellation took {:?}",
+        started.elapsed()
+    );
+    assert!(result.cancelled);
+    assert!(result.summary.coverage.cancelled_by_request);
+    assert!(!result.summary.coverage.deadline_reached);
+    assert!(!result.summary.coverage.complete);
+    assert!(
+        result
+            .quality_assessment
+            .limitations
+            .iter()
+            .any(|limitation| limitation.contains("cancelled by request")),
+        "the assessment states that the scan was cancelled"
+    );
 }

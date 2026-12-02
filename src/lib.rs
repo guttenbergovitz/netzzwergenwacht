@@ -16,6 +16,7 @@
 pub mod adapters;
 pub mod analysis;
 pub mod brigade;
+pub mod cancellation;
 pub mod collection;
 pub mod config;
 pub mod credentials;

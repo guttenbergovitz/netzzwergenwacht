@@ -19,6 +19,7 @@ pub(super) async fn scan_with_progress(
     request: &crate::orchestration::ScanExecutionRequest,
     target_str: &str,
     sink: &DiagnosticEventSink,
+    cancel: &crate::cancellation::CancellationSignal,
 ) -> crate::orchestration::ScanExecutionResult {
     let max_pages = request.crawl_budget.max_pages;
     let observer = |event: crate::discovery::CrawlProgressEvent| match event {
@@ -68,7 +69,28 @@ pub(super) async fn scan_with_progress(
             );
         }
     };
-    crate::orchestration::execute_scan_observed(request, &observer).await
+    crate::orchestration::execute_scan_observed(request, &observer, cancel).await
+}
+
+/// Reports every page the crawl discovered, with the status it ended in.
+fn emit_crawled_pages(
+    target_str: &str,
+    crawl: &crate::discovery::CrawlSummary,
+    sink: &DiagnosticEventSink,
+) {
+    for page in &crawl.pages {
+        sink.emit(
+            EventContext::new()
+                .with_target(target_str)
+                .with_page(page.url.as_str()),
+            DiagnosticEventPayload::TargetDiscovered {
+                url: page.url.as_str().to_owned(),
+                source: String::from("crawl"),
+                depth: page.depth,
+                status: status_label(page.status).to_owned(),
+            },
+        );
+    }
 }
 
 /// Reports that the crawl finished, with the limitations it actually reached.
@@ -233,24 +255,23 @@ pub(super) async fn run_reconnaissance_crawl(
         check_external: false,
         evidence_dir: evidence_dir.clone(),
     };
-    let scan = Box::pin(scan_with_progress(&scan_request, &target_str, sink)).await;
+    let signal = crate::cancellation::CancellationSignal::from_receiver(cancel.clone());
+    let scan = Box::pin(scan_with_progress(
+        &scan_request,
+        &target_str,
+        sink,
+        &signal,
+    ))
+    .await;
+    if scan.cancelled {
+        // The crawl checkpoint was saved by the engine, so a later crawl can resume. The
+        // partial summary is not recorded as a finished run.
+        return Err(TuiError::Cancelled { stage: "crawl" });
+    }
     let audit_deadline = scan.audit_deadline;
     let crawl = scan.summary;
 
-    for page in &crawl.pages {
-        sink.emit(
-            EventContext::new()
-                .with_target(&target_str)
-                .with_page(page.url.as_str()),
-            DiagnosticEventPayload::TargetDiscovered {
-                url: page.url.as_str().to_owned(),
-                source: String::from("crawl"),
-                depth: page.depth,
-                status: status_label(page.status).to_owned(),
-            },
-        );
-    }
-
+    emit_crawled_pages(&target_str, &crawl, sink);
     emit_crawl_completion(&target_str, &crawl, sink);
 
     let store_path = evidence_dir.join("evidence.db");

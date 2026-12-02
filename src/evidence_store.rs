@@ -348,6 +348,7 @@ fn audit_report_to_summary(
             max_depth: 0,
             complete: analysed_urls == 1,
             deadline_reached: false,
+            cancelled_by_request: false,
             resources: ResourceCoverage::default(),
         },
         resources: Vec::new(),
