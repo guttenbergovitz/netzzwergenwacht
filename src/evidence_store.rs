@@ -58,6 +58,7 @@ pub use self::records::StoredPage;
 pub use self::records::StoredResourceCoverage;
 pub use self::records::StoredRun;
 pub use self::records::StoredSystemicIssue;
+pub use self::records::StoredTrendBasis;
 pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
 

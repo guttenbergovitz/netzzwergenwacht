@@ -1802,3 +1802,50 @@ async fn a_write_cancelled_at_any_point_leaves_the_whole_run_or_none_of_it() {
         .expect("a cancelled run can be recorded again");
     assert_eq!(held(&reopened, retry).await, whole);
 }
+
+#[tokio::test]
+async fn the_trend_basis_counts_findings_by_severity_and_keeps_the_stored_verdicts_apart() {
+    let store = EvidenceStore::open(&store_path("trend-basis"))
+        .await
+        .expect("open");
+    let mut crawl = summary();
+    let template = crawl.page_diagnostics[0].clone();
+    crawl.page_diagnostics = (0..5)
+        .map(|index| PageDiagnostics {
+            url: format!("https://example.org/p{index}"),
+            ..template.clone()
+        })
+        .collect();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-trend",
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+
+    let basis = store
+        .trend_basis("run-trend")
+        .await
+        .expect("read")
+        .expect("the run exists");
+    assert_eq!(basis.findings.total(), 5);
+    assert_eq!(
+        basis.findings.of(Severity::High),
+        5,
+        "the fixture's finding is High"
+    );
+    assert_eq!(
+        (basis.max_pages, basis.max_depth),
+        (crawl.coverage.max_pages, crawl.coverage.max_depth)
+    );
+    assert_eq!(
+        basis.verdicts, None,
+        "a run recorded without verdicts has none, not an empty list"
+    );
+    assert_eq!(basis.discovered, crawl.coverage.discovered_urls);
+    assert!(store.trend_basis("absent").await.expect("read").is_none());
+}
