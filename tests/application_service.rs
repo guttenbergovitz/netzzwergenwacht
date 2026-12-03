@@ -620,3 +620,33 @@ async fn a_waived_finding_is_marked_with_its_reason_and_the_rest_are_not() {
         "the marked findings are the ones the count says were waived"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_subresources_a_scan_found_are_read_back_with_what_was_observed() {
+    use nzw_contracts::workbench::ResourceKindView;
+
+    let address = spawn_site().await;
+    let workbench = service("resources");
+    let run = record(&workbench, scan(address)).await;
+
+    let read = workbench.resources(&run, 1_000).await.expect("resources");
+    assert!(!read.truncated);
+    let logo = read
+        .resources
+        .iter()
+        .find(|resource| resource.url.ends_with("/logo.png"))
+        .expect("the page's image was found");
+    assert_eq!(logo.kind, ResourceKindView::Image);
+    assert_eq!(
+        logo.http_status,
+        Some(404),
+        "what the server answered, not a guess"
+    );
+
+    let cut = workbench.resources(&run, 0).await.expect("cut");
+    assert_eq!(cut.resources.len(), 0);
+    assert!(
+        cut.truncated,
+        "a limit of zero leaves the resource out and says so"
+    );
+}

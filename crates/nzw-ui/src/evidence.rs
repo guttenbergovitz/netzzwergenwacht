@@ -18,6 +18,7 @@ use crate::components::{Panel, SelectList};
 use crate::findings::{FindingsData, FindingsState, finding_id, pages_per_rule};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
+use crate::resources::ResourcesPanel;
 
 /// The words for an evidence source, as the engine names it. A source this build does not know is
 /// shown under its own name rather than under a guess.
@@ -295,6 +296,7 @@ fn domains_level(data: &FindingsData, nav: Nav<impl FnMut(Path) + Copy + 'static
             )}
         }
         {retention(&data.findings)}
+        ResourcesPanel { resources: data.resources.clone(), truncated: data.resources_truncated }
     }
 }
 
@@ -653,6 +655,8 @@ mod tests {
             truncated: false,
             waived_findings: None,
             waivers_recorded: true,
+            resources: Vec::new(),
+            resources_truncated: false,
         }
     }
 
@@ -729,6 +733,10 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("aria-current=\"page\""), "{html}");
+        assert!(
+            html.contains("The run recorded no subresources."),
+            "the resources are part of the first level: {html}"
+        );
     }
 
     #[test]

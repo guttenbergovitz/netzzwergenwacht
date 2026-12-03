@@ -19,6 +19,7 @@ use nzw_contracts::workbench::{
     ToolView,
 };
 use nzw_ui::findings::EXPLORER_LIMIT;
+use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
     AuditProgress, ComparisonState, FindingsData, FindingsState, HistoryModel, HistoryState,
     OpenedState, OverviewState, Shell, ToolsState,
@@ -111,6 +112,9 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
         return Ok(None);
     };
     let read = workbench.all_findings(&latest.run, EXPLORER_LIMIT).await?;
+    let resources = workbench
+        .resources(&latest.run, RESOURCE_READ_LIMIT)
+        .await?;
     let detail = workbench.run(&latest.run).await?;
     let waived_findings = detail
         .as_ref()
@@ -122,6 +126,8 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
         run: latest.run,
         truncated: read.truncated,
         waivers_recorded: read.waivers_recorded,
+        resources: resources.resources,
+        resources_truncated: resources.truncated,
         findings: read.findings,
         waived_findings,
     }))

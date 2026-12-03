@@ -1600,3 +1600,45 @@ fn every_schema_version_has_exactly_one_migration() {
         "SCHEMA_VERSION and the migration list must move together"
     );
 }
+
+#[tokio::test]
+async fn resources_up_to_reads_every_window_and_says_when_it_cut_the_run() {
+    let store = EvidenceStore::open(&store_path("resources-up-to"))
+        .await
+        .expect("open");
+    let mut crawl = summary();
+    crawl.resources = (0..25)
+        .map(|index| {
+            observation(
+                &format!("https://example.org/a{index:02}.js"),
+                ResourceKind::Script,
+                Some(10),
+            )
+        })
+        .collect();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-resources",
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+
+    let (all, cut) = store
+        .resources_up_to_in_windows("run-resources", 100, 10)
+        .await
+        .expect("all");
+    assert_eq!((all.len(), cut), (25, false));
+    let mut urls: Vec<_> = all.iter().map(|r| r.url.clone()).collect();
+    urls.dedup();
+    assert_eq!(urls.len(), 25, "no resource twice and none skipped");
+
+    let (some, cut) = store
+        .resources_up_to_in_windows("run-resources", 12, 10)
+        .await
+        .expect("some");
+    assert_eq!((some.len(), cut), (12, true));
+}
