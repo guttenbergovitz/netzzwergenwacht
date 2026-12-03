@@ -665,6 +665,8 @@ mod tests {
             waived_findings: None,
             waivers_recorded: true,
             is_latest: true,
+            verdicts: None,
+            coverage: None,
             resources: Vec::new(),
             resources_truncated: false,
         }

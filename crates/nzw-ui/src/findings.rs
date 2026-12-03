@@ -70,6 +70,11 @@ pub struct FindingsData {
     /// Whether the run recorded which findings the waivers suppressed. When it did not, a
     /// finding without a waiver is not known to be unwaived.
     pub waivers_recorded: bool,
+    /// The verdicts the run was recorded with. `None` when it was recorded without them; they
+    /// are never computed afterwards.
+    pub verdicts: Option<nzw_contracts::workbench::VerdictsView>,
+    /// How much of the application the run covered, when the run could be read.
+    pub coverage: Option<nzw_contracts::workbench::CoverageView>,
     /// Whether this is the latest recorded run. The screens say so when it is not, so an older
     /// run is never mistaken for the current state of the product.
     pub is_latest: bool,
@@ -685,6 +690,8 @@ mod tests {
             waived_findings: None,
             waivers_recorded: true,
             is_latest: true,
+            verdicts: None,
+            coverage: None,
             resources: Vec::new(),
             resources_truncated: false,
         }))
@@ -842,6 +849,8 @@ mod tests {
             waived_findings: Some(3),
             waivers_recorded: false,
             is_latest: true,
+            verdicts: None,
+            coverage: None,
             resources: Vec::new(),
             resources_truncated: false,
         };
@@ -888,6 +897,8 @@ mod tests {
             waived_findings: Some(1),
             waivers_recorded: true,
             is_latest: true,
+            verdicts: None,
+            coverage: None,
             resources: Vec::new(),
             resources_truncated: false,
         }));
@@ -930,6 +941,8 @@ mod tests {
             waived_findings: None,
             waivers_recorded: true,
             is_latest: true,
+            verdicts: None,
+            coverage: None,
             resources: Vec::new(),
             resources_truncated: false,
         };
