@@ -176,13 +176,14 @@ pub(super) async fn enrich_tls_evidence(
         data.dns_elapsed_ms = dns_elapsed_ms;
         if let Some(addr) = pinned_addr {
             let probe_timeout = http_timeout.min(std::time::Duration::from_secs(2));
-            if let Some((proto, cipher)) =
+            if let Some(seen) =
                 probe_tls_handshake(addr, strip_ipv6_brackets(target.host()), probe_timeout).await
             {
-                data.protocol_version = Some(proto);
-                data.negotiated_cipher = Some(cipher);
+                data.protocol_version = Some(seen.protocol_version.clone());
+                data.negotiated_cipher = Some(seen.cipher_suite.clone());
+                // One record was observed. No handshake of the probe's own completed.
                 data.handshake_completed = false;
-                data.probe_provenance = Some("independent_tcp_server_hello_probe".to_owned());
+                data.probe_provenance = Some(seen.provenance().to_owned());
             }
         }
     }
@@ -335,16 +336,66 @@ pub(super) fn build_client_hello(sni_host: &str) -> Vec<u8> {
     record
 }
 
+/// The `random` that marks a `ServerHello` as a `HelloRetryRequest` (RFC 8446, 4.1.3): the
+/// SHA-256 of the ASCII string `HelloRetryRequest`.
+pub(super) const HELLO_RETRY_REQUEST_RANDOM: [u8; 32] = [
+    0xCF, 0x21, 0xAD, 0x74, 0xE5, 0x9A, 0x61, 0x11, 0xBE, 0x1D, 0x8C, 0x02, 0x1E, 0x65, 0xB8, 0x91,
+    0xC2, 0xA2, 0x11, 0x16, 0x7A, 0xBB, 0x8C, 0x5E, 0x07, 0x9E, 0x09, 0xE2, 0xC8, 0xA8, 0x33, 0x9C,
+];
+
+/// What a server's first handshake record said about the connection.
+///
+/// It is an observation of one record, not of a completed handshake. The probe sends no key
+/// share, so a TLS 1.3 server answers with a `HelloRetryRequest`, which names the version and the
+/// cipher suite the server selected and ends there. No certificate, key exchange or `Finished`
+/// message was seen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerHelloObservation {
+    /// The protocol version the server selected, such as `TLSv1.3`.
+    pub protocol_version: String,
+    /// The cipher suite the server selected, by name, or by number when it is not a known one.
+    pub cipher_suite: String,
+    /// Whether the record was a `HelloRetryRequest` and not a `ServerHello`.
+    pub hello_retry_request: bool,
+}
+
+impl ServerHelloObservation {
+    /// Where the observation came from, as recorded in `TlsEvidence::probe_provenance`.
+    #[must_use]
+    pub const fn provenance(&self) -> &'static str {
+        if self.hello_retry_request {
+            "independent_tcp_hello_retry_request_probe"
+        } else {
+            "independent_tcp_server_hello_probe"
+        }
+    }
+}
+
 /// Parses a TLS `ServerHello` record into `(protocol_version, cipher_suite_name)`.
 #[must_use]
 pub fn parse_server_hello(record: &[u8]) -> Option<(String, String)> {
+    parse_server_hello_observation(record).map(|o| (o.protocol_version, o.cipher_suite))
+}
+
+/// Parses the first handshake record of a server into what it selected, and whether it was a
+/// `HelloRetryRequest`. Anything that is not a complete, well-formed `ServerHello` record, an
+/// alert for example, gives `None`.
+#[must_use]
+pub fn parse_server_hello_observation(record: &[u8]) -> Option<ServerHelloObservation> {
     if record.len() < 44 || record[0] != 0x16 || record[5] != 0x02 {
+        return None;
+    }
+    let record_len = usize::from(u16::from_be_bytes([record[3], record[4]]));
+    if record.len() < 5 + record_len {
+        // The record was cut, so what follows the header cannot be trusted.
         return None;
     }
     // Skip record header (5) + handshake header (4) = 9
     let mut pos = 9usize;
     let legacy_version = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
-    pos += 2 + 32; // legacy_version + random
+    pos += 2;
+    let hello_retry_request = record.get(pos..pos + 32)? == HELLO_RETRY_REQUEST_RANDOM;
+    pos += 32;
     let sid_len = usize::from(*record.get(pos)?);
     pos += 1 + sid_len;
     let cipher_id = u16::from_be_bytes([*record.get(pos)?, *record.get(pos + 1)?]);
@@ -366,14 +417,18 @@ pub fn parse_server_hello(record: &[u8]) -> Option<(String, String)> {
         }
     }
 
-    let proto = match negotiated_version {
+    let protocol_version = match negotiated_version {
         0x0304 => "TLSv1.3".to_owned(),
         0x0303 => "TLSv1.2".to_owned(),
         0x0302 => "TLSv1.1".to_owned(),
         0x0301 => "TLSv1.0".to_owned(),
         other => format!("0x{other:04x}"),
     };
-    Some((proto, cipher_suite_name(cipher_id)))
+    Some(ServerHelloObservation {
+        protocol_version,
+        cipher_suite: cipher_suite_name(cipher_id),
+        hello_retry_request,
+    })
 }
 
 pub(super) fn cipher_suite_name(id: u16) -> String {
