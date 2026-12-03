@@ -121,3 +121,6 @@ yet connected to a screen.
 A findings explorer, an evidence explorer, a history view and comparison between runs, an
 investigation interface, crawl strategy, instrument and budget settings beyond pages and depth, and
 a managed installation of the diagnostic instruments. The roadmap is in `docs/roadmap.md` (Phase III).
+
+The demonstration script, the acceptance record and the known limitations of milestone 1 are in
+`docs/product/workbench-m1-acceptance.md`.
