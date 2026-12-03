@@ -12,5 +12,6 @@ pub mod finding;
 pub mod run_lifecycle;
 pub mod theme;
 pub mod time;
+pub mod trend;
 pub mod verdict;
 pub mod workbench;
