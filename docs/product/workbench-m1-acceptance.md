@@ -161,6 +161,14 @@ These are known and are not hidden by the interface.
 - The checks a specialist could not evaluate per rule. A comparison can only tell that a specialist
   had more checks unavailable, so a finding it cannot confirm is listed as unconfirmed.
 
+**Export**
+
+- The native save dialog and the saved files were not driven by automation. They are to be
+  checked by hand on macOS, Linux (with the xdg portal) and Windows, together with the HTML report
+  in a browser and printed.
+- An export holds at most 2,000 findings and says when the run has more. A comparison is not
+  exported.
+
 **Scope of the screens**
 
 - Findings and Evidence show the latest run unless one is chosen in History. A chosen run is

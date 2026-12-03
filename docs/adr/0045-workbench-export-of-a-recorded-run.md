@@ -20,9 +20,12 @@ The command line renders `text`, `json`, `markdown`, `html`, `sarif`, `junit` an
 
 6. The operator chooses the location in the platform's native save dialog, using `rfd`. The crate is already in the dependency tree at version 0.17.2 through `dioxus-desktop`, so a direct dependency of `nzw-desktop` adds no crate and no licence that `cargo deny` has not already passed. The application service returns the bytes and a suggested file name, which can be tested without a window. Only `nzw-desktop` opens the dialog and writes the file, and a cancelled dialog writes nothing and says so.
 
-## Not yet decided
+7. Three formats: CSV for a spreadsheet (findings only, one per row, the scope and any cut stated in columns because a spreadsheet reads every row as data), JSON for tools (the run in full, serialised from the contract types so the two cannot drift) and a self-contained HTML report for people (no script and no external resource, printable to PDF).
+8. An export holds the whole run or exactly what the Findings screen shows after its filters. One implementation of the filter, in `nzw-contracts`, serves both, and a filtered file names its filters.
 
-The formats (a spreadsheet-friendly one, a machine-readable one, a document for people), and whether a comparison is exported with the run.
+## Not decided
+
+Whether a comparison of two runs is exported, and the themes of ADR 0046, which a later change adds to the export on purpose.
 
 ## Consequences
 

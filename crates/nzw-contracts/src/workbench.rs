@@ -146,6 +146,23 @@ pub struct CoverageView {
     pub cancelled_by_request: Option<bool>,
 }
 
+impl CoverageView {
+    /// Why the crawl ended, as far as the record says.
+    #[must_use]
+    pub const fn stop_cause(&self) -> &'static str {
+        match (self.cancelled_by_request, self.deadline_reached) {
+            (Some(true), _) => "Stopped by a cancellation request.",
+            (_, Some(true)) => "Stopped by the time limit.",
+            (Some(false), Some(false)) if self.complete => "Ran to completion.",
+            (Some(false), Some(false)) if self.budget_exhausted => {
+                "Stopped by a page, depth or queue bound."
+            }
+            (Some(false), Some(false)) => "Ended with pages skipped or failed.",
+            _ => "Why the crawl stopped was not recorded for this run.",
+        }
+    }
+}
+
 /// One quality domain's verdict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DomainView {

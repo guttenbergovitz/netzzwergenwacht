@@ -9,12 +9,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
+use nzw_contracts::export::ExportRequest;
+pub use nzw_contracts::filter::{FindingFilter, WaiverFilter};
 use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
 use crate::code::CodeWindow;
 use crate::components::{Button, Panel, Select, SelectList, TextInput};
+use crate::export::{ExportControl, ExportState};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
 
@@ -33,7 +36,7 @@ pub const ORDER_POLICY: [&str; 6] = [
 
 /// The most findings the explorer asks the service for. A run with more is shown cut, and the
 /// screen says so.
-pub const EXPLORER_LIMIT: usize = 2_000;
+pub const EXPLORER_LIMIT: usize = nzw_contracts::export::EXPORT_FINDINGS;
 
 /// What the explorer has to show right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,74 +76,6 @@ pub struct FindingsData {
     pub resources: Vec<nzw_contracts::workbench::ResourceView>,
     /// Whether the run has more subresources than were read.
     pub resources_truncated: bool,
-}
-
-/// Whether waived findings are listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WaiverFilter {
-    /// Waived and unwaived findings.
-    #[default]
-    Any,
-    /// Only the findings an active waiver suppressed.
-    Waived,
-    /// Only the findings no waiver suppressed.
-    NotWaived,
-}
-
-impl WaiverFilter {
-    /// Every choice, in the order the filter lists them.
-    pub const ALL: [Self; 3] = [Self::Any, Self::Waived, Self::NotWaived];
-
-    /// The words for the choice.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Any => "Waived and not waived",
-            Self::Waived => "Waived only",
-            Self::NotWaived => "Not waived only",
-        }
-    }
-}
-
-/// Which findings are visible.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct FindingFilter {
-    /// Only this severity, when set.
-    pub severity: Option<Severity>,
-    /// Only this quality domain, when set.
-    pub domain: Option<QualityDomain>,
-    /// Only rules whose identifier contains this text, ignoring case.
-    pub rule: String,
-    /// Only pages whose URL contains this text, ignoring case.
-    pub url: String,
-    /// Whether waived findings are listed.
-    pub waiver: WaiverFilter,
-}
-
-fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
-    needle.is_empty() || haystack.to_lowercase().contains(&needle.to_lowercase())
-}
-
-impl FindingFilter {
-    /// Whether the filter lets a finding through.
-    #[must_use]
-    pub fn admits(&self, finding: &FindingView) -> bool {
-        self.severity.is_none_or(|s| s == finding.severity)
-            && self.domain.is_none_or(|d| d == finding.domain)
-            && contains_ignoring_case(&finding.rule_id, self.rule.trim())
-            && contains_ignoring_case(&finding.page_url, self.url.trim())
-            && match self.waiver {
-                WaiverFilter::Any => true,
-                WaiverFilter::Waived => finding.waiver.is_some(),
-                WaiverFilter::NotWaived => finding.waiver.is_none(),
-            }
-    }
-
-    /// Whether the filter restricts nothing.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// The identity of a finding within its run: the page and the position on that page. It does
@@ -209,11 +144,7 @@ pub fn same_page<'a>(findings: &'a [FindingView], of: &FindingView) -> Vec<&'a F
 /// The words for a confidence.
 #[must_use]
 pub const fn confidence_label(confidence: Confidence) -> &'static str {
-    match confidence {
-        Confidence::High => "High",
-        Confidence::Medium => "Medium",
-        Confidence::Low => "Low",
-    }
+    confidence.label()
 }
 
 const SEVERITIES: [Severity; 5] = [
@@ -312,9 +243,16 @@ fn waiver_notice(data: &FindingsData) -> Element {
 
 /// The Findings Explorer.
 #[component]
-pub fn FindingsExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Element {
+pub fn FindingsExplorer(
+    state: FindingsState,
+    onlatest: EventHandler<()>,
+    #[props(default)] export: ExportState,
+    #[props(default)] onexport: EventHandler<ExportRequest>,
+) -> Element {
     match state {
-        FindingsState::Loaded(data) => rsx! { Explorer { data: *data, onlatest } },
+        FindingsState::Loaded(data) => rsx! {
+            Explorer { data: *data, onlatest, export, onexport }
+        },
         FindingsState::Loading => rsx! {
             Panel { title: "Findings".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -335,7 +273,12 @@ pub fn FindingsExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Ele
 }
 
 #[component]
-fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
+fn Explorer(
+    data: FindingsData,
+    onlatest: EventHandler<()>,
+    export: ExportState,
+    onexport: EventHandler<ExportRequest>,
+) -> Element {
     let mut severity = use_signal(|| 0_usize);
     let mut domain = use_signal(|| 0_usize);
     let mut rule = use_signal(String::new);
@@ -423,6 +366,14 @@ fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
                 }
             }
         }
+        ExportControl {
+            run: data.run.clone(),
+            filter: filter.clone(),
+            shown,
+            total,
+            state: export,
+            onexport,
+        }
         div { class: "nzw-split",
             div { class: "nzw-mono",
                 if items.is_empty() {
@@ -455,6 +406,7 @@ fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
                         domain.set(0);
                         rule.set(String::new());
                         url.set(String::new());
+                        waiver.set(0);
                         chosen.set(Some(id));
                     },
                 }
@@ -922,6 +874,19 @@ mod tests {
         assert!(
             missing.contains("Show the latest run"),
             "a vanished run can be left: {missing}"
+        );
+    }
+
+    #[test]
+    fn the_screen_offers_to_export_what_it_shows_and_the_whole_run() {
+        let html = render_with(loaded(sample()));
+        assert!(html.contains("Whole run (4)"), "{html}");
+        assert!(html.contains("What you see (4)"), "{html}");
+        assert!(html.contains("for=\"export-format\""), "{html}");
+        let empty = render_with(loaded(Vec::new()));
+        assert!(
+            empty.contains("Whole run (0)") && empty.contains("disabled"),
+            "{empty}"
         );
     }
 

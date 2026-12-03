@@ -21,6 +21,20 @@ pub enum Severity {
     Critical,
 }
 
+impl Severity {
+    /// The words an interface shows for the severity.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Critical => "Critical",
+            Self::High => "High",
+            Self::Medium => "Medium",
+            Self::Low => "Low",
+            Self::Info => "Info",
+        }
+    }
+}
+
 /// Confidence in a finding.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -33,4 +47,16 @@ pub enum Confidence {
     Medium,
     /// Direct, unambiguous evidence.
     High,
+}
+
+impl Confidence {
+    /// The words an interface shows for the confidence.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::Medium => "Medium",
+            Self::Low => "Low",
+        }
+    }
 }
