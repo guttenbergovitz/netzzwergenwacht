@@ -1642,3 +1642,163 @@ async fn resources_up_to_reads_every_window_and_says_when_it_cut_the_run() {
         .expect("some");
     assert_eq!((some.len(), cut), (12, true));
 }
+
+/// A crawl large enough that a write needs many separate steps.
+fn large_crawl() -> CrawlSummary {
+    let mut crawl = summary();
+    let template = crawl.page_diagnostics[0].clone();
+    crawl.page_diagnostics = (0..12)
+        .map(|index| PageDiagnostics {
+            url: format!("https://example.org/p{index:02}"),
+            ..template.clone()
+        })
+        .collect();
+    crawl.resources = (0..12)
+        .map(|index| {
+            observation(
+                &format!("https://example.org/r{index:02}.js"),
+                ResourceKind::Script,
+                Some(10),
+            )
+        })
+        .collect();
+    crawl
+}
+
+/// Polls `record_crawl` `polls` times, yielding to the runtime between polls, then drops it, as
+/// an audit deadline does. Returns whether the write finished first.
+async fn record_then_cancel(
+    store: &EvidenceStore,
+    crawl: &CrawlSummary,
+    run_id: &str,
+    polls: usize,
+) -> bool {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let mut write = Box::pin(store.record_crawl(CrawlRecord {
+        run_id,
+        application: "https://example.org",
+        summary: crawl,
+        recorded_at_unix_secs: 1_700_000_000,
+        verdicts: None,
+    }));
+    let mut context = Context::from_waker(Waker::noop());
+    for _ in 0..polls {
+        if let Poll::Ready(outcome) = write.as_mut().poll(&mut context) {
+            outcome.expect("an uncancelled write succeeds");
+            return true;
+        }
+        tokio::task::yield_now().await;
+    }
+    false
+}
+
+/// What the store holds under one run id.
+#[derive(Debug, PartialEq, Eq)]
+struct Held {
+    run: bool,
+    pages: usize,
+    findings: usize,
+    evidence_refs: usize,
+    resources: usize,
+    totals: usize,
+    systemic: usize,
+}
+
+async fn held(store: &EvidenceStore, run_id: &str) -> Held {
+    let findings = store
+        .findings(run_id, None, None, 1_000)
+        .await
+        .expect("findings");
+    Held {
+        run: store.run(run_id).await.expect("run").is_some(),
+        pages: store.pages(run_id, None, 1_000).await.expect("pages").len(),
+        evidence_refs: findings.iter().map(|f| f.evidence_refs.len()).sum(),
+        findings: findings.len(),
+        resources: store
+            .resources(run_id, None, 1_000)
+            .await
+            .expect("resources")
+            .len(),
+        totals: store.dwarf_totals(run_id).await.expect("totals").len(),
+        systemic: store
+            .systemic_issues(run_id, 1_000)
+            .await
+            .expect("systemic")
+            .len(),
+    }
+}
+
+#[tokio::test]
+async fn a_write_cancelled_at_any_point_leaves_the_whole_run_or_none_of_it() {
+    let path = store_path("cancelled-write");
+    let store = EvidenceStore::open(&path).await.expect("open");
+    let crawl = large_crawl();
+
+    // The finished run is the yardstick for "the whole run".
+    let mut polls_needed = 0;
+    while !record_then_cancel(
+        &store,
+        &crawl,
+        &format!("whole-{polls_needed}"),
+        polls_needed,
+    )
+    .await
+    {
+        polls_needed += 1;
+        assert!(polls_needed < 5_000, "the write never finished");
+    }
+    let whole = held(&store, &format!("whole-{polls_needed}")).await;
+    assert!(whole.run && whole.pages > 0 && whole.findings > 0 && whole.resources > 0);
+    assert!(
+        polls_needed > 3,
+        "the write has several steps to cancel between"
+    );
+
+    let nothing = Held {
+        run: false,
+        pages: 0,
+        findings: 0,
+        evidence_refs: 0,
+        resources: 0,
+        totals: 0,
+        systemic: 0,
+    };
+    let mut cancelled = Vec::new();
+    for polls in 0..polls_needed {
+        let run_id = format!("cut-{polls}");
+        assert!(!record_then_cancel(&store, &crawl, &run_id, polls).await);
+        let now = held(&store, &run_id).await;
+        assert!(
+            now == nothing || now == whole,
+            "cancelled after {polls} polls left a torn run: {now:?}"
+        );
+        cancelled.push((run_id, now == whole));
+    }
+
+    // A reader that opens the store afterwards sees the same, and a cancelled run can be
+    // recorded again under its own id.
+    drop(store);
+    let reopened = EvidenceStore::open(&path).await.expect("reopen");
+    for (run_id, was_whole) in &cancelled {
+        let now = held(&reopened, run_id).await;
+        assert_eq!(now == whole, *was_whole, "{run_id} changed after reopening");
+        assert!(now == nothing || now == whole, "{run_id}: {now:?}");
+    }
+    let (retry, _) = cancelled
+        .iter()
+        .find(|(_, was_whole)| !was_whole)
+        .expect("at least one write was cut before it committed");
+    reopened
+        .record_crawl(CrawlRecord {
+            run_id: retry,
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("a cancelled run can be recorded again");
+    assert_eq!(held(&reopened, retry).await, whole);
+}
