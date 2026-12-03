@@ -190,6 +190,8 @@ async fn read_findings(
         .map(|acceptance| acceptance.waived_findings);
     Ok(Some(FindingsData {
         run_summary: Some(detail.summary),
+        verdicts: detail.verdicts,
+        coverage: Some(detail.coverage),
         run,
         is_latest,
         truncated: read.truncated,

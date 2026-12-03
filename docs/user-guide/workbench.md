@@ -20,6 +20,16 @@ Use the **System / Dark / Light** switch at the top to follow the operating syst
 
 ## Screens
 
+**Dashboard** is the first screen. It shows where the application hurts and where to start, for
+the run the Findings and Evidence screens show (the latest, or the one chosen in History). Each
+quality domain is a tile with the verdict the engine gave it in words, its counts of critical or
+high, medium and low or info findings, and how many checks did not run. A domain the run's verdicts
+do not include says so, and a run recorded without verdicts says that instead of drawing tiles. Bars
+show the findings by severity and the eight themes with the most serious findings. Select a tile or
+a bar to open the Findings screen narrowed to it. Under each chart, *Show as table* gives the same
+numbers as text. The policy outcome is a line in the header, not the headline, and the dashboard has
+no score. The bars grow once when the screen opens, unless the system asks for less motion.
+
 **Overview** shows the latest recorded run:
 
 - the application, the seed and when the run was recorded;
