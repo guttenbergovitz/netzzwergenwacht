@@ -60,8 +60,11 @@ quality domains that have findings, the issues in a domain (one rule, however ma
 findings of an issue, and for one finding the observations it cites and where they come from. Click
 an entry or press `Enter` to go down, and use the path above the list to go back up. The first
 level says what the engine keeps: the observations that findings cite, counted by source, and not
-whole response headers, certificates, DOM trees or tool reports. It does not show resource metadata
-yet. A finding without a recorded observation says so, and nothing is filled in.
+whole response headers, certificates, DOM trees or tool reports. Below it the subresources of the
+run are listed by kind and by how acquisition ended, with the status, type, size, cache headers and
+any error the engine recorded for each. A fact the response did not show reads *not observed*, never
+*absent*, and a body cut at the byte cap is shown as a lower bound. Which pages refer to a resource
+is not shown yet, and whether each collector succeeded on each page is not stored. A finding without a recorded observation says so, and nothing is filled in.
 
 **History** lists the runs in the evidence store, newest first. Select one to open it: its
 application, seed, time, verdict, policy outcome, page counts and the verdict of each quality

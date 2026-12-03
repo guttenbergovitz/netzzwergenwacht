@@ -17,6 +17,7 @@ pub mod icons;
 pub mod nav;
 pub mod overview;
 pub mod palette;
+pub mod resources;
 pub mod theme;
 pub mod tools;
 

@@ -65,6 +65,10 @@ pub struct FindingsData {
     /// Whether the run recorded which findings the waivers suppressed. When it did not, a
     /// finding without a waiver is not known to be unwaived.
     pub waivers_recorded: bool,
+    /// The subresources the run recorded, in URL order. The Evidence Explorer shows them.
+    pub resources: Vec<nzw_contracts::workbench::ResourceView>,
+    /// Whether the run has more subresources than were read.
+    pub resources_truncated: bool,
 }
 
 /// Whether waived findings are listed.
@@ -628,6 +632,8 @@ mod tests {
             truncated: false,
             waived_findings: None,
             waivers_recorded: true,
+            resources: Vec::new(),
+            resources_truncated: false,
         }))
     }
 
@@ -782,6 +788,8 @@ mod tests {
             truncated: true,
             waived_findings: Some(3),
             waivers_recorded: false,
+            resources: Vec::new(),
+            resources_truncated: false,
         };
         let html = render_with(FindingsState::Loaded(Box::new(state.clone())));
         assert!(
@@ -825,6 +833,8 @@ mod tests {
             truncated: false,
             waived_findings: Some(1),
             waivers_recorded: true,
+            resources: Vec::new(),
+            resources_truncated: false,
         }));
         let html = render_with(state);
         assert!(html.contains("[waived]"), "{html}");

@@ -20,8 +20,8 @@ use std::time::Duration;
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::workbench::{
-    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RunComparisonView, RunDetailView,
-    RunEvent, RunRef, RunRequest, RunSummaryView, ScanRequest, ToolView,
+    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, ResourceView, RunComparisonView,
+    RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView, ScanRequest, ToolView,
 };
 use tokio::sync::mpsc;
 
@@ -78,6 +78,15 @@ pub struct FindingsRead {
     /// Whether the run recorded which findings a waiver suppressed. When it did not, a finding
     /// without a waiver is not known to be unwaived.
     pub waivers_recorded: bool,
+}
+
+/// Subresources read from a run, and whether the run holds more than were read.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ResourcesRead {
+    /// The resources read, in URL order.
+    pub resources: Vec<ResourceView>,
+    /// Whether at least one more resource exists.
+    pub truncated: bool,
 }
 
 /// A run that was started, and the events it will emit.
@@ -258,6 +267,27 @@ impl LocalWorkbench {
             serious_findings,
             serious_findings_truncated: truncated,
         }))
+    }
+
+    /// Reads up to `limit` subresources of a run, in URL order, and says whether the run holds
+    /// more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn resources(
+        &self,
+        run: &RunRef,
+        limit: usize,
+    ) -> Result<ResourcesRead, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(ResourcesRead::default());
+        };
+        let (found, truncated) = store.resources_up_to(run.as_str(), limit).await?;
+        Ok(ResourcesRead {
+            resources: found.into_iter().map(views::resource).collect(),
+            truncated,
+        })
     }
 
     /// Compares `current` with the older `baseline`, or reports `None` when either run is not in

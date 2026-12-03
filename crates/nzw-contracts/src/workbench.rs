@@ -286,6 +286,68 @@ pub struct FindingView {
     pub waiver: Option<WaiverView>,
 }
 
+/// The family a subresource was discovered as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKindView {
+    /// JavaScript.
+    Script,
+    /// A stylesheet.
+    Stylesheet,
+    /// An image.
+    Image,
+    /// A font.
+    Font,
+    /// A web app manifest.
+    Manifest,
+}
+
+/// Whether a subresource was acquired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceStatusView {
+    /// Acquired; the response facts are recorded.
+    Fetched,
+    /// Acquisition was attempted and failed.
+    Failed,
+    /// Never acquired, because the deadline or the resource bound was reached.
+    SkippedBudget,
+}
+
+/// What the engine recorded about one subresource. A fact the response did not show is `None`,
+/// never a default: a resource that was not acquired does not claim a header was absent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceView {
+    /// The resource's URL.
+    pub url: String,
+    /// What it was discovered as.
+    pub kind: ResourceKindView,
+    /// Whether it was acquired.
+    pub status: ResourceStatusView,
+    /// The response status, when a response was received.
+    pub http_status: Option<u16>,
+    /// The declared `Content-Type`.
+    pub content_type: Option<String>,
+    /// The declared `Content-Encoding`.
+    pub content_encoding: Option<String>,
+    /// Bytes read from the body. A lower bound when `truncated`.
+    pub byte_len: Option<u64>,
+    /// The declared `Cache-Control`.
+    pub cache_control: Option<String>,
+    /// Whether the response carried an `ETag`.
+    pub etag_present: Option<bool>,
+    /// Whether the response carried `Last-Modified`.
+    pub last_modified_present: Option<bool>,
+    /// Whether reading stopped at the byte cap.
+    pub truncated: bool,
+    /// Why acquisition failed, when it did.
+    pub error: Option<String>,
+    /// The type recognised from the first bytes, when recognised.
+    pub sniffed_mime: Option<String>,
+    /// Pixel width and height read from an image header.
+    pub image_dimensions: Option<(u32, u32)>,
+}
+
 /// What the product overview shows: the latest recorded run and its most serious findings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverviewView {

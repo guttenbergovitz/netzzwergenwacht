@@ -221,7 +221,24 @@ impl EvidenceStore {
         kind: Option<ResourceKind>,
         limit: usize,
     ) -> Result<Vec<ResourceObservation>, StoreError> {
+        self.resources_page(run_id, kind, 0, limit).await
+    }
+
+    /// Lists one window of the subresources of a run in URL order, optionally restricted to one
+    /// kind. See [`findings_page`](Self::findings_page) for how windows are read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the query fails.
+    pub async fn resources_page(
+        &self,
+        run_id: &str,
+        kind: Option<ResourceKind>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<ResourceObservation>, StoreError> {
         let connection = self.database.connect()?;
+        let offset = count(offset);
         let limit = bounded_limit(limit);
         let mut rows =
             match kind {
@@ -231,8 +248,9 @@ impl EvidenceStore {
                                 content_encoding, cache_control, etag_present, last_modified_present,
                                 error, content_signals_json, content_hash, sniffed_mime,
                                 image_width, image_height
-                         FROM resources WHERE run_id = ?1 AND kind = ?2 ORDER BY url ASC LIMIT ?3",
-                        (run_id, resource_kind_label(kind), limit),
+                         FROM resources WHERE run_id = ?1 AND kind = ?2 ORDER BY url ASC
+                         LIMIT ?3 OFFSET ?4",
+                        (run_id, resource_kind_label(kind), limit, offset),
                     )
                     .await?,
                 None => connection
@@ -241,8 +259,8 @@ impl EvidenceStore {
                                 content_encoding, cache_control, etag_present, last_modified_present,
                                 error, content_signals_json, content_hash, sniffed_mime,
                                 image_width, image_height
-                         FROM resources WHERE run_id = ?1 ORDER BY url ASC LIMIT ?2",
-                        (run_id, limit),
+                         FROM resources WHERE run_id = ?1 ORDER BY url ASC LIMIT ?2 OFFSET ?3",
+                        (run_id, limit, offset),
                     )
                     .await?,
             };
@@ -430,22 +448,37 @@ impl EvidenceStore {
         limit: usize,
         window: usize,
     ) -> Result<(Vec<StoredFinding>, bool), StoreError> {
-        // One more than asked for tells a run that fits from one that was cut.
-        let wanted = limit.saturating_add(1);
-        let mut found = Vec::new();
-        while found.len() < wanted {
-            let size = window.min(wanted - found.len());
-            let batch = self
-                .findings_page(run_id, None, None, found.len(), size)
-                .await?;
-            if batch.is_empty() {
-                break;
-            }
-            found.extend(batch);
-        }
-        let truncated = found.len() > limit;
-        found.truncate(limit);
-        Ok((found, truncated))
+        read_up_to(limit, window, |offset, size| {
+            self.findings_page(run_id, None, None, offset, size)
+        })
+        .await
+    }
+
+    /// Reads up to `limit` resources of a run, however many reads that takes, and says whether
+    /// the run holds more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a query fails or a stored label is not recognised.
+    pub async fn resources_up_to(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<(Vec<ResourceObservation>, bool), StoreError> {
+        self.resources_up_to_in_windows(run_id, limit, super::MAX_READ_ROWS)
+            .await
+    }
+
+    pub(super) async fn resources_up_to_in_windows(
+        &self,
+        run_id: &str,
+        limit: usize,
+        window: usize,
+    ) -> Result<(Vec<ResourceObservation>, bool), StoreError> {
+        read_up_to(limit, window, |offset, size| {
+            self.resources_page(run_id, None, offset, size)
+        })
+        .await
     }
 
     /// Lists one window of the retained findings of a run, in the order page, then position.
@@ -649,4 +682,31 @@ impl EvidenceStore {
         }
         Ok(results)
     }
+}
+
+/// Reads up to `limit` rows in windows of `window`, asking `read` for `(offset, size)`, and says
+/// whether more exist. It asks for one row beyond `limit`, which tells a result that just fits
+/// from one that was cut.
+async fn read_up_to<T, F, Fut>(
+    limit: usize,
+    window: usize,
+    mut read: F,
+) -> Result<(Vec<T>, bool), StoreError>
+where
+    F: FnMut(usize, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<T>, StoreError>>,
+{
+    let wanted = limit.saturating_add(1);
+    let mut found = Vec::new();
+    while found.len() < wanted {
+        let size = window.min(wanted - found.len());
+        let batch = read(found.len(), size).await?;
+        if batch.is_empty() {
+            break;
+        }
+        found.extend(batch);
+    }
+    let truncated = found.len() > limit;
+    found.truncate(limit);
+    Ok((found, truncated))
 }

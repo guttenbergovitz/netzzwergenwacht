@@ -5,13 +5,15 @@
 
 use nzw_contracts::workbench::{
     AcceptanceView, CoverageView, DomainView, EvidenceView, ExcerptView, FindingView,
-    HighlightView, RunRef, RunSummaryView, ToolStatus, ToolView, VerdictsView, WaiverView,
+    HighlightView, ResourceKindView, ResourceStatusView, ResourceView, RunRef, RunSummaryView,
+    ToolStatus, ToolView, VerdictsView, WaiverView,
 };
 
 use std::collections::HashMap;
 
 use crate::analysis::assessment::domain_for_rule;
 use crate::config::PolicyEvaluation;
+use crate::discovery::{ResourceKind, ResourceObservation, ResourceStatus};
 use crate::doctor::{DoctorCheck, DoctorStatus};
 use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
@@ -167,6 +169,41 @@ impl Waivers {
     }
 }
 
+/// How long a cleaned header value or error may be.
+const RESOURCE_TEXT_CHARS: usize = 240;
+
+/// A subresource observation as an interface may show it. Its URL, the headers the audited server
+/// sent and the error text come from outside, so they are cleaned like an excerpt is.
+pub(super) fn resource(observed: ResourceObservation) -> ResourceView {
+    let clean = |text: String| sanitize_line(&text, RESOURCE_TEXT_CHARS);
+    ResourceView {
+        url: sanitize_url_for_display(&observed.url, 300),
+        kind: match observed.kind {
+            ResourceKind::Script => ResourceKindView::Script,
+            ResourceKind::Stylesheet => ResourceKindView::Stylesheet,
+            ResourceKind::Image => ResourceKindView::Image,
+            ResourceKind::Font => ResourceKindView::Font,
+            ResourceKind::Manifest => ResourceKindView::Manifest,
+        },
+        status: match observed.status {
+            ResourceStatus::Fetched => ResourceStatusView::Fetched,
+            ResourceStatus::Failed => ResourceStatusView::Failed,
+            ResourceStatus::SkippedBudget => ResourceStatusView::SkippedBudget,
+        },
+        http_status: observed.http_status,
+        content_type: observed.content_type.map(clean),
+        content_encoding: observed.content_encoding.map(clean),
+        byte_len: observed.byte_len,
+        cache_control: observed.cache_control.map(clean),
+        etag_present: observed.etag_present,
+        last_modified_present: observed.last_modified_present,
+        truncated: observed.truncated,
+        error: observed.error.map(clean),
+        sniffed_mime: observed.sniffed_mime.map(clean),
+        image_dimensions: observed.image_dimensions,
+    }
+}
+
 /// A stored finding with the evidence references recorded with it.
 pub(super) fn finding(stored: StoredFinding, waivers: &Waivers) -> FindingView {
     FindingView {
@@ -271,5 +308,27 @@ mod tests {
             None
         );
         assert_eq!(excerpt(&raw("<br>", Some(1), None)).highlight, None);
+    }
+
+    #[test]
+    fn a_resource_that_was_not_acquired_claims_no_header_and_outside_text_is_cleaned() {
+        let skipped = resource(ResourceObservation {
+            url: "https://user:pw@example.org/a.js".to_owned(),
+            kind: ResourceKind::Script,
+            status: ResourceStatus::SkippedBudget,
+            ..ResourceObservation::default()
+        });
+        assert_eq!(skipped.status, ResourceStatusView::SkippedBudget);
+        assert_eq!(skipped.etag_present, None);
+        assert_eq!(skipped.http_status, None);
+        assert!(!skipped.url.contains("pw"), "{}", skipped.url);
+
+        let hostile = resource(ResourceObservation {
+            content_type: Some("text/css\u{202E}\x1b[31m".to_owned()),
+            error: Some("boom\nsecond line".to_owned()),
+            ..ResourceObservation::default()
+        });
+        assert_eq!(hostile.content_type.as_deref(), Some("text/css"));
+        assert_eq!(hostile.error.as_deref(), Some("boom second line"));
     }
 }
