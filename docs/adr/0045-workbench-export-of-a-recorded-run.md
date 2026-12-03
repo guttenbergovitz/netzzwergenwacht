@@ -18,12 +18,15 @@ The command line renders `text`, `json`, `markdown`, `html`, `sarif`, `junit` an
 4. Text that comes from the audited application is cleaned as it is for the screens, and a format that can be opened in a spreadsheet neutralises cells that begin with a formula character.
 5. An export of a chosen run or a filtered view says which, so a reader of the file cannot mistake a part for the whole.
 
+6. The operator chooses the location in the platform's native save dialog, using `rfd`. The crate is already in the dependency tree at version 0.17.2 through `dioxus-desktop`, so a direct dependency of `nzw-desktop` adds no crate and no licence that `cargo deny` has not already passed. The application service returns the bytes and a suggested file name, which can be tested without a window. Only `nzw-desktop` opens the dialog and writes the file, and a cancelled dialog writes nothing and says so.
+
 ## Not yet decided
 
-The formats (a spreadsheet-friendly one, a machine-readable one, a document for people), the way the operator chooses a location (a native dialog may need a new dependency, which needs its own review), and whether a comparison is exported with the run.
+The formats (a spreadsheet-friendly one, a machine-readable one, a document for people), and whether a comparison is exported with the run.
 
 ## Consequences
 
 - The export reads from one place, so a screen and its export cannot disagree.
 - Every field added to a view must be added to the export on purpose, and a test per format fails when they drift.
 - Writing files is new attack surface on the desktop host. The location is chosen by the operator, and the host, not `nzw-ui`, performs the write, so the shared UI keeps compiling for `wasm32`.
+- The dialog is native code that the tests cannot drive. Its behaviour on macOS, Linux and Windows is checked by hand, with the portal on Linux, and recorded with the other platform checks (ADR 0042).
