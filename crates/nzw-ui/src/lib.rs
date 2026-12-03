@@ -34,7 +34,7 @@ use nzw_contracts::verdict::DomainVerdict;
 use nzw_contracts::workbench::{RunRef, RunRequest};
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
-pub use crate::dashboard::Dashboard;
+pub use crate::dashboard::{Dashboard, TrendState};
 pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
 pub use crate::export::{ExportControl, ExportState};
@@ -182,6 +182,7 @@ pub fn Shell(
     overview: OverviewState,
     findings: FindingsState,
     tools: ToolsState,
+    trend: TrendState,
     history: HistoryModel,
     audit: AuditProgress,
     onstart: EventHandler<RunRequest>,
@@ -224,6 +225,8 @@ pub fn Shell(
                         Dashboard {
                             state: findings,
                             onlatest,
+                            trend,
+                            onchoose,
                             onopen: move |filter| {
                                 start.set(filter);
                                 active.set(WorkbenchView::position(WorkbenchView::Findings));
@@ -281,6 +284,7 @@ mod tests {
                     overview: OverviewState::NeverAudited,
                     findings: FindingsState::NoRun,
                     tools: ToolsState::Loading,
+                    trend: TrendState::Loading,
                     history: HistoryModel::loading(),
                     audit: AuditProgress::new(),
                     onstart: |_| {},

@@ -15,6 +15,7 @@ use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfi
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
 use nzw_contracts::export::{ExportFile, ExportRequest};
+use nzw_contracts::trend::{TREND_RUNS, TrendView};
 use nzw_contracts::workbench::{
     OverviewView, RunComparisonView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
     ToolView,
@@ -23,7 +24,7 @@ use nzw_ui::findings::EXPLORER_LIMIT;
 use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
     AuditProgress, ComparisonState, ExportState, FindingsData, FindingsState, HistoryModel,
-    HistoryState, OpenedState, OverviewState, Shell, ToolsState,
+    HistoryState, OpenedState, OverviewState, Shell, ToolsState, TrendState,
 };
 
 /// Environment variable that names the evidence directory.
@@ -160,6 +161,40 @@ fn findings_state(
     }
 }
 
+/// What the dashboard's "Over time" row shows for the outcome of reading the comparable runs.
+/// `chosen` says whether the operator picked the run, which tells a run that is gone from a
+/// store that never held one.
+fn trend_state(read: Option<&Result<Option<TrendView>, ServiceError>>, chosen: bool) -> TrendState {
+    match read {
+        None => TrendState::Loading,
+        Some(Err(error)) => TrendState::Unavailable(error.to_string()),
+        Some(Ok(None)) if chosen => TrendState::Unavailable(
+            "The run you chose is not in the evidence store any more.".to_owned(),
+        ),
+        Some(Ok(None)) => TrendState::Unavailable("No run is recorded yet.".to_owned()),
+        Some(Ok(Some(view))) => TrendState::Loaded(Box::new(view.clone())),
+    }
+}
+
+/// Reads the trend up to the run the dashboard shows: `chosen`, otherwise the latest.
+///
+/// # Errors
+///
+/// Returns the service's reason when the evidence store cannot be read.
+async fn read_trend(
+    workbench: &LocalWorkbench,
+    chosen: Option<&RunRef>,
+) -> Result<Option<TrendView>, ServiceError> {
+    let anchor = match chosen {
+        Some(run) => run.clone(),
+        None => match workbench.runs(1).await?.into_iter().next() {
+            Some(latest) => latest.run,
+            None => return Ok(None),
+        },
+    };
+    workbench.trend(&anchor, TREND_RUNS).await
+}
+
 /// Reads the findings of a recorded run: `chosen` when the operator picked one, otherwise the
 /// latest. `None` means there is nothing to show, because nothing was ever recorded or the chosen
 /// run is not in the store any more.
@@ -264,6 +299,13 @@ fn app() -> Element {
     });
 
     let tools_reader = workbench.clone();
+    let trend_reader = workbench.clone();
+    let trend = use_resource(move || {
+        let _ = refresh();
+        let run = chosen();
+        let workbench = trend_reader.clone();
+        async move { read_trend(&workbench, run.as_ref()).await }
+    });
     let tools = use_resource(move || {
         // Reading the counter makes the instruments be looked for again on request.
         let _ = recheck();
@@ -308,6 +350,7 @@ fn app() -> Element {
         Shell {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref(), chosen().is_some()),
+            trend: trend_state(trend.read().as_ref(), chosen().is_some()),
             tools: tools_state(tools.read().as_ref()),
             history: HistoryModel {
                 runs: history_state(history.read().as_ref()),
@@ -656,6 +699,22 @@ mod tests {
                 .expect("read")
                 .is_none()
         );
+        assert!(
+            read_trend(&workbench, Some(&gone))
+                .await
+                .expect("read")
+                .is_none(),
+            "a run that is gone has no trend"
+        );
+        let trend = read_trend(&workbench, None)
+            .await
+            .expect("read")
+            .expect("a trend");
+        assert_eq!(trend.anchor, second, "the latest run anchors the trend");
+        assert!(matches!(
+            trend_state(Some(&Ok(None)), true),
+            TrendState::Unavailable(_)
+        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

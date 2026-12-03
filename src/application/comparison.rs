@@ -16,6 +16,52 @@ use nzw_contracts::workbench::{
 use crate::brigade::DwarfId;
 use crate::evidence_store::{StoredComparisonBasis, StoredFinding};
 
+/// What decides whether two runs audited the same thing the same way.
+pub(super) struct AuditIdentity<'a> {
+    pub application: &'a str,
+    pub seed: &'a str,
+    pub bounds: CrawlBounds,
+}
+
+/// How the audits differ, in the order a reader would look for it: the application, then the
+/// seed, then the crawl bounds. Empty when they audited the same thing the same way.
+pub(super) fn identity_reasons(
+    baseline: &AuditIdentity<'_>,
+    current: &AuditIdentity<'_>,
+) -> Vec<NotComparable> {
+    let mut reasons = Vec::new();
+    if baseline.application != current.application {
+        reasons.push(NotComparable::DifferentApplication {
+            baseline: baseline.application.to_owned(),
+            current: current.application.to_owned(),
+        });
+    }
+    if baseline.seed != current.seed {
+        reasons.push(NotComparable::DifferentSeed {
+            baseline: baseline.seed.to_owned(),
+            current: current.seed.to_owned(),
+        });
+    }
+    if baseline.bounds != current.bounds {
+        reasons.push(NotComparable::DifferentBounds {
+            baseline: baseline.bounds,
+            current: current.bounds,
+        });
+    }
+    reasons
+}
+
+fn identity(basis: &StoredComparisonBasis) -> AuditIdentity<'_> {
+    AuditIdentity {
+        application: &basis.run.application,
+        seed: &basis.run.seed_url,
+        bounds: CrawlBounds {
+            max_pages: basis.max_pages,
+            max_depth: basis.max_depth,
+        },
+    }
+}
+
 /// Why the two runs cannot be compared, or nothing when they can.
 fn obstacles(
     baseline: &StoredComparisonBasis,
@@ -28,28 +74,7 @@ fn obstacles(
     if baseline.run.recorded_at_unix_secs > current.run.recorded_at_unix_secs {
         reasons.push(NotComparable::BaselineNotOlder);
     }
-    if baseline.run.application != current.run.application {
-        reasons.push(NotComparable::DifferentApplication {
-            baseline: baseline.run.application.clone(),
-            current: current.run.application.clone(),
-        });
-    }
-    if baseline.run.seed_url != current.run.seed_url {
-        reasons.push(NotComparable::DifferentSeed {
-            baseline: baseline.run.seed_url.clone(),
-            current: current.run.seed_url.clone(),
-        });
-    }
-    let bounds = |basis: &StoredComparisonBasis| CrawlBounds {
-        max_pages: basis.max_pages,
-        max_depth: basis.max_depth,
-    };
-    if bounds(baseline) != bounds(current) {
-        reasons.push(NotComparable::DifferentBounds {
-            baseline: bounds(baseline),
-            current: bounds(current),
-        });
-    }
+    reasons.extend(identity_reasons(&identity(baseline), &identity(current)));
     if baseline.cut || current.cut {
         reasons.push(NotComparable::TooLarge);
     }

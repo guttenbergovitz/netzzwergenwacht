@@ -4,11 +4,11 @@ use super::{
     DwarfId, EvidenceRef, EvidenceStore, PageCrawlStatus, ResourceKind, ResourceObservation,
     Severity, StoreError, StoredComparisonBasis, StoredCoverage, StoredDependent, StoredDwarfTotal,
     StoredFinding, StoredPage, StoredResourceCoverage, StoredRun, StoredSystemicIssue,
-    StoredVerdicts, bounded_limit, confidence_from_label, count, evidence_source_from_label,
-    non_negative, optional_flag, optional_u16, optional_u64, page_status_from_label,
-    page_status_label, page_type_from_label, positive, resource_kind_from_label,
-    resource_kind_label, resource_status_from_label, robots_from_label, severity_from_label,
-    severity_label, unknown_value,
+    StoredTrendBasis, StoredVerdicts, bounded_limit, confidence_from_label, count,
+    evidence_source_from_label, non_negative, optional_flag, optional_u16, optional_u64,
+    page_status_from_label, page_status_label, page_type_from_label, positive,
+    resource_kind_from_label, resource_kind_label, resource_status_from_label, robots_from_label,
+    severity_from_label, severity_label, unknown_value,
 };
 
 impl EvidenceStore {
@@ -364,6 +364,66 @@ impl EvidenceStore {
     ) -> Result<Vec<StoredFinding>, StoreError> {
         self.findings_page(run_id, page_url, severity, 0, limit)
             .await
+    }
+
+    /// Reads what a trend needs from one run, or `None` when the run does not exist. It reads
+    /// counts and the stored verdicts, never the findings themselves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a query fails or a stored label is not recognised.
+    pub async fn trend_basis(&self, run_id: &str) -> Result<Option<StoredTrendBasis>, StoreError> {
+        let Some(run) = self.run(run_id).await? else {
+            return Ok(None);
+        };
+        let Some(coverage) = self.coverage(run_id).await? else {
+            return Ok(None);
+        };
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT max_pages, max_depth FROM runs WHERE run_id = ?1",
+                (run_id,),
+            )
+            .await?;
+        let Some(bounds) = rows.next().await? else {
+            return Ok(None);
+        };
+        let (max_pages, max_depth) = (positive(&bounds, 0)?, positive(&bounds, 1)?);
+
+        let mut counts = connection
+            .query(
+                "SELECT severity, COUNT(*) FROM page_findings WHERE run_id = ?1 GROUP BY severity",
+                (run_id,),
+            )
+            .await?;
+        let mut findings = nzw_contracts::trend::SeverityCounts::default();
+        while let Some(row) = counts.next().await? {
+            let label = row.get::<String>(0)?;
+            let severity =
+                severity_from_label(&label).ok_or_else(|| unknown_value("severity", &label))?;
+            for _ in 0..positive(&row, 1)? {
+                findings.add(severity);
+            }
+        }
+        let verdicts = self.run_verdicts(run_id).await?.map(|stored| {
+            stored
+                .assessment
+                .domains
+                .iter()
+                .map(|domain| domain.verdict)
+                .collect()
+        });
+        Ok(Some(StoredTrendBasis {
+            run,
+            max_pages,
+            max_depth,
+            findings,
+            verdicts,
+            analysed: coverage.analysed_urls,
+            discovered: coverage.discovered_urls,
+            complete: coverage.complete,
+        }))
     }
 
     /// Reads what a comparison needs from one run, or `None` when the run does not exist.

@@ -231,3 +231,27 @@ pub struct StoredComparisonBasis {
     /// Whether the run holds more findings or pages than were read, so the basis is partial.
     pub cut: bool,
 }
+
+/// What a trend needs from one run: the facts that decide whether two runs audited the same thing
+/// the same way, and the counts that are plotted. Nothing here is recomputed from partial
+/// evidence; the verdicts are the ones stored with the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredTrendBasis {
+    /// The run.
+    pub run: StoredRun,
+    /// Page budget it was crawled under.
+    pub max_pages: usize,
+    /// Link depth budget it was crawled under.
+    pub max_depth: usize,
+    /// Its findings by severity.
+    pub findings: nzw_contracts::trend::SeverityCounts,
+    /// The verdict of each domain it was recorded with, or `None` when it was recorded without
+    /// verdicts.
+    pub verdicts: Option<Vec<nzw_contracts::verdict::DomainVerdict>>,
+    /// Pages analysed.
+    pub analysed: usize,
+    /// Pages discovered.
+    pub discovered: usize,
+    /// Whether the crawl acquired everything it discovered.
+    pub complete: bool,
+}

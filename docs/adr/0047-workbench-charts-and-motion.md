@@ -24,9 +24,9 @@ This decision amends ADR 0044 decision 9, and ADR 0044 should say so when both a
 9. The only motion is a bar growing from zero when the screen opens, 180 ms, inside `@media (prefers-reduced-motion: no-preference)`. A test fails if an animation exists outside that block, lasts more than 200 ms or repeats, or if any transition exists.
 10. Each chart's numbers are also in a table behind a "Show as table" control that is reachable from the keyboard. A domain that is not part of the run's verdicts says so in its tile.
 
-## Not yet decided
-
-The trend of a run over time, which needs the number of findings per severity and domain for each run and the comparability rules of the History screen to choose which runs share a line.
+11. The trend is two stacked column charts, findings by severity and domains by verdict, one column per run. Columns are the latest 12 runs that share the shown run's application, seed and crawl bounds and were recorded before it, taken from the 200 most recent. The order of the store, not the timestamp, orders them, because runs can share a second. Runs left out are counted once by their first difference. The comparison screen and the trend use the same identity rules.
+12. A crawl that stopped early is marked partial with its page counts, and a run without verdicts is drawn as missing, never as zero. Fewer than two comparable runs give a note and no chart.
+13. Hatching marks a verdict that is not a pass, so colour is not the only signal. Columns rise with a second keyframe, still within 200 ms and the motion block; the stylesheet test requires every keyframe to be inside that block.
 
 ## Consequences
 

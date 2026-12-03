@@ -8,17 +8,32 @@
 
 use dioxus::prelude::*;
 use nzw_contracts::filter::FindingFilter;
+use nzw_contracts::trend::TrendView;
 use nzw_contracts::verdict::QualityDomain;
-use nzw_contracts::workbench::{DomainView, VerdictsView};
+use nzw_contracts::workbench::{DomainView, RunRef, VerdictsView};
 
 use crate::VerdictBadge;
-use crate::charts::{BarChart, severity_rows, theme_rows};
+use crate::charts::{
+    BarChart, StackedColumns, severity_columns, severity_rows, theme_rows, verdict_columns,
+};
 use crate::components::Panel;
 use crate::findings::{FindingsData, FindingsState, latest_button, run_notice};
 use crate::overview::{acceptance_label, format_utc};
 
 /// How many themes the dashboard charts. The rest are on the Findings screen.
 pub const DASHBOARD_THEMES: usize = 8;
+
+/// What the trend row has to show right now.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum TrendState {
+    /// The earlier runs are being read.
+    #[default]
+    Loading,
+    /// They could not be read. Nothing is claimed about earlier runs.
+    Unavailable(String),
+    /// The comparable runs up to the shown one.
+    Loaded(Box<TrendView>),
+}
 
 /// The dashboard. `onopen` receives the filter of the tile or bar that was chosen, and the host
 /// shows the Findings screen narrowed by it.
@@ -27,9 +42,11 @@ pub fn Dashboard(
     state: FindingsState,
     onlatest: EventHandler<()>,
     onopen: EventHandler<FindingFilter>,
+    #[props(default)] trend: TrendState,
+    #[props(default)] onchoose: EventHandler<RunRef>,
 ) -> Element {
     match state {
-        FindingsState::Loaded(data) => loaded(&data, onlatest, onopen),
+        FindingsState::Loaded(data) => loaded(&data, &trend, onlatest, onopen, onchoose),
         FindingsState::Loading => rsx! {
             Panel { title: "Dashboard".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -51,8 +68,10 @@ pub fn Dashboard(
 
 fn loaded(
     data: &FindingsData,
+    trend: &TrendState,
     onlatest: EventHandler<()>,
     onopen: EventHandler<FindingFilter>,
+    onchoose: EventHandler<RunRef>,
 ) -> Element {
     let (themes, hidden) = theme_rows(&data.findings, DASHBOARD_THEMES);
     rsx! {
@@ -75,6 +94,98 @@ fn loaded(
             }
             if hidden > 0 {
                 p { class: "nzw-hint", "{hidden} more theme(s) are on the Findings screen." }
+            }
+        }
+        {over_time(trend, onchoose)}
+    }
+}
+
+/// How the runs that were left out of a trend are said, one reason after another.
+fn skipped_sentence(skipped: &nzw_contracts::trend::SkippedRuns) -> Option<String> {
+    if skipped.total() == 0 {
+        return None;
+    }
+    let mut reasons = Vec::new();
+    if skipped.different_application > 0 {
+        reasons.push(format!(
+            "{} of another application",
+            skipped.different_application
+        ));
+    }
+    if skipped.different_seed > 0 {
+        reasons.push(format!("{} from another seed", skipped.different_seed));
+    }
+    if skipped.different_bounds > 0 {
+        reasons.push(format!(
+            "{} under other page or depth limits",
+            skipped.different_bounds
+        ));
+    }
+    Some(format!(
+        "{} earlier run(s) are left out because they did not audit the same thing the same way: {}.",
+        skipped.total(),
+        reasons.join(", ")
+    ))
+}
+
+fn over_time(trend: &TrendState, onchoose: EventHandler<RunRef>) -> Element {
+    let view = match trend {
+        TrendState::Loading => {
+            return rsx! {
+                Panel { title: "Over time".to_owned(), p { "Reading earlier runs…" } }
+            };
+        }
+        TrendState::Unavailable(reason) => {
+            return rsx! {
+                Panel { title: "Over time".to_owned(),
+                    p { class: "nzw-notice",
+                        "Earlier runs could not be read, so nothing is known about the trend: {reason}"
+                    }
+                }
+            };
+        }
+        TrendState::Loaded(view) => view,
+    };
+    let skipped = skipped_sentence(&view.skipped);
+    if view.points.len() < 2 {
+        let count = view.points.len();
+        return rsx! {
+            Panel { title: "Over time".to_owned(),
+                p {
+                    "A trend needs at least two runs that audited the same thing the same way. There is {count} so far."
+                }
+                if let Some(skipped) = skipped {
+                    p { class: "nzw-hint", "{skipped}" }
+                }
+            }
+        };
+    }
+    let shown = view.points.len();
+    let total = view.comparable_total;
+    let any_partial = view.points.iter().any(|p| !p.complete);
+    rsx! {
+        Panel { title: "Over time".to_owned(),
+            p { "Runs that audited the same application the same way, oldest first. Select a column to look at that run." }
+            if total > shown {
+                p { class: "nzw-hint", "Showing the latest {shown} of {total} comparable runs." }
+            }
+            if any_partial {
+                p { class: "nzw-notice",
+                    "A run marked partial crawled fewer pages than it discovered, so it has fewer findings for that reason."
+                }
+            }
+            if let Some(skipped) = skipped {
+                p { class: "nzw-hint", "{skipped}" }
+            }
+            StackedColumns {
+                caption: "Findings by severity".to_owned(),
+                columns: severity_columns(view),
+                onchoose,
+            }
+            StackedColumns {
+                caption: "Quality domains by verdict".to_owned(),
+                columns: verdict_columns(view),
+                onchoose,
             }
         }
     }
@@ -422,5 +533,123 @@ mod tests {
             assert!(html.contains(words), "{html}");
             assert!(!html.contains("nzw-tile"), "{html}");
         }
+    }
+
+    fn trend_of(points: usize, total: usize) -> TrendView {
+        use nzw_contracts::trend::{SeverityCounts, SkippedRuns, TrendPoint, VerdictCounts};
+        TrendView {
+            anchor: RunRef(format!("r{points}")),
+            points: (1..=points)
+                .map(|n| TrendPoint {
+                    run: RunRef(format!("r{n}")),
+                    recorded_at_unix_secs: 1_700_000_000 + 86_400 * u64::try_from(n).unwrap_or(0),
+                    findings: SeverityCounts {
+                        high: n,
+                        ..SeverityCounts::default()
+                    },
+                    verdicts: Some(VerdictCounts {
+                        passed: 3,
+                        failed: n,
+                        ..VerdictCounts::default()
+                    }),
+                    analysed: if n == 2 { 1 } else { 3 },
+                    discovered: 3,
+                    complete: n != 2,
+                })
+                .collect(),
+            comparable_total: total,
+            skipped: SkippedRuns {
+                different_application: 2,
+                different_seed: 0,
+                different_bounds: 1,
+            },
+        }
+    }
+
+    fn render_with_trend(trend: TrendState) -> String {
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            trend: TrendState,
+        }
+        let mut dom = VirtualDom::new_with_props(
+            |p: P| {
+                rsx! {
+                    Dashboard {
+                        state: FindingsState::Loaded(Box::new(data())),
+                        onlatest: |()| {},
+                        onopen: |_| {},
+                        trend: p.trend,
+                        onchoose: |_| {},
+                    }
+                }
+            },
+            P { trend },
+        );
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn two_comparable_runs_make_two_charts_with_the_skipped_runs_and_the_partial_run_explained() {
+        let html = render_with_trend(TrendState::Loaded(Box::new(trend_of(3, 3))));
+        assert!(html.contains("<h2>Over time</h2>"), "{html}");
+        assert!(
+            html.contains("Findings by severity") && html.contains("Quality domains by verdict"),
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("class=\"nzw-col\"").count(),
+            6,
+            "a column per run in each chart"
+        );
+        assert!(
+            html.contains("A run marked partial crawled fewer pages than it discovered"),
+            "{html}"
+        );
+        assert!(
+            html.contains("partial: 1 of 3 pages, so fewer findings"),
+            "{html}"
+        );
+        assert!(
+            html.contains("3 earlier run(s) are left out because they did not audit the same thing the same way: 2 of another application, 1 under other page or depth limits."),
+            "{html}"
+        );
+        assert!(
+            !html.contains("Showing the latest"),
+            "every comparable run is shown: {html}"
+        );
+    }
+
+    #[test]
+    fn a_trend_that_is_cut_says_how_many_comparable_runs_there_are() {
+        let html = render_with_trend(TrendState::Loaded(Box::new(trend_of(3, 19))));
+        assert!(
+            html.contains("Showing the latest 3 of 19 comparable runs."),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn fewer_than_two_comparable_runs_is_said_and_no_chart_is_drawn() {
+        let html = render_with_trend(TrendState::Loaded(Box::new(trend_of(1, 1))));
+        assert!(html.contains("A trend needs at least two runs"), "{html}");
+        assert!(html.contains("There is 1 so far."), "{html}");
+        assert!(!html.contains("class=\"nzw-col\""), "{html}");
+        assert!(
+            html.contains("3 earlier run(s) are left out"),
+            "the skipped runs are still said: {html}"
+        );
+    }
+
+    #[test]
+    fn a_trend_that_cannot_be_read_claims_nothing() {
+        let loading = render_with_trend(TrendState::Loading);
+        assert!(loading.contains("Reading earlier runs"), "{loading}");
+        let failed = render_with_trend(TrendState::Unavailable("disk gone".to_owned()));
+        assert!(
+            failed.contains("nothing is known about the trend: disk gone"),
+            "{failed}"
+        );
+        assert!(!failed.contains("class=\"nzw-col\""), "{failed}");
     }
 }

@@ -829,3 +829,86 @@ async fn the_findings_of_a_scan_are_placed_in_themes_whose_counts_add_up() {
         read.findings.len()
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_trend_follows_comparable_scans_counts_what_the_run_holds_and_skips_the_rest() {
+    let address = spawn_site().await;
+    let workbench = service("trend");
+    let first = record(&workbench, scan(address)).await;
+    let second = record(&workbench, scan(address)).await;
+    let narrower = record(
+        &workbench,
+        RunRequest::Scan(ScanRequest {
+            url: format!("http://{address}/"),
+            max_pages: 5,
+            max_depth: 2,
+            allow_private: true,
+        }),
+    )
+    .await;
+
+    let view = workbench
+        .trend(&second, 12)
+        .await
+        .expect("trend")
+        .expect("the run exists");
+    let runs: Vec<_> = view.points.iter().map(|p| p.run.clone()).collect();
+    assert_eq!(
+        runs,
+        [first.clone(), second.clone()],
+        "oldest first, the anchor last"
+    );
+    assert_eq!(view.comparable_total, 2);
+    assert_eq!(
+        view.skipped.total(),
+        0,
+        "a run recorded after the anchor is not part of its trend"
+    );
+    assert!(!runs.contains(&narrower));
+
+    // The narrower scan crawled under other bounds, so the two earlier scans are left out of its
+    // trend, and counted.
+    let other = workbench
+        .trend(&narrower, 12)
+        .await
+        .expect("trend")
+        .expect("run");
+    assert_eq!(other.points.len(), 1);
+    assert_eq!(other.skipped.different_bounds, 2);
+
+    // What a point holds is what the run holds.
+    let held = workbench.all_findings(&second, 2_000).await.expect("read");
+    let last = &view.points[1];
+    assert_eq!(last.findings.total(), held.findings.len());
+    assert_eq!(
+        last.findings.high,
+        held.findings
+            .iter()
+            .filter(|f| f.severity == Severity::High)
+            .count()
+    );
+    assert!(
+        last.verdicts.is_some_and(|v| v.total() > 0),
+        "the verdicts stored with the run"
+    );
+    assert!(last.analysed > 0 && last.analysed <= last.discovered);
+
+    // A limit shows the latest runs only and says how many there are.
+    let one = workbench
+        .trend(&second, 1)
+        .await
+        .expect("trend")
+        .expect("run");
+    assert_eq!((one.points.len(), one.comparable_total), (1, 2));
+
+    // The trend leading up to an older run holds only what came before it.
+    let early = workbench
+        .trend(&first, 12)
+        .await
+        .expect("trend")
+        .expect("run");
+    assert_eq!(early.points.len(), 1);
+
+    let absent = RunRef("absent".to_owned());
+    assert_eq!(workbench.trend(&absent, 12).await.expect("trend"), None);
+}

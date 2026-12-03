@@ -30,6 +30,12 @@ a bar to open the Findings screen narrowed to it. Under each chart, *Show as tab
 numbers as text. The policy outcome is a line in the header, not the headline, and the dashboard has
 no score. The bars grow once when the screen opens, unless the system asks for less motion.
 
+*Over time* sits under the charts. It shows findings by severity and domains by verdict for the
+earlier runs of the same application, seed and crawl bounds, up to 12, with the shown run last.
+Runs with other settings are left out and counted. A crawl that stopped early is marked partial,
+because it has fewer findings for that reason. A run without verdicts is shown as such, not as
+zero. Select a column to choose that run. With fewer than two comparable runs there is no chart.
+
 **Overview** shows the latest recorded run:
 
 - the application, the seed and when the run was recorded;
