@@ -9,6 +9,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
+pub use nzw_contracts::filter::{FindingFilter, WaiverFilter};
 use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
@@ -73,74 +74,6 @@ pub struct FindingsData {
     pub resources: Vec<nzw_contracts::workbench::ResourceView>,
     /// Whether the run has more subresources than were read.
     pub resources_truncated: bool,
-}
-
-/// Whether waived findings are listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WaiverFilter {
-    /// Waived and unwaived findings.
-    #[default]
-    Any,
-    /// Only the findings an active waiver suppressed.
-    Waived,
-    /// Only the findings no waiver suppressed.
-    NotWaived,
-}
-
-impl WaiverFilter {
-    /// Every choice, in the order the filter lists them.
-    pub const ALL: [Self; 3] = [Self::Any, Self::Waived, Self::NotWaived];
-
-    /// The words for the choice.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Any => "Waived and not waived",
-            Self::Waived => "Waived only",
-            Self::NotWaived => "Not waived only",
-        }
-    }
-}
-
-/// Which findings are visible.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct FindingFilter {
-    /// Only this severity, when set.
-    pub severity: Option<Severity>,
-    /// Only this quality domain, when set.
-    pub domain: Option<QualityDomain>,
-    /// Only rules whose identifier contains this text, ignoring case.
-    pub rule: String,
-    /// Only pages whose URL contains this text, ignoring case.
-    pub url: String,
-    /// Whether waived findings are listed.
-    pub waiver: WaiverFilter,
-}
-
-fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
-    needle.is_empty() || haystack.to_lowercase().contains(&needle.to_lowercase())
-}
-
-impl FindingFilter {
-    /// Whether the filter lets a finding through.
-    #[must_use]
-    pub fn admits(&self, finding: &FindingView) -> bool {
-        self.severity.is_none_or(|s| s == finding.severity)
-            && self.domain.is_none_or(|d| d == finding.domain)
-            && contains_ignoring_case(&finding.rule_id, self.rule.trim())
-            && contains_ignoring_case(&finding.page_url, self.url.trim())
-            && match self.waiver {
-                WaiverFilter::Any => true,
-                WaiverFilter::Waived => finding.waiver.is_some(),
-                WaiverFilter::NotWaived => finding.waiver.is_none(),
-            }
-    }
-
-    /// Whether the filter restricts nothing.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// The identity of a finding within its run: the page and the position on that page. It does
