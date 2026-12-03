@@ -5,10 +5,13 @@
 
 use nzw_contracts::workbench::{
     AcceptanceView, CoverageView, DomainView, EvidenceView, ExcerptView, FindingView,
-    HighlightView, RunRef, RunSummaryView, ToolStatus, ToolView, VerdictsView,
+    HighlightView, RunRef, RunSummaryView, ToolStatus, ToolView, VerdictsView, WaiverView,
 };
 
+use std::collections::HashMap;
+
 use crate::analysis::assessment::domain_for_rule;
+use crate::config::PolicyEvaluation;
 use crate::doctor::{DoctorCheck, DoctorStatus};
 use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
@@ -111,9 +114,63 @@ pub(super) fn excerpt(raw: &crate::domain::EvidenceExcerpt) -> ExcerptView {
     }
 }
 
+/// Which findings of a run an active waiver suppressed, as the run recorded it.
+pub(super) struct Waivers {
+    /// Whether the run says which findings were waived. A run evaluated before that was
+    /// recorded has a count and no list, and then no finding can be called waived or not.
+    pub recorded: bool,
+    by_finding: HashMap<(Option<String>, String, String), WaiverView>,
+}
+
+impl Waivers {
+    /// What the run recorded about waivers, from the policy outcome it was given.
+    pub(super) fn of(acceptance: Option<&PolicyEvaluation>) -> Self {
+        let Some(policy) = acceptance else {
+            // No policy was evaluated, so no waiver could have applied.
+            return Self {
+                recorded: true,
+                by_finding: HashMap::new(),
+            };
+        };
+        let by_finding = policy
+            .waived
+            .iter()
+            .map(|waived| {
+                (
+                    (
+                        waived.page_url.clone(),
+                        waived.rule_id.clone(),
+                        waived.fingerprint.clone(),
+                    ),
+                    WaiverView {
+                        reason: waived.reason.clone(),
+                        expires_at_unix_secs: waived.expires_at_unix_secs,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            recorded: policy.waived_findings == policy.waived.len(),
+            by_finding,
+        }
+    }
+
+    fn covering(&self, stored: &StoredFinding) -> Option<WaiverView> {
+        let fingerprint = stored.fingerprint.clone()?;
+        self.by_finding
+            .get(&(
+                Some(stored.page_url.clone()),
+                stored.rule_id.clone(),
+                fingerprint,
+            ))
+            .cloned()
+    }
+}
+
 /// A stored finding with the evidence references recorded with it.
-pub(super) fn finding(stored: StoredFinding) -> FindingView {
+pub(super) fn finding(stored: StoredFinding, waivers: &Waivers) -> FindingView {
     FindingView {
+        waiver: waivers.covering(&stored),
         domain: domain_for_rule(stored.dwarf_id, &stored.rule_id),
         finding_index: stored.finding_index,
         page_url: stored.page_url,

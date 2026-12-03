@@ -27,75 +27,15 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
         .await
         .map_err(StoreError::from)?;
     let mut version = found;
-    if version < 1 {
-        connection
-            .execute_batch(SCHEMA_V1)
-            .await
-            .map_err(StoreError::from)?;
-        version = 1;
-    }
-    if version < 2 {
-        connection
-            .execute_batch(MIGRATION_V2)
-            .await
-            .map_err(StoreError::from)?;
-        version = 2;
-    }
-    if version < 3 {
-        connection
-            .execute_batch(MIGRATION_V3)
-            .await
-            .map_err(StoreError::from)?;
-        version = 3;
-    }
-    if version < 4 {
-        connection
-            .execute_batch(MIGRATION_V4)
-            .await
-            .map_err(StoreError::from)?;
-        version = 4;
-    }
-    if version < 5 {
-        connection
-            .execute_batch(MIGRATION_V5)
-            .await
-            .map_err(StoreError::from)?;
-        version = 5;
-    }
-    if version < 6 {
-        connection
-            .execute_batch(MIGRATION_V6)
-            .await
-            .map_err(StoreError::from)?;
-        version = 6;
-    }
-    if version < 7 {
-        connection
-            .execute_batch(MIGRATION_V7)
-            .await
-            .map_err(StoreError::from)?;
-        version = 7;
-    }
-    if version < 8 {
-        connection
-            .execute_batch(MIGRATION_V8)
-            .await
-            .map_err(StoreError::from)?;
-        version = 8;
-    }
-    if version < 9 {
-        connection
-            .execute_batch(MIGRATION_V9)
-            .await
-            .map_err(StoreError::from)?;
-        version = 9;
-    }
-    if version < 10 {
-        connection
-            .execute_batch(MIGRATION_V10)
-            .await
-            .map_err(StoreError::from)?;
-        version = 10;
+    for (index, migration) in MIGRATIONS.iter().enumerate() {
+        let target = i64::try_from(index + 1).unwrap_or(i64::MAX);
+        if version < target {
+            connection
+                .execute_batch(migration)
+                .await
+                .map_err(StoreError::from)?;
+            version = target;
+        }
     }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
@@ -103,6 +43,22 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
         .map_err(StoreError::from)?;
     Ok(())
 }
+
+/// Every migration in order. The position is the schema version it brings the store to, so
+/// adding one means appending here and raising `SCHEMA_VERSION`.
+pub(super) const MIGRATIONS: [&str; 11] = [
+    SCHEMA_V1,
+    MIGRATION_V2,
+    MIGRATION_V3,
+    MIGRATION_V4,
+    MIGRATION_V5,
+    MIGRATION_V6,
+    MIGRATION_V7,
+    MIGRATION_V8,
+    MIGRATION_V9,
+    MIGRATION_V10,
+    MIGRATION_V11,
+];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
     let mut rows = connection.query("PRAGMA user_version", ()).await?;
@@ -320,4 +276,11 @@ CREATE TABLE IF NOT EXISTS run_verdicts (
 /// no excerpt, reads as having none.
 pub(super) const MIGRATION_V10: &str = "
 ALTER TABLE finding_evidence ADD COLUMN excerpt_json TEXT;
+";
+
+/// Keeps the identity of each finding, which with its rule and page tells a finding apart from
+/// another of the same rule on the same page. Nullable: a run recorded before this migration has
+/// no identities, and an empty one would claim a finding that has none.
+pub(super) const MIGRATION_V11: &str = "
+ALTER TABLE page_findings ADD COLUMN fingerprint TEXT;
 ";

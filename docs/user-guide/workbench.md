@@ -41,8 +41,11 @@ on other pages or to other findings on the same page. A rule raised on two or mo
 as a systemic issue. When the engine kept the source behind a piece of evidence, a code window shows it:
 the line number, the code coloured by role, the evidence underlined with carets and what it shows.
 Runs recorded before the excerpts were stored show the evidence reference only. The colouring
-is decoration. Everything it conveys is also in the text. Waivers are recorded per run, not per finding, so the screen tells you how many
-findings were suppressed and does not mark any of them.
+is decoration. Everything it conveys is also in the text. A finding that an active waiver suppressed is marked
+*waived* in the list, and its detail gives the waiver's reason and when it ends. A *Waivers* filter
+lists only the waived or only the unwaived findings. A run recorded before the engine noted which
+findings were waived has only a count: the screen says how many were suppressed, marks none and
+offers no filter, because it cannot tell which findings were not waived.
 
 **Tools** lists the instruments the engine drives and that are not part of the Workbench:
 Chromium and Node.js for browser-backed checks, axe-core, Lighthouse, the Nu HTML Checker (`vnu`)

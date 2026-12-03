@@ -213,8 +213,9 @@ impl EvidenceStore {
         let mut stmt_page_findings = connection
             .prepare(
                 "INSERT INTO page_findings (run_id, page_url, finding_index, rule_id,
-                            dwarf, severity, confidence, title, summary, remediation)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                            dwarf, severity, confidence, title, summary, remediation,
+                            fingerprint)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                          ON CONFLICT(run_id, page_url, finding_index) DO NOTHING",
             )
             .await
@@ -244,6 +245,7 @@ impl EvidenceStore {
                         finding.title.clone(),
                         finding.summary.clone(),
                         finding.remediation.clone(),
+                        Some(finding.fingerprint.0.clone()).filter(|fp| !fp.is_empty()),
                     ))
                     .await
                     .map_err(classify)?;

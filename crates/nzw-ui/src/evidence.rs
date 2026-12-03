@@ -594,6 +594,7 @@ mod tests {
             summary: String::new(),
             remediation: None,
             evidence,
+            waiver: None,
         }
     }
 
@@ -651,6 +652,7 @@ mod tests {
             findings,
             truncated: false,
             waived_findings: None,
+            waivers_recorded: true,
         }
     }
 

@@ -16,7 +16,7 @@ use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 use crate::code::CodeWindow;
 use crate::components::{Panel, Select, SelectList, TextInput};
 use crate::icons::{Icon, IconName};
-use crate::overview::severity_label;
+use crate::overview::{format_utc, severity_label};
 
 /// A rule raised on at least this many pages is a systemic issue: one cause to fix, not many.
 pub const SYSTEMIC_MIN_PAGES: usize = 2;
@@ -62,6 +62,36 @@ pub struct FindingsData {
     pub truncated: bool,
     /// How many findings active waivers suppressed in this run, when a policy was evaluated.
     pub waived_findings: Option<usize>,
+    /// Whether the run recorded which findings the waivers suppressed. When it did not, a
+    /// finding without a waiver is not known to be unwaived.
+    pub waivers_recorded: bool,
+}
+
+/// Whether waived findings are listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WaiverFilter {
+    /// Waived and unwaived findings.
+    #[default]
+    Any,
+    /// Only the findings an active waiver suppressed.
+    Waived,
+    /// Only the findings no waiver suppressed.
+    NotWaived,
+}
+
+impl WaiverFilter {
+    /// Every choice, in the order the filter lists them.
+    pub const ALL: [Self; 3] = [Self::Any, Self::Waived, Self::NotWaived];
+
+    /// The words for the choice.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Waived and not waived",
+            Self::Waived => "Waived only",
+            Self::NotWaived => "Not waived only",
+        }
+    }
 }
 
 /// Which findings are visible.
@@ -75,6 +105,8 @@ pub struct FindingFilter {
     pub rule: String,
     /// Only pages whose URL contains this text, ignoring case.
     pub url: String,
+    /// Whether waived findings are listed.
+    pub waiver: WaiverFilter,
 }
 
 fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
@@ -89,6 +121,11 @@ impl FindingFilter {
             && self.domain.is_none_or(|d| d == finding.domain)
             && contains_ignoring_case(&finding.rule_id, self.rule.trim())
             && contains_ignoring_case(&finding.page_url, self.url.trim())
+            && match self.waiver {
+                WaiverFilter::Any => true,
+                WaiverFilter::Waived => finding.waiver.is_some(),
+                WaiverFilter::NotWaived => finding.waiver.is_none(),
+            }
     }
 
     /// Whether the filter restricts nothing.
@@ -198,12 +235,47 @@ fn list_item(finding: &FindingView, pages: usize) -> String {
     } else {
         String::new()
     };
+    let waived = if finding.waiver.is_some() {
+        "  [waived]"
+    } else {
+        ""
+    };
     format!(
-        "{:<8} {}  {}{systemic}",
+        "{:<8} {}  {}{systemic}{waived}",
         severity_label(finding.severity),
         finding.rule_id,
         finding.page_url
     )
+}
+
+/// When a waiver ends, in words. A moment before 1970 or after the year 9999 is not a date an
+/// operator set, so it is said rather than formatted.
+fn waiver_end(unix_secs: i64) -> String {
+    const YEAR_9999_END: i64 = 253_402_300_799;
+    match u64::try_from(unix_secs) {
+        Ok(secs) if unix_secs <= YEAR_9999_END => format_utc(secs),
+        Ok(_) => "after the year 9999".to_owned(),
+        Err(_) => "at a time before 1970".to_owned(),
+    }
+}
+
+/// What the screen says about waivers: how many findings they suppressed, and whether the run
+/// says which.
+fn waiver_notice(data: &FindingsData) -> Element {
+    let Some(count) = data.waived_findings.filter(|count| *count > 0) else {
+        return rsx! {};
+    };
+    let how = if data.waivers_recorded {
+        "They are marked Waived in the list."
+    } else {
+        "This run did not record which findings, so none is marked in the list."
+    };
+    rsx! {
+        p { class: "nzw-notice nzw-with-icon",
+            Icon { name: IconName::EyeOff }
+            "{count} finding(s) were suppressed by active waivers in this run. {how}"
+        }
+    }
 }
 
 /// The Findings Explorer.
@@ -235,6 +307,7 @@ fn Explorer(data: FindingsData) -> Element {
     let mut domain = use_signal(|| 0_usize);
     let mut rule = use_signal(String::new);
     let mut url = use_signal(String::new);
+    let mut waiver = use_signal(|| 0_usize);
     let mut chosen = use_signal(|| None::<String>);
 
     let filter = FindingFilter {
@@ -246,6 +319,7 @@ fn Explorer(data: FindingsData) -> Element {
             .and_then(|i| QualityDomain::ALL.get(i).copied()),
         rule: rule(),
         url: url(),
+        waiver: WaiverFilter::ALL.get(waiver()).copied().unwrap_or_default(),
     };
     let visible = ordered(&data.findings, &filter);
     let pages = pages_per_rule(&data.findings);
@@ -257,6 +331,7 @@ fn Explorer(data: FindingsData) -> Element {
         .and_then(|id| visible.iter().position(|f| finding_id(f) == id))
         .unwrap_or(0);
     let ids: Vec<String> = visible.iter().map(|f| finding_id(f)).collect();
+    let has_waived = data.waivers_recorded && data.findings.iter().any(|f| f.waiver.is_some());
     let total = data.findings.len();
     let shown = visible.len();
     let current = visible.get(selected).copied();
@@ -273,15 +348,7 @@ fn Explorer(data: FindingsData) -> Element {
                     "The run has more findings than the {EXPLORER_LIMIT} read. This list is not complete."
                 }
             }
-            match data.waived_findings {
-                Some(0) | None => rsx! {},
-                Some(count) => rsx! {
-                    p { class: "nzw-notice nzw-with-icon",
-                        Icon { name: IconName::EyeOff }
-                        "{count} finding(s) were suppressed by active waivers in this run. Waivers are not recorded per finding, so none is marked in the list."
-                    }
-                },
-            }
+            {waiver_notice(&data)}
             div { class: "nzw-filters",
                 Select {
                     id: "filter-severity".to_owned(),
@@ -310,6 +377,15 @@ fn Explorer(data: FindingsData) -> Element {
                     value: url(),
                     oninput: move |text| url.set(text),
                     placeholder: "/checkout".to_owned(),
+                }
+                if has_waived {
+                    Select {
+                        id: "filter-waiver".to_owned(),
+                        label: "Waivers".to_owned(),
+                        options: WaiverFilter::ALL.iter().map(|w| w.label().to_owned()).collect::<Vec<_>>(),
+                        selected: waiver(),
+                        onchange: move |index| waiver.set(index),
+                    }
                 }
             }
         }
@@ -386,6 +462,12 @@ fn Detail(
                 dd { code { "{finding.page_url}" } }
                 dt { "Identity" }
                 dd { code { "{finding_id(&finding)}" } }
+            }
+            if let Some(waiver) = finding.waiver.as_ref() {
+                p { class: "nzw-notice nzw-with-icon",
+                    Icon { name: IconName::EyeOff }
+                    "Waived: {waiver.reason}. The waiver ends {waiver_end(waiver.expires_at_unix_secs)}."
+                }
             }
             if !finding.summary.is_empty() {
                 p { "{finding.summary}" }
@@ -485,6 +567,7 @@ mod tests {
             summary: "Observed in the response.".to_owned(),
             remediation: Some("Send the header.".to_owned()),
             evidence: Vec::new(),
+            waiver: None,
         }
     }
 
@@ -544,6 +627,7 @@ mod tests {
             findings,
             truncated: false,
             waived_findings: None,
+            waivers_recorded: true,
         }))
     }
 
@@ -697,6 +781,7 @@ mod tests {
             findings: sample(),
             truncated: true,
             waived_findings: Some(3),
+            waivers_recorded: false,
         };
         let html = render_with(FindingsState::Loaded(Box::new(state.clone())));
         assert!(
@@ -704,12 +789,77 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("3 finding(s) were suppressed"), "{html}");
+        assert!(
+            html.contains("did not record which findings, so none is marked"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("filter-waiver"),
+            "no waiver filter when the run does not say which findings: {html}"
+        );
         assert!(html.contains("This list is not complete"), "{html}");
         state.waived_findings = Some(0);
         state.truncated = false;
         let html = render_with(FindingsState::Loaded(Box::new(state)));
         assert!(!html.contains("suppressed by active waivers"), "{html}");
         assert!(!html.contains("not complete"), "{html}");
+    }
+
+    fn with_one_waived() -> Vec<FindingView> {
+        use nzw_contracts::workbench::WaiverView;
+        let mut all = sample();
+        // The first finding in the list is the one shown in the detail pane.
+        all[2].waiver = Some(WaiverView {
+            reason: "vendor fix scheduled".to_owned(),
+            expires_at_unix_secs: 1_700_000_000,
+        });
+        all
+    }
+
+    #[test]
+    fn a_waived_finding_is_marked_with_its_reason_and_the_filter_can_pick_it_or_skip_it() {
+        let state = FindingsState::Loaded(Box::new(FindingsData {
+            run: RunRef("run-1".to_owned()),
+            run_summary: None,
+            findings: with_one_waived(),
+            truncated: false,
+            waived_findings: Some(1),
+            waivers_recorded: true,
+        }));
+        let html = render_with(state);
+        assert!(html.contains("[waived]"), "{html}");
+        assert_eq!(html.matches("[waived]").count(), 1, "{html}");
+        assert!(
+            html.contains("Waived: vendor fix scheduled. The waiver ends 2023-11-14 22:13 UTC."),
+            "{html}"
+        );
+        assert!(
+            html.contains("They are marked Waived in the list."),
+            "{html}"
+        );
+        assert!(html.contains("filter-waiver"), "{html}");
+
+        let all = with_one_waived();
+        let count = |waiver| {
+            ordered(
+                &all,
+                &FindingFilter {
+                    waiver,
+                    ..FindingFilter::default()
+                },
+            )
+            .len()
+        };
+        assert_eq!(count(WaiverFilter::Any), 4);
+        assert_eq!(count(WaiverFilter::Waived), 1);
+        assert_eq!(count(WaiverFilter::NotWaived), 3);
+    }
+
+    #[test]
+    fn a_waiver_end_that_is_not_a_date_someone_set_is_said_in_words() {
+        assert_eq!(waiver_end(i64::MAX), "after the year 9999");
+        assert_eq!(waiver_end(-1), "at a time before 1970");
+        assert_eq!(waiver_end(1_700_000_000), "2023-11-14 22:13 UTC");
     }
 
     #[test]

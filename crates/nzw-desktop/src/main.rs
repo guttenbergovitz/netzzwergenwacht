@@ -121,6 +121,7 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
         run_summary: detail.map(|detail| detail.summary),
         run: latest.run,
         truncated: read.truncated,
+        waivers_recorded: read.waivers_recorded,
         findings: read.findings,
         waived_findings,
     }))
