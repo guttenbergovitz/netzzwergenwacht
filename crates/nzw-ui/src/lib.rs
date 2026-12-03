@@ -10,6 +10,7 @@ pub mod audit;
 pub mod charts;
 pub mod code;
 pub mod components;
+pub mod dashboard;
 pub mod domains;
 pub mod evidence;
 pub mod export;
