@@ -9,6 +9,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use dioxus::prelude::*;
+use nzw_contracts::export::ExportRequest;
 pub use nzw_contracts::filter::{FindingFilter, WaiverFilter};
 use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::verdict::QualityDomain;
@@ -16,6 +17,7 @@ use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
 use crate::code::CodeWindow;
 use crate::components::{Button, Panel, Select, SelectList, TextInput};
+use crate::export::{ExportControl, ExportState};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
 
@@ -241,9 +243,16 @@ fn waiver_notice(data: &FindingsData) -> Element {
 
 /// The Findings Explorer.
 #[component]
-pub fn FindingsExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Element {
+pub fn FindingsExplorer(
+    state: FindingsState,
+    onlatest: EventHandler<()>,
+    #[props(default)] export: ExportState,
+    #[props(default)] onexport: EventHandler<ExportRequest>,
+) -> Element {
     match state {
-        FindingsState::Loaded(data) => rsx! { Explorer { data: *data, onlatest } },
+        FindingsState::Loaded(data) => rsx! {
+            Explorer { data: *data, onlatest, export, onexport }
+        },
         FindingsState::Loading => rsx! {
             Panel { title: "Findings".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -264,7 +273,12 @@ pub fn FindingsExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Ele
 }
 
 #[component]
-fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
+fn Explorer(
+    data: FindingsData,
+    onlatest: EventHandler<()>,
+    export: ExportState,
+    onexport: EventHandler<ExportRequest>,
+) -> Element {
     let mut severity = use_signal(|| 0_usize);
     let mut domain = use_signal(|| 0_usize);
     let mut rule = use_signal(String::new);
@@ -352,6 +366,14 @@ fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
                 }
             }
         }
+        ExportControl {
+            run: data.run.clone(),
+            filter: filter.clone(),
+            shown,
+            total,
+            state: export,
+            onexport,
+        }
         div { class: "nzw-split",
             div { class: "nzw-mono",
                 if items.is_empty() {
@@ -384,6 +406,7 @@ fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
                         domain.set(0);
                         rule.set(String::new());
                         url.set(String::new());
+                        waiver.set(0);
                         chosen.set(Some(id));
                     },
                 }
@@ -851,6 +874,19 @@ mod tests {
         assert!(
             missing.contains("Show the latest run"),
             "a vanished run can be left: {missing}"
+        );
+    }
+
+    #[test]
+    fn the_screen_offers_to_export_what_it_shows_and_the_whole_run() {
+        let html = render_with(loaded(sample()));
+        assert!(html.contains("Whole run (4)"), "{html}");
+        assert!(html.contains("What you see (4)"), "{html}");
+        assert!(html.contains("for=\"export-format\""), "{html}");
+        let empty = render_with(loaded(Vec::new()));
+        assert!(
+            empty.contains("Whole run (0)") && empty.contains("disabled"),
+            "{empty}"
         );
     }
 

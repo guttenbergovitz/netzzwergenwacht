@@ -11,6 +11,7 @@ pub mod code;
 pub mod components;
 pub mod domains;
 pub mod evidence;
+pub mod export;
 pub mod findings;
 pub mod history;
 pub mod icons;
@@ -25,12 +26,14 @@ pub mod tools;
 mod testing;
 
 use dioxus::prelude::*;
+use nzw_contracts::export::ExportRequest;
 use nzw_contracts::verdict::DomainVerdict;
 use nzw_contracts::workbench::{RunRef, RunRequest};
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
+pub use crate::export::{ExportControl, ExportState};
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
 pub use crate::history::{AuditHistory, ComparisonState, HistoryModel, HistoryState, OpenedState};
 pub use crate::overview::{OverviewState, ProductOverview};
@@ -173,6 +176,8 @@ pub fn Shell(
     oncompare: EventHandler<(RunRef, RunRef)>,
     onchoose: EventHandler<RunRef>,
     onlatest: EventHandler<()>,
+    export: ExportState,
+    onexport: EventHandler<ExportRequest>,
 ) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
@@ -196,7 +201,7 @@ pub fn Shell(
                 match view {
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
-                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest } },
+                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest, export, onexport } },
                     WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings, onlatest } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
                     WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose } },
@@ -254,6 +259,8 @@ mod tests {
                     oncompare: |_| {},
                     onchoose: |_| {},
                     onlatest: |()| {},
+                    export: ExportState::Idle,
+                    onexport: |_| {},
                 }
             }
         }
