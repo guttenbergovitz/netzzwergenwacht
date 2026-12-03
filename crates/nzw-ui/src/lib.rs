@@ -29,10 +29,12 @@ mod testing;
 
 use dioxus::prelude::*;
 use nzw_contracts::export::ExportRequest;
+use nzw_contracts::filter::FindingFilter;
 use nzw_contracts::verdict::DomainVerdict;
 use nzw_contracts::workbench::{RunRef, RunRequest};
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
+pub use crate::dashboard::Dashboard;
 pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
 pub use crate::export::{ExportControl, ExportState};
@@ -105,6 +107,8 @@ pub(crate) const LEGEND: [DomainVerdict; 5] = [
 /// The screens of the Workbench.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkbenchView {
+    /// Where the shown run hurts and where to start.
+    Dashboard,
     /// What is known about the product.
     Overview,
     /// How each quality domain fared, and why.
@@ -123,7 +127,8 @@ pub enum WorkbenchView {
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
+        Self::Dashboard,
         Self::Overview,
         Self::Domains,
         Self::Findings,
@@ -133,10 +138,17 @@ impl WorkbenchView {
         Self::Tools,
     ];
 
+    /// The place of the screen in the navigation.
+    #[must_use]
+    pub fn position(view: Self) -> usize {
+        Self::ALL.iter().position(|v| *v == view).unwrap_or(0)
+    }
+
     /// The words in the navigation.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Dashboard => "Dashboard",
             Self::Overview => "Overview",
             Self::Domains => "Domains",
             Self::Findings => "Findings",
@@ -151,6 +163,7 @@ impl WorkbenchView {
     #[must_use]
     pub const fn icon(self) -> IconName {
         match self {
+            Self::Dashboard => IconName::ChartColumn,
             Self::Overview => IconName::LayoutDashboard,
             Self::Domains => IconName::ShieldCheck,
             Self::Findings => IconName::ListFilter,
@@ -183,10 +196,12 @@ pub fn Shell(
 ) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
+    // The filter the Findings screen opens with when a tile or bar of the dashboard was chosen.
+    let mut start = use_signal(FindingFilter::default);
     let view = WorkbenchView::ALL
         .get(active())
         .copied()
-        .unwrap_or(WorkbenchView::Overview);
+        .unwrap_or(WorkbenchView::Dashboard);
     rsx! {
         div { class: "nzw-root", "data-theme": choice().attribute(),
             style { dangerous_inner_html: theme::stylesheet() }
@@ -198,12 +213,26 @@ pub fn Shell(
                     tabs: WorkbenchView::ALL.iter().map(|v| v.label().to_owned()).collect::<Vec<_>>(),
                     icons: WorkbenchView::ALL.iter().map(|v| v.icon()).collect::<Vec<_>>(),
                     active: active(),
-                    onselect: move |index| active.set(index),
+                    onselect: move |index| {
+                        // A tab chosen by hand opens its screen as it is, with no filter carried over.
+                        start.set(FindingFilter::default());
+                        active.set(index);
+                    },
                 }
                 match view {
+                    WorkbenchView::Dashboard => rsx! {
+                        Dashboard {
+                            state: findings,
+                            onlatest,
+                            onopen: move |filter| {
+                                start.set(filter);
+                                active.set(WorkbenchView::position(WorkbenchView::Findings));
+                            },
+                        }
+                    },
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
-                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest, export, onexport } },
+                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest, export, onexport, start: start() } },
                     WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings, onlatest } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
                     WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose } },
@@ -245,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_of_an_unaudited_product_says_so_and_offers_the_overview() {
+    fn the_shell_of_an_unaudited_product_opens_on_the_dashboard_and_says_so() {
         fn shell() -> Element {
             rsx! {
                 Shell {
@@ -268,10 +297,15 @@ mod tests {
         }
         let html = render(shell);
         assert!(
-            html.contains("Not audited"),
+            html.contains("Nothing was audited yet"),
             "an unaudited product is not shown as healthy"
         );
-        assert!(html.contains("role=\"tablist\"") && html.contains(">Overview<"));
+        assert!(
+            !html.contains("nzw-tile"),
+            "no domain is drawn without a run"
+        );
+        assert!(html.contains("role=\"tablist\""));
+        assert!(html.contains(">Dashboard<") && html.contains(">Overview<"));
         assert!(
             html.starts_with("<div class=\"nzw-root\"><style>"),
             "no theme override by default"
@@ -300,12 +334,27 @@ mod tests {
     }
 
     #[test]
+    fn the_dashboard_comes_first_and_every_screen_has_a_place() {
+        assert_eq!(WorkbenchView::ALL[0], WorkbenchView::Dashboard);
+        for (index, view) in WorkbenchView::ALL.into_iter().enumerate() {
+            assert_eq!(WorkbenchView::position(view), index);
+        }
+    }
+
+    #[test]
     fn the_navigation_lists_every_screen_once() {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
         assert_eq!(
             labels,
             [
-                "Overview", "Domains", "Findings", "Evidence", "History", "Audit", "Tools"
+                "Dashboard",
+                "Overview",
+                "Domains",
+                "Findings",
+                "Evidence",
+                "History",
+                "Audit",
+                "Tools"
             ]
         );
     }

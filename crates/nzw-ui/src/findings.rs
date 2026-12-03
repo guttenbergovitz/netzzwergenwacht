@@ -153,6 +153,13 @@ pub const fn confidence_label(confidence: Confidence) -> &'static str {
     confidence.label()
 }
 
+/// The position of a chosen value in a drop-down whose first option applies no restriction.
+fn option_index<T: PartialEq>(options: &[T], chosen: Option<T>) -> usize {
+    chosen
+        .and_then(|value| options.iter().position(|o| *o == value))
+        .map_or(0, |index| index + 1)
+}
+
 const SEVERITIES: [Severity; 5] = [
     Severity::Critical,
     Severity::High,
@@ -313,10 +320,11 @@ pub fn FindingsExplorer(
     onlatest: EventHandler<()>,
     #[props(default)] export: ExportState,
     #[props(default)] onexport: EventHandler<ExportRequest>,
+    #[props(default)] start: FindingFilter,
 ) -> Element {
     match state {
         FindingsState::Loaded(data) => rsx! {
-            Explorer { data: *data, onlatest, export, onexport }
+            Explorer { data: *data, onlatest, export, onexport, start }
         },
         FindingsState::Loading => rsx! {
             Panel { title: "Findings".to_owned(), p { "Reading the evidence store…" } }
@@ -343,13 +351,19 @@ fn Explorer(
     onlatest: EventHandler<()>,
     export: ExportState,
     onexport: EventHandler<ExportRequest>,
+    start: FindingFilter,
 ) -> Element {
-    let mut severity = use_signal(|| 0_usize);
-    let mut domain = use_signal(|| 0_usize);
-    let mut rule = use_signal(String::new);
-    let mut url = use_signal(String::new);
-    let mut waiver = use_signal(|| 0_usize);
-    let mut theme = use_signal(|| None::<Theme>);
+    let mut severity = use_signal(|| option_index(&SEVERITIES, start.severity));
+    let mut domain = use_signal(|| option_index(&QualityDomain::ALL, start.domain));
+    let mut rule = use_signal(|| start.rule.clone());
+    let mut url = use_signal(|| start.url.clone());
+    let mut waiver = use_signal(|| {
+        WaiverFilter::ALL
+            .iter()
+            .position(|w| *w == start.waiver)
+            .unwrap_or(0)
+    });
+    let mut theme = use_signal(|| start.theme);
     let mut chosen = use_signal(|| None::<String>);
 
     let filter = FindingFilter {
@@ -982,6 +996,47 @@ mod tests {
             "no theme is chosen yet: {html}"
         );
         assert!(html.contains("aria-pressed=\"false\""), "{html}");
+    }
+
+    #[test]
+    fn the_screen_opens_narrowed_by_the_filter_it_is_given() {
+        #[derive(Props, Clone, PartialEq)]
+        struct P {
+            start: FindingFilter,
+        }
+        let mut dom = VirtualDom::new_with_props(
+            |p: P| {
+                rsx! {
+                    FindingsExplorer {
+                        state: loaded(themed()),
+                        onlatest: |()| {},
+                        start: p.start,
+                    }
+                }
+            },
+            P {
+                start: FindingFilter {
+                    theme: Some(Theme::SecurityHeaders),
+                    severity: Some(Severity::Critical),
+                    ..FindingFilter::default()
+                },
+            },
+        );
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("All themes"), "a theme is chosen: {html}");
+        assert!(
+            html.contains("<option value=\"1\" selected=true>Critical"),
+            "{html}"
+        );
+        assert!(html.contains("3 of 4 findings shown"), "{html}");
+    }
+
+    #[test]
+    fn a_drop_down_position_counts_the_option_that_applies_no_restriction() {
+        assert_eq!(option_index(&SEVERITIES, None), 0);
+        assert_eq!(option_index(&SEVERITIES, Some(Severity::Critical)), 1);
+        assert_eq!(option_index(&SEVERITIES, Some(Severity::Info)), 5);
     }
 
     #[test]
