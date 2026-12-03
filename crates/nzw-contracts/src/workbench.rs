@@ -216,6 +216,11 @@ pub struct EvidenceView {
 pub struct FindingView {
     /// The page it was raised for.
     pub page_url: String,
+    /// Its position among the findings of that page. With the run and the page it identifies the
+    /// finding, and it stays the same each time the run is read.
+    pub finding_index: usize,
+    /// The quality domain the engine assigns the rule to.
+    pub domain: QualityDomain,
     /// The rule that raised it.
     pub rule_id: String,
     /// The specialist that owns the rule.

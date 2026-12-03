@@ -1,4 +1,4 @@
-//! The Workbench stylesheet: colour tokens, Geist Mono and the base component styles.
+//! The Workbench stylesheet: colour tokens, Lato, Commit Mono and the base component styles.
 //!
 //! Everything is generated from [`crate::palette`], so the stylesheet cannot drift from the
 //! checked colour roles. The font is embedded, so rendering needs no network. The visual rules
@@ -10,9 +10,21 @@ use std::sync::OnceLock;
 
 use crate::palette::{DARK, LIGHT, Theme};
 
-/// Geist Mono, variable weight, as released by Vercel (SIL Open Font License 1.1, see
-/// `assets/fonts/OFL.txt`).
-const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.woff2");
+/// Lato regular, the face of interface text (SIL Open Font License 1.1, see
+/// `assets/fonts/OFL-Lato.txt`). Latin subset, which covers German.
+const LATO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Lato-Regular.woff2");
+/// Lato bold, for headings and emphasis.
+const LATO_BOLD: &[u8] = include_bytes!("../assets/fonts/Lato-Bold.woff2");
+/// Commit Mono regular, the face of identifiers: rule ids, URLs, evidence sources (SIL Open Font
+/// License 1.1, see `assets/fonts/OFL-CommitMono.txt`).
+const COMMIT_MONO: &[u8] = include_bytes!("../assets/fonts/CommitMono-Regular.woff2");
+
+/// The faces to embed: family, weight and file.
+const FACES: [(&str, u16, &[u8]); 3] = [
+    ("Lato", 400, LATO_REGULAR),
+    ("Lato", 700, LATO_BOLD),
+    ("Commit Mono", 400, COMMIT_MONO),
+];
 
 /// Which colour variant the operator wants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,11 +119,13 @@ fn declarations(theme: &Theme) -> String {
 
 fn build() -> String {
     let mut css = String::new();
-    let _ = write!(
-        css,
-        "@font-face{{font-family:\"Geist Mono\";font-style:normal;font-weight:100 900;font-display:swap;src:url(data:font/woff2;base64,{}) format(\"woff2\");}}",
-        base64_encode(GEIST_MONO)
-    );
+    for (family, weight, bytes) in FACES {
+        let _ = write!(
+            css,
+            "@font-face{{font-family:\"{family}\";font-style:normal;font-weight:{weight};font-display:swap;src:url(data:font/woff2;base64,{}) format(\"woff2\");}}",
+            base64_encode(bytes)
+        );
+    }
     // Dark is the theme's default; the system preference and an explicit choice override it.
     let _ = write!(
         css,
@@ -140,14 +154,18 @@ pub fn stylesheet() -> &'static str {
 /// pixel hairlines. Nothing animates.
 const BASE_STYLES: &str = "\
 .nzw-root{min-height:100vh;margin:0;padding:24px;background:var(--nzw-page);color:var(--nzw-text);\
-font-family:\"Geist Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;\
+font-family:Lato,system-ui,-apple-system,\"Segoe UI\",sans-serif;font-size:14px;\
 line-height:1.5;font-variant-numeric:tabular-nums;}\
 .nzw-root *,.nzw-root *::before,.nzw-root *::after{box-sizing:border-box;border-radius:0;\
 animation:none;transition:none;}\
-.nzw-root h1,.nzw-root h2{margin:0 0 8px;font-weight:500;color:var(--nzw-text-strong);}\
-.nzw-root h1{font-size:18px;}.nzw-root h2{font-size:14px;}\
-.nzw-root h3{margin:0 0 8px;font-size:13px;font-weight:500;color:var(--nzw-text-strong);}\
-.nzw-facts{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0;}\
+.nzw-root h1,.nzw-root h2{margin:0 0 8px;font-weight:700;color:var(--nzw-text-strong);}\
+.nzw-root h1{font-size:20px;}.nzw-root h2{font-size:15px;}\
+.nzw-mono,.nzw-root code{font-family:\"Commit Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;}\
+.nzw-icon{flex:none;vertical-align:-3px;}\
+.nzw-with-icon{display:inline-flex;align-items:center;gap:6px;}\
+.nzw-tab.nzw-with-icon{padding:6px 14px;}\
+.nzw-root h3{margin:0 0 8px;font-size:14px;font-weight:700;color:var(--nzw-text-strong);}\
+.nzw-facts{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0 0 12px;}\
 .nzw-facts dt{color:var(--nzw-text-secondary);}.nzw-facts dd{margin:0;}\
 .nzw-notice{padding:4px 8px;border-left:3px solid var(--nzw-warning);}\
 .nzw-form{display:grid;gap:12px;max-width:560px;}\
@@ -168,7 +186,7 @@ animation:none;transition:none;}\
 .nzw-table{width:100%;border-collapse:collapse;}\
 .nzw-table caption{padding:0 0 4px;text-align:left;color:var(--nzw-text-secondary);}\
 .nzw-table th,.nzw-table td{padding:4px 12px;text-align:left;border-bottom:1px solid var(--nzw-hairline);}\
-.nzw-table th{font-weight:500;color:var(--nzw-text-secondary);}\
+.nzw-table th{font-weight:700;color:var(--nzw-text-secondary);}\
 .nzw-tabs{display:flex;border-bottom:1px solid var(--nzw-hairline);}\
 .nzw-tab{padding:4px 12px;background:none;border:0;border-bottom:2px solid transparent;cursor:pointer;}\
 .nzw-tab[aria-selected=\"true\"]{color:var(--nzw-text-strong);border-bottom-color:var(--nzw-accent);}\
@@ -176,10 +194,15 @@ animation:none;transition:none;}\
 .nzw-option{padding:4px 12px;border-left:3px solid transparent;cursor:pointer;}\
 .nzw-option[aria-selected=\"true\"]{background:var(--nzw-selected);border-left-color:var(--nzw-accent);color:var(--nzw-text-strong);}\
 .nzw-palette{max-width:560px;padding:12px;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);}\
+.nzw-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;}\
+.nzw-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;}\
+.nzw-plain{margin:0 0 12px;padding:0;list-style:none;}\
+.nzw-link{padding:2px 0;background:none;border:0;color:var(--nzw-accent);cursor:pointer;text-align:left;}\
+.nzw-link:hover{text-decoration:underline;}\
 .nzw-switch{display:inline-flex;margin:0 0 16px;border:1px solid var(--nzw-control-border);}\
 .nzw-switch .nzw-button{border:0;}\
 .nzw-switch .nzw-button[aria-pressed=\"true\"]{background:var(--nzw-selected);color:var(--nzw-text-strong);}\
-.verdict{display:inline-block;padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
+.verdict{display:inline-flex;padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
 .verdict-pass{border-left-color:var(--nzw-success);}\
 .verdict-fail{border-left-color:var(--nzw-error);}\
 .verdict-execution-error{border-left:6px double var(--nzw-error);}\
@@ -207,14 +230,23 @@ mod tests {
     }
 
     #[test]
-    fn the_font_is_embedded_unmodified_and_ships_with_its_licence() {
-        assert_eq!(&GEIST_MONO[..4], b"wOF2", "a WOFF2 file");
-        let licence = include_str!("../assets/fonts/OFL.txt");
-        assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"));
-        assert!(licence.contains("Geist Project Authors"));
+    fn the_fonts_are_embedded_and_ship_with_their_licences() {
+        for (_, _, bytes) in FACES {
+            assert_eq!(&bytes[..4], b"wOF2", "a WOFF2 file");
+        }
+        for licence in [
+            include_str!("../assets/fonts/OFL-Lato.txt"),
+            include_str!("../assets/fonts/OFL-CommitMono.txt"),
+        ] {
+            assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"));
+        }
+        assert!(include_str!("../assets/fonts/OFL-Lato.txt").contains("Lato"));
+        assert!(include_str!("../assets/fonts/OFL-CommitMono.txt").contains("Commit Mono"));
         let css = stylesheet();
-        assert!(css.contains("font-family:\"Geist Mono\""));
+        assert!(css.contains("font-family:\"Lato\""));
+        assert!(css.contains("font-family:\"Commit Mono\""));
         assert!(css.contains("font-display:swap"));
+        assert_eq!(css.matches("@font-face").count(), FACES.len());
         assert!(
             css.contains("data:font/woff2;base64,d09GMg"),
             "the base64 of `wOF2`"
@@ -245,8 +277,8 @@ mod tests {
         assert!(!css.contains("@import"));
         assert!(!css.contains("@keyframes"));
         assert!(css.contains("animation:none") && css.contains("transition:none"));
-        // The only url() is the embedded font.
-        assert_eq!(css.matches("url(").count(), 1);
+        // The only url() calls are the embedded fonts.
+        assert_eq!(css.matches("url(").count(), FACES.len());
     }
 
     #[test]

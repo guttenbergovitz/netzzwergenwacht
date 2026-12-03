@@ -1,0 +1,692 @@
+//! The Findings Explorer: what a run found, how to narrow it and where to look next.
+//!
+//! The explorer lists the findings the engine recorded for one run. It filters, orders and
+//! groups them for reading and decides nothing about them: severity, confidence and domain are
+//! the engine's, shown as stored. The order comes from an explicit policy ([`ORDER_POLICY`])
+//! that the screen prints, so an operator can see why one finding sits above another.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
+use dioxus::prelude::*;
+use nzw_contracts::finding::{Confidence, Severity};
+use nzw_contracts::verdict::QualityDomain;
+use nzw_contracts::workbench::{FindingView, RunRef};
+
+use crate::components::{Panel, Select, SelectList, TextInput};
+use crate::icons::{Icon, IconName};
+use crate::overview::severity_label;
+
+/// A rule raised on at least this many pages is a systemic issue: one cause to fix, not many.
+pub const SYSTEMIC_MIN_PAGES: usize = 2;
+
+/// How findings are ordered, most important rule first. The screen shows these lines verbatim.
+pub const ORDER_POLICY: [&str; 6] = [
+    "Severity, most severe first.",
+    "Confidence, most certain first.",
+    "Pages affected by the same rule, most first.",
+    "Rule identifier, alphabetical.",
+    "Page URL, alphabetical.",
+    "Position on the page.",
+];
+
+/// The most findings the explorer asks the service for. A run with more is shown cut, and the
+/// screen says so.
+pub const EXPLORER_LIMIT: usize = 2_000;
+
+/// What the explorer has to show right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FindingsState {
+    /// The evidence store is being read.
+    Loading,
+    /// The evidence store could not be read. Nothing is claimed about the product.
+    Unavailable(String),
+    /// Nothing was ever recorded.
+    NoRun,
+    /// The findings of the latest run.
+    Loaded(Box<FindingsData>),
+}
+
+/// The findings of one run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindingsData {
+    /// The run the findings belong to.
+    pub run: RunRef,
+    /// Every finding read, in no particular order.
+    pub findings: Vec<FindingView>,
+    /// Whether the run has more findings than were read.
+    pub truncated: bool,
+    /// How many findings active waivers suppressed in this run, when a policy was evaluated.
+    pub waived_findings: Option<usize>,
+}
+
+/// Which findings are visible.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FindingFilter {
+    /// Only this severity, when set.
+    pub severity: Option<Severity>,
+    /// Only this quality domain, when set.
+    pub domain: Option<QualityDomain>,
+    /// Only rules whose identifier contains this text, ignoring case.
+    pub rule: String,
+    /// Only pages whose URL contains this text, ignoring case.
+    pub url: String,
+}
+
+fn contains_ignoring_case(haystack: &str, needle: &str) -> bool {
+    needle.is_empty() || haystack.to_lowercase().contains(&needle.to_lowercase())
+}
+
+impl FindingFilter {
+    /// Whether the filter lets a finding through.
+    #[must_use]
+    pub fn admits(&self, finding: &FindingView) -> bool {
+        self.severity.is_none_or(|s| s == finding.severity)
+            && self.domain.is_none_or(|d| d == finding.domain)
+            && contains_ignoring_case(&finding.rule_id, self.rule.trim())
+            && contains_ignoring_case(&finding.page_url, self.url.trim())
+    }
+
+    /// Whether the filter restricts nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The identity of a finding within its run: the page and the position on that page. It does
+/// not change when the run is read again or the list is filtered.
+#[must_use]
+pub fn finding_id(finding: &FindingView) -> String {
+    format!("{}#{}", finding.page_url, finding.finding_index)
+}
+
+/// How many distinct pages each rule was raised on, over every finding of the run.
+#[must_use]
+pub fn pages_per_rule(findings: &[FindingView]) -> BTreeMap<&str, usize> {
+    let mut pages: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for finding in findings {
+        pages
+            .entry(finding.rule_id.as_str())
+            .or_default()
+            .insert(finding.page_url.as_str());
+    }
+    pages
+        .into_iter()
+        .map(|(rule, set)| (rule, set.len()))
+        .collect()
+}
+
+/// The findings the filter admits, in the order of [`ORDER_POLICY`].
+#[must_use]
+pub fn ordered<'a>(findings: &'a [FindingView], filter: &FindingFilter) -> Vec<&'a FindingView> {
+    let pages = pages_per_rule(findings);
+    let mut visible: Vec<&FindingView> = findings.iter().filter(|f| filter.admits(f)).collect();
+    visible.sort_by_key(|f| {
+        (
+            Reverse(f.severity),
+            Reverse(f.confidence),
+            Reverse(pages.get(f.rule_id.as_str()).copied().unwrap_or(0)),
+            f.rule_id.as_str(),
+            f.page_url.as_str(),
+            f.finding_index,
+        )
+    });
+    visible
+}
+
+/// The other findings raised by the same rule, one per page or more, by page.
+#[must_use]
+pub fn same_rule<'a>(findings: &'a [FindingView], of: &FindingView) -> Vec<&'a FindingView> {
+    let mut related: Vec<&FindingView> = findings
+        .iter()
+        .filter(|f| f.rule_id == of.rule_id && finding_id(f) != finding_id(of))
+        .collect();
+    related.sort_by_key(|f| (f.page_url.as_str(), f.finding_index));
+    related
+}
+
+/// The other findings raised on the same page, most severe first.
+#[must_use]
+pub fn same_page<'a>(findings: &'a [FindingView], of: &FindingView) -> Vec<&'a FindingView> {
+    let mut related: Vec<&FindingView> = findings
+        .iter()
+        .filter(|f| f.page_url == of.page_url && f.finding_index != of.finding_index)
+        .collect();
+    related.sort_by_key(|f| (Reverse(f.severity), f.rule_id.as_str(), f.finding_index));
+    related
+}
+
+/// The words for a confidence.
+#[must_use]
+pub const fn confidence_label(confidence: Confidence) -> &'static str {
+    match confidence {
+        Confidence::High => "High",
+        Confidence::Medium => "Medium",
+        Confidence::Low => "Low",
+    }
+}
+
+const SEVERITIES: [Severity; 5] = [
+    Severity::Critical,
+    Severity::High,
+    Severity::Medium,
+    Severity::Low,
+    Severity::Info,
+];
+
+fn severity_options() -> Vec<String> {
+    std::iter::once("All severities".to_owned())
+        .chain(SEVERITIES.into_iter().map(|s| severity_label(s).to_owned()))
+        .collect()
+}
+
+fn domain_options() -> Vec<String> {
+    std::iter::once("All domains".to_owned())
+        .chain(QualityDomain::ALL.into_iter().map(|d| d.label().to_owned()))
+        .collect()
+}
+
+/// A line of the list: the words for the severity first, so colour is never the only signal.
+fn list_item(finding: &FindingView, pages: usize) -> String {
+    let systemic = if pages >= SYSTEMIC_MIN_PAGES {
+        format!("  [systemic: {pages} pages]")
+    } else {
+        String::new()
+    };
+    format!(
+        "{:<8} {}  {}{systemic}",
+        severity_label(finding.severity),
+        finding.rule_id,
+        finding.page_url
+    )
+}
+
+/// The Findings Explorer.
+#[component]
+pub fn FindingsExplorer(state: FindingsState) -> Element {
+    match state {
+        FindingsState::Loaded(data) => rsx! { Explorer { data: *data } },
+        FindingsState::Loading => rsx! {
+            Panel { title: "Findings".to_owned(), p { "Reading the evidence store…" } }
+        },
+        FindingsState::Unavailable(reason) => rsx! {
+            Panel { title: "Findings".to_owned(),
+                p { class: "nzw-notice",
+                    "The evidence store could not be read, so nothing is known about the findings: {reason}"
+                }
+            }
+        },
+        FindingsState::NoRun => rsx! {
+            Panel { title: "Findings".to_owned(),
+                p { "Nothing was audited yet, so there are no findings. Start an audit to create some." }
+            }
+        },
+    }
+}
+
+#[component]
+fn Explorer(data: FindingsData) -> Element {
+    let mut severity = use_signal(|| 0_usize);
+    let mut domain = use_signal(|| 0_usize);
+    let mut rule = use_signal(String::new);
+    let mut url = use_signal(String::new);
+    let mut chosen = use_signal(|| None::<String>);
+
+    let filter = FindingFilter {
+        severity: severity()
+            .checked_sub(1)
+            .and_then(|i| SEVERITIES.get(i).copied()),
+        domain: domain()
+            .checked_sub(1)
+            .and_then(|i| QualityDomain::ALL.get(i).copied()),
+        rule: rule(),
+        url: url(),
+    };
+    let visible = ordered(&data.findings, &filter);
+    let pages = pages_per_rule(&data.findings);
+    let items: Vec<String> = visible
+        .iter()
+        .map(|f| list_item(f, pages.get(f.rule_id.as_str()).copied().unwrap_or(0)))
+        .collect();
+    let selected = chosen()
+        .and_then(|id| visible.iter().position(|f| finding_id(f) == id))
+        .unwrap_or(0);
+    let ids: Vec<String> = visible.iter().map(|f| finding_id(f)).collect();
+    let total = data.findings.len();
+    let shown = visible.len();
+    let current = visible.get(selected).copied();
+
+    rsx! {
+        Panel { title: "Findings".to_owned(),
+            p {
+                "Run "
+                code { "{data.run.as_str()}" }
+                ": {shown} of {total} findings shown."
+            }
+            if data.truncated {
+                p { class: "nzw-notice",
+                    "The run has more findings than the {EXPLORER_LIMIT} read. This list is not complete."
+                }
+            }
+            match data.waived_findings {
+                Some(0) | None => rsx! {},
+                Some(count) => rsx! {
+                    p { class: "nzw-notice nzw-with-icon",
+                        Icon { name: IconName::EyeOff }
+                        "{count} finding(s) were suppressed by active waivers in this run. Waivers are not recorded per finding, so none is marked in the list."
+                    }
+                },
+            }
+            div { class: "nzw-filters",
+                Select {
+                    id: "filter-severity".to_owned(),
+                    label: "Severity".to_owned(),
+                    options: severity_options(),
+                    selected: severity(),
+                    onchange: move |index| severity.set(index),
+                }
+                Select {
+                    id: "filter-domain".to_owned(),
+                    label: "Domain".to_owned(),
+                    options: domain_options(),
+                    selected: domain(),
+                    onchange: move |index| domain.set(index),
+                }
+                TextInput {
+                    id: "filter-rule".to_owned(),
+                    label: "Rule contains".to_owned(),
+                    value: rule(),
+                    oninput: move |text| rule.set(text),
+                    placeholder: "sec.headers".to_owned(),
+                }
+                TextInput {
+                    id: "filter-url".to_owned(),
+                    label: "URL contains".to_owned(),
+                    value: url(),
+                    oninput: move |text| url.set(text),
+                    placeholder: "/checkout".to_owned(),
+                }
+            }
+        }
+        div { class: "nzw-split",
+            div { class: "nzw-mono",
+                if items.is_empty() {
+                    p {
+                        if filter.is_empty() {
+                            "The run recorded no findings."
+                        } else {
+                            "No finding matches the filters."
+                        }
+                    }
+                } else {
+                    SelectList {
+                        id: "findings-list".to_owned(),
+                        label: "Findings".to_owned(),
+                        items,
+                        selected,
+                        onselect: move |index: usize| chosen.set(ids.get(index).cloned()),
+                        onactivate: |_| {},
+                    }
+                }
+            }
+            if let Some(finding) = current {
+                Detail {
+                    finding: finding.clone(),
+                    pages: pages.get(finding.rule_id.as_str()).copied().unwrap_or(0),
+                    same_rule: same_rule(&data.findings, finding).into_iter().cloned().collect::<Vec<_>>(),
+                    same_page: same_page(&data.findings, finding).into_iter().cloned().collect::<Vec<_>>(),
+                    onjump: move |id: String| {
+                        severity.set(0);
+                        domain.set(0);
+                        rule.set(String::new());
+                        url.set(String::new());
+                        chosen.set(Some(id));
+                    },
+                }
+            }
+        }
+        Panel { title: "Order".to_owned(),
+            ol {
+                for line in ORDER_POLICY {
+                    li { key: "{line}", "{line}" }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn Detail(
+    finding: FindingView,
+    pages: usize,
+    same_rule: Vec<FindingView>,
+    same_page: Vec<FindingView>,
+    onjump: EventHandler<String>,
+) -> Element {
+    rsx! {
+        Panel { title: "Finding".to_owned(),
+            h3 { "{finding.title}" }
+            dl { class: "nzw-facts",
+                dt { "Severity" }
+                dd { "{severity_label(finding.severity)}" }
+                dt { "Confidence" }
+                dd { "{confidence_label(finding.confidence)}" }
+                dt { "Domain" }
+                dd { "{finding.domain.label()}" }
+                dt { "Specialist" }
+                dd { "{finding.dwarf}" }
+                dt { "Rule" }
+                dd { code { "{finding.rule_id}" } }
+                dt { "Page" }
+                dd { code { "{finding.page_url}" } }
+                dt { "Identity" }
+                dd { code { "{finding_id(&finding)}" } }
+            }
+            if !finding.summary.is_empty() {
+                p { "{finding.summary}" }
+            }
+            if let Some(remediation) = finding.remediation.as_ref() {
+                h3 { "Remediation" }
+                p { "{remediation}" }
+            }
+            h3 { "Evidence" }
+            if finding.evidence.is_empty() {
+                p { "No evidence reference was recorded with this finding." }
+            } else {
+                ul { class: "nzw-plain",
+                    for (index, item) in finding.evidence.iter().enumerate() {
+                        li { key: "{index}",
+                            code { "{item.source}" }
+                            ": {item.detail}"
+                        }
+                    }
+                }
+            }
+            if pages >= SYSTEMIC_MIN_PAGES {
+                h3 { class: "nzw-with-icon",
+                    Icon { name: IconName::Layers }
+                    "Systemic issue"
+                }
+                p { "This rule was raised on {pages} pages. Fix its cause once rather than page by page." }
+            }
+            {related("Same rule elsewhere", &same_rule, true, onjump)}
+            {related("Other findings on this page", &same_page, false, onjump)}
+        }
+    }
+}
+
+fn related(
+    title: &str,
+    findings: &[FindingView],
+    show_page: bool,
+    onjump: EventHandler<String>,
+) -> Element {
+    if findings.is_empty() {
+        return rsx! {};
+    }
+    let title = title.to_owned();
+    rsx! {
+        h3 { "{title}" }
+        ul { class: "nzw-plain",
+            for finding in findings.iter() {
+                {
+                    let id = finding_id(finding);
+                    let text = if show_page {
+                        finding.page_url.clone()
+                    } else {
+                        format!("{} {}", severity_label(finding.severity), finding.rule_id)
+                    };
+                    rsx! {
+                        li { key: "{id}",
+                            button {
+                                class: "nzw-link nzw-with-icon nzw-mono",
+                                r#type: "button",
+                                onclick: move |_| onjump.call(id.clone()),
+                                Icon { name: IconName::ArrowUpRight }
+                                "{text}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(
+        rule: &str,
+        page: &str,
+        index: usize,
+        severity: Severity,
+        confidence: Confidence,
+        domain: QualityDomain,
+    ) -> FindingView {
+        FindingView {
+            page_url: page.to_owned(),
+            finding_index: index,
+            domain,
+            rule_id: rule.to_owned(),
+            dwarf: "SicherheitsZwerg".to_owned(),
+            severity,
+            confidence,
+            title: format!("{rule} on {page}"),
+            summary: "Observed in the response.".to_owned(),
+            remediation: Some("Send the header.".to_owned()),
+            evidence: Vec::new(),
+        }
+    }
+
+    fn sample() -> Vec<FindingView> {
+        use Confidence::{High, Low};
+        use QualityDomain::{Accessibility, SurfaceSecurity};
+        use Severity::{Critical, Medium};
+        vec![
+            finding(
+                "a11y.alt",
+                "https://x.test/a",
+                0,
+                Medium,
+                High,
+                Accessibility,
+            ),
+            finding(
+                "sec.csp",
+                "https://x.test/b",
+                0,
+                Critical,
+                High,
+                SurfaceSecurity,
+            ),
+            finding(
+                "sec.csp",
+                "https://x.test/a",
+                1,
+                Critical,
+                High,
+                SurfaceSecurity,
+            ),
+            finding(
+                "sec.hsts",
+                "https://x.test/a",
+                2,
+                Critical,
+                Low,
+                SurfaceSecurity,
+            ),
+        ]
+    }
+
+    fn render_with(state: FindingsState) -> String {
+        fn app(state: FindingsState) -> Element {
+            rsx! { FindingsExplorer { state } }
+        }
+        let mut dom = VirtualDom::new_with_props(app, state);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn loaded(findings: Vec<FindingView>) -> FindingsState {
+        FindingsState::Loaded(Box::new(FindingsData {
+            run: RunRef("run-1".to_owned()),
+            findings,
+            truncated: false,
+            waived_findings: None,
+        }))
+    }
+
+    #[test]
+    fn order_follows_the_published_policy() {
+        let all = sample();
+        let order: Vec<_> = ordered(&all, &FindingFilter::default())
+            .into_iter()
+            .map(finding_id)
+            .collect();
+        // Critical and certain first, the rule on two pages before nothing else; then the less
+        // certain critical one; the medium finding last.
+        assert_eq!(
+            order,
+            [
+                "https://x.test/a#1",
+                "https://x.test/b#0",
+                "https://x.test/a#2",
+                "https://x.test/a#0"
+            ]
+        );
+        assert_eq!(ORDER_POLICY.len(), 6, "every sort key is explained");
+    }
+
+    #[test]
+    fn filters_narrow_by_severity_domain_rule_and_url_ignoring_case() {
+        let all = sample();
+        let by = |filter: FindingFilter| ordered(&all, &filter).len();
+        assert_eq!(by(FindingFilter::default()), 4);
+        assert_eq!(
+            by(FindingFilter {
+                severity: Some(Severity::Medium),
+                ..FindingFilter::default()
+            }),
+            1
+        );
+        assert_eq!(
+            by(FindingFilter {
+                domain: Some(QualityDomain::SurfaceSecurity),
+                ..FindingFilter::default()
+            }),
+            3
+        );
+        assert_eq!(
+            by(FindingFilter {
+                rule: " SEC.CSP ".to_owned(),
+                ..FindingFilter::default()
+            }),
+            2
+        );
+        assert_eq!(
+            by(FindingFilter {
+                url: "/B".to_owned(),
+                ..FindingFilter::default()
+            }),
+            1
+        );
+        assert_eq!(
+            by(FindingFilter {
+                severity: Some(Severity::Medium),
+                domain: Some(QualityDomain::SurfaceSecurity),
+                ..FindingFilter::default()
+            }),
+            0,
+            "filters combine"
+        );
+    }
+
+    #[test]
+    fn identity_is_the_page_and_position_and_survives_filtering() {
+        let all = sample();
+        let filter = FindingFilter {
+            rule: "hsts".to_owned(),
+            ..FindingFilter::default()
+        };
+        let ids: Vec<_> = ordered(&all, &filter).into_iter().map(finding_id).collect();
+        assert_eq!(ids, ["https://x.test/a#2"]);
+    }
+
+    #[test]
+    fn a_rule_on_several_pages_is_systemic_and_counted_over_the_whole_run() {
+        let all = sample();
+        let pages = pages_per_rule(&all);
+        assert_eq!(pages.get("sec.csp"), Some(&2));
+        assert_eq!(pages.get("sec.hsts"), Some(&1));
+        let html = render_with(loaded(all));
+        assert!(html.contains("[systemic: 2 pages]"), "{html}");
+        assert!(html.contains("Systemic issue"), "{html}");
+    }
+
+    #[test]
+    fn related_findings_exclude_the_finding_itself() {
+        let all = sample();
+        let first = &all[1];
+        let rule: Vec<_> = same_rule(&all, first).into_iter().map(finding_id).collect();
+        assert_eq!(rule, ["https://x.test/a#1"]);
+        let page: Vec<_> = same_page(&all, &all[2])
+            .into_iter()
+            .map(finding_id)
+            .collect();
+        assert_eq!(page, ["https://x.test/a#2", "https://x.test/a#0"]);
+    }
+
+    #[test]
+    fn the_first_finding_is_shown_with_its_words_and_the_policy_is_printed() {
+        let html = render_with(loaded(sample()));
+        assert!(html.contains("4 of 4 findings shown"), "{html}");
+        assert!(html.contains("Critical"), "{html}");
+        assert!(html.contains("Surface Security"), "{html}");
+        assert!(html.contains("Severity, most severe first."), "{html}");
+        assert!(html.contains("Same rule elsewhere"), "{html}");
+        assert!(html.contains("for=\"filter-rule\""), "{html}");
+    }
+
+    #[test]
+    fn missing_evidence_and_waivers_are_stated_not_implied() {
+        let mut state = FindingsData {
+            run: RunRef("run-1".to_owned()),
+            findings: sample(),
+            truncated: true,
+            waived_findings: Some(3),
+        };
+        let html = render_with(FindingsState::Loaded(Box::new(state.clone())));
+        assert!(
+            html.contains("No evidence reference was recorded"),
+            "{html}"
+        );
+        assert!(html.contains("3 finding(s) were suppressed"), "{html}");
+        assert!(html.contains("This list is not complete"), "{html}");
+        state.waived_findings = Some(0);
+        state.truncated = false;
+        let html = render_with(FindingsState::Loaded(Box::new(state)));
+        assert!(!html.contains("suppressed by active waivers"), "{html}");
+        assert!(!html.contains("not complete"), "{html}");
+    }
+
+    #[test]
+    fn a_screen_without_a_run_claims_nothing() {
+        for (state, words) in [
+            (FindingsState::Loading, "Reading the evidence store"),
+            (FindingsState::NoRun, "Nothing was audited yet"),
+            (
+                FindingsState::Unavailable("disk gone".to_owned()),
+                "nothing is known about the findings: disk gone",
+            ),
+        ] {
+            let html = render_with(state);
+            assert!(html.contains(words), "{html}");
+            assert!(!html.contains("findings shown"), "{html}");
+        }
+        let html = render_with(loaded(Vec::new()));
+        assert!(html.contains("The run recorded no findings."), "{html}");
+    }
+}

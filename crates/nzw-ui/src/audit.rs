@@ -11,6 +11,7 @@ use nzw_contracts::workbench::{CheckRequest, RunEvent, RunRequest, RunSummaryVie
 
 use crate::VerdictBadge;
 use crate::components::{Button, Panel, TextInput};
+use crate::icons::IconName;
 use crate::overview::acceptance_label;
 
 /// The largest page budget the form accepts.
@@ -308,6 +309,7 @@ pub fn AuditWorkbench(
                 div { class: "nzw-actions",
                     Button {
                         label: "Start".to_owned(),
+                        icon: IconName::Play,
                         disabled: running,
                         onclick: move |()| match build_request(&form()) {
                             Ok(request) => {
@@ -319,6 +321,7 @@ pub fn AuditWorkbench(
                     }
                     Button {
                         label: "Cancel".to_owned(),
+                        icon: IconName::Square,
                         disabled: !progress.can_cancel(),
                         onclick: move |()| oncancel.call(()),
                     }
@@ -617,6 +620,13 @@ mod tests {
         dioxus_ssr::render(&dom)
     }
 
+    /// Whether the button with this label is disabled, or `None` when there is no such button.
+    fn is_disabled(html: &str, label: &str) -> Option<bool> {
+        let end = html.find(&format!("</svg>{label}</button>"))?;
+        let start = html[..end].rfind("<button")?;
+        Some(html[start..end].contains("disabled"))
+    }
+
     #[test]
     fn the_idle_screen_offers_start_and_cannot_cancel() {
         let html = render(AuditProgress::new());
@@ -633,11 +643,11 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("type=\"button\">Start</button>"),
+            is_disabled(&html, "Start") == Some(false),
             "Start is available: {html}"
         );
         assert!(
-            html.contains("disabled=true>Cancel</button>"),
+            is_disabled(&html, "Cancel") == Some(true),
             "nothing to cancel: {html}"
         );
         assert!(!html.contains(">Run<"), "no run panel before a run: {html}");
@@ -660,11 +670,11 @@ mod tests {
         assert!(html.contains("4 of 50: http://example.test/x"), "{html}");
         assert!(html.contains("checkpoint store unavailable"), "{html}");
         assert!(
-            html.contains("disabled=true>Start</button>"),
+            is_disabled(&html, "Start") == Some(true),
             "no second run: {html}"
         );
         assert!(
-            html.contains("type=\"button\">Cancel</button>"),
+            is_disabled(&html, "Cancel") == Some(false),
             "cancel is offered: {html}"
         );
     }

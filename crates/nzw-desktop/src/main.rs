@@ -14,8 +14,9 @@ use dioxus::prelude::*;
 use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfig};
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
-use nzw_contracts::workbench::{OverviewView, RunEvent, RunRef, RunRequest};
-use nzw_ui::{AuditProgress, OverviewState, Shell};
+use nzw_contracts::workbench::{FindingQuery, OverviewView, RunEvent, RunRef, RunRequest};
+use nzw_ui::findings::EXPLORER_LIMIT;
+use nzw_ui::{AuditProgress, FindingsData, FindingsState, OverviewState, Shell};
 
 /// Environment variable that names the evidence directory.
 const EVIDENCE_DIR_VARIABLE: &str = "NZW_EVIDENCE_DIR";
@@ -29,6 +30,50 @@ fn overview_state(read: Option<&Result<Option<OverviewView>, ServiceError>>) -> 
         Some(Ok(None)) => OverviewState::NeverAudited,
         Some(Ok(Some(overview))) => OverviewState::Loaded(Box::new(overview.clone())),
     }
+}
+
+/// What the explorer shows for the outcome of reading the latest run's findings. Nothing is read
+/// yet while `read` is `None`.
+fn findings_state(read: Option<&Result<Option<FindingsData>, ServiceError>>) -> FindingsState {
+    match read {
+        None => FindingsState::Loading,
+        Some(Err(error)) => FindingsState::Unavailable(error.to_string()),
+        Some(Ok(None)) => FindingsState::NoRun,
+        Some(Ok(Some(data))) => FindingsState::Loaded(Box::new(data.clone())),
+    }
+}
+
+/// Reads the findings of the latest recorded run, or `None` when nothing was ever recorded.
+///
+/// # Errors
+///
+/// Returns the service's reason when the evidence store cannot be read.
+async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData>, ServiceError> {
+    let Some(latest) = workbench.runs(1).await?.into_iter().next() else {
+        return Ok(None);
+    };
+    let findings = workbench
+        .findings(
+            &latest.run,
+            &FindingQuery {
+                page_url: None,
+                severity: None,
+                limit: EXPLORER_LIMIT,
+            },
+        )
+        .await?;
+    let waived_findings = workbench
+        .run(&latest.run)
+        .await?
+        .and_then(|detail| detail.verdicts)
+        .and_then(|verdicts| verdicts.acceptance)
+        .map(|acceptance| acceptance.waived_findings);
+    Ok(Some(FindingsData {
+        run: latest.run,
+        truncated: findings.len() >= EXPLORER_LIMIT,
+        findings,
+        waived_findings,
+    }))
 }
 
 /// Starts a run and hands every event to `on_event` until the run ends. `on_started` learns the
@@ -78,11 +123,19 @@ fn app() -> Element {
         async move { workbench.overview().await }
     });
 
+    let findings_reader = workbench.clone();
+    let findings = use_resource(move || {
+        let _ = refresh();
+        let workbench = findings_reader.clone();
+        async move { read_findings(&workbench).await }
+    });
+
     let starter = workbench.clone();
     let canceller = workbench;
     rsx! {
         Shell {
             overview: overview_state(overview.read().as_ref()),
+            findings: findings_state(findings.read().as_ref()),
             audit: progress(),
             onstart: move |request| {
                 let workbench = starter.clone();
@@ -131,6 +184,18 @@ mod tests {
     #[test]
     fn nothing_read_yet_is_loading_not_empty() {
         assert_eq!(overview_state(None), OverviewState::Loading);
+    }
+
+    #[test]
+    fn the_explorer_never_reads_a_missing_store_as_an_empty_run() {
+        assert_eq!(findings_state(None), FindingsState::Loading);
+        assert_eq!(findings_state(Some(&Ok(None))), FindingsState::NoRun);
+        let error = ServiceError::Store(netzzwergenwacht::evidence_store::StoreError::Path(
+            "denied".to_owned(),
+        ));
+        assert!(
+            matches!(findings_state(Some(&Err(error))), FindingsState::Unavailable(reason) if reason.contains("denied"))
+        );
     }
 
     #[test]
@@ -222,6 +287,14 @@ mod tests {
             .expect("overview")
             .expect("the run is now the latest");
         assert!(recorded.contains(overview.run.summary.run.as_str()));
+
+        let explorer = read_findings(&workbench)
+            .await
+            .expect("findings")
+            .expect("the run has findings to read");
+        assert_eq!(explorer.run, overview.run.summary.run);
+        assert!(!explorer.findings.is_empty(), "a bare page raises findings");
+        assert!(!explorer.truncated);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -260,6 +333,10 @@ mod tests {
             Some("Cancelled. Nothing was recorded.")
         );
         assert_eq!(workbench.overview().await.expect("overview"), None);
+        assert!(
+            read_findings(&workbench).await.expect("findings").is_none(),
+            "a cancelled run leaves no findings to explore"
+        );
     }
 
     #[tokio::test]

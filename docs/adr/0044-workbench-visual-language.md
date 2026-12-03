@@ -6,12 +6,12 @@ Proposed
 
 ## Context
 
-The Dioxus Business Workbench (ADR 0041, 0042) needs one visual language across desktop and web, and across the product overview, audit, findings and evidence views. The product owner's guidelines: Geist Mono as the font family, the Guttenbergovitz theme in light and dark variants, no rounded corners, a clean design in the manner of linear.app and the Zed editor site.
+The Dioxus Business Workbench (ADR 0041, 0042) needs one visual language across desktop and web, and across the product overview, audit, findings and evidence views. The product owner's guidelines: the Guttenbergovitz theme in light and dark variants, no rounded corners, a clean design in the manner of linear.app and the Zed editor site.
 
 Facts checked on 2026-12-01:
 
 - Source of colour: `guttenbergovitz/guttenbergovitz-theme`, `palette.json` (version 2.1.0, MIT). It defines `base`, `accents`, `ui`, `semantic`, `status`, `diff` and `git` tokens for `dark`, `light` and `royal`.
-- Geist Mono is published by Vercel (`vercel/geist-font`, release v1.9.2) under the SIL Open Font License 1.1.
+- Lato (Łukasz Dziedzic) and Commit Mono (Eigil Nikolajsen) are published under the SIL Open Font License 1.1. Lucide icons are published under the ISC licence. The first draft of this ADR chose Geist Mono for all text; the product owner allowed a different choice on 2026-12-03, asking for Lato or Commit Mono and delicate line icons.
 - Contrast ratios of palette tokens on each variant's `base.bg` (WCAG relative luminance):
 
 | Token | Dark | Light |
@@ -30,7 +30,7 @@ Facts checked on 2026-12-01:
 
 ## Decision
 
-1. **Font.** Geist Mono for all interface text. It is bundled with the application (no CDN, so the desktop app works offline), with the OFL licence file shipped alongside. Numbers use the font's fixed-width figures, which suits tables of findings and timings.
+1. **Font and icons.** Lato for interface text: headings, labels, explanations. Commit Mono for identifiers that are read character by character: rule ids, URLs, evidence sources. Both are bundled with the application as WOFF2 (Latin subset, which covers German), with the OFL licence files shipped alongside, so the desktop app works offline. Line icons from Lucide, drawn inline as SVG with a 1.5 px stroke in the text colour. An icon is decoration: it is hidden from assistive technology and always sits beside words that carry the meaning.
 2. **Colour.** Light and dark variants of the Guttenbergovitz palette. `royal` is not used. The variant follows the operating system preference with a manual override. `palette.json` stays the single source: the repository vendors the values it uses, records the theme version, and a test fails if the application's CSS custom properties drift from them.
 3. **Shape.** Square corners everywhere (`border-radius: 0`). Flat surfaces without shadows. Depth comes from the three background steps (`bg_dark`, `bg`, `bg_light`) and 1 px hairline borders.
 4. **Layout.** Dense and calm: a fixed left navigation, a compact toolbar, list and detail panes, tables with compact rows, and generous use of whitespace between groups rather than boxes. One header height, one spacing scale and one set of controls for every view, so the application reads as one product.
@@ -79,7 +79,7 @@ The application therefore uses *derived roles* (`secondary`, `error`, `warning`,
 ## Consequences
 
 - A small set of design tokens and base components (table, list, badge, tabs, command palette, panels) must exist before feature views, so views stay consistent.
-- Monospace everywhere limits long prose readability. Explanatory text blocks stay short and use a bounded line length.
+- Two embedded faces and a set of inline icons add about 95 KB of font files (about 126 KB once base64-encoded in the stylesheet). Explanatory text blocks stay short and use a bounded line length.
 - Light-variant status colours may need new derived tokens. This is tracked as a contrast audit with an upstream proposal to the theme repository.
 - Square corners and flat surfaces simplify the CSS and remove an entire class of inconsistency, at the cost of looking less "friendly" than rounded designs. This is an accepted trade-off.
 - The TUI keeps its ANSI-based theme. Aligning it with the palette is not in scope.

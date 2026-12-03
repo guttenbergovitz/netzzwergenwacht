@@ -8,6 +8,7 @@ use nzw_contracts::workbench::{
     VerdictsView,
 };
 
+use crate::analysis::assessment::domain_for_rule;
 use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
 
 /// A summary of a stored run, with the verdicts it was recorded with when it has any.
@@ -74,6 +75,8 @@ pub(super) fn verdicts(stored: &StoredVerdicts) -> VerdictsView {
 /// A stored finding with the evidence references recorded with it.
 pub(super) fn finding(stored: StoredFinding) -> FindingView {
     FindingView {
+        domain: domain_for_rule(stored.dwarf_id, &stored.rule_id),
+        finding_index: stored.finding_index,
         page_url: stored.page_url,
         rule_id: stored.rule_id,
         dwarf: stored.dwarf_id.display_name().to_owned(),
