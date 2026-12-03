@@ -159,9 +159,9 @@ evidence could not be collected is `Execution error`. Neither is a pass, and the
 product that was never audited reads "Not audited" and shows no verdict. A cancelled run records
 nothing.
 
-The interface uses Geist Mono and the dark or light variant of the
+The interface uses Lato, Commit Mono for identifiers, Lucide line icons and the dark or light variant of the
 [Guttenbergovitz theme](https://github.com/guttenbergovitz/guttenbergovitz-theme), following the
-system preference with a manual switch. The font is embedded, so it needs no network.
+system preference with a manual switch. The fonts and icons are embedded, so it needs no network.
 See `docs/user-guide/workbench.md`.
 
 ## Deterministic audits

@@ -33,6 +33,14 @@ It does not compare the run with an earlier one yet, and says so.
 and high, medium and low findings, the checks that did not run, and the engine's reason. Below it,
 each verdict is explained.
 
+**Findings** lists every finding of the latest run, up to 2,000. Filter by severity, quality
+domain, part of the rule identifier and part of the URL. The order is printed on the screen:
+severity, confidence, pages affected by the same rule, rule, URL, position on the page. Select a
+finding to read its explanation, remediation and evidence references, and to jump to the same rule
+on other pages or to other findings on the same page. A rule raised on two or more pages is marked
+as a systemic issue. Waivers are recorded per run, not per finding, so the screen tells you how many
+findings were suppressed and does not mark any of them.
+
 **Audit** starts a run:
 
 - *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth

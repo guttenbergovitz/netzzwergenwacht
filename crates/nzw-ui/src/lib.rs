@@ -9,6 +9,8 @@
 pub mod audit;
 pub mod components;
 pub mod domains;
+pub mod findings;
+pub mod icons;
 pub mod nav;
 pub mod overview;
 pub mod palette;
@@ -23,9 +25,11 @@ use nzw_contracts::workbench::RunRequest;
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::domains::QualityDomains;
+pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
 pub use crate::overview::{OverviewState, ProductOverview};
 
 use crate::components::{Tabs, ThemeSwitch};
+use crate::icons::{Icon, IconName};
 use crate::theme::ThemeChoice;
 
 /// The words an operator reads for a verdict. Colour is never the only signal, so every badge
@@ -57,13 +61,28 @@ pub const fn verdict_slug(verdict: DomainVerdict) -> &'static str {
     }
 }
 
+/// The line icon drawn beside a verdict. It repeats the words, never replaces them.
+#[must_use]
+pub const fn verdict_icon(verdict: DomainVerdict) -> IconName {
+    match verdict {
+        DomainVerdict::Pass => IconName::CircleCheck,
+        DomainVerdict::Fail => IconName::CircleX,
+        DomainVerdict::InsufficientEvidence => IconName::CircleHelp,
+        DomainVerdict::NotEvaluated => IconName::CircleDashed,
+        DomainVerdict::ExecutionError => IconName::OctagonAlert,
+        DomainVerdict::NotApplicable => IconName::Minus,
+        DomainVerdict::Waived => IconName::EyeOff,
+    }
+}
+
 /// A domain verdict, always with its words.
 #[component]
 pub fn VerdictBadge(verdict: DomainVerdict) -> Element {
     rsx! {
         span {
-            class: "verdict verdict-{verdict_slug(verdict)}",
+            class: "verdict verdict-{verdict_slug(verdict)} nzw-with-icon",
             "data-verdict": "{verdict_slug(verdict)}",
+            Icon { name: verdict_icon(verdict) }
             "{verdict_label(verdict)}"
         }
     }
@@ -85,13 +104,15 @@ pub enum WorkbenchView {
     Overview,
     /// How each quality domain fared, and why.
     Domains,
+    /// What the audit found, finding by finding.
+    Findings,
     /// Start an audit and follow it.
     Audit,
 }
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 3] = [Self::Overview, Self::Domains, Self::Audit];
+    pub const ALL: [Self; 4] = [Self::Overview, Self::Domains, Self::Findings, Self::Audit];
 
     /// The words in the navigation.
     #[must_use]
@@ -99,7 +120,19 @@ impl WorkbenchView {
         match self {
             Self::Overview => "Overview",
             Self::Domains => "Domains",
+            Self::Findings => "Findings",
             Self::Audit => "Audit",
+        }
+    }
+
+    /// The line icon beside the words in the navigation.
+    #[must_use]
+    pub const fn icon(self) -> IconName {
+        match self {
+            Self::Overview => IconName::LayoutDashboard,
+            Self::Domains => IconName::ShieldCheck,
+            Self::Findings => IconName::ListFilter,
+            Self::Audit => IconName::Play,
         }
     }
 }
@@ -109,6 +142,7 @@ impl WorkbenchView {
 #[component]
 pub fn Shell(
     overview: OverviewState,
+    findings: FindingsState,
     audit: AuditProgress,
     onstart: EventHandler<RunRequest>,
     oncancel: EventHandler<()>,
@@ -128,12 +162,14 @@ pub fn Shell(
                 Tabs {
                     label: "Views".to_owned(),
                     tabs: WorkbenchView::ALL.iter().map(|v| v.label().to_owned()).collect::<Vec<_>>(),
+                    icons: WorkbenchView::ALL.iter().map(|v| v.icon()).collect::<Vec<_>>(),
                     active: active(),
                     onselect: move |index| active.set(index),
                 }
                 match view {
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
+                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
@@ -177,6 +213,7 @@ mod tests {
             rsx! {
                 Shell {
                     overview: OverviewState::NeverAudited,
+                    findings: FindingsState::NoRun,
                     audit: AuditProgress::new(),
                     onstart: |_| {},
                     oncancel: |()| {},
@@ -193,7 +230,12 @@ mod tests {
             html.starts_with("<div class=\"nzw-root\"><style>"),
             "no theme override by default"
         );
-        assert!(html.contains("@font-face"), "the font is embedded");
+        assert!(html.contains("@font-face"), "the fonts are embedded");
+        assert_eq!(
+            html.matches("class=\"nzw-icon\"").count(),
+            WorkbenchView::ALL.len() + 3,
+            "a tab icon each and the theme switch"
+        );
         assert!(
             html.contains("--nzw-page:#232326;") && html.contains("--nzw-page:#f5f3f0;"),
             "both variants are defined"
@@ -205,9 +247,16 @@ mod tests {
     }
 
     #[test]
+    fn every_verdict_has_an_icon_of_its_own() {
+        let icons: std::collections::BTreeSet<_> =
+            ALL.into_iter().map(|v| verdict_icon(v).shapes()).collect();
+        assert_eq!(icons.len(), ALL.len());
+    }
+
+    #[test]
     fn the_navigation_lists_every_screen_once() {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["Overview", "Domains", "Audit"]);
+        assert_eq!(labels, ["Overview", "Domains", "Findings", "Audit"]);
     }
 
     #[test]

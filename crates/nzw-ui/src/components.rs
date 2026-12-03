@@ -7,6 +7,7 @@
 
 use dioxus::prelude::*;
 
+use crate::icons::{Icon, IconName};
 use crate::nav::{Command, NavKey, filter_commands, move_selection};
 use crate::theme::ThemeChoice;
 
@@ -27,13 +28,17 @@ pub fn Button(
     label: String,
     onclick: EventHandler<()>,
     #[props(default)] disabled: bool,
+    #[props(default)] icon: Option<IconName>,
 ) -> Element {
     rsx! {
         button {
-            class: "nzw-button",
+            class: "nzw-button nzw-with-icon",
             r#type: "button",
             disabled,
             onclick: move |_| onclick.call(()),
+            if let Some(name) = icon {
+                Icon { name }
+            }
             "{label}"
         }
     }
@@ -58,6 +63,31 @@ pub fn TextInput(
                 value: "{value}",
                 placeholder: "{placeholder}",
                 oninput: move |event| oninput.call(event.value()),
+            }
+        }
+    }
+}
+
+/// A drop-down with a visible label. Option 0 is the one that applies no restriction, so a
+/// filter reads "All ..." until the operator narrows it.
+#[component]
+pub fn Select(
+    id: String,
+    label: String,
+    options: Vec<String>,
+    selected: usize,
+    onchange: EventHandler<usize>,
+) -> Element {
+    rsx! {
+        div {
+            label { class: "nzw-label", r#for: "{id}", "{label}" }
+            select {
+                class: "nzw-input",
+                id: "{id}",
+                onchange: move |event| onchange.call(event.value().parse().unwrap_or(0)),
+                for (index, option) in options.iter().enumerate() {
+                    option { key: "{index}", value: "{index}", selected: index == selected, "{option}" }
+                }
             }
         }
     }
@@ -96,6 +126,7 @@ pub fn Tabs(
     tabs: Vec<String>,
     active: usize,
     onselect: EventHandler<usize>,
+    #[props(default)] icons: Vec<IconName>,
 ) -> Element {
     let count = tabs.len();
     rsx! {
@@ -103,7 +134,7 @@ pub fn Tabs(
             for (index, tab) in tabs.iter().enumerate() {
                 button {
                     key: "{index}",
-                    class: "nzw-tab",
+                    class: "nzw-tab nzw-with-icon",
                     r#type: "button",
                     role: "tab",
                     "aria-selected": "{index == active}",
@@ -118,6 +149,9 @@ pub fn Tabs(
                         event.prevent_default();
                         onselect.call(move_selection(active, count, nav));
                     },
+                    if let Some(name) = icons.get(index).copied() {
+                        Icon { name }
+                    }
                     "{tab}"
                 }
             }
@@ -236,6 +270,14 @@ pub fn CommandPalette(
     }
 }
 
+const fn theme_icon(choice: ThemeChoice) -> IconName {
+    match choice {
+        ThemeChoice::System => IconName::Monitor,
+        ThemeChoice::Dark => IconName::Moon,
+        ThemeChoice::Light => IconName::Sun,
+    }
+}
+
 /// Chooses between following the system and a fixed dark or light variant.
 #[component]
 pub fn ThemeSwitch(choice: ThemeChoice, onchange: EventHandler<ThemeChoice>) -> Element {
@@ -244,10 +286,11 @@ pub fn ThemeSwitch(choice: ThemeChoice, onchange: EventHandler<ThemeChoice>) -> 
             for option in ThemeChoice::ALL {
                 button {
                     key: "{option.label()}",
-                    class: "nzw-button",
+                    class: "nzw-button nzw-with-icon",
                     r#type: "button",
                     "aria-pressed": "{option == choice}",
                     onclick: move |_| onchange.call(option),
+                    Icon { name: theme_icon(option) }
                     "{option.label()}"
                 }
             }
