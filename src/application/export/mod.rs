@@ -7,4 +7,5 @@
 
 mod csv;
 mod header;
+mod html;
 mod json;

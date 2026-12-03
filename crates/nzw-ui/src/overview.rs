@@ -53,17 +53,8 @@ pub const fn severity_label(severity: Severity) -> &'static str {
 
 /// Why a crawl ended, as far as the record says.
 #[must_use]
-pub fn stop_cause(coverage: &CoverageView) -> &'static str {
-    match (coverage.cancelled_by_request, coverage.deadline_reached) {
-        (Some(true), _) => "Stopped by a cancellation request.",
-        (_, Some(true)) => "Stopped by the time limit.",
-        (Some(false), Some(false)) if coverage.complete => "Ran to completion.",
-        (Some(false), Some(false)) if coverage.budget_exhausted => {
-            "Stopped by a page, depth or queue bound."
-        }
-        (Some(false), Some(false)) => "Ended with pages skipped or failed.",
-        _ => "Why the crawl stopped was not recorded for this run.",
-    }
+pub const fn stop_cause(coverage: &CoverageView) -> &'static str {
+    coverage.stop_cause()
 }
 
 fn findings_rows(findings: &[FindingView]) -> Element {
