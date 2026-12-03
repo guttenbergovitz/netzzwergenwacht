@@ -79,6 +79,10 @@ unavailable for that specialist, and *not checked before* when it is in the curr
 the baseline could not have found it. These are never counted as resolved or new. Each list shows
 its first 100 entries and says how many are left out.
 
+Findings and Evidence show the latest run. To look at an older one, open it in History and choose
+*Show its findings and evidence*. Both screens then say that the run is not the latest and offer
+*Show the latest run*. A new run recorded from the Audit screen returns them to the latest.
+
 **Audit** starts a run:
 
 - *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth
