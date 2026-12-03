@@ -156,3 +156,38 @@ fn analysers_emit_only_declared_rule_ids() {
         "analysers emitted identifiers with no RULE_* declaration: {undeclared:?}"
     );
 }
+
+/// A rule the engine declares must belong to a theme, so a new group of rules cannot reach a
+/// reader as an unexplained "Other" (ADR 0046).
+#[test]
+fn every_declared_rule_belongs_to_a_theme() {
+    use netzzwergenwacht::analysis::themes::theme_for_rule;
+    use nzw_contracts::theme::Theme;
+
+    let unplaced: Vec<String> = declared_rule_ids()
+        .into_iter()
+        .filter(|id| theme_for_rule(id) == Theme::Other)
+        .collect();
+    assert!(
+        unplaced.is_empty(),
+        "add the group of these rules to analysis::themes::theme_for_rule: {unplaced:?}"
+    );
+}
+
+/// Every theme is used by at least one declared rule, so none is a label nothing can reach.
+#[test]
+fn every_theme_holds_at_least_one_declared_rule() {
+    use netzzwergenwacht::analysis::themes::theme_for_rule;
+    use nzw_contracts::theme::Theme;
+
+    let used: BTreeSet<Theme> = declared_rule_ids()
+        .iter()
+        .map(|id| theme_for_rule(id))
+        .collect();
+    let empty: Vec<_> = Theme::ALL
+        .into_iter()
+        .filter(|t| *t != Theme::Other && !used.contains(t))
+        .map(Theme::label)
+        .collect();
+    assert!(empty.is_empty(), "themes no rule reaches: {empty:?}");
+}

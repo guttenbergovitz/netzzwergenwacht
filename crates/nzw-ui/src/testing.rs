@@ -116,6 +116,7 @@ pub(crate) fn fixture(acceptance: Option<AcceptanceOutcome>, with_verdicts: bool
             verdicts: with_verdicts.then_some(verdicts),
         },
         serious_findings: vec![FindingView {
+            theme: nzw_contracts::theme::Theme::Other,
             finding_index: 0,
             domain: QualityDomain::SurfaceSecurity,
             page_url: "http://example.test/".to_owned(),

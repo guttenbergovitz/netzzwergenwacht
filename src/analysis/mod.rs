@@ -29,6 +29,7 @@ pub mod seo;
 pub mod site_rules;
 pub mod stats;
 pub mod technology;
+pub mod themes;
 pub mod visual;
 pub mod visual_diff;
 

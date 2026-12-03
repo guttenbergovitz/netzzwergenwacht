@@ -280,6 +280,8 @@ pub struct FindingView {
     pub finding_index: usize,
     /// The quality domain the engine assigns the rule to.
     pub domain: QualityDomain,
+    /// The theme the engine assigns the rule to.
+    pub theme: crate::theme::Theme,
     /// The rule that raised it.
     pub rule_id: String,
     /// The specialist that owns the rule.

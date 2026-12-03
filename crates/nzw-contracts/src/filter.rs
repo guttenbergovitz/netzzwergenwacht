@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::finding::Severity;
+use crate::theme::Theme;
 use crate::verdict::QualityDomain;
 use crate::workbench::FindingView;
 
@@ -44,6 +45,8 @@ pub struct FindingFilter {
     pub severity: Option<Severity>,
     /// Only this quality domain, when set.
     pub domain: Option<QualityDomain>,
+    /// Only this theme, when set.
+    pub theme: Option<Theme>,
     /// Only rules whose identifier contains this text, ignoring case.
     pub rule: String,
     /// Only pages whose URL contains this text, ignoring case.
@@ -62,6 +65,7 @@ impl FindingFilter {
     pub fn admits(&self, finding: &FindingView) -> bool {
         self.severity.is_none_or(|s| s == finding.severity)
             && self.domain.is_none_or(|d| d == finding.domain)
+            && self.theme.is_none_or(|t| t == finding.theme)
             && contains_ignoring_case(&finding.rule_id, self.rule.trim())
             && contains_ignoring_case(&finding.page_url, self.url.trim())
             && match self.waiver {
@@ -88,6 +92,9 @@ impl FindingFilter {
         if let Some(domain) = self.domain {
             parts.push(format!("domain {}", domain.label()));
         }
+        if let Some(theme) = self.theme {
+            parts.push(format!("theme {}", theme.label()));
+        }
         if !self.rule.trim().is_empty() {
             parts.push(format!("rule contains \"{}\"", self.rule.trim()));
         }
@@ -112,6 +119,7 @@ mod tests {
             page_url: page.to_owned(),
             finding_index: 0,
             domain,
+            theme: Theme::Other,
             rule_id: rule.to_owned(),
             dwarf: "SicherheitsZwerg".to_owned(),
             severity,
@@ -185,6 +193,30 @@ mod tests {
             only(WaiverFilter::NotWaived).admits(&plain)
                 && !only(WaiverFilter::NotWaived).admits(&waived)
         );
+    }
+
+    #[test]
+    fn a_theme_narrows_the_findings_and_is_named_in_the_description() {
+        let mut headers = finding(
+            "sec.csp",
+            "p",
+            Severity::High,
+            QualityDomain::SurfaceSecurity,
+        );
+        headers.theme = Theme::SecurityHeaders;
+        let cookies = finding(
+            "sec.cookies.x",
+            "p",
+            Severity::High,
+            QualityDomain::SurfaceSecurity,
+        );
+        let filter = FindingFilter {
+            theme: Some(Theme::SecurityHeaders),
+            ..FindingFilter::default()
+        };
+        assert!(filter.admits(&headers) && !filter.admits(&cookies));
+        assert_eq!(filter.describe(), "theme Security headers");
+        assert!(!filter.is_empty());
     }
 
     #[test]

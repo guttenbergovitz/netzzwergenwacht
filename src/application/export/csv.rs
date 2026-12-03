@@ -113,6 +113,7 @@ mod tests {
 
     fn sample(title: &str) -> FindingView {
         FindingView {
+            theme: nzw_contracts::theme::Theme::Other,
             page_url: "https://x.test/a".to_owned(),
             finding_index: 2,
             domain: QualityDomain::SurfaceSecurity,
