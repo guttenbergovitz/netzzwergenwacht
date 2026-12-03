@@ -30,6 +30,14 @@ a bar to open the Findings screen narrowed to it. Under each chart, *Show as tab
 numbers as text. The policy outcome is a line in the header, not the headline, and the dashboard has
 no score. The bars grow once when the screen opens, unless the system asks for less motion.
 
+*Summary* sits under the header and says in a few sentences where the run stands. What could not be
+established comes first: a crawl that did not finish, domains in which no check ran or the evidence
+was not enough, and checks that could not run. After that come the domains that failed, a domain
+whose verdict changed since the previous run of the same application, and the theme to start with.
+Select *Show the facts behind this* to see the recorded fact under each sentence. The summary is
+written from templates and never calls an application healthy, safe or compliant. Accessibility
+checks are automated and do not prove conformance with WCAG or the European Accessibility Act.
+
 *Over time* sits under the charts. It shows findings by severity and domains by verdict for the
 earlier runs of the same application, seed and crawl bounds, up to 12, with the shown run last.
 Runs with other settings are left out and counted. A crawl that stopped early is marked partial,

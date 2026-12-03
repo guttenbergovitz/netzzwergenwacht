@@ -929,7 +929,7 @@ async fn the_summary_of_a_recorded_run_is_built_from_what_the_store_holds() {
         .expect("summary")
         .expect("the run exists");
     assert_eq!(view.run, second);
-    assert!(!view.lines.is_empty());
+    assert_ne!(view.lines.len(), 0);
     assert!(
         view.lines
             .iter()

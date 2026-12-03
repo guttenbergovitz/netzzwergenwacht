@@ -15,7 +15,7 @@ eight screens:
 
 | Screen | Shows |
 | --- | --- |
-| Dashboard | Where the shown run hurts: a tile per quality domain, findings by severity, the worst themes, and the change over comparable runs. |
+| Dashboard | Where the shown run hurts: a tile per quality domain, findings by severity, the worst themes, and the change over comparable runs, under a written summary. |
 | Overview | The latest run: release readiness, quality domains, critical and high findings, coverage, limitations. |
 | Domains | Every quality domain with its verdict, finding counts and the engine's reason. |
 | Findings | Every finding, filtered, ordered by a printed policy, with evidence, systemic clusters, waivers. |
@@ -139,6 +139,8 @@ exists yet.
 ## Known limitations
 
 These are known and are not hidden by the interface.
+
+**Summary.** The Dashboard summary is written from templates and checked by unit and service tests for its order, its facts and the words it never uses. Its wording has not been tested with business readers, it is in English only, and the change it reports needs a previous run of the same application, seed and crawl limits.
 
 **Trend.** The Dashboard trend draws only runs with the same application, seed and crawl bounds, at most 12 of the latest 200 in the store. It is checked by service and component tests, not on a long history from a real application.
 

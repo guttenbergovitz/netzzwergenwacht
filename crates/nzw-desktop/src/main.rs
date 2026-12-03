@@ -15,6 +15,7 @@ use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfi
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
 use nzw_contracts::export::{ExportFile, ExportRequest};
+use nzw_contracts::summary::SummaryView;
 use nzw_contracts::trend::{TREND_RUNS, TrendView};
 use nzw_contracts::workbench::{
     OverviewView, RunComparisonView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
@@ -24,7 +25,7 @@ use nzw_ui::findings::EXPLORER_LIMIT;
 use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
     AuditProgress, ComparisonState, ExportState, FindingsData, FindingsState, HistoryModel,
-    HistoryState, OpenedState, OverviewState, Shell, ToolsState, TrendState,
+    HistoryState, OpenedState, OverviewState, Shell, SummaryState, ToolsState, TrendState,
 };
 
 /// Environment variable that names the evidence directory.
@@ -159,6 +160,42 @@ fn findings_state(
         Some(Ok(None)) => FindingsState::NoRun,
         Some(Ok(Some(data))) => FindingsState::Loaded(Box::new(data.clone())),
     }
+}
+
+/// What the summary at the top of the dashboard shows for the outcome of writing it. `chosen`
+/// says whether the operator picked the run.
+fn summary_state(
+    read: Option<&Result<Option<SummaryView>, ServiceError>>,
+    chosen: bool,
+) -> SummaryState {
+    match read {
+        None => SummaryState::Loading,
+        Some(Err(error)) => SummaryState::Unavailable(error.to_string()),
+        Some(Ok(None)) if chosen => SummaryState::Unavailable(
+            "The run you chose is not in the evidence store any more.".to_owned(),
+        ),
+        Some(Ok(None)) => SummaryState::Unavailable("No run is recorded yet.".to_owned()),
+        Some(Ok(Some(view))) => SummaryState::Loaded(Box::new(view.clone())),
+    }
+}
+
+/// Writes the summary of the run the dashboard shows: `chosen`, otherwise the latest.
+///
+/// # Errors
+///
+/// Returns the service's reason when the evidence store cannot be read.
+async fn read_summary(
+    workbench: &LocalWorkbench,
+    chosen: Option<&RunRef>,
+) -> Result<Option<SummaryView>, ServiceError> {
+    let anchor = match chosen {
+        Some(run) => run.clone(),
+        None => match workbench.runs(1).await?.into_iter().next() {
+            Some(latest) => latest.run,
+            None => return Ok(None),
+        },
+    };
+    workbench.summary(&anchor).await
 }
 
 /// What the dashboard's "Over time" row shows for the outcome of reading the comparable runs.
@@ -306,6 +343,13 @@ fn app() -> Element {
         let workbench = trend_reader.clone();
         async move { read_trend(&workbench, run.as_ref()).await }
     });
+    let summary_reader = workbench.clone();
+    let summary = use_resource(move || {
+        let _ = refresh();
+        let run = chosen();
+        let workbench = summary_reader.clone();
+        async move { read_summary(&workbench, run.as_ref()).await }
+    });
     let tools = use_resource(move || {
         // Reading the counter makes the instruments be looked for again on request.
         let _ = recheck();
@@ -350,6 +394,7 @@ fn app() -> Element {
         Shell {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref(), chosen().is_some()),
+            summary: summary_state(summary.read().as_ref(), chosen().is_some()),
             trend: trend_state(trend.read().as_ref(), chosen().is_some()),
             tools: tools_state(tools.read().as_ref()),
             history: HistoryModel {
@@ -714,6 +759,27 @@ mod tests {
         assert!(matches!(
             trend_state(Some(&Ok(None)), true),
             TrendState::Unavailable(_)
+        ));
+
+        let summary = read_summary(&workbench, None)
+            .await
+            .expect("read")
+            .expect("a summary");
+        assert_eq!(summary.run, second, "the latest run is the one summarised");
+        assert!(
+            read_summary(&workbench, Some(&gone))
+                .await
+                .expect("read")
+                .is_none()
+        );
+        assert!(matches!(summary_state(None, false), SummaryState::Loading));
+        assert!(matches!(
+            summary_state(Some(&Ok(None)), true),
+            SummaryState::Unavailable(_)
+        ));
+        assert!(matches!(
+            summary_state(Some(&Ok(Some(summary))), false),
+            SummaryState::Loaded(_)
         ));
     }
 

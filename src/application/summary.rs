@@ -554,8 +554,8 @@ mod tests {
             ["Start with cookies: 1 finding, the worst of medium severity, on 1 page."]
         );
         let waived_only = [finding(Theme::Cookies, "a", Severity::High, true)];
-        assert!(write(&d, &waived_only, None).lines.is_empty());
-        assert!(write(&d, &[], None).lines.is_empty());
+        assert_eq!(write(&d, &waived_only, None).lines.len(), 0);
+        assert_eq!(write(&d, &[], None).lines.len(), 0);
     }
 
     #[test]
