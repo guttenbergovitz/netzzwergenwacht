@@ -152,7 +152,7 @@ one fixture through the library, the CLI, MCP, Ratatui and the Workbench's servi
 | Dashboard | Opens first. A written summary of the run (what could not be established first, then what failed, what changed and which theme to start with, each sentence with the fact behind it), a tile per quality domain, findings by severity and theme, and the change over comparable runs. No score |
 | Overview | The latest recorded run as recorded: application, policy outcome and violations, overall and per-domain verdicts, critical and high findings, page counts and why the crawl ended, known limitations |
 | Domains | Every quality domain with its verdict, counts and the engine's reason, and what each verdict means |
-| Findings | Every finding of a run, filtered and grouped by theme, with its evidence, waivers, and export to CSV, JSON or an HTML report |
+| Findings | Every finding of a run, filtered and grouped by theme, with its evidence, waivers, and export to CSV, JSON, an HTML report or Markdown for an AI agent |
 | Evidence | The run, its issues, observations with source excerpts, and subresources |
 | History | Recorded runs, one opened at a time, a comparison of two, and a choice of the run the other screens show |
 | Tools | Which instruments (Chromium, Node.js, axe-core, Lighthouse, vnu, testssl.sh) can be used |
