@@ -483,3 +483,72 @@ async fn every_instrument_is_listed_with_what_it_enables_and_what_to_do_when_it_
         }
     }
 }
+
+/// Starts a run, follows it to its end and returns the run it recorded.
+async fn record(workbench: &LocalWorkbench, request: RunRequest) -> RunRef {
+    let events = follow(workbench.start(request).expect("start")).await;
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            RunEvent::Finished { run: Some(run), .. } => Some(run.run),
+            _ => None,
+        })
+        .expect("the run was recorded")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_refuses_to_compare()
+{
+    use nzw_contracts::workbench::{NotComparable, RunComparisonView};
+
+    let address = spawn_site().await;
+    let workbench = service("compare");
+    let first = record(&workbench, scan(address)).await;
+    let second = record(&workbench, scan(address)).await;
+
+    let Some(RunComparisonView::Compared(unchanged)) =
+        workbench.compare(&first, &second).await.expect("compare")
+    else {
+        panic!("the same site under the same bounds is comparable");
+    };
+    assert!(!unchanged.persistent.is_empty(), "the site has findings");
+    assert!(
+        unchanged.new.is_empty() && unchanged.resolved.is_empty(),
+        "nothing changed: {unchanged:?}"
+    );
+
+    let narrower = record(
+        &workbench,
+        RunRequest::Scan(ScanRequest {
+            url: format!("http://{address}/"),
+            max_pages: 5,
+            max_depth: 2,
+            allow_private: true,
+        }),
+    )
+    .await;
+    let Some(RunComparisonView::NotComparable { reasons }) =
+        workbench.compare(&first, &narrower).await.expect("compare")
+    else {
+        panic!("different bounds must be refused");
+    };
+    assert!(
+        reasons
+            .iter()
+            .any(|reason| matches!(reason, NotComparable::DifferentBounds { .. })),
+        "{reasons:?}"
+    );
+
+    let same = workbench.compare(&first, &first).await.expect("compare");
+    assert_eq!(
+        same,
+        Some(RunComparisonView::NotComparable {
+            reasons: vec![NotComparable::SameRun]
+        })
+    );
+    let unknown = RunRef("absent".to_owned());
+    assert_eq!(
+        workbench.compare(&first, &unknown).await.expect("compare"),
+        None
+    );
+}

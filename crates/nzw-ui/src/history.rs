@@ -1,0 +1,746 @@
+//! The Audit history screen: the runs the evidence store holds, one opened at a time, and the
+//! comparison of two of them.
+//!
+//! The screen lists and opens recorded runs and shows a comparison the engine made. It decides
+//! nothing about comparability: when the engine refuses a comparison, the screen gives every
+//! reason in words and compares nothing, and a finding the engine could not confirm is shown as
+//! unconfirmed, never as resolved or new.
+
+use dioxus::prelude::*;
+use nzw_contracts::workbench::{
+    CheckLimit, ComparedRuns, FindingChangeView, NotComparable, RunComparisonView, RunDetailView,
+    RunRef, RunSummaryView, UnconfirmedView,
+};
+
+use crate::VerdictBadge;
+use crate::components::{Button, Panel, Select, SelectList};
+use crate::icons::IconName;
+use crate::overview::{acceptance_label, format_utc, severity_label, stop_cause};
+
+/// How many findings of one kind the comparison lists. A longer list says how many are not shown.
+pub const COMPARISON_LIST_LIMIT: usize = 100;
+
+/// What the list of runs has to show right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryState {
+    /// The evidence store is being read.
+    Loading,
+    /// It could not be read. Nothing is claimed about earlier runs.
+    Unavailable(String),
+    /// The recorded runs, newest first. Empty when nothing was recorded.
+    Loaded(Vec<RunSummaryView>),
+}
+
+/// The run that is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedState {
+    /// No run was opened yet.
+    Nothing,
+    /// The run is being read.
+    Loading(RunRef),
+    /// It could not be read.
+    Unavailable(String),
+    /// It is not in the store any more.
+    Missing,
+    /// The run in full.
+    Loaded(Box<RunDetailView>),
+}
+
+/// The outcome of asking the engine to compare two runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ComparisonState {
+    /// No comparison was asked for.
+    Idle,
+    /// The engine is comparing.
+    Loading,
+    /// The comparison could not be made.
+    Unavailable(String),
+    /// One of the runs is not in the store.
+    Missing,
+    /// What the engine concluded.
+    Done(Box<RunComparisonView>),
+}
+
+/// Everything the History screen shows, so the shell passes one value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryModel {
+    /// The recorded runs.
+    pub runs: HistoryState,
+    /// The run that is open.
+    pub opened: OpenedState,
+    /// The latest comparison.
+    pub comparison: ComparisonState,
+}
+
+impl HistoryModel {
+    /// The model before anything was read.
+    #[must_use]
+    pub const fn loading() -> Self {
+        Self {
+            runs: HistoryState::Loading,
+            opened: OpenedState::Nothing,
+            comparison: ComparisonState::Idle,
+        }
+    }
+}
+
+/// The words for a reason two runs cannot be compared.
+#[must_use]
+pub fn not_comparable_words(reason: &NotComparable) -> String {
+    match reason {
+        NotComparable::SameRun => "The same run was chosen twice.".to_owned(),
+        NotComparable::BaselineNotOlder => {
+            "The baseline was recorded after the run it is compared with. Choose the older run as the baseline."
+                .to_owned()
+        }
+        NotComparable::DifferentApplication { baseline, current } => {
+            format!("The runs audited different applications: {baseline} and {current}.")
+        }
+        NotComparable::DifferentSeed { baseline, current } => {
+            format!("The runs started from different seeds: {baseline} and {current}.")
+        }
+        NotComparable::DifferentBounds { baseline, current } => format!(
+            "The runs crawled under different bounds: {} pages, depth {} against {} pages, depth {}. Their findings would differ because the audits differ.",
+            baseline.max_pages, baseline.max_depth, current.max_pages, current.max_depth
+        ),
+        NotComparable::TooLarge => {
+            "A run holds more findings or pages than a comparison reads, so a comparison would be partial."
+                .to_owned()
+        }
+    }
+}
+
+/// The words for why a finding could not be confirmed. `run` names the run that was supposed to
+/// confirm it.
+#[must_use]
+pub fn check_limit_words(limit: CheckLimit, run: &str) -> String {
+    match limit {
+        CheckLimit::PageNotFullyObserved => format!("the {run} did not fully observe this page"),
+        CheckLimit::ChecksUnavailable => {
+            format!("the {run} had more checks unavailable for this specialist")
+        }
+    }
+}
+
+/// How the severity of a persistent finding changed.
+#[must_use]
+pub fn severity_change(change: &FindingChangeView) -> String {
+    match (change.before, change.after) {
+        (Some(before), Some(after)) if before == after => severity_label(after).to_owned(),
+        (Some(before), Some(after)) => {
+            let direction = if after > before { "worse" } else { "better" };
+            format!(
+                "{} to {} ({direction})",
+                severity_label(before),
+                severity_label(after)
+            )
+        }
+        (Some(only), None) | (None, Some(only)) => severity_label(only).to_owned(),
+        (None, None) => String::new(),
+    }
+}
+
+fn run_option(run: &RunSummaryView) -> String {
+    format!(
+        "{}  {}",
+        run.run.as_str(),
+        format_utc(run.recorded_at_unix_secs)
+    )
+}
+
+/// The Audit history screen. `onopen` asks the host to read a run, and `oncompare` to compare a
+/// baseline with a current run.
+#[component]
+pub fn AuditHistory(
+    model: HistoryModel,
+    onopen: EventHandler<RunRef>,
+    oncompare: EventHandler<(RunRef, RunRef)>,
+) -> Element {
+    match model.runs {
+        HistoryState::Loading => rsx! {
+            Panel { title: "Audit history".to_owned(), p { "Reading the evidence store…" } }
+        },
+        HistoryState::Unavailable(reason) => rsx! {
+            Panel { title: "Audit history".to_owned(),
+                p { class: "nzw-notice",
+                    "The evidence store could not be read, so nothing is known about earlier runs: {reason}"
+                }
+            }
+        },
+        HistoryState::Loaded(runs) if runs.is_empty() => rsx! {
+            Panel { title: "Audit history".to_owned(),
+                p { "Nothing was recorded yet. Start an audit to create the first run." }
+            }
+        },
+        HistoryState::Loaded(runs) => rsx! {
+            Runs {
+                runs,
+                opened: model.opened,
+                comparison: model.comparison,
+                onopen,
+                oncompare,
+            }
+        },
+    }
+}
+
+#[component]
+fn Runs(
+    runs: Vec<RunSummaryView>,
+    opened: OpenedState,
+    comparison: ComparisonState,
+    onopen: EventHandler<RunRef>,
+    oncompare: EventHandler<(RunRef, RunRef)>,
+) -> Element {
+    let mut selected = use_signal(|| 0_usize);
+    let mut baseline = use_signal(|| 1_usize.min(runs.len() - 1));
+    let mut current = use_signal(|| 0_usize);
+    let items: Vec<String> = runs
+        .iter()
+        .map(|run| {
+            let verdict = run
+                .overall
+                .map_or("no verdict", |v| crate::verdict_label(v));
+            format!(
+                "{}  {}  {verdict}  {} URL(s)",
+                run.run.as_str(),
+                format_utc(run.recorded_at_unix_secs),
+                run.discovered_urls
+            )
+        })
+        .collect();
+    let options: Vec<String> = runs.iter().map(run_option).collect();
+    let open_runs = runs.clone();
+    let compare_runs = runs.clone();
+    let count = runs.len();
+    rsx! {
+        Panel { title: "Audit history".to_owned(),
+            p { "{count} recorded run(s), newest first. Select one to open it." }
+            div { class: "nzw-mono",
+                SelectList {
+                    id: "history-runs".to_owned(),
+                    label: "Recorded runs".to_owned(),
+                    items,
+                    selected: selected(),
+                    onselect: move |index: usize| selected.set(index),
+                    onactivate: move |index: usize| {
+                        selected.set(index);
+                        if let Some(run) = open_runs.get(index) {
+                            onopen.call(run.run.clone());
+                        }
+                    },
+                }
+            }
+            p { class: "nzw-hint", "Enter or a click opens the run." }
+        }
+        {opened_run(&opened)}
+        Panel { title: "Compare two runs".to_owned(),
+            div { class: "nzw-filters",
+                Select {
+                    id: "compare-baseline".to_owned(),
+                    label: "Baseline (the older run)".to_owned(),
+                    options: options.clone(),
+                    selected: baseline(),
+                    onchange: move |index| baseline.set(index),
+                }
+                Select {
+                    id: "compare-current".to_owned(),
+                    label: "Current run".to_owned(),
+                    options,
+                    selected: current(),
+                    onchange: move |index| current.set(index),
+                }
+            }
+            div { class: "nzw-actions",
+                Button {
+                    label: "Compare".to_owned(),
+                    icon: IconName::ArrowUpRight,
+                    onclick: move |()| {
+                        if let (Some(before), Some(now)) = (
+                            compare_runs.get(baseline()),
+                            compare_runs.get(current()),
+                        ) {
+                            oncompare.call((before.run.clone(), now.run.clone()));
+                        }
+                    },
+                }
+            }
+        }
+        {comparison_view(&comparison)}
+    }
+}
+
+fn opened_run(opened: &OpenedState) -> Element {
+    match opened {
+        OpenedState::Nothing => rsx! {},
+        OpenedState::Loading(run) => rsx! {
+            Panel { title: "Run".to_owned(), p { "Reading {run.as_str()}…" } }
+        },
+        OpenedState::Unavailable(reason) => rsx! {
+            Panel { title: "Run".to_owned(),
+                p { class: "nzw-notice", "The run could not be read: {reason}" }
+            }
+        },
+        OpenedState::Missing => rsx! {
+            Panel { title: "Run".to_owned(), p { "This run is not in the evidence store any more." } }
+        },
+        OpenedState::Loaded(detail) => opened_detail(detail),
+    }
+}
+
+fn opened_detail(detail: &RunDetailView) -> Element {
+    let summary = &detail.summary;
+    let coverage = &detail.coverage;
+    let recorded = format_utc(summary.recorded_at_unix_secs);
+    rsx! {
+        Panel { title: format!("Run {}", summary.run.as_str()),
+            dl { class: "nzw-facts",
+                dt { "Application" }
+                dd { code { "{summary.application}" } }
+                dt { "Seed" }
+                dd { code { "{summary.seed_url}" } }
+                dt { "Recorded" }
+                dd { "{recorded}" }
+                dt { "Verdict" }
+                dd {
+                    if let Some(verdict) = summary.overall {
+                        VerdictBadge { verdict }
+                    } else {
+                        "No verdict was recorded with this run."
+                    }
+                }
+                dt { "Policy" }
+                dd {
+                    if let Some(outcome) = summary.acceptance {
+                        "{acceptance_label(outcome)}"
+                    } else {
+                        "No policy was evaluated for this run."
+                    }
+                }
+                dt { "Analysed" }
+                dd { "{coverage.analysed} of {coverage.discovered} discovered" }
+                dt { "Ended" }
+                dd { "{stop_cause(coverage)}" }
+            }
+            if let Some(verdicts) = detail.verdicts.as_ref() {
+                table { class: "nzw-table",
+                    caption { "Quality domains" }
+                    thead {
+                        tr {
+                            th { scope: "col", "Domain" }
+                            th { scope: "col", "Verdict" }
+                            th { scope: "col", "Critical or high" }
+                            th { scope: "col", "Medium" }
+                            th { scope: "col", "Low or info" }
+                            th { scope: "col", "Checks not run" }
+                        }
+                    }
+                    tbody {
+                        for domain in verdicts.domains.iter() {
+                            tr { key: "{domain.domain.label()}",
+                                td { "{domain.domain.label()}" }
+                                td { VerdictBadge { verdict: domain.verdict } }
+                                td { "{domain.critical_high}" }
+                                td { "{domain.medium}" }
+                                td { "{domain.low_info}" }
+                                td { "{domain.checks_unavailable}" }
+                            }
+                        }
+                    }
+                }
+            } else {
+                p { "This run was recorded without verdicts, and none is computed afterwards." }
+            }
+        }
+    }
+}
+
+fn comparison_view(state: &ComparisonState) -> Element {
+    match state {
+        ComparisonState::Idle => rsx! {},
+        ComparisonState::Loading => rsx! {
+            Panel { title: "Comparison".to_owned(), p { "Comparing…" } }
+        },
+        ComparisonState::Unavailable(reason) => rsx! {
+            Panel { title: "Comparison".to_owned(),
+                p { class: "nzw-notice", "The runs could not be compared: {reason}" }
+            }
+        },
+        ComparisonState::Missing => rsx! {
+            Panel { title: "Comparison".to_owned(),
+                p { "One of the runs is not in the evidence store any more." }
+            }
+        },
+        ComparisonState::Done(done) => match &**done {
+            RunComparisonView::NotComparable { reasons } => rsx! {
+                Panel { title: "Comparison".to_owned(),
+                    p { class: "nzw-notice", "These runs cannot be compared, so nothing is shown as new or resolved." }
+                    ul {
+                        for (index , reason) in reasons.iter().enumerate() {
+                            li { key: "{index}", "{not_comparable_words(reason)}" }
+                        }
+                    }
+                }
+            },
+            RunComparisonView::Compared(compared) => compared_view(compared),
+        },
+    }
+}
+
+fn compared_view(compared: &ComparedRuns) -> Element {
+    rsx! {
+        Panel { title: "Comparison".to_owned(),
+            ul { class: "nzw-tally",
+                li { "New: {compared.new.len()}" }
+                li { "Persistent: {compared.persistent.len()}" }
+                li { "Resolved: {compared.resolved.len()}" }
+                li { "Unverified: {compared.unverified.len()}" }
+                li { "Not checked before: {compared.not_previously_checked.len()}" }
+            }
+            p {
+                "Unverified findings were in the baseline and are absent now, but the current run could not confirm they are gone. Findings not checked before are in the current run only, and the baseline could not have found them. Neither is counted as resolved or new."
+            }
+        }
+        {changes("New findings", &compared.new)}
+        {changes("Persistent findings", &compared.persistent)}
+        {changes("Resolved findings", &compared.resolved)}
+        {unconfirmed("Unverified", &compared.unverified, "current run")}
+        {unconfirmed("Not checked before", &compared.not_previously_checked, "baseline")}
+    }
+}
+
+fn more(total: usize) -> Element {
+    if total <= COMPARISON_LIST_LIMIT {
+        return rsx! {};
+    }
+    let hidden = total - COMPARISON_LIST_LIMIT;
+    rsx! {
+        p { class: "nzw-notice", "{hidden} more are not shown." }
+    }
+}
+
+fn changes(title: &str, list: &[FindingChangeView]) -> Element {
+    if list.is_empty() {
+        return rsx! {};
+    }
+    let title = title.to_owned();
+    rsx! {
+        Panel { title,
+            table { class: "nzw-table",
+                thead {
+                    tr {
+                        th { scope: "col", "Severity" }
+                        th { scope: "col", "Rule" }
+                        th { scope: "col", "Page" }
+                    }
+                }
+                tbody {
+                    for (index , item) in list.iter().take(COMPARISON_LIST_LIMIT).enumerate() {
+                        tr { key: "{index}",
+                            td { "{severity_change(item)}" }
+                            td { code { "{item.rule_id}" } }
+                            td { code { "{item.page_url}" } }
+                        }
+                    }
+                }
+            }
+            {more(list.len())}
+        }
+    }
+}
+
+fn unconfirmed(title: &str, list: &[UnconfirmedView], run: &str) -> Element {
+    if list.is_empty() {
+        return rsx! {};
+    }
+    let title = title.to_owned();
+    rsx! {
+        Panel { title,
+            table { class: "nzw-table",
+                thead {
+                    tr {
+                        th { scope: "col", "Severity" }
+                        th { scope: "col", "Rule" }
+                        th { scope: "col", "Page" }
+                        th { scope: "col", "Why it is unconfirmed" }
+                    }
+                }
+                tbody {
+                    for (index , item) in list.iter().take(COMPARISON_LIST_LIMIT).enumerate() {
+                        tr { key: "{index}",
+                            td { "{severity_change(&item.finding)}" }
+                            td { code { "{item.finding.rule_id}" } }
+                            td { code { "{item.finding.page_url}" } }
+                            td { "{check_limit_words(item.limit, run)}" }
+                        }
+                    }
+                }
+            }
+            {more(list.len())}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nzw_contracts::finding::Severity;
+    use nzw_contracts::workbench::{CoverageView, CrawlBounds};
+
+    fn summary(id: &str, at: u64) -> RunSummaryView {
+        RunSummaryView {
+            run: RunRef(id.to_owned()),
+            application: "https://x.test".to_owned(),
+            seed_url: "https://x.test/".to_owned(),
+            recorded_at_unix_secs: at,
+            complete: true,
+            discovered_urls: 5,
+            overall: None,
+            acceptance: None,
+        }
+    }
+
+    fn change(rule: &str, before: Option<Severity>, after: Option<Severity>) -> FindingChangeView {
+        FindingChangeView {
+            page_url: "https://x.test/a".to_owned(),
+            rule_id: rule.to_owned(),
+            title: "t".to_owned(),
+            before,
+            after,
+        }
+    }
+
+    fn render(model: HistoryModel) -> String {
+        fn app(model: HistoryModel) -> Element {
+            rsx! { AuditHistory { model, onopen: |_| {}, oncompare: |_| {} } }
+        }
+        let mut dom = VirtualDom::new_with_props(app, model);
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    fn model(comparison: ComparisonState) -> HistoryModel {
+        HistoryModel {
+            runs: HistoryState::Loaded(vec![
+                summary("run-2", 1_700_000_100),
+                summary("run-1", 1_700_000_000),
+            ]),
+            opened: OpenedState::Nothing,
+            comparison,
+        }
+    }
+
+    #[test]
+    fn a_severity_change_is_said_in_words_with_its_direction() {
+        let was = Some(Severity::Medium);
+        let is = Some(Severity::High);
+        assert_eq!(
+            severity_change(&change("r", was, is)),
+            "Medium to High (worse)"
+        );
+        assert_eq!(
+            severity_change(&change("r", is, was)),
+            "High to Medium (better)"
+        );
+        assert_eq!(severity_change(&change("r", is, is)), "High");
+        assert_eq!(severity_change(&change("r", None, is)), "High");
+    }
+
+    #[test]
+    fn every_reason_a_comparison_is_refused_has_its_own_words() {
+        let bounds = |pages| CrawlBounds {
+            max_pages: pages,
+            max_depth: 2,
+        };
+        let reasons = [
+            NotComparable::SameRun,
+            NotComparable::BaselineNotOlder,
+            NotComparable::DifferentApplication {
+                baseline: "a".into(),
+                current: "b".into(),
+            },
+            NotComparable::DifferentSeed {
+                baseline: "a".into(),
+                current: "b".into(),
+            },
+            NotComparable::DifferentBounds {
+                baseline: bounds(50),
+                current: bounds(100),
+            },
+            NotComparable::TooLarge,
+        ];
+        let words: std::collections::BTreeSet<_> =
+            reasons.iter().map(not_comparable_words).collect();
+        assert_eq!(words.len(), reasons.len());
+        assert!(not_comparable_words(&reasons[4]).contains("50 pages, depth 2 against 100 pages"));
+    }
+
+    #[test]
+    fn the_run_that_must_confirm_a_finding_is_named() {
+        assert_eq!(
+            check_limit_words(CheckLimit::PageNotFullyObserved, "current run"),
+            "the current run did not fully observe this page"
+        );
+        assert!(check_limit_words(CheckLimit::ChecksUnavailable, "baseline").contains("baseline"));
+    }
+
+    #[test]
+    fn the_list_offers_every_run_and_defaults_the_comparison_to_the_two_newest() {
+        let html = render(model(ComparisonState::Idle));
+        assert!(html.contains("2 recorded run(s)"), "{html}");
+        assert!(html.contains("run-2  2023-11-14"), "{html}");
+        assert!(html.contains("for=\"compare-baseline\""), "{html}");
+        assert!(html.contains("for=\"compare-current\""), "{html}");
+        assert!(
+            html.contains("<option value=\"1\" selected=true>run-1"),
+            "the older run is the default baseline: {html}"
+        );
+        assert!(
+            html.contains("<option value=\"0\" selected=true>run-2"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_refused_comparison_shows_every_reason_and_no_findings() {
+        let html = render(model(ComparisonState::Done(Box::new(
+            RunComparisonView::NotComparable {
+                reasons: vec![
+                    NotComparable::BaselineNotOlder,
+                    NotComparable::DifferentBounds {
+                        baseline: CrawlBounds {
+                            max_pages: 50,
+                            max_depth: 2,
+                        },
+                        current: CrawlBounds {
+                            max_pages: 10,
+                            max_depth: 1,
+                        },
+                    },
+                ],
+            },
+        ))));
+        assert!(html.contains("cannot be compared"), "{html}");
+        assert!(
+            html.contains("recorded after the run it is compared with"),
+            "{html}"
+        );
+        assert!(html.contains("different bounds"), "{html}");
+        assert!(!html.contains("Resolved"), "{html}");
+    }
+
+    #[test]
+    fn a_comparison_counts_each_kind_and_never_calls_unconfirmed_findings_resolved() {
+        let compared = ComparedRuns {
+            new: vec![change("n", None, Some(Severity::High))],
+            persistent: vec![change("p", Some(Severity::Low), Some(Severity::High))],
+            resolved: vec![change("r", Some(Severity::Low), None)],
+            unverified: vec![UnconfirmedView {
+                finding: change("u", Some(Severity::High), None),
+                limit: CheckLimit::PageNotFullyObserved,
+            }],
+            not_previously_checked: vec![UnconfirmedView {
+                finding: change("c", None, Some(Severity::Low)),
+                limit: CheckLimit::ChecksUnavailable,
+            }],
+        };
+        let html = render(model(ComparisonState::Done(Box::new(
+            RunComparisonView::Compared(compared),
+        ))));
+        for count in [
+            "New: 1",
+            "Persistent: 1",
+            "Resolved: 1",
+            "Unverified: 1",
+            "Not checked before: 1",
+        ] {
+            assert!(html.contains(count), "{count}: {html}");
+        }
+        assert!(html.contains("Low to High (worse)"), "{html}");
+        assert!(
+            html.contains("the current run did not fully observe this page"),
+            "{html}"
+        );
+        assert!(
+            html.contains("the baseline had more checks unavailable"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Neither is counted as resolved or new."),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_findings_it_leaves_out() {
+        let many: Vec<_> = (0..COMPARISON_LIST_LIMIT + 7)
+            .map(|index| change(&format!("r{index:03}"), None, Some(Severity::Low)))
+            .collect();
+        let compared = ComparedRuns {
+            new: many,
+            ..ComparedRuns::default()
+        };
+        let html = render(model(ComparisonState::Done(Box::new(
+            RunComparisonView::Compared(compared),
+        ))));
+        assert!(html.contains("7 more are not shown."), "{html}");
+        assert!(
+            !html.contains(&format!("r{:03}", COMPARISON_LIST_LIMIT + 1)),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn screens_without_runs_claim_nothing() {
+        for (runs, words) in [
+            (HistoryState::Loading, "Reading the evidence store"),
+            (
+                HistoryState::Unavailable("gone".into()),
+                "nothing is known about earlier runs: gone",
+            ),
+            (HistoryState::Loaded(Vec::new()), "Nothing was recorded yet"),
+        ] {
+            let html = render(HistoryModel {
+                runs,
+                opened: OpenedState::Nothing,
+                comparison: ComparisonState::Idle,
+            });
+            assert!(html.contains(words), "{html}");
+            assert!(!html.contains("Compare two runs"), "{html}");
+        }
+    }
+
+    #[test]
+    fn an_opened_run_without_verdicts_says_none_is_computed_afterwards() {
+        let detail = RunDetailView {
+            summary: summary("run-2", 1_700_000_100),
+            coverage: CoverageView {
+                discovered: 5,
+                fetched: 4,
+                analysed: 4,
+                failed: 0,
+                skipped_budget: 1,
+                cancelled: 0,
+                robots_blocked: 0,
+                complete: false,
+                budget_exhausted: true,
+                deadline_reached: Some(false),
+                cancelled_by_request: Some(false),
+            },
+            verdicts: None,
+        };
+        let mut shown = model(ComparisonState::Idle);
+        shown.opened = OpenedState::Loaded(Box::new(detail));
+        let html = render(shown);
+        assert!(html.contains("Run run-2"), "{html}");
+        assert!(html.contains("4 of 5 discovered"), "{html}");
+        assert!(
+            html.contains("No verdict was recorded with this run."),
+            "{html}"
+        );
+        assert!(
+            html.contains("recorded without verdicts, and none is computed afterwards"),
+            "{html}"
+        );
+    }
+}

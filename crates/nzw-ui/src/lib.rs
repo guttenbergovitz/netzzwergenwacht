@@ -12,6 +12,7 @@ pub mod components;
 pub mod domains;
 pub mod evidence;
 pub mod findings;
+pub mod history;
 pub mod icons;
 pub mod nav;
 pub mod overview;
@@ -24,12 +25,13 @@ mod testing;
 
 use dioxus::prelude::*;
 use nzw_contracts::verdict::DomainVerdict;
-use nzw_contracts::workbench::RunRequest;
+use nzw_contracts::workbench::{RunRef, RunRequest};
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
+pub use crate::history::{AuditHistory, ComparisonState, HistoryModel, HistoryState, OpenedState};
 pub use crate::overview::{OverviewState, ProductOverview};
 pub use crate::tools::{ToolsScreen, ToolsState};
 
@@ -113,6 +115,8 @@ pub enum WorkbenchView {
     Findings,
     /// The observations behind the findings, level by level.
     Evidence,
+    /// The runs the store holds, and the comparison of two.
+    History,
     /// Start an audit and follow it.
     Audit,
     /// Which instruments can be used on this machine.
@@ -121,11 +125,12 @@ pub enum WorkbenchView {
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Overview,
         Self::Domains,
         Self::Findings,
         Self::Evidence,
+        Self::History,
         Self::Audit,
         Self::Tools,
     ];
@@ -138,6 +143,7 @@ impl WorkbenchView {
             Self::Domains => "Domains",
             Self::Findings => "Findings",
             Self::Evidence => "Evidence",
+            Self::History => "History",
             Self::Audit => "Audit",
             Self::Tools => "Tools",
         }
@@ -151,6 +157,7 @@ impl WorkbenchView {
             Self::Domains => IconName::ShieldCheck,
             Self::Findings => IconName::ListFilter,
             Self::Evidence => IconName::Microscope,
+            Self::History => IconName::History,
             Self::Audit => IconName::Play,
             Self::Tools => IconName::Wrench,
         }
@@ -164,10 +171,13 @@ pub fn Shell(
     overview: OverviewState,
     findings: FindingsState,
     tools: ToolsState,
+    history: HistoryModel,
     audit: AuditProgress,
     onstart: EventHandler<RunRequest>,
     oncancel: EventHandler<()>,
     onrecheck: EventHandler<()>,
+    onopen: EventHandler<RunRef>,
+    oncompare: EventHandler<(RunRef, RunRef)>,
 ) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
@@ -194,6 +204,7 @@ pub fn Shell(
                     WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings } },
                     WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
+                    WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
@@ -239,10 +250,13 @@ mod tests {
                     overview: OverviewState::NeverAudited,
                     findings: FindingsState::NoRun,
                     tools: ToolsState::Loading,
+                    history: HistoryModel::loading(),
                     audit: AuditProgress::new(),
                     onstart: |_| {},
                     oncancel: |()| {},
                     onrecheck: |()| {},
+                    onopen: |_| {},
+                    oncompare: |_| {},
                 }
             }
         }
@@ -285,7 +299,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Overview", "Domains", "Findings", "Evidence", "Audit", "Tools"
+                "Overview", "Domains", "Findings", "Evidence", "History", "Audit", "Tools"
             ]
         );
     }

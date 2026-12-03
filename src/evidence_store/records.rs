@@ -205,3 +205,27 @@ pub struct StoredSystemicIssue {
     /// Human-readable cluster summary.
     pub summary: String,
 }
+
+/// What a comparison of two runs needs from one of them.
+///
+/// It holds the findings and the facts that decide whether a missing finding is resolved or
+/// merely not confirmed: which pages were fully observed and how many checks each specialist
+/// could not evaluate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredComparisonBasis {
+    /// The run.
+    pub run: StoredRun,
+    /// Page budget it was crawled under.
+    pub max_pages: usize,
+    /// Link depth budget it was crawled under.
+    pub max_depth: usize,
+    /// Pages whose evidence was fully acquired or reused, so the absence of a finding there is
+    /// an observation.
+    pub observed_pages: std::collections::HashSet<String>,
+    /// Findings of the run, in the order page, then position.
+    pub findings: Vec<StoredFinding>,
+    /// Checks each specialist could not evaluate for lack of evidence.
+    pub unavailable: std::collections::BTreeMap<DwarfId, usize>,
+    /// Whether the run holds more findings or pages than were read, so the basis is partial.
+    pub cut: bool,
+}

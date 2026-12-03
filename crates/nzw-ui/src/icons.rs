@@ -60,11 +60,13 @@ pub enum IconName {
     Microscope,
     /// Lucide `chevron-right`.
     ChevronRight,
+    /// Lucide `history`.
+    History,
 }
 
 impl IconName {
     /// Every icon, so a test can check each one.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::LayoutDashboard,
         Self::ShieldCheck,
         Self::Play,
@@ -90,6 +92,7 @@ impl IconName {
         Self::FileSearch,
         Self::Microscope,
         Self::ChevronRight,
+        Self::History,
     ];
 
     /// The SVG shapes of the icon, on a 24 by 24 grid.
@@ -161,6 +164,9 @@ impl IconName {
                 r#"<path d="M6 18h8"/> <path d="M3 22h18"/> <path d="M14 22a7 7 0 1 0 0-14h-1"/> <path d="M9 14h2"/> <path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"/> <path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"/>"#
             }
             Self::ChevronRight => r#"<path d="m9 18 6-6-6-6"/>"#,
+            Self::History => {
+                r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/> <path d="M3 3v5h5"/> <path d="M12 7v5l4 2"/>"#
+            }
         }
     }
 }

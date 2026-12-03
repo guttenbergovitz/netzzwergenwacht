@@ -2,13 +2,13 @@
 
 use super::{
     DwarfId, EvidenceRef, EvidenceStore, PageCrawlStatus, ResourceKind, ResourceObservation,
-    Severity, StoreError, StoredCoverage, StoredDependent, StoredDwarfTotal, StoredFinding,
-    StoredPage, StoredResourceCoverage, StoredRun, StoredSystemicIssue, StoredVerdicts,
-    bounded_limit, confidence_from_label, count, evidence_source_from_label, non_negative,
-    optional_flag, optional_u16, optional_u64, page_status_from_label, page_status_label,
-    page_type_from_label, positive, resource_kind_from_label, resource_kind_label,
-    resource_status_from_label, robots_from_label, severity_from_label, severity_label,
-    unknown_value,
+    Severity, StoreError, StoredComparisonBasis, StoredCoverage, StoredDependent, StoredDwarfTotal,
+    StoredFinding, StoredPage, StoredResourceCoverage, StoredRun, StoredSystemicIssue,
+    StoredVerdicts, bounded_limit, confidence_from_label, count, evidence_source_from_label,
+    non_negative, optional_flag, optional_u16, optional_u64, page_status_from_label,
+    page_status_label, page_type_from_label, positive, resource_kind_from_label,
+    resource_kind_label, resource_status_from_label, robots_from_label, severity_from_label,
+    severity_label, unknown_value,
 };
 
 impl EvidenceStore {
@@ -346,6 +346,67 @@ impl EvidenceStore {
     ) -> Result<Vec<StoredFinding>, StoreError> {
         self.findings_page(run_id, page_url, severity, 0, limit)
             .await
+    }
+
+    /// Reads what a comparison needs from one run, or `None` when the run does not exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a query fails or a stored label is not recognised.
+    pub async fn comparison_basis(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<StoredComparisonBasis>, StoreError> {
+        let Some(run) = self.run(run_id).await? else {
+            return Ok(None);
+        };
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT max_pages, max_depth FROM runs WHERE run_id = ?1",
+                (run_id,),
+            )
+            .await?;
+        let Some(bounds) = rows.next().await? else {
+            return Ok(None);
+        };
+        let (max_pages, max_depth) = (positive(&bounds, 0)?, positive(&bounds, 1)?);
+
+        let mut pages = connection
+            .query(
+                "SELECT url FROM pages WHERE run_id = ?1 AND status IN (?2, ?3) LIMIT ?4",
+                (
+                    run_id,
+                    page_status_label(PageCrawlStatus::Investigated),
+                    page_status_label(PageCrawlStatus::ReusedEvidence),
+                    count(super::MAX_COMPARED_PAGES + 1),
+                ),
+            )
+            .await?;
+        let mut observed_pages = std::collections::HashSet::new();
+        while let Some(row) = pages.next().await? {
+            observed_pages.insert(row.get::<String>(0)?);
+        }
+        let pages_cut = observed_pages.len() > super::MAX_COMPARED_PAGES;
+
+        let (findings, findings_cut) = self
+            .findings_up_to(run_id, super::MAX_COMPARED_FINDINGS)
+            .await?;
+        let unavailable = self
+            .dwarf_totals(run_id)
+            .await?
+            .into_iter()
+            .map(|total| (total.dwarf_id, total.checks_unavailable))
+            .collect();
+        Ok(Some(StoredComparisonBasis {
+            run,
+            max_pages,
+            max_depth,
+            observed_pages,
+            findings,
+            unavailable,
+            cut: pages_cut || findings_cut,
+        }))
     }
 
     /// Reads up to `limit` findings of a run, however many reads that takes, and says whether the

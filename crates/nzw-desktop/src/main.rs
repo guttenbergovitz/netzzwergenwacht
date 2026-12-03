@@ -14,9 +14,15 @@ use dioxus::prelude::*;
 use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfig};
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
-use nzw_contracts::workbench::{OverviewView, RunEvent, RunRef, RunRequest, ToolView};
+use nzw_contracts::workbench::{
+    OverviewView, RunComparisonView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
+    ToolView,
+};
 use nzw_ui::findings::EXPLORER_LIMIT;
-use nzw_ui::{AuditProgress, FindingsData, FindingsState, OverviewState, Shell, ToolsState};
+use nzw_ui::{
+    AuditProgress, ComparisonState, FindingsData, FindingsState, HistoryModel, HistoryState,
+    OpenedState, OverviewState, Shell, ToolsState,
+};
 
 /// Environment variable that names the evidence directory.
 const EVIDENCE_DIR_VARIABLE: &str = "NZW_EVIDENCE_DIR";
@@ -29,6 +35,48 @@ fn overview_state(read: Option<&Result<Option<OverviewView>, ServiceError>>) -> 
         Some(Err(error)) => OverviewState::Unavailable(error.to_string()),
         Some(Ok(None)) => OverviewState::NeverAudited,
         Some(Ok(Some(overview))) => OverviewState::Loaded(Box::new(overview.clone())),
+    }
+}
+
+/// How many recorded runs the History screen lists.
+const HISTORY_RUNS: usize = 100;
+
+/// What the History screen shows for the outcome of listing the recorded runs.
+fn history_state(read: Option<&Result<Vec<RunSummaryView>, ServiceError>>) -> HistoryState {
+    match read {
+        None => HistoryState::Loading,
+        Some(Err(error)) => HistoryState::Unavailable(error.to_string()),
+        Some(Ok(runs)) => HistoryState::Loaded(runs.clone()),
+    }
+}
+
+/// What the History screen shows for the run the operator opened. `asked` is that run, and
+/// `read` is the outcome of reading it, which is `None` while it is being read.
+fn opened_state(
+    asked: Option<&RunRef>,
+    read: Option<&Result<Option<RunDetailView>, ServiceError>>,
+) -> OpenedState {
+    match (asked, read) {
+        (None, _) => OpenedState::Nothing,
+        (Some(run), None) => OpenedState::Loading(run.clone()),
+        (Some(_), Some(Err(error))) => OpenedState::Unavailable(error.to_string()),
+        (Some(_), Some(Ok(None))) => OpenedState::Missing,
+        (Some(_), Some(Ok(Some(detail)))) => OpenedState::Loaded(Box::new(detail.clone())),
+    }
+}
+
+/// What the History screen shows for a comparison. `asked` says whether one was requested, and
+/// `read` is its outcome, which is `None` while the engine compares.
+fn comparison_state(
+    asked: bool,
+    read: Option<&Result<Option<RunComparisonView>, ServiceError>>,
+) -> ComparisonState {
+    match (asked, read) {
+        (false, _) => ComparisonState::Idle,
+        (true, None) => ComparisonState::Loading,
+        (true, Some(Err(error))) => ComparisonState::Unavailable(error.to_string()),
+        (true, Some(Ok(None))) => ComparisonState::Missing,
+        (true, Some(Ok(Some(view)))) => ComparisonState::Done(Box::new(view.clone())),
     }
 }
 
@@ -117,6 +165,8 @@ fn app() -> Element {
     let mut current = use_signal(|| None::<RunRef>);
     let mut refresh = use_signal(|| 0_u32);
     let mut recheck = use_signal(|| 0_u32);
+    let mut opened = use_signal(|| None::<RunRef>);
+    let mut compared = use_signal(|| None::<(RunRef, RunRef)>);
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -141,6 +191,36 @@ fn app() -> Element {
         async move { workbench.tools().await }
     });
 
+    let history_reader = workbench.clone();
+    let history = use_resource(move || {
+        let _ = refresh();
+        let workbench = history_reader.clone();
+        async move { workbench.runs(HISTORY_RUNS).await }
+    });
+    let opened_reader = workbench.clone();
+    let opened_detail = use_resource(move || {
+        let _ = refresh();
+        let run = opened();
+        let workbench = opened_reader.clone();
+        async move {
+            match run {
+                Some(run) => workbench.run(&run).await,
+                None => Ok(None),
+            }
+        }
+    });
+    let compare_reader = workbench.clone();
+    let comparison = use_resource(move || {
+        let pair = compared();
+        let workbench = compare_reader.clone();
+        async move {
+            match pair {
+                Some((baseline, current)) => workbench.compare(&baseline, &current).await,
+                None => Ok(None),
+            }
+        }
+    });
+
     let starter = workbench.clone();
     let canceller = workbench;
     rsx! {
@@ -148,6 +228,13 @@ fn app() -> Element {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref()),
             tools: tools_state(tools.read().as_ref()),
+            history: HistoryModel {
+                runs: history_state(history.read().as_ref()),
+                opened: opened_state(opened().as_ref(), opened_detail.read().as_ref()),
+                comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
+            },
+            onopen: move |run| opened.set(Some(run)),
+            oncompare: move |pair| compared.set(Some(pair)),
             onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
             onstart: move |request| {
@@ -197,6 +284,36 @@ mod tests {
     #[test]
     fn nothing_read_yet_is_loading_not_empty() {
         assert_eq!(overview_state(None), OverviewState::Loading);
+    }
+
+    #[test]
+    fn the_history_screen_never_reads_a_missing_run_or_a_failed_read_as_a_result() {
+        let run = RunRef("run-1".to_owned());
+        assert_eq!(opened_state(None, None), OpenedState::Nothing);
+        assert_eq!(
+            opened_state(Some(&run), None),
+            OpenedState::Loading(run.clone())
+        );
+        assert_eq!(
+            opened_state(Some(&run), Some(&Ok(None))),
+            OpenedState::Missing
+        );
+        let failed = || ServiceError::Tools("x".to_owned());
+        assert!(matches!(
+            opened_state(Some(&run), Some(&Err(failed()))),
+            OpenedState::Unavailable(_)
+        ));
+        assert_eq!(comparison_state(false, None), ComparisonState::Idle);
+        assert_eq!(comparison_state(true, None), ComparisonState::Loading);
+        assert_eq!(
+            comparison_state(true, Some(&Ok(None))),
+            ComparisonState::Missing
+        );
+        assert_eq!(history_state(None), HistoryState::Loading);
+        assert!(matches!(
+            history_state(Some(&Err(failed()))),
+            HistoryState::Unavailable(_)
+        ));
     }
 
     #[test]

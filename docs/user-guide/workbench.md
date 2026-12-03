@@ -60,6 +60,19 @@ level says what the engine keeps: the observations that findings cite, counted b
 whole response headers, certificates, DOM trees or tool reports. It does not show resource metadata
 yet. A finding without a recorded observation says so, and nothing is filled in.
 
+**History** lists the runs in the evidence store, newest first. Select one to open it: its
+application, seed, time, verdict, policy outcome, page counts and the verdict of each quality
+domain. To compare two runs, choose the older one as the baseline and the other as the current run.
+The engine refuses a comparison when the runs audited different applications or seeds, crawled under
+different page or depth bounds, or are in the wrong order, and the screen gives every reason, because
+findings would then differ for those reasons and not because the product changed. A comparison
+sorts findings, identified by rule and page, into *new*, *persistent* (with any change of severity)
+and *resolved*. A finding that the other run could not confirm is listed apart: *unverified* when it
+was in the baseline and the current run did not fully observe its page or had more checks
+unavailable for that specialist, and *not checked before* when it is in the current run only and
+the baseline could not have found it. These are never counted as resolved or new. Each list shows
+its first 100 entries and says how many are left out.
+
 **Audit** starts a run:
 
 - *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth
