@@ -8,12 +8,13 @@
 //! The evidence store is the one the `nzw` command line writes (`.nzw/evidence` in the working
 //! directory), unless `NZW_EVIDENCE_DIR` names another.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dioxus::prelude::*;
 use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfig};
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
+use nzw_contracts::export::{ExportFile, ExportRequest};
 use nzw_contracts::workbench::{
     OverviewView, RunComparisonView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
     ToolView,
@@ -21,8 +22,8 @@ use nzw_contracts::workbench::{
 use nzw_ui::findings::EXPLORER_LIMIT;
 use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
-    AuditProgress, ComparisonState, FindingsData, FindingsState, HistoryModel, HistoryState,
-    OpenedState, OverviewState, Shell, ToolsState,
+    AuditProgress, ComparisonState, ExportState, FindingsData, FindingsState, HistoryModel,
+    HistoryState, OpenedState, OverviewState, Shell, ToolsState,
 };
 
 /// Environment variable that names the evidence directory.
@@ -37,6 +38,56 @@ fn overview_state(read: Option<&Result<Option<OverviewView>, ServiceError>>) -> 
         Some(Ok(None)) => OverviewState::NeverAudited,
         Some(Ok(Some(overview))) => OverviewState::Loaded(Box::new(overview.clone())),
     }
+}
+
+/// Writes an export to the path the operator chose.
+fn write_export(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
+}
+
+/// What the screen says after the operator was asked where to save. `chosen` is `None` when the
+/// dialog was closed, in which case nothing was written.
+fn export_state(chosen: Option<&Path>, written: std::io::Result<()>) -> ExportState {
+    match (chosen, written) {
+        (None, _) => ExportState::Cancelled,
+        (Some(path), Ok(())) => ExportState::Saved(path.display().to_string()),
+        (Some(_), Err(error)) => ExportState::Failed(error.to_string()),
+    }
+}
+
+/// Asks the service for the file, or says why it cannot be built.
+async fn prepare_export(
+    workbench: &LocalWorkbench,
+    request: &ExportRequest,
+) -> Result<ExportFile, ExportState> {
+    match workbench.export(request).await {
+        Ok(Some(file)) => Ok(file),
+        Ok(None) => Err(ExportState::Failed(
+            "The run is not in the evidence store any more.".to_owned(),
+        )),
+        Err(error) => Err(ExportState::Failed(error.to_string())),
+    }
+}
+
+/// Builds the file, lets the operator choose where it goes and writes it. Nothing is written
+/// unless the operator chooses a place.
+async fn run_export(workbench: &LocalWorkbench, request: &ExportRequest) -> ExportState {
+    let file = match prepare_export(workbench, request).await {
+        Ok(file) => file,
+        Err(state) => return state,
+    };
+    let extension = request.format.extension();
+    let chosen = rfd::AsyncFileDialog::new()
+        .set_file_name(&file.file_name)
+        .add_filter(request.format.label(), &[extension])
+        .save_file()
+        .await;
+    let Some(handle) = chosen else {
+        return export_state(None, Ok(()));
+    };
+    let path = handle.path().to_path_buf();
+    let written = write_export(&path, &file.bytes);
+    export_state(Some(&path), written)
 }
 
 /// How many recorded runs the History screen lists.
@@ -192,6 +243,7 @@ fn app() -> Element {
     let mut opened = use_signal(|| None::<RunRef>);
     let mut compared = use_signal(|| None::<(RunRef, RunRef)>);
     let mut chosen = use_signal(|| None::<RunRef>);
+    let mut export = use_signal(ExportState::default);
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -247,6 +299,7 @@ fn app() -> Element {
         }
     });
 
+    let exporter = workbench.clone();
     let starter = workbench.clone();
     let canceller = workbench;
     rsx! {
@@ -264,6 +317,14 @@ fn app() -> Element {
             oncompare: move |pair| compared.set(Some(pair)),
             onchoose: move |run| chosen.set(Some(run)),
             onlatest: move |()| chosen.set(None),
+            export: export(),
+            onexport: move |request: ExportRequest| {
+                let workbench = exporter.clone();
+                spawn(async move {
+                    export.set(ExportState::Working);
+                    export.set(run_export(&workbench, &request).await);
+                });
+            },
             onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
             onstart: move |request| {
@@ -283,6 +344,7 @@ fn app() -> Element {
                     current.set(None);
                     // A new run is the latest, and the screens follow it.
                     chosen.set(None);
+                    export.set(ExportState::Idle);
                     *refresh.write() += 1;
                 });
             },
@@ -476,6 +538,52 @@ mod tests {
         assert_eq!(explorer.run, overview.run.summary.run);
         assert!(!explorer.findings.is_empty(), "a bare page raises findings");
         assert!(!explorer.truncated);
+    }
+
+    #[test]
+    fn bytes_are_written_to_the_chosen_path_and_a_failure_names_its_reason() {
+        let dir = std::env::temp_dir().join(format!("nzw-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("a.csv");
+        write_export(&path, b"x").expect("written");
+        assert_eq!(std::fs::read(&path).expect("read"), b"x");
+        let missing = dir.join("no-such-dir").join("a.csv");
+        assert!(write_export(&missing, b"x").is_err());
+        assert_eq!(
+            export_state(Some(&path), Ok(())),
+            ExportState::Saved(path.display().to_string())
+        );
+        let failed = export_state(Some(&missing), write_export(&missing, b"x"));
+        assert!(matches!(failed, ExportState::Failed(reason) if !reason.is_empty()));
+    }
+
+    #[test]
+    fn a_closed_dialog_is_a_cancellation_not_a_failure() {
+        assert_eq!(export_state(None, Ok(())), ExportState::Cancelled);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_export_is_built_for_a_recorded_run_and_refused_for_a_missing_one() {
+        use nzw_contracts::export::{ExportFormat, ExportScope};
+
+        let address = site(true).await;
+        let workbench = workbench_in("export");
+        let run = record_check(&workbench, address).await;
+        let request = |run: RunRef| ExportRequest {
+            run,
+            format: ExportFormat::Csv,
+            scope: ExportScope::WholeRun,
+        };
+        let file = prepare_export(&workbench, &request(run))
+            .await
+            .expect("a file for a recorded run");
+        assert!(file.findings > 0 && file.file_name.ends_with(".csv"));
+        let gone = prepare_export(&workbench, &request(RunRef("absent".to_owned())))
+            .await
+            .expect_err("no file for a missing run");
+        assert!(
+            matches!(gone, ExportState::Failed(reason) if reason.contains("not in the evidence store"))
+        );
     }
 
     async fn record_check(workbench: &LocalWorkbench, address: std::net::SocketAddr) -> RunRef {

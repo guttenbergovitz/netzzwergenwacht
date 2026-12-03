@@ -17,6 +17,8 @@ dioxus = { version = "0.7", default-features = false, features = ["desktop", "la
 netzzwergenwacht = { path = "../..", version = "0.3.0-alpha.1" }
 nzw-contracts = { path = "../nzw-contracts", version = "0.3.0-alpha.1" }
 nzw-ui = { path = "../nzw-ui", version = "0.3.0-alpha.1" }
+# The save dialog. Already in the tree through `dioxus-desktop`; this adds no crate (ADR 0045).
+rfd = { version = "0.17.2", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
