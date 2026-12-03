@@ -15,7 +15,9 @@ use nzw_contracts::workbench::{EvidenceView, FindingView, RunSummaryView};
 
 use crate::code::CodeWindow;
 use crate::components::{Panel, SelectList};
-use crate::findings::{FindingsData, FindingsState, finding_id, pages_per_rule};
+use crate::findings::{
+    FindingsData, FindingsState, finding_id, latest_button, pages_per_rule, run_notice,
+};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
 use crate::resources::ResourcesPanel;
@@ -137,9 +139,9 @@ struct Path {
 
 /// The Evidence Explorer.
 #[component]
-pub fn EvidenceExplorer(state: FindingsState) -> Element {
+pub fn EvidenceExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Element {
     match state {
-        FindingsState::Loaded(data) => rsx! { Explorer { data: *data } },
+        FindingsState::Loaded(data) => rsx! { Explorer { data: *data, onlatest } },
         FindingsState::Loading => rsx! {
             Panel { title: "Evidence".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -148,6 +150,7 @@ pub fn EvidenceExplorer(state: FindingsState) -> Element {
                 p { class: "nzw-notice",
                     "The evidence store could not be read, so nothing is known about the evidence: {reason}"
                 }
+                {latest_button(onlatest)}
             }
         },
         FindingsState::NoRun => rsx! {
@@ -159,7 +162,11 @@ pub fn EvidenceExplorer(state: FindingsState) -> Element {
 }
 
 #[component]
-fn Explorer(data: FindingsData, #[props(default)] start: Path) -> Element {
+fn Explorer(
+    data: FindingsData,
+    onlatest: EventHandler<()>,
+    #[props(default)] start: Path,
+) -> Element {
     let mut path = use_signal(|| start);
     let mut selected = use_signal(|| 0_usize);
     let here = path();
@@ -212,6 +219,7 @@ fn Explorer(data: FindingsData, #[props(default)] start: Path) -> Element {
                     }
                 }
             }
+            {run_notice(&data, onlatest)}
             if data.truncated {
                 p { class: "nzw-notice",
                     "The run has more findings than were read, so some evidence is not listed here."
@@ -655,6 +663,7 @@ mod tests {
             truncated: false,
             waived_findings: None,
             waivers_recorded: true,
+            is_latest: true,
             resources: Vec::new(),
             resources_truncated: false,
         }
@@ -662,7 +671,7 @@ mod tests {
 
     fn render_with(state: FindingsState) -> String {
         fn app(state: FindingsState) -> Element {
-            rsx! { EvidenceExplorer { state } }
+            rsx! { EvidenceExplorer { state, onlatest: |()| {} } }
         }
         let mut dom = VirtualDom::new_with_props(app, state);
         dom.rebuild_in_place();
@@ -737,6 +746,17 @@ mod tests {
             html.contains("The run recorded no subresources."),
             "the resources are part of the first level: {html}"
         );
+    }
+
+    #[test]
+    fn an_older_run_is_labelled_as_one_and_the_latest_is_not() {
+        let mut older = data(sample());
+        older.is_latest = false;
+        let html = render_with(FindingsState::Loaded(Box::new(older)));
+        assert!(html.contains("This is not the latest run."), "{html}");
+        assert!(html.contains("Show the latest run"), "{html}");
+        let latest = render_with(FindingsState::Loaded(Box::new(data(sample()))));
+        assert!(!latest.contains("not the latest run"), "{latest}");
     }
 
     #[test]
@@ -816,7 +836,7 @@ mod tests {
             data: FindingsData,
         }
         let mut dom = VirtualDom::new_with_props(
-            |p: AtProps| rsx! { Explorer { data: p.data, start: p.path } },
+            |p: AtProps| rsx! { Explorer { data: p.data, onlatest: |()| {}, start: p.path } },
             AtProps {
                 path,
                 data: data(findings),

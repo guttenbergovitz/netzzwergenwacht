@@ -14,7 +14,7 @@ use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
 use crate::code::CodeWindow;
-use crate::components::{Panel, Select, SelectList, TextInput};
+use crate::components::{Button, Panel, Select, SelectList, TextInput};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
 
@@ -49,6 +49,7 @@ pub enum FindingsState {
 }
 
 /// The findings of one run.
+#[allow(clippy::struct_excessive_bools)] // Independent facts about what was read, not a state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingsData {
     /// The run the findings belong to.
@@ -65,6 +66,9 @@ pub struct FindingsData {
     /// Whether the run recorded which findings the waivers suppressed. When it did not, a
     /// finding without a waiver is not known to be unwaived.
     pub waivers_recorded: bool,
+    /// Whether this is the latest recorded run. The screens say so when it is not, so an older
+    /// run is never mistaken for the current state of the product.
+    pub is_latest: bool,
     /// The subresources the run recorded, in URL order. The Evidence Explorer shows them.
     pub resources: Vec<nzw_contracts::workbench::ResourceView>,
     /// Whether the run has more subresources than were read.
@@ -263,6 +267,30 @@ fn waiver_end(unix_secs: i64) -> String {
     }
 }
 
+/// A button that brings the screens back to the latest run.
+pub(crate) fn latest_button(onlatest: EventHandler<()>) -> Element {
+    rsx! {
+        Button {
+            label: "Show the latest run".to_owned(),
+            icon: IconName::History,
+            onclick: move |()| onlatest.call(()),
+        }
+    }
+}
+
+/// Says when the screen shows a run that is not the latest, and offers the way back.
+pub(crate) fn run_notice(data: &FindingsData, onlatest: EventHandler<()>) -> Element {
+    if data.is_latest {
+        return rsx! {};
+    }
+    rsx! {
+        p { class: "nzw-notice",
+            "This is not the latest run. It shows the product as it was when this run was recorded."
+        }
+        {latest_button(onlatest)}
+    }
+}
+
 /// What the screen says about waivers: how many findings they suppressed, and whether the run
 /// says which.
 fn waiver_notice(data: &FindingsData) -> Element {
@@ -284,9 +312,9 @@ fn waiver_notice(data: &FindingsData) -> Element {
 
 /// The Findings Explorer.
 #[component]
-pub fn FindingsExplorer(state: FindingsState) -> Element {
+pub fn FindingsExplorer(state: FindingsState, onlatest: EventHandler<()>) -> Element {
     match state {
-        FindingsState::Loaded(data) => rsx! { Explorer { data: *data } },
+        FindingsState::Loaded(data) => rsx! { Explorer { data: *data, onlatest } },
         FindingsState::Loading => rsx! {
             Panel { title: "Findings".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -295,6 +323,7 @@ pub fn FindingsExplorer(state: FindingsState) -> Element {
                 p { class: "nzw-notice",
                     "The evidence store could not be read, so nothing is known about the findings: {reason}"
                 }
+                {latest_button(onlatest)}
             }
         },
         FindingsState::NoRun => rsx! {
@@ -306,7 +335,7 @@ pub fn FindingsExplorer(state: FindingsState) -> Element {
 }
 
 #[component]
-fn Explorer(data: FindingsData) -> Element {
+fn Explorer(data: FindingsData, onlatest: EventHandler<()>) -> Element {
     let mut severity = use_signal(|| 0_usize);
     let mut domain = use_signal(|| 0_usize);
     let mut rule = use_signal(String::new);
@@ -352,6 +381,7 @@ fn Explorer(data: FindingsData) -> Element {
                     "The run has more findings than the {EXPLORER_LIMIT} read. This list is not complete."
                 }
             }
+            {run_notice(&data, onlatest)}
             {waiver_notice(&data)}
             div { class: "nzw-filters",
                 Select {
@@ -617,7 +647,7 @@ mod tests {
 
     fn render_with(state: FindingsState) -> String {
         fn app(state: FindingsState) -> Element {
-            rsx! { FindingsExplorer { state } }
+            rsx! { FindingsExplorer { state, onlatest: |()| {} } }
         }
         let mut dom = VirtualDom::new_with_props(app, state);
         dom.rebuild_in_place();
@@ -632,6 +662,7 @@ mod tests {
             truncated: false,
             waived_findings: None,
             waivers_recorded: true,
+            is_latest: true,
             resources: Vec::new(),
             resources_truncated: false,
         }))
@@ -788,6 +819,7 @@ mod tests {
             truncated: true,
             waived_findings: Some(3),
             waivers_recorded: false,
+            is_latest: true,
             resources: Vec::new(),
             resources_truncated: false,
         };
@@ -833,6 +865,7 @@ mod tests {
             truncated: false,
             waived_findings: Some(1),
             waivers_recorded: true,
+            is_latest: true,
             resources: Vec::new(),
             resources_truncated: false,
         }));
@@ -863,6 +896,33 @@ mod tests {
         assert_eq!(count(WaiverFilter::Any), 4);
         assert_eq!(count(WaiverFilter::Waived), 1);
         assert_eq!(count(WaiverFilter::NotWaived), 3);
+    }
+
+    #[test]
+    fn a_run_that_is_not_the_latest_says_so_and_offers_the_way_back() {
+        let mut data = FindingsData {
+            run: RunRef("run-1".to_owned()),
+            run_summary: None,
+            findings: sample(),
+            truncated: false,
+            waived_findings: None,
+            waivers_recorded: true,
+            is_latest: true,
+            resources: Vec::new(),
+            resources_truncated: false,
+        };
+        let latest = render_with(FindingsState::Loaded(Box::new(data.clone())));
+        assert!(!latest.contains("not the latest run"), "{latest}");
+        assert!(!latest.contains("Show the latest run"), "{latest}");
+        data.is_latest = false;
+        let older = render_with(FindingsState::Loaded(Box::new(data)));
+        assert!(older.contains("This is not the latest run."), "{older}");
+        assert!(older.contains("Show the latest run"), "{older}");
+        let missing = render_with(FindingsState::Unavailable("gone".to_owned()));
+        assert!(
+            missing.contains("Show the latest run"),
+            "a vanished run can be left: {missing}"
+        );
     }
 
     #[test]

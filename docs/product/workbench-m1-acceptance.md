@@ -119,7 +119,7 @@ exists yet.
 | Quality Domains | Every domain with verdict and reason. | test | `nzw-ui` `domains` tests. |
 | Findings Explorer | Filter by severity, domain, rule and URL; stable identities; systemic clusters; affected resources; evidence; waivers; related findings; printed order. | test | `nzw-ui` `findings` tests, `a_waived_finding_is_marked_with_its_reason_and_the_filter_can_pick_it_or_skip_it`, `tests/application_service.rs` `a_waived_finding_is_marked_with_its_reason_and_the_rest_are_not`. *Affected resources* is met by the pages listed under *Same rule elsewhere*. |
 | Evidence Explorer | Run to domain to issue to finding to observation to evidence to provenance; only what the engine retains; missing stated. | test | `nzw-ui` `evidence` and `resources` tests. Per-page collector status and the pages that refer to a resource are not shown (see below). |
-| Audit history | List and open runs; compare only compatible runs and say why others are not; new, resolved and persistent. | test and dry run | `application::comparison` tests (nine) and `two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_refuses_to_compare`. Dry run on the demo site: the second run showed 0 new, 53 persistent and 8 resolved findings, and both runs were listed. |
+| Audit history | List and open runs, and show an older run's findings and evidence; compare only compatible runs and say why others are not; new, resolved and persistent. | test and dry run | `application::comparison` tests (nine) and `two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_refuses_to_compare`. Dry run on the demo site: the second run showed 0 new, 53 persistent and 8 resolved findings, and both runs were listed. `the_explorers_follow_the_run_the_operator_chose_and_say_when_it_is_not_the_latest` in `nzw-desktop` covers choosing a run. |
 | Tools | Status of the external instruments. | test and dry run | `every_instrument_is_listed_with_what_it_enables_and_what_to_do_when_it_is_missing`. Dry run: Chromium, Node.js, axe-core and Lighthouse ready, `vnu` and `testssl.sh` optional and missing. |
 | Linux and Windows | The shell starts and renders there. | **not checked** | See the checklist. |
 
@@ -163,8 +163,9 @@ These are known and are not hidden by the interface.
 
 **Scope of the screens**
 
-- Findings and Evidence show the latest run. History opens an older run's summary and verdicts, not
-  its findings. There is no way yet to choose another run for those two screens.
+- Findings and Evidence show the latest run unless one is chosen in History. A chosen run is
+  labelled as not the latest, and a new run returns the screens to the latest. History itself opens
+  a run's summary and verdicts, and the two explorers show its findings and evidence.
 - The Findings screen reads up to 2,000 findings and Evidence up to 5,000 subresources, and each
   says when a run holds more. A comparison reads up to 10,000 findings and refuses larger runs.
 - Lists in a comparison show their first 100 entries.

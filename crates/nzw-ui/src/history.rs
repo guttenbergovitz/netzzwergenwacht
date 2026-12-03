@@ -70,6 +70,8 @@ pub struct HistoryModel {
     pub opened: OpenedState,
     /// The latest comparison.
     pub comparison: ComparisonState,
+    /// The run the Findings and Evidence screens show, when it is not the latest.
+    pub chosen: Option<RunRef>,
 }
 
 impl HistoryModel {
@@ -80,6 +82,7 @@ impl HistoryModel {
             runs: HistoryState::Loading,
             opened: OpenedState::Nothing,
             comparison: ComparisonState::Idle,
+            chosen: None,
         }
     }
 }
@@ -155,6 +158,7 @@ pub fn AuditHistory(
     model: HistoryModel,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
+    onchoose: EventHandler<RunRef>,
 ) -> Element {
     match model.runs {
         HistoryState::Loading => rsx! {
@@ -177,8 +181,10 @@ pub fn AuditHistory(
                 runs,
                 opened: model.opened,
                 comparison: model.comparison,
+                chosen: model.chosen,
                 onopen,
                 oncompare,
+                onchoose,
             }
         },
     }
@@ -189,8 +195,10 @@ fn Runs(
     runs: Vec<RunSummaryView>,
     opened: OpenedState,
     comparison: ComparisonState,
+    chosen: Option<RunRef>,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
+    onchoose: EventHandler<RunRef>,
 ) -> Element {
     let mut selected = use_signal(|| 0_usize);
     let mut baseline = use_signal(|| 1_usize.min(runs.len() - 1));
@@ -233,7 +241,7 @@ fn Runs(
             }
             p { class: "nzw-hint", "Enter or a click opens the run." }
         }
-        {opened_run(&opened)}
+        {opened_run(&opened, chosen.as_ref(), onchoose)}
         Panel { title: "Compare two runs".to_owned(),
             div { class: "nzw-filters",
                 Select {
@@ -270,7 +278,11 @@ fn Runs(
     }
 }
 
-fn opened_run(opened: &OpenedState) -> Element {
+fn opened_run(
+    opened: &OpenedState,
+    chosen: Option<&RunRef>,
+    onchoose: EventHandler<RunRef>,
+) -> Element {
     match opened {
         OpenedState::Nothing => rsx! {},
         OpenedState::Loading(run) => rsx! {
@@ -284,12 +296,18 @@ fn opened_run(opened: &OpenedState) -> Element {
         OpenedState::Missing => rsx! {
             Panel { title: "Run".to_owned(), p { "This run is not in the evidence store any more." } }
         },
-        OpenedState::Loaded(detail) => opened_detail(detail),
+        OpenedState::Loaded(detail) => opened_detail(detail, chosen, onchoose),
     }
 }
 
-fn opened_detail(detail: &RunDetailView) -> Element {
+fn opened_detail(
+    detail: &RunDetailView,
+    chosen: Option<&RunRef>,
+    onchoose: EventHandler<RunRef>,
+) -> Element {
     let summary = &detail.summary;
+    let shown = chosen == Some(&summary.run);
+    let run = summary.run.clone();
     let coverage = &detail.coverage;
     let recorded = format_utc(summary.recorded_at_unix_secs);
     rsx! {
@@ -321,6 +339,17 @@ fn opened_detail(detail: &RunDetailView) -> Element {
                 dd { "{coverage.analysed} of {coverage.discovered} discovered" }
                 dt { "Ended" }
                 dd { "{stop_cause(coverage)}" }
+            }
+            if shown {
+                p { class: "nzw-notice",
+                    "The Findings and Evidence screens show this run."
+                }
+            } else {
+                Button {
+                    label: "Show its findings and evidence".to_owned(),
+                    icon: IconName::Microscope,
+                    onclick: move |()| onchoose.call(run.clone()),
+                }
             }
             if let Some(verdicts) = detail.verdicts.as_ref() {
                 table { class: "nzw-table",
@@ -512,7 +541,7 @@ mod tests {
 
     fn render(model: HistoryModel) -> String {
         fn app(model: HistoryModel) -> Element {
-            rsx! { AuditHistory { model, onopen: |_| {}, oncompare: |_| {} } }
+            rsx! { AuditHistory { model, onopen: |_| {}, oncompare: |_| {}, onchoose: |_| {} } }
         }
         let mut dom = VirtualDom::new_with_props(app, model);
         dom.rebuild_in_place();
@@ -527,6 +556,7 @@ mod tests {
             ]),
             opened: OpenedState::Nothing,
             comparison,
+            chosen: None,
         }
     }
 
@@ -704,10 +734,47 @@ mod tests {
                 runs,
                 opened: OpenedState::Nothing,
                 comparison: ComparisonState::Idle,
+                chosen: None,
             });
             assert!(html.contains(words), "{html}");
             assert!(!html.contains("Compare two runs"), "{html}");
         }
+    }
+
+    #[test]
+    fn an_opened_run_offers_to_become_the_one_the_other_screens_show_until_it_is() {
+        let detail = RunDetailView {
+            summary: summary("run-2", 1_700_000_100),
+            coverage: CoverageView {
+                discovered: 5,
+                fetched: 4,
+                analysed: 4,
+                failed: 0,
+                skipped_budget: 1,
+                cancelled: 0,
+                robots_blocked: 0,
+                complete: true,
+                budget_exhausted: false,
+                deadline_reached: Some(false),
+                cancelled_by_request: Some(false),
+            },
+            verdicts: None,
+        };
+        let mut shown = model(ComparisonState::Idle);
+        shown.opened = OpenedState::Loaded(Box::new(detail));
+        let offer = render(shown.clone());
+        assert!(offer.contains("Show its findings and evidence"), "{offer}");
+        assert!(!offer.contains("screens show this run"), "{offer}");
+        shown.chosen = Some(RunRef("run-2".to_owned()));
+        let chosen = render(shown);
+        assert!(
+            chosen.contains("The Findings and Evidence screens show this run."),
+            "{chosen}"
+        );
+        assert!(
+            !chosen.contains("Show its findings and evidence"),
+            "{chosen}"
+        );
     }
 
     #[test]

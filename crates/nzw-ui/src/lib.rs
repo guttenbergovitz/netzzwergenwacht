@@ -179,6 +179,8 @@ pub fn Shell(
     onrecheck: EventHandler<()>,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
+    onchoose: EventHandler<RunRef>,
+    onlatest: EventHandler<()>,
 ) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
@@ -202,10 +204,10 @@ pub fn Shell(
                 match view {
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
-                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings } },
-                    WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings } },
+                    WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest } },
+                    WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings, onlatest } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
-                    WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare } },
+                    WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
@@ -258,6 +260,8 @@ mod tests {
                     onrecheck: |()| {},
                     onopen: |_| {},
                     oncompare: |_| {},
+                    onchoose: |_| {},
+                    onlatest: |()| {},
                 }
             }
         }

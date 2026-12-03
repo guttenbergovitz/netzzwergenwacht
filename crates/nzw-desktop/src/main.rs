@@ -91,39 +91,56 @@ fn tools_state(read: Option<&Result<Vec<ToolView>, ServiceError>>) -> ToolsState
     }
 }
 
-/// What the explorer shows for the outcome of reading the latest run's findings. Nothing is read
-/// yet while `read` is `None`.
-fn findings_state(read: Option<&Result<Option<FindingsData>, ServiceError>>) -> FindingsState {
+/// What the explorer shows for the outcome of reading a run's findings. Nothing is read yet while
+/// `read` is `None`. `chosen` says whether the operator picked a run, which tells a run that is
+/// gone from a store that never held one.
+fn findings_state(
+    read: Option<&Result<Option<FindingsData>, ServiceError>>,
+    chosen: bool,
+) -> FindingsState {
     match read {
         None => FindingsState::Loading,
         Some(Err(error)) => FindingsState::Unavailable(error.to_string()),
+        Some(Ok(None)) if chosen => FindingsState::Unavailable(
+            "The run you chose is not in the evidence store any more.".to_owned(),
+        ),
         Some(Ok(None)) => FindingsState::NoRun,
         Some(Ok(Some(data))) => FindingsState::Loaded(Box::new(data.clone())),
     }
 }
 
-/// Reads the findings of the latest recorded run, or `None` when nothing was ever recorded.
+/// Reads the findings of a recorded run: `chosen` when the operator picked one, otherwise the
+/// latest. `None` means there is nothing to show, because nothing was ever recorded or the chosen
+/// run is not in the store any more.
 ///
 /// # Errors
 ///
 /// Returns the service's reason when the evidence store cannot be read.
-async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData>, ServiceError> {
+async fn read_findings(
+    workbench: &LocalWorkbench,
+    chosen: Option<&RunRef>,
+) -> Result<Option<FindingsData>, ServiceError> {
     let Some(latest) = workbench.runs(1).await?.into_iter().next() else {
         return Ok(None);
     };
-    let read = workbench.all_findings(&latest.run, EXPLORER_LIMIT).await?;
-    let resources = workbench
-        .resources(&latest.run, RESOURCE_READ_LIMIT)
-        .await?;
-    let detail = workbench.run(&latest.run).await?;
+    let (run, is_latest) = match chosen {
+        Some(run) if *run != latest.run => (run.clone(), false),
+        _ => (latest.run, true),
+    };
+    let Some(detail) = workbench.run(&run).await? else {
+        return Ok(None);
+    };
+    let read = workbench.all_findings(&run, EXPLORER_LIMIT).await?;
+    let resources = workbench.resources(&run, RESOURCE_READ_LIMIT).await?;
     let waived_findings = detail
+        .verdicts
         .as_ref()
-        .and_then(|detail| detail.verdicts.as_ref())
         .and_then(|verdicts| verdicts.acceptance.as_ref())
         .map(|acceptance| acceptance.waived_findings);
     Ok(Some(FindingsData {
-        run_summary: detail.map(|detail| detail.summary),
-        run: latest.run,
+        run_summary: Some(detail.summary),
+        run,
+        is_latest,
         truncated: read.truncated,
         waivers_recorded: read.waivers_recorded,
         resources: resources.resources,
@@ -174,6 +191,7 @@ fn app() -> Element {
     let mut recheck = use_signal(|| 0_u32);
     let mut opened = use_signal(|| None::<RunRef>);
     let mut compared = use_signal(|| None::<(RunRef, RunRef)>);
+    let mut chosen = use_signal(|| None::<RunRef>);
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -186,8 +204,9 @@ fn app() -> Element {
     let findings_reader = workbench.clone();
     let findings = use_resource(move || {
         let _ = refresh();
+        let run = chosen();
         let workbench = findings_reader.clone();
-        async move { read_findings(&workbench).await }
+        async move { read_findings(&workbench, run.as_ref()).await }
     });
 
     let tools_reader = workbench.clone();
@@ -233,15 +252,18 @@ fn app() -> Element {
     rsx! {
         Shell {
             overview: overview_state(overview.read().as_ref()),
-            findings: findings_state(findings.read().as_ref()),
+            findings: findings_state(findings.read().as_ref(), chosen().is_some()),
             tools: tools_state(tools.read().as_ref()),
             history: HistoryModel {
                 runs: history_state(history.read().as_ref()),
                 opened: opened_state(opened().as_ref(), opened_detail.read().as_ref()),
                 comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
+                chosen: chosen(),
             },
             onopen: move |run| opened.set(Some(run)),
             oncompare: move |pair| compared.set(Some(pair)),
+            onchoose: move |run| chosen.set(Some(run)),
+            onlatest: move |()| chosen.set(None),
             onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
             onstart: move |request| {
@@ -259,6 +281,8 @@ fn app() -> Element {
                         progress.write().refuse(error.to_string());
                     }
                     current.set(None);
+                    // A new run is the latest, and the screens follow it.
+                    chosen.set(None);
                     *refresh.write() += 1;
                 });
             },
@@ -325,13 +349,17 @@ mod tests {
 
     #[test]
     fn the_explorer_never_reads_a_missing_store_as_an_empty_run() {
-        assert_eq!(findings_state(None), FindingsState::Loading);
-        assert_eq!(findings_state(Some(&Ok(None))), FindingsState::NoRun);
+        assert_eq!(findings_state(None, false), FindingsState::Loading);
+        assert_eq!(findings_state(Some(&Ok(None)), false), FindingsState::NoRun);
+        assert!(
+            matches!(findings_state(Some(&Ok(None)), true), FindingsState::Unavailable(reason) if reason.contains("not in the evidence store")),
+            "a chosen run that is gone is not an empty store"
+        );
         let error = ServiceError::Store(netzzwergenwacht::evidence_store::StoreError::Path(
             "denied".to_owned(),
         ));
         assert!(
-            matches!(findings_state(Some(&Err(error))), FindingsState::Unavailable(reason) if reason.contains("denied"))
+            matches!(findings_state(Some(&Err(error)), false), FindingsState::Unavailable(reason) if reason.contains("denied"))
         );
     }
 
@@ -441,13 +469,83 @@ mod tests {
             .expect("the run is now the latest");
         assert!(recorded.contains(overview.run.summary.run.as_str()));
 
-        let explorer = read_findings(&workbench)
+        let explorer = read_findings(&workbench, None)
             .await
             .expect("findings")
             .expect("the run has findings to read");
         assert_eq!(explorer.run, overview.run.summary.run);
         assert!(!explorer.findings.is_empty(), "a bare page raises findings");
         assert!(!explorer.truncated);
+    }
+
+    async fn record_check(workbench: &LocalWorkbench, address: std::net::SocketAddr) -> RunRef {
+        let mut progress = AuditProgress::new();
+        follow_run(
+            workbench,
+            RunRequest::Check(CheckRequest {
+                url: format!("http://{address}/"),
+                allow_private: true,
+            }),
+            |_| {},
+            |event| progress.apply(event),
+        )
+        .await
+        .expect("the check starts");
+        workbench
+            .overview()
+            .await
+            .expect("overview")
+            .expect("the run is recorded")
+            .run
+            .summary
+            .run
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_explorers_follow_the_run_the_operator_chose_and_say_when_it_is_not_the_latest() {
+        let address = site(true).await;
+        let workbench = workbench_in("choose-run");
+        let first = record_check(&workbench, address).await;
+        // Runs recorded in the same second are told apart by the order they were stored in.
+        let second = record_check(&workbench, address).await;
+        assert_ne!(first, second);
+
+        let latest = read_findings(&workbench, None)
+            .await
+            .expect("read")
+            .expect("data");
+        assert_eq!(
+            (latest.run.clone(), latest.is_latest),
+            (second.clone(), true)
+        );
+
+        let older = read_findings(&workbench, Some(&first))
+            .await
+            .expect("read")
+            .expect("data");
+        assert_eq!((older.run.clone(), older.is_latest), (first.clone(), false));
+        assert_eq!(
+            older.run_summary.as_ref().map(|s| s.run.clone()),
+            Some(first),
+            "the provenance is the chosen run's"
+        );
+
+        let same = read_findings(&workbench, Some(&second))
+            .await
+            .expect("read")
+            .expect("data");
+        assert!(
+            same.is_latest,
+            "choosing the latest run is not an older run"
+        );
+
+        let gone = RunRef("absent".to_owned());
+        assert!(
+            read_findings(&workbench, Some(&gone))
+                .await
+                .expect("read")
+                .is_none()
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -487,7 +585,10 @@ mod tests {
         );
         assert_eq!(workbench.overview().await.expect("overview"), None);
         assert!(
-            read_findings(&workbench).await.expect("findings").is_none(),
+            read_findings(&workbench, None)
+                .await
+                .expect("findings")
+                .is_none(),
             "a cancelled run leaves no findings to explore"
         );
     }
