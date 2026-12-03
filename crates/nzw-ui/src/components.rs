@@ -139,6 +139,7 @@ pub fn Tabs(
                     role: "tab",
                     "aria-selected": "{index == active}",
                     tabindex: if index == active { "0" } else { "-1" },
+                    "title": "{tab}",
                     onclick: move |_| onselect.call(index),
                     onkeydown: move |event| {
                         let nav = match event.key().to_string().as_str() {
@@ -152,7 +153,7 @@ pub fn Tabs(
                     if let Some(name) = icons.get(index).copied() {
                         Icon { name }
                     }
-                    "{tab}"
+                    span { class: "nzw-tab-label", "{tab}" }
                 }
             }
         }
@@ -169,6 +170,7 @@ pub fn SelectList(
     selected: usize,
     onselect: EventHandler<usize>,
     onactivate: EventHandler<usize>,
+    #[props(default)] leads: Vec<Lead>,
 ) -> Element {
     let count = items.len();
     let current = selected.min(count.saturating_sub(1));
@@ -202,11 +204,24 @@ pub fn SelectList(
                         onselect.call(index);
                         onactivate.call(index);
                     },
-                    "{item}"
+                    if let Some(lead) = leads.get(index) {
+                        span { class: "nzw-lead {lead.tone}", "{lead.text}" }
+                    }
+                    span { class: "nzw-option-text", "{item}" }
                 }
             }
         }
     }
+}
+
+/// A short word that leads a list item, such as a severity. `tone` is a style class, and the
+/// word always carries the meaning so colour is never the only signal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lead {
+    /// The word.
+    pub text: String,
+    /// The style class that colours the marker beside it.
+    pub tone: &'static str,
 }
 
 /// A command palette: type to narrow, arrows to choose, `Enter` to run, `Escape` to close. Only
@@ -293,8 +308,9 @@ pub fn ThemeSwitch(choice: ThemeChoice, onchange: EventHandler<ThemeChoice>) -> 
                     r#type: "button",
                     "aria-pressed": "{option == choice}",
                     onclick: move |_| onchange.call(option),
+                    "title": "{option.label()}",
                     Icon { name: theme_icon(option) }
-                    "{option.label()}"
+                    span { class: "nzw-switch-label", "{option.label()}" }
                 }
             }
         }

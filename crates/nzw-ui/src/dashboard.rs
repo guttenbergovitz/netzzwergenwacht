@@ -94,8 +94,11 @@ fn loaded(
         {summary_panel(summary)}
         Panel { title: "Where it hurts".to_owned(),
             {domain_map(data.verdicts.as_ref(), onopen)}
+        }
+        div { class: "nzw-grid-2",
+        Panel { title: "Findings by severity".to_owned(),
             BarChart {
-                caption: "Findings by severity".to_owned(),
+                caption: String::new(),
                 rows: severity_rows(&data.findings),
                 empty: "The run recorded no findings.".to_owned(),
                 onopen,
@@ -111,6 +114,7 @@ fn loaded(
             if hidden > 0 {
                 p { class: "nzw-hint", "{hidden} more theme(s) are on the Findings screen." }
             }
+        }
         }
         {over_time(trend, onchoose)}
     }
@@ -243,15 +247,17 @@ fn over_time(trend: &TrendState, onchoose: EventHandler<RunRef>) -> Element {
             if let Some(skipped) = skipped {
                 p { class: "nzw-hint", "{skipped}" }
             }
-            StackedColumns {
-                caption: "Findings by severity".to_owned(),
-                columns: severity_columns(view),
-                onchoose,
-            }
-            StackedColumns {
-                caption: "Quality domains by verdict".to_owned(),
-                columns: verdict_columns(view),
-                onchoose,
+            div { class: "nzw-grid-2",
+                StackedColumns {
+                    caption: "Findings by severity".to_owned(),
+                    columns: severity_columns(view),
+                    onchoose,
+                }
+                StackedColumns {
+                    caption: "Quality domains by verdict".to_owned(),
+                    columns: verdict_columns(view),
+                    onchoose,
+                }
             }
         }
     }
@@ -283,27 +289,37 @@ fn header(data: &FindingsData, onlatest: EventHandler<()>) -> Element {
                     "The run holds more findings than were read, so the charts cover only what was read."
                 }
             }
-            dl { class: "nzw-facts",
-                dt { "Run" }
-                dd { code { "{data.run.as_str()}" } }
+            dl { class: "nzw-runbar",
+                div {
+                    dt { "Run" }
+                    dd { code { "{data.run.as_str()}" } }
+                }
                 if let Some(summary) = data.run_summary.as_ref() {
-                    dt { "Application" }
-                    dd { code { "{summary.application}" } }
+                    div {
+                        dt { "Application" }
+                        dd { code { "{summary.application}" } }
+                    }
                 }
                 if let Some(recorded) = recorded {
-                    dt { "Recorded" }
-                    dd { "{recorded}" }
+                    div {
+                        dt { "Recorded" }
+                        dd { "{recorded}" }
+                    }
                 }
                 if let Some(analysed) = analysed {
-                    dt { "Coverage" }
-                    dd { "{analysed}" }
+                    div {
+                        dt { "Coverage" }
+                        dd { "{analysed}" }
+                    }
                 }
-                dt { "Policy" }
-                dd {
-                    if let Some(plaque) = plaque {
-                        "{plaque}"
-                    } else {
-                        "No policy outcome was recorded for this run."
+                div {
+                    dt { "Policy" }
+                    dd {
+                        if let Some(plaque) = plaque {
+                            "{plaque}"
+                        } else {
+                            "No policy outcome was recorded for this run."
+                        }
                     }
                 }
             }
@@ -371,6 +387,7 @@ fn tile(
     rsx! {
         button {
             class: "nzw-tile",
+            "data-state": if view.is_some() { "judged" } else { "off" },
             r#type: "button",
             onclick: move |_| onopen.call(filter.clone()),
             span { class: "nzw-tile-name", "{name}" }

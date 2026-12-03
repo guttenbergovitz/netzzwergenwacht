@@ -207,9 +207,11 @@ pub fn Shell(
     rsx! {
         div { class: "nzw-root", "data-theme": choice().attribute(),
             style { dangerous_inner_html: theme::stylesheet() }
-            main {
-                h1 { "NetzZwergenWacht Workbench" }
-                ThemeSwitch { choice: choice(), onchange: move |next| choice.set(next) }
+            header { class: "nzw-appbar",
+                h1 { class: "nzw-brand",
+                    "NetzZwergenWacht"
+                    span { class: "nzw-brand-sub", "Workbench" }
+                }
                 Tabs {
                     label: "Views".to_owned(),
                     tabs: WorkbenchView::ALL.iter().map(|v| v.label().to_owned()).collect::<Vec<_>>(),
@@ -221,6 +223,9 @@ pub fn Shell(
                         active.set(index);
                     },
                 }
+                ThemeSwitch { choice: choice(), onchange: move |next| choice.set(next) }
+            }
+            main { class: "nzw-page",
                 match view {
                     WorkbenchView::Dashboard => rsx! {
                         Dashboard {

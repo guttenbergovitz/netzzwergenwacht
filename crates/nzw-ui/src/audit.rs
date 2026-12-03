@@ -264,32 +264,34 @@ pub fn AuditWorkbench(
                     placeholder: "https://example.org/".to_owned(),
                     oninput: move |value| form.write().url = value,
                 }
-                fieldset { class: "nzw-choice",
-                    legend { "What to run" }
-                    for kind in RunKind::ALL {
-                        label { key: "{kind.label()}",
-                            input {
-                                r#type: "radio",
-                                name: "audit-kind",
-                                checked: form().kind == kind,
-                                onchange: move |_| form.write().kind = kind,
+                div { class: "nzw-form-row",
+                    fieldset { class: "nzw-choice",
+                        legend { "What to run" }
+                        for kind in RunKind::ALL {
+                            label { key: "{kind.label()}",
+                                input {
+                                    r#type: "radio",
+                                    name: "audit-kind",
+                                    checked: form().kind == kind,
+                                    onchange: move |_| form.write().kind = kind,
+                                }
+                                " {kind.label()}"
                             }
-                            " {kind.label()}"
                         }
                     }
-                }
-                if scan {
-                    TextInput {
-                        id: "audit-pages".to_owned(),
-                        label: "Page budget".to_owned(),
-                        value: form().max_pages,
-                        oninput: move |value| form.write().max_pages = value,
-                    }
-                    TextInput {
-                        id: "audit-depth".to_owned(),
-                        label: "Link depth".to_owned(),
-                        value: form().max_depth,
-                        oninput: move |value| form.write().max_depth = value,
+                    if scan {
+                        TextInput {
+                            id: "audit-pages".to_owned(),
+                            label: "Page budget".to_owned(),
+                            value: form().max_pages,
+                            oninput: move |value| form.write().max_pages = value,
+                        }
+                        TextInput {
+                            id: "audit-depth".to_owned(),
+                            label: "Link depth".to_owned(),
+                            value: form().max_depth,
+                            oninput: move |value| form.write().max_depth = value,
+                        }
                     }
                 }
                 label {

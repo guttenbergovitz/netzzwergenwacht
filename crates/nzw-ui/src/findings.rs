@@ -17,7 +17,7 @@ use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
 use crate::code::CodeWindow;
-use crate::components::{Button, Panel, Select, SelectList, TextInput};
+use crate::components::{Button, Lead, Panel, Select, SelectList, TextInput};
 use crate::export::{ExportControl, ExportState};
 use crate::icons::{Icon, IconName};
 use crate::overview::{format_utc, severity_label};
@@ -180,7 +180,22 @@ fn domain_options() -> Vec<String> {
         .collect()
 }
 
-/// A line of the list: the words for the severity first, so colour is never the only signal.
+/// The marker that leads a line of the list: the words for the severity, so colour is never the
+/// only signal.
+fn lead(finding: &FindingView) -> Lead {
+    Lead {
+        text: severity_label(finding.severity).to_owned(),
+        tone: match finding.severity {
+            Severity::Critical => "lead-critical",
+            Severity::High => "lead-high",
+            Severity::Medium => "lead-medium",
+            Severity::Low => "lead-low",
+            Severity::Info => "lead-info",
+        },
+    }
+}
+
+/// A line of the list after its severity marker: the rule, the page and what is special about it.
 fn list_item(finding: &FindingView, pages: usize) -> String {
     let systemic = if pages >= SYSTEMIC_MIN_PAGES {
         format!("  [systemic: {pages} pages]")
@@ -193,10 +208,8 @@ fn list_item(finding: &FindingView, pages: usize) -> String {
         ""
     };
     format!(
-        "{:<8} {}  {}{systemic}{waived}",
-        severity_label(finding.severity),
-        finding.rule_id,
-        finding.page_url
+        "{}  {}{systemic}{waived}",
+        finding.rule_id, finding.page_url
     )
 }
 
@@ -389,6 +402,7 @@ fn Explorer(
         .iter()
         .map(|f| list_item(f, pages.get(f.rule_id.as_str()).copied().unwrap_or(0)))
         .collect();
+    let leads: Vec<Lead> = visible.iter().map(|f| lead(f)).collect();
     let selected = chosen()
         .and_then(|id| visible.iter().position(|f| finding_id(f) == id))
         .unwrap_or(0);
@@ -452,15 +466,6 @@ fn Explorer(
                 }
             }
         }
-        {themes_panel(&in_scope, theme(), EventHandler::new(move |picked| theme.set(picked)))}
-        ExportControl {
-            run: data.run.clone(),
-            filter: filter.clone(),
-            shown,
-            total,
-            state: export,
-            onexport,
-        }
         div { class: "nzw-split",
             div { class: "nzw-mono",
                 if items.is_empty() {
@@ -476,6 +481,7 @@ fn Explorer(
                         id: "findings-list".to_owned(),
                         label: "Findings".to_owned(),
                         items,
+                        leads,
                         selected,
                         onselect: move |index: usize| chosen.set(ids.get(index).cloned()),
                         onactivate: |_| {},
@@ -500,10 +506,23 @@ fn Explorer(
                 }
             }
         }
-        Panel { title: "Order".to_owned(),
-            ol {
-                for line in ORDER_POLICY {
-                    li { key: "{line}", "{line}" }
+        div { class: "nzw-grid-2",
+            {themes_panel(&in_scope, theme(), EventHandler::new(move |picked| theme.set(picked)))}
+            div {
+                ExportControl {
+                    run: data.run.clone(),
+                    filter: filter.clone(),
+                    shown,
+                    total,
+                    state: export,
+                    onexport,
+                }
+                Panel { title: "Order".to_owned(),
+                    ol { class: "nzw-plain",
+                        for line in ORDER_POLICY {
+                            li { key: "{line}", "{line}" }
+                        }
+                    }
                 }
             }
         }
