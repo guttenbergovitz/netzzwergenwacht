@@ -301,7 +301,7 @@ mod tests {
             "an unaudited product is not shown as healthy"
         );
         assert!(
-            !html.contains("nzw-tile"),
+            !html.contains("class=\"nzw-tile\""),
             "no domain is drawn without a run"
         );
         assert!(html.contains("role=\"tablist\""));

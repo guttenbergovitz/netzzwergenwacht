@@ -20,9 +20,13 @@ Business readers expect charts, and the Overview shows tables and text only. ADR
 
 This decision amends ADR 0044 decision 9, and ADR 0044 should say so when both are accepted.
 
+8. The first charts are on a Dashboard screen that opens first. It shows a tile for each quality domain with the engine's verdict, bars of the findings by severity and bars of the worst themes. The policy outcome is a small line in the header and not the headline, because the Workbench is also used to follow running applications over time and not only to gate a release. Every tile and bar opens the Findings screen with the matching filter.
+9. The only motion is a bar growing from zero when the screen opens, 180 ms, inside `@media (prefers-reduced-motion: no-preference)`. A test fails if an animation exists outside that block, lasts more than 200 ms or repeats, or if any transition exists.
+10. Each chart's numbers are also in a table behind a "Show as table" control that is reachable from the keyboard. A domain that is not part of the run's verdicts says so in its tile.
+
 ## Not yet decided
 
-Which charts, and what a reader opens from each.
+The trend of a run over time, which needs the number of findings per severity and domain for each run and the comparability rules of the History screen to choose which runs share a line.
 
 ## Consequences
 

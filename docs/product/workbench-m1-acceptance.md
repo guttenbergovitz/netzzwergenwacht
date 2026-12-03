@@ -11,10 +11,11 @@ whether a claim was checked by an automated test, by a dry run of the commands, 
 ## What milestone 1 shows
 
 A desktop window over the same engine and the same evidence store as the `nzw` command line, with
-seven screens:
+eight screens:
 
 | Screen | Shows |
 | --- | --- |
+| Dashboard | Where the shown run hurts: a tile per quality domain, findings by severity, the worst themes. |
 | Overview | The latest run: release readiness, quality domains, critical and high findings, coverage, limitations. |
 | Domains | Every quality domain with its verdict, finding counts and the engine's reason. |
 | Findings | Every finding, filtered, ordered by a printed policy, with evidence, systemic clusters, waivers. |

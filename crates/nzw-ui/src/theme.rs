@@ -233,6 +233,27 @@ animation:none;transition:none;}\
 .verdict-execution-error{border-left:6px double var(--nzw-error);}\
 .verdict-insufficient-evidence{border-left-color:var(--nzw-warning);}\
 .verdict-not-evaluated{border-left-style:dashed;}\
+.nzw-chart{margin:0 0 16px;}\
+.nzw-chart figcaption{margin:0 0 4px;color:var(--nzw-text-secondary);}\
+.nzw-chart summary{cursor:pointer;color:var(--nzw-text-secondary);}\
+.nzw-bars{margin:0 0 8px;padding:0;list-style:none;}\
+.nzw-bar-row{display:grid;grid-template-columns:minmax(0,20rem) minmax(4rem,1fr) 4ch;gap:12px;align-items:center;padding:2px 0;}\
+.nzw-bar-label{padding:0;text-align:left;}\
+.nzw-bar{display:block;width:100%;height:10px;}\
+.nzw-bar-track{fill:var(--nzw-recessed);}\
+.nzw-bar-fill{transform-box:fill-box;transform-origin:0 50%;}\
+.tone-critical{fill:var(--nzw-error);}.tone-high{fill:var(--nzw-warning);}\
+.tone-medium{fill:var(--nzw-accent);}.tone-low{fill:var(--nzw-info);}\
+.tone-info{fill:var(--nzw-text-secondary);}\
+.nzw-bar-value{text-align:right;}\
+.nzw-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:8px;margin:0 0 12px;padding:0;list-style:none;}\
+.nzw-tile{display:grid;gap:4px;width:100%;height:100%;padding:8px 12px;text-align:left;font:inherit;\
+color:inherit;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);cursor:pointer;}\
+.nzw-tile:hover{background:var(--nzw-selected);}\
+.nzw-tile-name{font-weight:700;color:var(--nzw-text-strong);}\
+.nzw-tile-counts{color:var(--nzw-text-secondary);}\
+@media (prefers-reduced-motion: no-preference){@keyframes nzw-grow{from{transform:scaleX(0);}to{transform:scaleX(1);}}\
+.nzw-root .nzw-bar-fill{animation:nzw-grow 180ms ease-out;}}\
 ";
 
 #[cfg(test)]
@@ -315,14 +336,75 @@ mod tests {
     }
 
     #[test]
-    fn the_stylesheet_needs_no_network_and_nothing_moves() {
+    fn the_stylesheet_needs_no_network() {
         let css = stylesheet();
         assert!(!css.contains("http://") && !css.contains("https://"));
         assert!(!css.contains("@import"));
-        assert!(!css.contains("@keyframes"));
-        assert!(css.contains("animation:none") && css.contains("transition:none"));
         // The only url() calls are the embedded fonts.
         assert_eq!(css.matches("url(").count(), FACES.len());
+    }
+
+    /// The text of the one rule that allows motion, `@media (prefers-reduced-motion: no-preference)`.
+    fn motion_block(css: &str) -> (usize, usize) {
+        let start = css
+            .find("@media (prefers-reduced-motion: no-preference){")
+            .expect("motion is allowed only under a media query");
+        let mut depth = 0_usize;
+        for (offset, c) in css[start..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (start, start + offset);
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("the motion block is not closed");
+    }
+
+    #[test]
+    fn motion_is_allowed_only_to_show_a_change_of_state_briefly_and_never_to_those_who_ask_for_none()
+     {
+        let css = stylesheet();
+        let (start, end) = motion_block(css);
+        let inside = &css[start..end];
+        assert_eq!(css.matches("@keyframes").count(), 1, "one animation exists");
+        assert!(
+            inside.contains("@keyframes"),
+            "and it is inside the motion block"
+        );
+        assert_eq!(css.matches("@media (prefers-reduced-motion").count(), 1);
+
+        // Outside the block nothing animates or transitions.
+        let outside = format!("{}{}", &css[..start], &css[end..]);
+        assert!(outside.contains("animation:none") && outside.contains("transition:none"));
+        for declaration in outside.split("animation:").skip(1) {
+            assert!(
+                declaration.starts_with("none"),
+                "an animation outside the block"
+            );
+        }
+        for declaration in outside.split("transition:").skip(1) {
+            assert!(declaration.starts_with("none"), "a transition anywhere");
+        }
+
+        // Inside it, every animation lasts at most 200 ms and none repeats.
+        for declaration in inside.split("animation:").skip(1) {
+            let value = declaration.split([';', '}']).next().unwrap_or_default();
+            let millis: u32 = value
+                .split_whitespace()
+                .find_map(|part| part.strip_suffix("ms").and_then(|n| n.parse().ok()))
+                .expect("a duration in milliseconds");
+            assert!(millis <= 200, "{value}");
+            assert!(
+                !value.contains("infinite") && !value.contains("alternate"),
+                "{value}"
+            );
+        }
+        assert!(!inside.contains("transition:"));
     }
 
     #[test]
