@@ -971,3 +971,73 @@ async fn the_summary_of_a_recorded_run_is_built_from_what_the_store_holds() {
     let absent = RunRef("absent".to_owned());
     assert_eq!(workbench.summary(&absent).await.expect("summary"), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_agent_export_of_a_scan_lists_every_finding_and_states_the_summary() {
+    use nzw_contracts::export::{ExportFormat, ExportScope};
+    use nzw_contracts::filter::FindingFilter;
+
+    let address = spawn_site().await;
+    let workbench = service("agent-export");
+    let run = record(&workbench, scan(address)).await;
+    let read = workbench.all_findings(&run, 2_000).await.expect("read");
+
+    let file = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::AgentMarkdown,
+            ExportScope::WholeRun,
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    assert!(file.file_name.ends_with("-all.md"), "{}", file.file_name);
+    assert_eq!(file.mime, "text/markdown; charset=utf-8");
+    let text = String::from_utf8(file.bytes).expect("UTF-8");
+    eprintln!(
+        "agent export: {} bytes, {} findings",
+        text.len(),
+        read.findings.len()
+    );
+
+    assert!(text.contains("## How to read this file"));
+    assert!(text.contains("## Summary"));
+    assert!(
+        text.contains("Start with "),
+        "the summary's theme to start with"
+    );
+    let indexed = text
+        .lines()
+        .filter(|l| {
+            l.strip_prefix("| F")
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .count();
+    assert_eq!(
+        indexed,
+        read.findings.len(),
+        "every finding is in the index"
+    );
+    assert_eq!(file.findings, read.findings.len());
+    for finding in &read.findings {
+        assert!(text.contains(&finding.rule_id));
+    }
+
+    // A filter keeps the summary of the whole run and says the findings are a part.
+    let filtered = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::AgentMarkdown,
+            ExportScope::Filtered(FindingFilter {
+                severity: Some(Severity::Critical),
+                ..FindingFilter::default()
+            }),
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    let text = String::from_utf8(filtered.bytes).expect("UTF-8");
+    assert!(filtered.file_name.ends_with("-filtered.md"));
+    assert!(text.contains("describe the whole run"), "{text}");
+    assert!(text.contains("## Summary"));
+}

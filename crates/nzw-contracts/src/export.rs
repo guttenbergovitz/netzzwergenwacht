@@ -15,11 +15,13 @@ pub enum ExportFormat {
     Json,
     /// A document for people, printable to PDF.
     Html,
+    /// Markdown that gives an AI agent the context of the run (ADR 0049).
+    AgentMarkdown,
 }
 
 impl ExportFormat {
     /// Every format, in the order a control lists them.
-    pub const ALL: [Self; 3] = [Self::Csv, Self::Json, Self::Html];
+    pub const ALL: [Self; 4] = [Self::Csv, Self::Json, Self::Html, Self::AgentMarkdown];
 
     /// The words for the format.
     #[must_use]
@@ -28,6 +30,7 @@ impl ExportFormat {
             Self::Csv => "CSV (spreadsheet)",
             Self::Json => "JSON (for tools)",
             Self::Html => "HTML report",
+            Self::AgentMarkdown => "Markdown for an AI agent",
         }
     }
 
@@ -38,6 +41,7 @@ impl ExportFormat {
             Self::Csv => "csv",
             Self::Json => "json",
             Self::Html => "html",
+            Self::AgentMarkdown => "md",
         }
     }
 }
@@ -94,7 +98,7 @@ mod tests {
             ExportFormat::ALL.map(ExportFormat::label).into();
         let extensions: std::collections::BTreeSet<_> =
             ExportFormat::ALL.map(ExportFormat::extension).into();
-        assert_eq!((labels.len(), extensions.len()), (3, 3));
+        assert_eq!((labels.len(), extensions.len()), (4, 4));
     }
 
     #[test]

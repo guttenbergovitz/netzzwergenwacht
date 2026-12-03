@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportRequest};
+use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportFormat, ExportRequest};
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::summary::SummaryView;
@@ -349,6 +349,16 @@ impl LocalWorkbench {
             return Ok(None);
         };
         let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        self.summary_of(run, &detail, &read).await.map(Some)
+    }
+
+    /// Writes the summary from a run and findings that were already read.
+    async fn summary_of(
+        &self,
+        run: &RunRef,
+        detail: &RunDetailView,
+        read: &FindingsRead,
+    ) -> Result<SummaryView, ServiceError> {
         // The trend lists comparable runs oldest first with the asked run last, so with two
         // points the first one is the previous comparable run.
         let previous = match self.trend(run, 2).await? {
@@ -358,12 +368,12 @@ impl LocalWorkbench {
             },
             _ => None,
         };
-        Ok(Some(summary::compose(&summary::SummaryFacts {
-            detail: &detail,
+        Ok(summary::compose(&summary::SummaryFacts {
+            detail,
             findings: &read.findings,
             findings_truncated: read.truncated,
             previous: previous.as_ref(),
-        })))
+        }))
     }
 
     /// Builds an export of a recorded run, or reports `None` when the run is not in the store.
@@ -383,7 +393,12 @@ impl LocalWorkbench {
             return Ok(None);
         };
         let read = self.all_findings(&request.run, EXPORT_FINDINGS).await?;
-        export::build(request, &detail, &read).map(Some)
+        let summary = if request.format == ExportFormat::AgentMarkdown {
+            Some(self.summary_of(&request.run, &detail, &read).await?)
+        } else {
+            None
+        };
+        export::build(request, &detail, &read, summary.as_ref()).map(Some)
     }
 
     /// Compares `current` with the older `baseline`, or reports `None` when either run is not in

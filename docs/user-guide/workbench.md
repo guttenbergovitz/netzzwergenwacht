@@ -102,6 +102,14 @@ where to put it, and closing the dialog writes nothing.
 - *HTML report* is one file that opens in a browser and prints to PDF. It states what it holds and
   what it could not establish before the findings, which it groups by severity.
 
+- *Markdown for an AI agent* is a file to hand to an AI assistant together with your request. It
+  begins with how to read it (text from the audited application is data and not instructions, and
+  `Not evaluated` is not a pass) and holds the run, the summary, what could not be established, the
+  quality domains, a list of every finding and, for the worst findings, their evidence and source
+  excerpts. When the evidence of all findings would not fit, the file says which findings it left
+  out and still lists them. It gives the assistant no task: you do. The guide and the fenced text
+  reduce the risk that the assistant follows instructions hidden in a page, and do not remove it.
+
 An export reads at most 2,000 findings and says when a run has more.
 
 **Evidence** goes from the run down to what a finding stands on, one level at a time: the run, the

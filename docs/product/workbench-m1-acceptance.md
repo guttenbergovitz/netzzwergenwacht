@@ -173,6 +173,9 @@ These are known and are not hidden by the interface.
   in a browser and printed.
 - An export holds at most 2,000 findings and says when the run has more. A comparison is not
   exported.
+- The Markdown file for an AI agent is checked by tests for its order, its fences and its budget
+  and was sized on a small fixture site. It was not tried with an agent, so whether its guide
+  changes what an agent does is not known, and the size an agent accepts depends on its model.
 
 **Scope of the screens**
 

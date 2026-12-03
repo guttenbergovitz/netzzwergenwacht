@@ -3,12 +3,14 @@
 //! Every file is built from the same views the screens show and computes nothing of its own
 //! (ADR 0045). The service returns bytes and a suggested name; writing them is up to the host.
 
+mod agent;
 mod csv;
 mod header;
 mod html;
 mod json;
 
 use nzw_contracts::export::{ExportFile, ExportFormat, ExportRequest, ExportScope};
+use nzw_contracts::summary::SummaryView;
 use nzw_contracts::workbench::{FindingView, RunDetailView};
 
 use self::header::{ExportFacts, file_name};
@@ -16,11 +18,13 @@ use super::{FindingsRead, ServiceError};
 
 /// Builds the file for `request` from a run and the findings read from it.
 ///
-/// A filter that restricts nothing is a whole-run export, and is named so.
+/// A filter that restricts nothing is a whole-run export, and is named so. `summary` is the
+/// summary of the whole run, which the agent format states; the others ignore it.
 pub(super) fn build(
     request: &ExportRequest,
     detail: &RunDetailView,
     read: &FindingsRead,
+    summary: Option<&SummaryView>,
 ) -> Result<ExportFile, ServiceError> {
     let (selected, filters): (Vec<&FindingView>, String) = match &request.scope {
         ExportScope::WholeRun => (read.findings.iter().collect(), String::new()),
@@ -50,6 +54,10 @@ pub(super) fn build(
         ExportFormat::Html => (
             "text/html; charset=utf-8",
             html::render(&facts, detail, &selected).into_bytes(),
+        ),
+        ExportFormat::AgentMarkdown => (
+            "text/markdown; charset=utf-8",
+            agent::render(&facts, detail, summary, &selected).into_bytes(),
         ),
     };
     Ok(ExportFile {
