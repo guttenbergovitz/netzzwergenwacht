@@ -11,6 +11,7 @@
 
 mod comparison;
 mod export;
+mod trend;
 mod views;
 
 use std::collections::HashMap;
@@ -21,6 +22,7 @@ use std::time::Duration;
 use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportRequest};
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
+use nzw_contracts::trend::{TREND_SCAN_RUNS, TrendView};
 use nzw_contracts::workbench::{
     FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, ResourceView, RunComparisonView,
     RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView, ScanRequest, ToolView,
@@ -293,6 +295,43 @@ impl LocalWorkbench {
             resources: found.into_iter().map(views::resource).collect(),
             truncated,
         })
+    }
+
+    /// The trend of comparable runs leading up to `run`, or `None` when it is not in the store.
+    ///
+    /// Only runs of the same application, from the same seed, under the same page and depth
+    /// bounds share a trend. The others are counted and the reason given. At most `limit` runs
+    /// are returned, the latest ones, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn trend(
+        &self,
+        run: &RunRef,
+        limit: usize,
+    ) -> Result<Option<TrendView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(None);
+        };
+        let Some(anchor) = store.trend_basis(run.as_str()).await? else {
+            return Ok(None);
+        };
+        // The store lists the newest first. The runs after the anchor in that list were recorded
+        // before it, whatever their timestamps say.
+        let listed = store.runs(TREND_SCAN_RUNS).await?;
+        let mut earlier = Vec::new();
+        for recorded in listed
+            .iter()
+            .skip_while(|r| r.run_id != anchor.run.run_id)
+            .skip(1)
+        {
+            if let Some(basis) = store.trend_basis(&recorded.run_id).await? {
+                earlier.push(basis);
+            }
+        }
+        earlier.reverse();
+        Ok(Some(trend::assemble(&anchor, &earlier, limit)))
     }
 
     /// Builds an export of a recorded run, or reports `None` when the run is not in the store.
