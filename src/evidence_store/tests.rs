@@ -1452,3 +1452,100 @@ async fn a_version_eight_store_gains_verdicts_and_keeps_unknown_causes_unknown()
     assert_eq!(coverage.cancelled_by_request, None);
     assert!(store.run_verdicts("legacy").await.expect("read").is_none());
 }
+
+#[tokio::test]
+async fn a_run_with_more_findings_than_one_read_returns_is_read_in_windows_without_gaps() {
+    let store = EvidenceStore::open(&store_path("finding-windows"))
+        .await
+        .expect("open");
+    let mut crawl = summary();
+    let template = crawl.page_diagnostics[0].clone();
+    let total = super::MAX_READ_ROWS + 44;
+    crawl.page_diagnostics = (0..total)
+        .map(|index| PageDiagnostics {
+            url: format!("https://example.org/p{index:04}"),
+            ..template.clone()
+        })
+        .collect();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-windows",
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+
+    let first = store
+        .findings("run-windows", None, None, usize::MAX)
+        .await
+        .expect("first window");
+    assert_eq!(first.len(), super::MAX_READ_ROWS, "one read is bounded");
+
+    let rest = store
+        .findings_page("run-windows", None, None, first.len(), usize::MAX)
+        .await
+        .expect("second window");
+    assert_eq!(rest.len(), 44);
+
+    let mut urls: Vec<_> = first
+        .iter()
+        .chain(&rest)
+        .map(|f| f.page_url.clone())
+        .collect();
+    urls.dedup();
+    assert_eq!(urls.len(), total, "no finding twice and none skipped");
+}
+
+#[tokio::test]
+async fn findings_up_to_reads_every_window_and_says_when_it_cut_the_run() {
+    let store = EvidenceStore::open(&store_path("findings-up-to"))
+        .await
+        .expect("open");
+    let mut crawl = summary();
+    let template = crawl.page_diagnostics[0].clone();
+    crawl.page_diagnostics = (0..25)
+        .map(|index| PageDiagnostics {
+            url: format!("https://example.org/p{index:02}"),
+            ..template.clone()
+        })
+        .collect();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-up-to",
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+
+    // Windows of ten force three reads for twenty-five findings.
+    let (all, cut) = store
+        .findings_up_to_in_windows("run-up-to", 100, 10)
+        .await
+        .expect("all");
+    assert_eq!((all.len(), cut), (25, false));
+    let mut urls: Vec<_> = all.iter().map(|f| f.page_url.clone()).collect();
+    urls.dedup();
+    assert_eq!(urls.len(), 25, "no finding twice and none skipped");
+
+    let (some, cut) = store
+        .findings_up_to_in_windows("run-up-to", 12, 10)
+        .await
+        .expect("some");
+    assert_eq!((some.len(), cut), (12, true));
+
+    let (exact, cut) = store
+        .findings_up_to_in_windows("run-up-to", 25, 10)
+        .await
+        .expect("exact");
+    assert_eq!(
+        (exact.len(), cut),
+        (25, false),
+        "a run that just fits is not cut"
+    );
+}

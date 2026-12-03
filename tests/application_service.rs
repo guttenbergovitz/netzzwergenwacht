@@ -154,6 +154,22 @@ fn assert_identifiable_with_excerpts(findings: &[nzw_contracts::workbench::Findi
     );
 }
 
+/// A read that cuts the run says so, and one that does not is complete.
+async fn assert_cut_reads_say_so(
+    workbench: &netzzwergenwacht::application::LocalWorkbench,
+    run: &nzw_contracts::workbench::RunRef,
+    total: usize,
+) {
+    assert!(total > 2, "the scan raised enough findings to cut");
+    let cut = workbench.all_findings(run, 2).await.expect("cut read");
+    assert_eq!((cut.findings.len(), cut.truncated), (2, true));
+    let whole = workbench
+        .all_findings(run, total)
+        .await
+        .expect("whole read");
+    assert_eq!((whole.findings.len(), whole.truncated), (total, false));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_scan_is_followed_recorded_and_read_back() {
     let address = spawn_site().await;
@@ -233,6 +249,7 @@ async fn a_scan_is_followed_recorded_and_read_back() {
         "every finding names its rule and its specialist"
     );
     assert_identifiable_with_excerpts(&findings);
+    assert_cut_reads_say_so(&workbench, &run, findings.len()).await;
     let narrowed = workbench
         .findings(
             &run,

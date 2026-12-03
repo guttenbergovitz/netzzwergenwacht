@@ -325,7 +325,8 @@ pub struct FindingQuery {
     pub page_url: Option<String>,
     /// Only this severity, when set.
     pub severity: Option<Severity>,
-    /// At most this many.
+    /// At most this many. One read returns at most 256, however large the limit; a caller that
+    /// needs more reads successive windows.
     pub limit: usize,
 }
 
