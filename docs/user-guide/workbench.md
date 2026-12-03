@@ -55,6 +55,25 @@ Workbench does not install or bundle them. An audit that needs a missing instrum
 part as not evaluated and never as passed. The same list is in the terminal workbench (System view)
 and in `nzw doctor`.
 
+**Export.** Below the filters, *Export* writes the findings to a file. Choose a format and what
+it holds: the whole run, or exactly the findings the filters show. The system's save dialog asks
+where to put it, and closing the dialog writes nothing.
+
+- *CSV* is for a spreadsheet: one row per finding with the columns `run`, `recorded_utc`, `scope`,
+  `run_cut`, `severity`, `confidence`, `domain`, `rule`, `page`, `finding`, `title`, `summary`,
+  `remediation`, `waived`, `waiver_reason`, `waiver_ends_utc` and `evidence_sources`. `scope` says
+  how many of how many findings the file holds and which filters were used, and `run_cut` is `yes`
+  when the run has more findings than were read. `waived` is `unknown` when the run did not record
+  which findings a waiver suppressed. A cell that begins with `=`, `+`, `-`, `@`, a tab or a
+  carriage return gets a leading apostrophe so a spreadsheet shows it as text; other spreadsheet
+  features are not controlled by this.
+- *JSON* holds the run in full for a tool: the run, scope, coverage, verdicts (absent when the run
+  was recorded without them), and every finding with its evidence and source excerpts.
+- *HTML report* is one file that opens in a browser and prints to PDF. It states what it holds and
+  what it could not establish before the findings, which it groups by severity.
+
+An export reads at most 2,000 findings and says when a run has more.
+
 **Evidence** goes from the run down to what a finding stands on, one level at a time: the run, the
 quality domains that have findings, the issues in a domain (one rule, however many pages), the
 findings of an issue, and for one finding the observations it cites and where they come from. Click
