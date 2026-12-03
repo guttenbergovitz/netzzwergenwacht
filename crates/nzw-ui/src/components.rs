@@ -160,7 +160,7 @@ pub fn Tabs(
 }
 
 /// A list with one selected item, moved with `j`/`k` or the arrows, `g`/`G` and `Home`/`End`,
-/// and activated with `Enter`.
+/// and activated with `Enter` or a click.
 #[component]
 pub fn SelectList(
     id: String,
@@ -198,7 +198,10 @@ pub fn SelectList(
                     id: "{id}-{index}",
                     role: "option",
                     "aria-selected": "{index == current}",
-                    onclick: move |_| onselect.call(index),
+                    onclick: move |_| {
+                        onselect.call(index);
+                        onactivate.call(index);
+                    },
                     "{item}"
                 }
             }

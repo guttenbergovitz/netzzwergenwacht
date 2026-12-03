@@ -52,6 +52,14 @@ Workbench does not install or bundle them. An audit that needs a missing instrum
 part as not evaluated and never as passed. The same list is in the terminal workbench (System view)
 and in `nzw doctor`.
 
+**Evidence** goes from the run down to what a finding stands on, one level at a time: the run, the
+quality domains that have findings, the issues in a domain (one rule, however many pages), the
+findings of an issue, and for one finding the observations it cites and where they come from. Click
+an entry or press `Enter` to go down, and use the path above the list to go back up. The first
+level says what the engine keeps: the observations that findings cite, counted by source, and not
+whole response headers, certificates, DOM trees or tool reports. It does not show resource metadata
+yet. A finding without a recorded observation says so, and nothing is filled in.
+
 **Audit** starts a run:
 
 - *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth

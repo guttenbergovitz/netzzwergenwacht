@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use dioxus::prelude::*;
 use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::verdict::QualityDomain;
-use nzw_contracts::workbench::{FindingView, RunRef};
+use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
 use crate::code::CodeWindow;
 use crate::components::{Panel, Select, SelectList, TextInput};
@@ -53,6 +53,9 @@ pub enum FindingsState {
 pub struct FindingsData {
     /// The run the findings belong to.
     pub run: RunRef,
+    /// What the store recorded about the run, when it could be read. The Evidence Explorer shows
+    /// it as provenance.
+    pub run_summary: Option<RunSummaryView>,
     /// Every finding read, in no particular order.
     pub findings: Vec<FindingView>,
     /// Whether the run has more findings than were read.
@@ -537,6 +540,7 @@ mod tests {
     fn loaded(findings: Vec<FindingView>) -> FindingsState {
         FindingsState::Loaded(Box::new(FindingsData {
             run: RunRef("run-1".to_owned()),
+            run_summary: None,
             findings,
             truncated: false,
             waived_findings: None,
@@ -689,6 +693,7 @@ mod tests {
     fn missing_evidence_and_waivers_are_stated_not_implied() {
         let mut state = FindingsData {
             run: RunRef("run-1".to_owned()),
+            run_summary: None,
             findings: sample(),
             truncated: true,
             waived_findings: Some(3),

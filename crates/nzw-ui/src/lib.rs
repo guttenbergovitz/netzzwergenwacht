@@ -10,6 +10,7 @@ pub mod audit;
 pub mod code;
 pub mod components;
 pub mod domains;
+pub mod evidence;
 pub mod findings;
 pub mod icons;
 pub mod nav;
@@ -27,6 +28,7 @@ use nzw_contracts::workbench::RunRequest;
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::domains::QualityDomains;
+pub use crate::evidence::EvidenceExplorer;
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
 pub use crate::overview::{OverviewState, ProductOverview};
 pub use crate::tools::{ToolsScreen, ToolsState};
@@ -109,6 +111,8 @@ pub enum WorkbenchView {
     Domains,
     /// What the audit found, finding by finding.
     Findings,
+    /// The observations behind the findings, level by level.
+    Evidence,
     /// Start an audit and follow it.
     Audit,
     /// Which instruments can be used on this machine.
@@ -117,10 +121,11 @@ pub enum WorkbenchView {
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Overview,
         Self::Domains,
         Self::Findings,
+        Self::Evidence,
         Self::Audit,
         Self::Tools,
     ];
@@ -132,6 +137,7 @@ impl WorkbenchView {
             Self::Overview => "Overview",
             Self::Domains => "Domains",
             Self::Findings => "Findings",
+            Self::Evidence => "Evidence",
             Self::Audit => "Audit",
             Self::Tools => "Tools",
         }
@@ -144,6 +150,7 @@ impl WorkbenchView {
             Self::Overview => IconName::LayoutDashboard,
             Self::Domains => IconName::ShieldCheck,
             Self::Findings => IconName::ListFilter,
+            Self::Evidence => IconName::Microscope,
             Self::Audit => IconName::Play,
             Self::Tools => IconName::Wrench,
         }
@@ -185,6 +192,7 @@ pub fn Shell(
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
                     WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings } },
+                    WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
@@ -276,7 +284,9 @@ mod tests {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
         assert_eq!(
             labels,
-            ["Overview", "Domains", "Findings", "Audit", "Tools"]
+            [
+                "Overview", "Domains", "Findings", "Evidence", "Audit", "Tools"
+            ]
         );
     }
 
