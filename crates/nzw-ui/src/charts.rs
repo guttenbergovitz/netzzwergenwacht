@@ -376,6 +376,16 @@ pub fn verdict_columns(view: &TrendView) -> Vec<Column> {
         .collect()
 }
 
+/// The fill of a part. A domain that was not evaluated is hatched, so it cannot be mistaken for
+/// one that passed.
+fn fill_of(tone: Tone) -> &'static str {
+    if tone == Tone::NotEvaluated {
+        "url(#nzw-hatch)"
+    } else {
+        ""
+    }
+}
+
 /// Stacked columns, one per run, with a legend and a table of the same numbers. A column chosen
 /// reports its run to `onchoose`.
 #[component]
@@ -394,6 +404,22 @@ pub fn StackedColumns(
     rsx! {
         figure { class: "nzw-chart",
             figcaption { "{caption}" }
+            svg {
+                width: "0",
+                height: "0",
+                "aria-hidden": "true",
+                defs {
+                    pattern {
+                        id: "nzw-hatch",
+                        width: "3",
+                        height: "3",
+                        pattern_units: "userSpaceOnUse",
+                        pattern_transform: "rotate(45)",
+                        rect { width: "3", height: "3", fill: "none" }
+                        line { x1: "0", y1: "0", x2: "0", y2: "3", stroke: "currentColor", stroke_width: "1.2" }
+                    }
+                }
+            }
             ul { class: "nzw-columns",
                 for (index , column) in columns.iter().enumerate() {
                     li { key: "{index}", class: "nzw-column",
@@ -408,7 +434,12 @@ pub fn StackedColumns(
                             class: "nzw-swatch",
                             view_box: "0 0 10 10",
                             "aria-hidden": "true",
-                            rect { class: "tone-{tone.slug()}", width: "10", height: "10" }
+                            rect {
+                                class: "tone-{tone.slug()}",
+                                fill: fill_of(*tone),
+                                width: "10",
+                                height: "10",
+                            }
                         }
                         " {name}"
                     }
@@ -492,6 +523,7 @@ fn column_button(column: &Column, max: usize, onchoose: EventHandler<RunRef>) ->
                     rect {
                         key: "{index}",
                         class: "nzw-col-fill tone-{tone.slug()}",
+                        fill: fill_of(tone),
                         y: "{y}",
                         width: "10",
                         height: "{height}",

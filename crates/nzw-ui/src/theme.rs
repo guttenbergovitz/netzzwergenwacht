@@ -252,8 +252,26 @@ color:inherit;background:var(--nzw-raised);border:1px solid var(--nzw-control-bo
 .nzw-tile:hover{background:var(--nzw-selected);}\
 .nzw-tile-name{font-weight:700;color:var(--nzw-text-strong);}\
 .nzw-tile-counts{color:var(--nzw-text-secondary);}\
+.nzw-columns{display:flex;gap:12px;align-items:flex-end;margin:0 0 8px;padding:0;list-style:none;overflow-x:auto;}\
+.nzw-column{flex:1 1 0;min-width:5rem;max-width:9rem;}\
+.nzw-col{display:grid;gap:2px;justify-items:center;width:100%;padding:4px;font:inherit;color:inherit;\
+background:none;border:1px solid transparent;cursor:pointer;}\
+.nzw-col:hover{background:var(--nzw-selected);}\
+.nzw-col[aria-current=\"true\"]{border-color:var(--nzw-accent);}\
+.nzw-col-bar{display:block;width:100%;height:120px;}\
+.nzw-col-track{fill:var(--nzw-recessed);}\
+.nzw-col-fill{transform-box:fill-box;transform-origin:50% 100%;}\
+.nzw-col-label,.nzw-col-note{font-size:12px;text-align:center;}\
+.nzw-col-note{color:var(--nzw-text-secondary);}\
+.nzw-legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0 0 8px;padding:0;list-style:none;}\
+.nzw-swatch{width:10px;height:10px;vertical-align:-1px;}\
+.tone-passed{fill:var(--nzw-success);}.tone-failed{fill:var(--nzw-error);}\
+.tone-insufficient{fill:var(--nzw-warning);}.tone-execution-error{fill:var(--nzw-info);}\
+.tone-not-applicable{fill:var(--nzw-text-secondary);}.tone-waived{fill:var(--nzw-accent);}\
 @media (prefers-reduced-motion: no-preference){@keyframes nzw-grow{from{transform:scaleX(0);}to{transform:scaleX(1);}}\
-.nzw-root .nzw-bar-fill{animation:nzw-grow 180ms ease-out;}}\
+@keyframes nzw-rise{from{transform:scaleY(0);}to{transform:scaleY(1);}}\
+.nzw-root .nzw-bar-fill{animation:nzw-grow 180ms ease-out;}\
+.nzw-root .nzw-col-fill{animation:nzw-rise 180ms ease-out;}}\
 ";
 
 #[cfg(test)]
@@ -371,11 +389,12 @@ mod tests {
         let css = stylesheet();
         let (start, end) = motion_block(css);
         let inside = &css[start..end];
-        assert_eq!(css.matches("@keyframes").count(), 1, "one animation exists");
-        assert!(
-            inside.contains("@keyframes"),
-            "and it is inside the motion block"
+        assert_eq!(
+            css.matches("@keyframes").count(),
+            inside.matches("@keyframes").count(),
+            "every animation is inside the motion block"
         );
+        assert_eq!(inside.matches("@keyframes").count(), 2);
         assert_eq!(css.matches("@media (prefers-reduced-motion").count(), 1);
 
         // Outside the block nothing animates or transitions.
