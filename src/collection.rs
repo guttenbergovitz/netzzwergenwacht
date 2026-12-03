@@ -208,7 +208,7 @@ pub async fn fetch_resource(
         }
     };
 
-    let response = match client.get(target.as_str()).send().await {
+    let response = match send_get(&client, target.as_str()).await {
         Ok(response) => response,
         Err(error) => {
             return ResourceFetch {
@@ -966,6 +966,37 @@ pub fn classify_reqwest_error(err: &reqwest::Error) -> crate::domain::TransportE
     crate::domain::classify_transport_error_message(&format_error_chain(err))
 }
 
+/// Whether a send failure is the signature of a pooled keep-alive connection that the origin
+/// closed while it sat idle.
+///
+/// Only that class is safe to retry: the request never reached a live peer, so repeating an
+/// idempotent GET cannot duplicate any effect. Timeouts, connect failures and TLS errors are
+/// genuine evidence about the origin and must be recorded as they are.
+fn is_stale_pooled_connection(err: &reqwest::Error) -> bool {
+    if err.is_timeout() || err.is_connect() || err.is_redirect() || err.is_builder() {
+        return false;
+    }
+    let chain = format_error_chain(err).to_ascii_lowercase();
+    chain.contains("connection closed before message completed")
+        || chain.contains("connection reset")
+        || chain.contains("broken pipe")
+        || chain.contains("channel closed")
+}
+
+/// Sends an idempotent GET and retries exactly once when a stale pooled connection fails it.
+///
+/// The second attempt cannot reuse the dead connection, so a failure there is the origin's real
+/// answer and is returned unchanged.
+async fn send_get(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<reqwest::Response, reqwest::Error> {
+    match client.get(url).send().await {
+        Err(err) if is_stale_pooled_connection(&err) => client.get(url).send().await,
+        other => other,
+    }
+}
+
 async fn handle_http_send_error(
     current_target: &AuditTarget,
     policy: TargetPolicy,
@@ -1064,7 +1095,7 @@ async fn execute_bounded_get(
             }
         };
 
-        let mut response = match client.get(current_target.as_str()).send().await {
+        let mut response = match send_get(&client, current_target.as_str()).await {
             Ok(resp) => resp,
             Err(err) => {
                 return Err(handle_http_send_error(
@@ -1384,3 +1415,6 @@ mod tests;
 
 #[cfg(test)]
 mod caa_tests;
+
+#[cfg(test)]
+mod stale_retry_tests;
