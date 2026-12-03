@@ -14,9 +14,11 @@ use dioxus::prelude::*;
 use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfig};
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
-use nzw_contracts::workbench::{FindingQuery, OverviewView, RunEvent, RunRef, RunRequest};
+use nzw_contracts::workbench::{
+    FindingQuery, OverviewView, RunEvent, RunRef, RunRequest, ToolView,
+};
 use nzw_ui::findings::EXPLORER_LIMIT;
-use nzw_ui::{AuditProgress, FindingsData, FindingsState, OverviewState, Shell};
+use nzw_ui::{AuditProgress, FindingsData, FindingsState, OverviewState, Shell, ToolsState};
 
 /// Environment variable that names the evidence directory.
 const EVIDENCE_DIR_VARIABLE: &str = "NZW_EVIDENCE_DIR";
@@ -29,6 +31,16 @@ fn overview_state(read: Option<&Result<Option<OverviewView>, ServiceError>>) -> 
         Some(Err(error)) => OverviewState::Unavailable(error.to_string()),
         Some(Ok(None)) => OverviewState::NeverAudited,
         Some(Ok(Some(overview))) => OverviewState::Loaded(Box::new(overview.clone())),
+    }
+}
+
+/// What the Tools screen shows for the outcome of looking for the instruments. Nothing is known
+/// while `read` is `None`.
+fn tools_state(read: Option<&Result<Vec<ToolView>, ServiceError>>) -> ToolsState {
+    match read {
+        None => ToolsState::Loading,
+        Some(Err(error)) => ToolsState::Unavailable(error.to_string()),
+        Some(Ok(tools)) => ToolsState::Loaded(tools.clone()),
     }
 }
 
@@ -114,6 +126,7 @@ fn app() -> Element {
     let mut progress = use_signal(AuditProgress::new);
     let mut current = use_signal(|| None::<RunRef>);
     let mut refresh = use_signal(|| 0_u32);
+    let mut recheck = use_signal(|| 0_u32);
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -130,12 +143,22 @@ fn app() -> Element {
         async move { read_findings(&workbench).await }
     });
 
+    let tools_reader = workbench.clone();
+    let tools = use_resource(move || {
+        // Reading the counter makes the instruments be looked for again on request.
+        let _ = recheck();
+        let workbench = tools_reader.clone();
+        async move { workbench.tools().await }
+    });
+
     let starter = workbench.clone();
     let canceller = workbench;
     rsx! {
         Shell {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref()),
+            tools: tools_state(tools.read().as_ref()),
+            onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
             onstart: move |request| {
                 let workbench = starter.clone();
@@ -195,6 +218,22 @@ mod tests {
         ));
         assert!(
             matches!(findings_state(Some(&Err(error))), FindingsState::Unavailable(reason) if reason.contains("denied"))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tools_screen_lists_what_the_service_found_and_reports_a_failed_check() {
+        let workbench = workbench_in("tools");
+        let read = workbench.tools().await;
+        let state = tools_state(Some(&read));
+        assert!(
+            matches!(&state, ToolsState::Loaded(tools) if tools.len() == 6),
+            "{state:?}"
+        );
+        assert_eq!(tools_state(None), ToolsState::Loading);
+        let failed = Err(ServiceError::Tools("panicked".to_owned()));
+        assert!(
+            matches!(tools_state(Some(&failed)), ToolsState::Unavailable(reason) if reason.contains("panicked"))
         );
     }
 

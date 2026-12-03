@@ -430,3 +430,26 @@ async fn the_overview_is_the_latest_run_with_only_its_most_serious_findings() {
         "a small site fits the bound"
     );
 }
+
+#[tokio::test]
+async fn every_instrument_is_listed_with_what_it_enables_and_what_to_do_when_it_is_missing() {
+    use nzw_contracts::workbench::ToolStatus;
+
+    let tools = service("tools").tools().await.expect("tools");
+    let ids: Vec<_> = tools.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["chromium", "node", "axe", "lighthouse", "vnu", "testssl"]
+    );
+    for tool in &tools {
+        assert!(!tool.enables.is_empty(), "{} says what it enables", tool.id);
+        assert!(
+            !tool.detail.is_empty(),
+            "{} says what was observed",
+            tool.id
+        );
+        if tool.status != ToolStatus::Ready {
+            assert!(!tool.hint.is_empty(), "{} says what to do", tool.id);
+        }
+    }
+}

@@ -133,13 +133,8 @@ pub fn diagnose(
     config: &Result<AppConfig, ConfigError>,
     source_label: Option<&str>,
 ) -> DoctorReport {
-    let mut checks = vec![
-        rust_version_check(),
-        chromium_check(),
-        node_check(),
-        axe_check(),
-        lighthouse_check(),
-    ];
+    let mut checks = vec![rust_version_check()];
+    checks.extend(instrument_checks());
     checks.push(config_check(config, source_label));
     checks.push(model_check(config));
     checks.push(patrol_memory_check());
@@ -152,6 +147,87 @@ pub fn diagnose(
         blocking_count,
         config_source: source_label.map(str::to_owned),
         config_error: config.as_ref().err().map(ToString::to_string),
+    }
+}
+
+/// Checks the external instruments the engine drives: the browser and the runtime it needs,
+/// then the optional command-line instruments.
+///
+/// The instruments are looked up and run with `--version`, so this blocks briefly. It is the one
+/// place that decides whether an instrument is usable: `nzw doctor`, the terminal workbench and
+/// the desktop Workbench all report these results.
+#[must_use]
+pub fn instrument_checks() -> Vec<DoctorCheck> {
+    vec![
+        chromium_check(),
+        node_check(),
+        axe_check(),
+        lighthouse_check(),
+        optional_binary_check(
+            &BinarySpec {
+                id: "vnu",
+                name: "Nu HTML Checker (vnu)",
+                hint: "install vnu or set NZW_VNU_BIN; only HTML conformance validation needs it",
+            },
+            explicit_binary("NZW_VNU_BIN"),
+            path_lookup("vnu").into_iter().next(),
+        ),
+        optional_binary_check(
+            &BinarySpec {
+                id: "testssl",
+                name: "testssl.sh",
+                hint: "install testssl.sh or set NZW_TESTSSL_BIN; only TLS protocol and cipher enumeration needs it",
+            },
+            explicit_binary("NZW_TESTSSL_BIN"),
+            path_lookup("testssl.sh").into_iter().next(),
+        ),
+    ]
+}
+
+/// What an optional command-line instrument is called and how to get it.
+struct BinarySpec {
+    id: &'static str,
+    name: &'static str,
+    hint: &'static str,
+}
+
+fn explicit_binary(variable: &str) -> Option<PathBuf> {
+    std::env::var(variable)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+/// An optional instrument is ready when the explicit path, or else the one found on `PATH`, is
+/// executable. An explicit path that does not work is not silently replaced by another binary.
+fn optional_binary_check(
+    spec: &BinarySpec,
+    explicit: Option<PathBuf>,
+    on_path: Option<PathBuf>,
+) -> DoctorCheck {
+    let chosen = explicit.or(on_path);
+    match chosen {
+        Some(path) if is_executable(&path) => DoctorCheck {
+            id: spec.id,
+            name: spec.name,
+            status: DoctorStatus::Ready,
+            detail: format!("found {}", path.display()),
+            hint: String::new(),
+        },
+        Some(path) => DoctorCheck {
+            id: spec.id,
+            name: spec.name,
+            status: DoctorStatus::Optional,
+            detail: format!("{} is not an executable file", path.display()),
+            hint: spec.hint.to_owned(),
+        },
+        None => DoctorCheck {
+            id: spec.id,
+            name: spec.name,
+            status: DoctorStatus::Optional,
+            detail: "not found".to_owned(),
+            hint: spec.hint.to_owned(),
+        },
     }
 }
 
@@ -462,6 +538,57 @@ mod tests {
         assert_eq!(parse_major("v22.4.1"), Some(22));
         assert_eq!(parse_major("24.0.0"), Some(24));
         assert_eq!(parse_major("not-a-version"), None);
+    }
+
+    const SPEC: BinarySpec = BinarySpec {
+        id: "tool",
+        name: "A tool",
+        hint: "install it",
+    };
+
+    #[test]
+    fn an_executable_binary_is_ready_and_a_missing_one_is_optional_with_its_hint() {
+        let Ok(this_test) = std::env::current_exe() else {
+            panic!("the test binary has a path");
+        };
+        let ready = optional_binary_check(&SPEC, Some(this_test.clone()), None);
+        assert_eq!(ready.status, DoctorStatus::Ready);
+        assert!(ready.detail.contains(&this_test.display().to_string()));
+        assert_eq!(ready.hint, "");
+
+        let missing = optional_binary_check(&SPEC, None, None);
+        assert_eq!(missing.status, DoctorStatus::Optional);
+        assert_eq!(missing.hint, "install it");
+    }
+
+    #[test]
+    fn an_explicit_path_that_does_not_work_is_not_replaced_by_the_one_on_path() {
+        let Ok(this_test) = std::env::current_exe() else {
+            panic!("the test binary has a path");
+        };
+        let check =
+            optional_binary_check(&SPEC, Some(PathBuf::from("/no/such/tool")), Some(this_test));
+        assert_eq!(check.status, DoctorStatus::Optional);
+        assert!(check.detail.contains("/no/such/tool"), "{}", check.detail);
+    }
+
+    #[test]
+    fn every_instrument_is_reported_once_and_none_but_the_browser_stack_blocks() {
+        let checks = instrument_checks();
+        let ids: Vec<_> = checks.iter().map(|c| c.id).collect();
+        assert_eq!(
+            ids,
+            ["chromium", "node", "axe", "lighthouse", "vnu", "testssl"]
+        );
+        for id in ["vnu", "testssl"] {
+            assert!(
+                checks
+                    .iter()
+                    .filter(|c| c.id == id)
+                    .all(|c| !c.status.is_blocking()),
+                "{id} is optional"
+            );
+        }
     }
 
     #[test]

@@ -41,6 +41,14 @@ on other pages or to other findings on the same page. A rule raised on two or mo
 as a systemic issue. Waivers are recorded per run, not per finding, so the screen tells you how many
 findings were suppressed and does not mark any of them.
 
+**Tools** lists the instruments the engine drives and that are not part of the Workbench:
+Chromium and Node.js for browser-backed checks, axe-core, Lighthouse, the Nu HTML Checker (`vnu`)
+and `testssl.sh`. Each shows whether it was found, what it enables, what was observed and what to do
+when it is missing. **Check again** looks for them again, for example after installing one. The
+Workbench does not install or bundle them. An audit that needs a missing instrument reports that
+part as not evaluated and never as passed. The same list is in the terminal workbench (System view)
+and in `nzw doctor`.
+
 **Audit** starts a run:
 
 - *Scan an application* crawls from an address within a page budget (1 to 10,000) and a depth

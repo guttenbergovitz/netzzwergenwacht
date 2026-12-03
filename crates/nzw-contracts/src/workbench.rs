@@ -254,6 +254,37 @@ pub struct OverviewView {
 /// How many critical and how many high findings the overview lists.
 pub const OVERVIEW_FINDINGS: usize = 20;
 
+/// Whether an instrument the engine drives can be used on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolStatus {
+    /// Found and usable.
+    Ready,
+    /// Not found. Only the runs that ask for it need it.
+    Optional,
+    /// Not found, and the features that need it cannot run.
+    Missing,
+    /// Found, but this version or platform cannot be used.
+    Unsupported,
+}
+
+/// One instrument the engine drives, as found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolView {
+    /// Stable identifier, such as `chromium` or `axe`.
+    pub id: String,
+    /// What the instrument is called.
+    pub name: String,
+    /// Whether it can be used.
+    pub status: ToolStatus,
+    /// What was observed: the path found, the version, or what was looked for.
+    pub detail: String,
+    /// What to do about it. Empty when nothing needs doing.
+    pub hint: String,
+    /// What the instrument makes possible, so a gap reads as lost coverage and not as a pass.
+    pub enables: String,
+}
+
 /// Which findings of a run to list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingQuery {
