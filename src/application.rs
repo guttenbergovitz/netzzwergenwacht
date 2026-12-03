@@ -11,6 +11,7 @@
 
 mod comparison;
 mod export;
+mod summary;
 mod trend;
 mod views;
 
@@ -22,6 +23,7 @@ use std::time::Duration;
 use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportRequest};
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
+use nzw_contracts::summary::SummaryView;
 use nzw_contracts::trend::{TREND_SCAN_RUNS, TrendView};
 use nzw_contracts::workbench::{
     FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, ResourceView, RunComparisonView,
@@ -332,6 +334,36 @@ impl LocalWorkbench {
         }
         earlier.reverse();
         Ok(Some(trend::assemble(&anchor, &earlier, limit)))
+    }
+
+    /// The business summary of a recorded run, or `None` when it is not in the store (ADR 0048).
+    ///
+    /// The text is written from the run's verdicts, coverage and findings, and from the previous
+    /// comparable run when there is one. Nothing is computed that the store did not record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn summary(&self, run: &RunRef) -> Result<Option<SummaryView>, ServiceError> {
+        let Some(detail) = self.run(run).await? else {
+            return Ok(None);
+        };
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        // The trend lists comparable runs oldest first with the asked run last, so with two
+        // points the first one is the previous comparable run.
+        let previous = match self.trend(run, 2).await? {
+            Some(trend) if trend.points.len() == 2 => match trend.points.first() {
+                Some(point) => self.run(&point.run).await?,
+                None => None,
+            },
+            _ => None,
+        };
+        Ok(Some(summary::compose(&summary::SummaryFacts {
+            detail: &detail,
+            findings: &read.findings,
+            findings_truncated: read.truncated,
+            previous: previous.as_ref(),
+        })))
     }
 
     /// Builds an export of a recorded run, or reports `None` when the run is not in the store.
