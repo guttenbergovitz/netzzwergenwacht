@@ -149,8 +149,13 @@ one fixture through the library, the CLI, MCP, Ratatui and the Workbench's servi
 
 | Screen | What it shows |
 | --- | --- |
+| Dashboard | Opens first. A written summary of the run (what could not be established first, then what failed, what changed and which theme to start with, each sentence with the fact behind it), a tile per quality domain, findings by severity and theme, and the change over comparable runs. No score |
 | Overview | The latest recorded run as recorded: application, policy outcome and violations, overall and per-domain verdicts, critical and high findings, page counts and why the crawl ended, known limitations |
 | Domains | Every quality domain with its verdict, counts and the engine's reason, and what each verdict means |
+| Findings | Every finding of a run, filtered and grouped by theme, with its evidence, waivers, and export to CSV, JSON or an HTML report |
+| Evidence | The run, its issues, observations with source excerpts, and subresources |
+| History | Recorded runs, one opened at a time, a comparison of two, and a choice of the run the other screens show |
+| Tools | Which instruments (Chromium, Node.js, axe-core, Lighthouse, vnu, testssl.sh) can be used |
 | Audit | Start a scan of an application or a check of one page, follow its progress, cancel it, and see how it ended |
 
 Verdicts are `Passed`, `Failed`, `Insufficient evidence`, `Not evaluated` and `Execution error`, plus
@@ -339,7 +344,7 @@ engine:
 The engine's `application::LocalWorkbench` is the one service an interface goes through to start a
 run, follow it, cancel it and read back what was recorded. Every interface that runs a check,
 investigation, patrol or scan records it in the evidence store with the verdicts it was given, and
-the stored verdicts are read back, never recomputed. The decisions are in ADR 0041 to 0044.
+the stored verdicts are read back, never recomputed. The decisions are in ADR 0041 to 0048.
 
 ## Security and privacy
 
@@ -370,8 +375,9 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
   queried hostname only, and does not model full CAA inheritance.
 - No empirical validation of detection quality has been published. The reports describe what was
   observed; they do not claim measured accuracy against a real-world corpus.
-- The desktop Workbench is an early alpha. It has no findings explorer, no evidence explorer, no
-  history view and no comparison between runs, and it cannot start an investigation or a patrol.
+- The desktop Workbench is an early alpha and a demonstration, not production acceptance
+  (`docs/product/workbench-m1-acceptance.md`). Its summary text is English only and has not been
+  tested with business readers. It cannot start an investigation or a patrol.
   It cannot yet configure a crawl strategy, instruments or budgets beyond pages and depth. Its
   look in a live window, keyboard handling there, and its behaviour on Linux and Windows are
   unverified.
@@ -443,7 +449,7 @@ not committed.
 | `docs/architecture/collection-engine.md` | Collector design, bounds and evidence semantics |
 | `docs/research/collector-capability-matrix.md` | What each collector observes and with what limits |
 | `docs/roadmap.md` | Honest status per observation family |
-| `docs/adr/` | Architecture decision records, including the Workbench (0041 to 0044) |
+| `docs/adr/` | Architecture decision records, including the Workbench (0041 to 0048) |
 | `CHANGELOG.md` | What changed in each release |
 
 ## Licence
