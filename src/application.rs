@@ -10,6 +10,7 @@
 //! methods, and the trait that joins the two is added with it, not before.
 
 mod comparison;
+mod export;
 mod views;
 
 use std::collections::HashMap;
