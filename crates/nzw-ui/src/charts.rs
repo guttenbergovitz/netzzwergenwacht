@@ -185,14 +185,18 @@ pub fn BarChart(
     if rows.is_empty() {
         return rsx! {
             figure { class: "nzw-chart",
-                figcaption { "{caption}" }
+                if !caption.is_empty() {
+                    figcaption { "{caption}" }
+                }
                 p { "{empty}" }
             }
         };
     }
     rsx! {
         figure { class: "nzw-chart",
-            figcaption { "{caption}" }
+            if !caption.is_empty() {
+                figcaption { "{caption}" }
+            }
             ul { class: "nzw-bars",
                 for (index , row) in rows.iter().enumerate() {
                     li { key: "{index}", class: "nzw-bar-row",
@@ -240,22 +244,25 @@ pub fn BarChart(
 }
 
 fn bar_label(row: &BarRow, onopen: EventHandler<FindingFilter>) -> Element {
-    let detail = if row.detail.is_empty() {
-        String::new()
-    } else {
-        format!(" ({})", row.detail)
-    };
     match row.opens.clone() {
         Some(filter) => rsx! {
             button {
                 class: "nzw-link nzw-bar-label",
                 r#type: "button",
                 onclick: move |_| onopen.call(filter.clone()),
-                "{row.label}{detail}"
+                "{row.label}"
+                if !row.detail.is_empty() {
+                    span { class: "nzw-bar-detail", "{row.detail}" }
+                }
             }
         },
         None => rsx! {
-            span { class: "nzw-bar-label", "{row.label}{detail}" }
+            span { class: "nzw-bar-label",
+                "{row.label}"
+                if !row.detail.is_empty() {
+                    span { class: "nzw-bar-detail", "{row.detail}" }
+                }
+            }
         },
     }
 }

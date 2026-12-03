@@ -13,9 +13,10 @@ use nzw_contracts::workbench::{
 };
 
 use crate::VerdictBadge;
-use crate::components::{Button, Panel, Select, SelectList};
+use crate::components::{Button, Lead, Panel, Select, SelectList};
 use crate::icons::IconName;
 use crate::overview::{acceptance_label, format_utc, severity_label, stop_cause};
+use nzw_contracts::verdict::DomainVerdict;
 
 /// How many findings of one kind the comparison lists. A longer list says how many are not shown.
 pub const COMPARISON_LIST_LIMIT: usize = 100;
@@ -206,15 +207,27 @@ fn Runs(
     let items: Vec<String> = runs
         .iter()
         .map(|run| {
-            let verdict = run
-                .overall
-                .map_or("no verdict", |v| crate::verdict_label(v));
             format!(
-                "{}  {}  {verdict}  {} URL(s)",
+                "{}  {}  {} URL(s)",
                 run.run.as_str(),
                 format_utc(run.recorded_at_unix_secs),
                 run.discovered_urls
             )
+        })
+        .collect();
+    let leads: Vec<Lead> = runs
+        .iter()
+        .map(|run| Lead {
+            text: run
+                .overall
+                .map_or("No verdict", |v| crate::verdict_label(v))
+                .to_owned(),
+            tone: match run.overall {
+                Some(DomainVerdict::Pass) => "lead-pass",
+                Some(DomainVerdict::Fail | DomainVerdict::ExecutionError) => "lead-critical",
+                Some(_) => "lead-high",
+                None => "lead-none",
+            },
         })
         .collect();
     let options: Vec<String> = runs.iter().map(run_option).collect();
@@ -229,6 +242,7 @@ fn Runs(
                     id: "history-runs".to_owned(),
                     label: "Recorded runs".to_owned(),
                     items,
+                    leads,
                     selected: selected(),
                     onselect: move |index: usize| selected.set(index),
                     onactivate: move |index: usize| {
