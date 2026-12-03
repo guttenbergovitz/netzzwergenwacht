@@ -56,11 +56,15 @@ pub enum IconName {
     RefreshCw,
     /// Lucide `file-search`.
     FileSearch,
+    /// Lucide `microscope`.
+    Microscope,
+    /// Lucide `chevron-right`.
+    ChevronRight,
 }
 
 impl IconName {
     /// Every icon, so a test can check each one.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::LayoutDashboard,
         Self::ShieldCheck,
         Self::Play,
@@ -84,6 +88,8 @@ impl IconName {
         Self::Wrench,
         Self::RefreshCw,
         Self::FileSearch,
+        Self::Microscope,
+        Self::ChevronRight,
     ];
 
     /// The SVG shapes of the icon, on a 24 by 24 grid.
@@ -151,6 +157,10 @@ impl IconName {
             Self::FileSearch => {
                 r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/> <path d="M14 2v5a1 1 0 0 0 1 1h5"/> <circle cx="11.5" cy="14.5" r="2.5"/> <path d="M13.3 16.3 15 18"/>"#
             }
+            Self::Microscope => {
+                r#"<path d="M6 18h8"/> <path d="M3 22h18"/> <path d="M14 22a7 7 0 1 0 0-14h-1"/> <path d="M9 14h2"/> <path d="M9 12a2 2 0 0 1-2-2V6h6v4a2 2 0 0 1-2 2Z"/> <path d="M12 6V3a1 1 0 0 0-1-1H9a1 1 0 0 0-1 1v3"/>"#
+            }
+            Self::ChevronRight => r#"<path d="m9 18 6-6-6-6"/>"#,
         }
     }
 }

@@ -214,6 +214,7 @@ animation:none;transition:none;}\
 .tok-value{color:var(--nzw-success);}.tok-number{color:var(--nzw-warning);}\
 .tok-comment{color:var(--nzw-text-secondary);font-style:italic;}\
 .code-hit{background:var(--nzw-selected);text-decoration:underline;text-decoration-color:var(--nzw-error);text-underline-offset:3px;}\
+.nzw-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 12px;}\
 .nzw-hint{margin:4px 0 0;color:var(--nzw-text-secondary);}\
 .tool-status{padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
 .tool-ready{border-left-color:var(--nzw-success);}\

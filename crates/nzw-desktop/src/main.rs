@@ -74,13 +74,14 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
             },
         )
         .await?;
-    let waived_findings = workbench
-        .run(&latest.run)
-        .await?
-        .and_then(|detail| detail.verdicts)
-        .and_then(|verdicts| verdicts.acceptance)
+    let detail = workbench.run(&latest.run).await?;
+    let waived_findings = detail
+        .as_ref()
+        .and_then(|detail| detail.verdicts.as_ref())
+        .and_then(|verdicts| verdicts.acceptance.as_ref())
         .map(|acceptance| acceptance.waived_findings);
     Ok(Some(FindingsData {
+        run_summary: detail.map(|detail| detail.summary),
         run: latest.run,
         truncated: findings.len() >= EXPLORER_LIMIT,
         findings,
