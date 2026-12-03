@@ -552,3 +552,71 @@ async fn two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_r
         None
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waived_finding_is_marked_with_its_reason_and_the_rest_are_not() {
+    use netzzwergenwacht::config::FindingWaiver;
+
+    let address = spawn_site().await;
+    let plain = service("waiver-plain");
+    let first = record(&plain, scan(address)).await;
+    let rule = plain
+        .all_findings(&first, 1)
+        .await
+        .expect("read")
+        .findings
+        .remove(0)
+        .rule_id;
+
+    let dir = std::env::temp_dir().join(format!("nzw-application-waiver-{}", std::process::id()));
+    let waiving = LocalWorkbench::new(WorkbenchConfig {
+        evidence_dir: dir,
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(20),
+            http_timeout: Duration::from_secs(5),
+            ..ExecutionBudget::default()
+        },
+        policy: PolicyConfig {
+            waivers: vec![FindingWaiver {
+                rule_id: rule.clone(),
+                fingerprint: None,
+                application: None,
+                page_url: None,
+                reason: "accepted for the demonstration".to_owned(),
+                expires_at_unix_secs: i64::MAX,
+            }],
+            ..PolicyConfig::default()
+        },
+    });
+    let run = record(&waiving, scan(address)).await;
+    let read = waiving.all_findings(&run, 1_000).await.expect("read");
+
+    assert!(
+        read.waivers_recorded,
+        "this run records which findings were waived"
+    );
+    let (waived, kept): (Vec<_>, Vec<_>) = read
+        .findings
+        .iter()
+        .partition(|finding| finding.waiver.is_some());
+    assert!(!waived.is_empty(), "the waiver covered something");
+    assert!(waived.iter().all(|f| f.rule_id == rule));
+    assert!(
+        kept.iter().all(|f| f.rule_id != rule),
+        "a waiver covers its own rule only"
+    );
+    assert_eq!(
+        waived[0].waiver.as_ref().map(|w| w.reason.as_str()),
+        Some("accepted for the demonstration")
+    );
+    let detail = waiving.run(&run).await.expect("run").expect("recorded");
+    let count = detail
+        .verdicts
+        .and_then(|v| v.acceptance)
+        .map(|a| a.waived_findings);
+    assert_eq!(
+        count,
+        Some(waived.len()),
+        "the marked findings are the ones the count says were waived"
+    );
+}

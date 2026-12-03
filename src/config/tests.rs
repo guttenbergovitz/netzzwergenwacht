@@ -385,6 +385,39 @@ fn fingerprint_waiver_covers_exactly_one_page_finding() {
 }
 
 #[test]
+fn each_waived_finding_is_recorded_with_the_waiver_that_covered_it() {
+    let summary = crawl_with_page_and_graph_findings();
+    let about = &summary.page_diagnostics[1];
+    let about_fp = about.findings[0].fingerprint.0.clone();
+    let mut covering = waiver(Some(about_fp.clone()), None);
+    covering.reason = "vendor fix scheduled".to_owned();
+    covering.expires_at_unix_secs = 4_000_000_000;
+    let eval = crawl_eval(vec![covering]);
+
+    assert_eq!(
+        eval.waived.len(),
+        eval.waived_findings,
+        "one entry per finding"
+    );
+    let entry = &eval.waived[0];
+    assert_eq!(entry.fingerprint, about_fp);
+    assert_eq!(entry.page_url.as_deref(), Some(about.url.as_str()));
+    assert_eq!(entry.rule_id, "sec.transport.https");
+    assert_eq!(entry.reason, "vendor fix scheduled");
+    assert_eq!(entry.expires_at_unix_secs, 4_000_000_000);
+}
+
+#[test]
+fn an_application_level_finding_is_recorded_without_a_page() {
+    let summary = crawl_with_page_and_graph_findings();
+    let graph_fp = summary.graph_results[0].findings[0].fingerprint.0.clone();
+    let eval = crawl_eval(vec![waiver(Some(graph_fp.clone()), None)]);
+    assert_eq!(eval.waived.len(), 1);
+    assert_eq!(eval.waived[0].page_url, None);
+    assert_eq!(eval.waived[0].fingerprint, graph_fp);
+}
+
+#[test]
 fn page_scoped_waiver_for_the_seed_does_not_cover_application_findings() {
     // Before graph findings had their own scope they were attributed to the seed URL, so a
     // waiver for the seed page silently waived site-wide findings too.

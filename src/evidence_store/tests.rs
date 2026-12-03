@@ -180,7 +180,7 @@ fn summary() -> CrawlSummary {
                     }),
                     EvidenceRef::new(EvidenceSource::HttpStatus, "status=200"),
                 ],
-                fingerprint: crate::domain::FindingFingerprint::default(),
+                fingerprint: crate::domain::FindingFingerprint("fp-hsts".to_owned()),
             }],
             external_links: Vec::new(),
         }],
@@ -659,6 +659,7 @@ async fn findings_and_their_evidence_survive_the_round_trip() {
     assert_eq!(finding.severity, Severity::High);
     assert_eq!(finding.confidence, Confidence::High);
     assert_eq!(finding.title, "HSTS header is missing");
+    assert_eq!(finding.fingerprint.as_deref(), Some("fp-hsts"));
     assert_eq!(
         finding.remediation.as_deref(),
         Some("Send Strict-Transport-Security on https responses.")
@@ -1588,5 +1589,14 @@ async fn the_comparison_basis_holds_the_bounds_the_observed_pages_and_the_unavai
             .await
             .expect("read")
             .is_none()
+    );
+}
+
+#[test]
+fn every_schema_version_has_exactly_one_migration() {
+    assert_eq!(
+        i64::try_from(super::schema::MIGRATIONS.len()).expect("small"),
+        SCHEMA_VERSION,
+        "SCHEMA_VERSION and the migration list must move together"
     );
 }

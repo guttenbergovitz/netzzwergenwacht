@@ -123,6 +123,8 @@ pub struct StoredFinding {
     pub finding_index: usize,
     /// Stable rule identifier.
     pub rule_id: String,
+    /// Identity of the finding, when the run recorded one.
+    pub fingerprint: Option<String>,
     /// Specialist that raised the finding.
     pub dwarf_id: DwarfId,
     /// Impact severity reported by the rule.

@@ -323,6 +323,24 @@ pub struct FindingWaiver {
 
 pub use nzw_contracts::verdict::AcceptanceOutcome;
 
+/// One finding that an active waiver suppressed, with the waiver that did it.
+///
+/// Recorded with the policy outcome so an interface can mark the finding and show why it does
+/// not count against the run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WaivedFinding {
+    /// Rule the finding was raised by.
+    pub rule_id: String,
+    /// Page the finding was raised on; `None` for an application-level finding.
+    pub page_url: Option<String>,
+    /// Identity of the finding, which with the rule and page identifies it in the run.
+    pub fingerprint: String,
+    /// The justification recorded with the waiver.
+    pub reason: String,
+    /// When the waiver stops applying, in Unix seconds.
+    pub expires_at_unix_secs: i64,
+}
+
 /// Result of evaluating an [`AuditReport`] or [`crate::discovery::CrawlSummary`]
 /// against a [`PolicyConfig`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -340,6 +358,10 @@ pub struct PolicyEvaluation {
     /// Number of findings suppressed by active (non-expired) waivers.
     #[serde(default)]
     pub waived_findings: usize,
+    /// Which findings those were and why. Empty for a run evaluated before this was recorded,
+    /// so a count above an empty list means "not recorded", not "none".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waived: Vec<WaivedFinding>,
     /// Identifiers of configured waivers that were expired at evaluation time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expired_waivers: Vec<String>,
@@ -444,7 +466,8 @@ pub fn evaluate_policy_at(
         passed: outcome == AcceptanceOutcome::Pass,
         violations,
         quality_assessment: Some(assessment),
-        waived_findings: finding_stats.waived,
+        waived_findings: finding_stats.waived.len(),
+        waived: finding_stats.waived,
         expired_waivers,
     }
 }
@@ -582,7 +605,8 @@ pub fn evaluate_crawl_policy_at(
         passed: outcome == AcceptanceOutcome::Pass,
         violations,
         quality_assessment: Some(assessment),
-        waived_findings: finding_stats.waived,
+        waived_findings: finding_stats.waived.len(),
+        waived: finding_stats.waived,
         expired_waivers,
     }
 }
@@ -598,7 +622,7 @@ struct FindingGateInput<'a> {
 
 #[derive(Default)]
 struct FindingGateStats {
-    waived: usize,
+    waived: Vec<WaivedFinding>,
     critical: usize,
     high: usize,
     actionable: usize,
@@ -613,7 +637,7 @@ fn count_unwaived_findings<'a>(
 ) -> FindingGateStats {
     let mut stats = FindingGateStats::default();
     for item in findings {
-        let is_waived = active_waivers.iter().any(|w| {
+        let covering = active_waivers.iter().find(|w| {
             waiver_matches(
                 w,
                 item.rule_id,
@@ -622,8 +646,14 @@ fn count_unwaived_findings<'a>(
                 item.page_url,
             )
         });
-        if is_waived {
-            stats.waived += 1;
+        if let Some(waiver) = covering {
+            stats.waived.push(WaivedFinding {
+                rule_id: item.rule_id.to_owned(),
+                page_url: item.page_url.map(str::to_owned),
+                fingerprint: item.fingerprint.to_owned(),
+                reason: waiver.reason.clone(),
+                expires_at_unix_secs: waiver.expires_at_unix_secs,
+            });
             continue;
         }
         if item.severity == Severity::Critical {

@@ -127,6 +127,7 @@ pub(crate) fn fixture(acceptance: Option<AcceptanceOutcome>, with_verdicts: bool
             summary: String::new(),
             remediation: None,
             evidence: Vec::new(),
+            waiver: None,
         }],
         serious_findings_truncated: false,
     }

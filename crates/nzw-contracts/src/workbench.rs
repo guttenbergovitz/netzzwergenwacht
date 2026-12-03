@@ -244,6 +244,15 @@ pub struct EvidenceView {
     pub excerpt: Option<ExcerptView>,
 }
 
+/// The waiver that suppressed a finding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaiverView {
+    /// The justification recorded with the waiver.
+    pub reason: String,
+    /// When the waiver stops applying, in Unix seconds.
+    pub expires_at_unix_secs: i64,
+}
+
 /// One finding of a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingView {
@@ -271,6 +280,10 @@ pub struct FindingView {
     /// The evidence references recorded with it, each with its source excerpt when one was
     /// recorded.
     pub evidence: Vec<EvidenceView>,
+    /// The waiver that suppressed it, when the run recorded one for this finding. Absent does
+    /// not mean it was not waived when the run did not record which findings were: see
+    /// `waivers_recorded` where findings are read.
+    pub waiver: Option<WaiverView>,
 }
 
 /// What the product overview shows: the latest recorded run and its most serious findings.

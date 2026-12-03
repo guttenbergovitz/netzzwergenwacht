@@ -470,7 +470,7 @@ impl EvidenceStore {
         let mut rows = connection
             .query(
                 "SELECT page_url, finding_index, rule_id, dwarf, severity, confidence, title,
-                        summary, remediation
+                        summary, remediation, fingerprint
                  FROM page_findings
                  WHERE run_id = ?1
                    AND (?2 IS NULL OR page_url = ?2)
@@ -505,6 +505,7 @@ impl EvidenceStore {
                 page_url: page.clone(),
                 finding_index: index,
                 rule_id: row.get::<String>(2)?,
+                fingerprint: row.get::<String>(9).ok(),
                 dwarf_id,
                 severity,
                 confidence,

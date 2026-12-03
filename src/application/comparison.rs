@@ -209,6 +209,7 @@ mod tests {
             page_url: page.to_owned(),
             finding_index: 0,
             rule_id: rule.to_owned(),
+            fingerprint: None,
             dwarf_id: dwarf,
             severity,
             confidence: Confidence::High,

@@ -75,6 +75,9 @@ pub struct FindingsRead {
     pub findings: Vec<FindingView>,
     /// Whether at least one more finding exists.
     pub truncated: bool,
+    /// Whether the run recorded which findings a waiver suppressed. When it did not, a finding
+    /// without a waiver is not known to be unwaived.
+    pub waivers_recorded: bool,
 }
 
 /// A run that was started, and the events it will emit.
@@ -320,7 +323,18 @@ impl LocalWorkbench {
                 query.limit,
             )
             .await?;
-        Ok(found.into_iter().map(views::finding).collect())
+        let waivers = Self::waivers(&store, run).await?;
+        Ok(found
+            .into_iter()
+            .map(|stored| views::finding(stored, &waivers))
+            .collect())
+    }
+
+    async fn waivers(store: &EvidenceStore, run: &RunRef) -> Result<views::Waivers, ServiceError> {
+        let verdicts = store.run_verdicts(run.as_str()).await?;
+        Ok(views::Waivers::of(
+            verdicts.as_ref().and_then(|v| v.acceptance.as_ref()),
+        ))
     }
 
     /// Reads up to `limit` findings of a run, in the order page, then position, and says whether
@@ -342,9 +356,14 @@ impl LocalWorkbench {
             return Ok(FindingsRead::default());
         };
         let (found, truncated) = store.findings_up_to(run.as_str(), limit).await?;
+        let waivers = Self::waivers(&store, run).await?;
         Ok(FindingsRead {
-            findings: found.into_iter().map(views::finding).collect(),
+            findings: found
+                .into_iter()
+                .map(|stored| views::finding(stored, &waivers))
+                .collect(),
             truncated,
+            waivers_recorded: waivers.recorded,
         })
     }
 
