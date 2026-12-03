@@ -44,15 +44,7 @@ use crate::theme::ThemeChoice;
 /// carries this text.
 #[must_use]
 pub const fn verdict_label(verdict: DomainVerdict) -> &'static str {
-    match verdict {
-        DomainVerdict::Pass => "Passed",
-        DomainVerdict::Fail => "Failed",
-        DomainVerdict::InsufficientEvidence => "Insufficient evidence",
-        DomainVerdict::NotEvaluated => "Not evaluated",
-        DomainVerdict::ExecutionError => "Execution error",
-        DomainVerdict::NotApplicable => "Not applicable",
-        DomainVerdict::Waived => "Waived",
-    }
+    verdict.label()
 }
 
 /// A stable, style-friendly name for a verdict, used as a CSS class suffix.

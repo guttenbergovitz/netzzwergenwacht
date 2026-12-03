@@ -142,11 +142,7 @@ pub fn same_page<'a>(findings: &'a [FindingView], of: &FindingView) -> Vec<&'a F
 /// The words for a confidence.
 #[must_use]
 pub const fn confidence_label(confidence: Confidence) -> &'static str {
-    match confidence {
-        Confidence::High => "High",
-        Confidence::Medium => "Medium",
-        Confidence::Low => "Low",
-    }
+    confidence.label()
 }
 
 const SEVERITIES: [Severity; 5] = [

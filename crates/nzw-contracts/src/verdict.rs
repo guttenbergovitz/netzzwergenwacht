@@ -107,6 +107,20 @@ impl DomainVerdict {
         )
     }
 
+    /// The words an interface shows for the verdict.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pass => "Passed",
+            Self::Fail => "Failed",
+            Self::InsufficientEvidence => "Insufficient evidence",
+            Self::NotEvaluated => "Not evaluated",
+            Self::ExecutionError => "Execution error",
+            Self::NotApplicable => "Not applicable",
+            Self::Waived => "Waived",
+        }
+    }
+
     /// Short uppercase badge suitable for tables and terminal summaries.
     #[must_use]
     pub const fn badge(self) -> &'static str {
@@ -167,4 +181,17 @@ pub enum AcceptanceOutcome {
     InsufficientEvidence,
     /// Execution, transport, or persistence failure prevented an authoritative audit.
     Error,
+}
+
+impl AcceptanceOutcome {
+    /// The words an interface shows for the outcome.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pass => "Passed",
+            Self::Fail => "Failed",
+            Self::InsufficientEvidence => "Insufficient evidence",
+            Self::Error => "Execution error",
+        }
+    }
 }
