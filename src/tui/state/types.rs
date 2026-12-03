@@ -4,6 +4,7 @@ use crate::analysis::AuditReport;
 use crate::brigade::{DwarfId, DwarfRole, ZWERGENBRIGADE};
 use crate::config::ProviderKind;
 use crate::credentials::SessionBuffer;
+use crate::doctor::{DoctorCheck, DoctorStatus};
 use crate::domain::{
     Confidence, EvidenceLevel, EvidenceRef, EvidenceSnapshot, Severity, TargetPolicy,
 };
@@ -125,23 +126,12 @@ pub struct InstrumentAvailability {
     pub axe_available: bool,
     /// Whether `lighthouse` CLI was detected.
     pub lighthouse_available: bool,
+    /// Every instrument as `nzw doctor` reports it, in presentation order.
+    pub tools: Vec<DoctorCheck>,
     /// Whether an LLM provider API key / configuration is available.
     pub llm_configured: bool,
     /// Configured LLM provider and model summary.
     pub llm_detail: String,
-}
-
-pub(super) fn which_in_path(candidates: &[&str]) -> Option<String> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        for candidate in candidates {
-            let full = dir.join(candidate);
-            if full.is_file() {
-                return Some((*candidate).to_owned());
-            }
-        }
-    }
-    None
 }
 
 /// Launcher dialog state.
@@ -688,27 +678,27 @@ impl Default for InstrumentAvailability {
 }
 
 impl InstrumentAvailability {
-    /// Probes actual runtime environment variables and standard binary paths without running a browser.
+    /// Looks for the instruments the way `nzw doctor` does, so the terminal workbench and the
+    /// doctor never disagree about what is installed.
     #[must_use]
     pub fn detect() -> Self {
-        let chromium_env = std::env::var("NZW_CHROMIUM_BIN").ok();
-        let default_mac_chrome =
-            std::path::Path::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
-                .exists();
-        let chromium_in_path = which_in_path(&["chromium", "chromium-browser", "google-chrome"]);
-        let (chromium_available, chromium_detail) = if let Some(bin) = chromium_env {
-            (true, sanitize_line(&bin, 64))
-        } else if let Some(bin) = chromium_in_path {
-            (true, bin)
-        } else if default_mac_chrome {
-            (true, "Google Chrome (macOS)".to_owned())
-        } else {
-            (false, "Not detected".to_owned())
+        let tools = crate::doctor::instrument_checks();
+        let ready = |id: &str| {
+            tools
+                .iter()
+                .any(|check| check.id == id && check.status == DoctorStatus::Ready)
         };
-
-        let node_available = which_in_path(&["node"]).is_some();
-        let axe_available = chromium_available && node_available;
-        let lighthouse_available = which_in_path(&["lighthouse"]).is_some();
+        let chromium_available = ready("chromium");
+        let chromium_detail = tools
+            .iter()
+            .find(|check| check.id == "chromium")
+            .map_or_else(
+                || "Not detected".to_owned(),
+                |check| sanitize_line(&check.detail, 64),
+            );
+        // The accessibility audit drives the `axe` CLI inside the browser harness.
+        let axe_available = ready("axe") && chromium_available && ready("node");
+        let lighthouse_available = ready("lighthouse");
 
         let llm_key_present = [
             "OPENCODE_API_KEY",
@@ -731,6 +721,7 @@ impl InstrumentAvailability {
             chromium_detail,
             axe_available,
             lighthouse_available,
+            tools,
             llm_configured: llm_key_present,
             llm_detail,
         }

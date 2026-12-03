@@ -158,3 +158,37 @@ fn launcher_shows_validation_error_instead_of_key_hints() {
     assert!(!text.contains("Tab/Up/Down:Move"));
     assert!(text.contains("Level 2 axe-core A11y:"));
 }
+
+#[test]
+fn the_system_view_lists_every_instrument_with_the_status_the_doctor_gives() {
+    use crate::doctor::{DoctorCheck, DoctorStatus};
+
+    let check = |id: &'static str, name: &'static str, status, hint: &str| DoctorCheck {
+        id,
+        name,
+        status,
+        detail: String::from("observed here"),
+        hint: hint.to_owned(),
+    };
+    let mut state = AppState::default();
+    state.launcher.open = false;
+    state.active_view = WorkbenchView::System;
+    state.instruments.tools = vec![
+        check("chromium", "Chromium browser", DoctorStatus::Ready, ""),
+        check(
+            "vnu",
+            "Nu HTML Checker",
+            DoctorStatus::Optional,
+            "install vnu",
+        ),
+    ];
+
+    let mut terminal = Terminal::new(TestBackend::new(140, 40)).expect("terminal");
+    terminal.draw(|frame| render(frame, &state)).expect("draw");
+    let text = buffer_text(&terminal);
+
+    assert!(text.contains("Chromium browser"), "{text}");
+    assert!(text.contains("Nu HTML Checker"), "{text}");
+    assert!(text.contains("optional"), "{text}");
+    assert!(text.contains("hint: install vnu"), "{text}");
+}

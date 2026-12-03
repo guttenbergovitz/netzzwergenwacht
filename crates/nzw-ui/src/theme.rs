@@ -196,6 +196,12 @@ animation:none;transition:none;}\
 .nzw-palette{max-width:560px;padding:12px;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);}\
 .nzw-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;}\
 .nzw-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;}\
+.nzw-hint{margin:4px 0 0;color:var(--nzw-text-secondary);}\
+.tool-status{padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
+.tool-ready{border-left-color:var(--nzw-success);}\
+.tool-missing{border-left-color:var(--nzw-error);}\
+.tool-unsupported{border-left:6px double var(--nzw-error);}\
+.tool-optional{border-left-style:dashed;}\
 .nzw-plain{margin:0 0 12px;padding:0;list-style:none;}\
 .nzw-link{padding:2px 0;background:none;border:0;color:var(--nzw-accent);cursor:pointer;text-align:left;}\
 .nzw-link:hover{text-decoration:underline;}\

@@ -5,10 +5,11 @@
 
 use nzw_contracts::workbench::{
     AcceptanceView, CoverageView, DomainView, EvidenceView, FindingView, RunRef, RunSummaryView,
-    VerdictsView,
+    ToolStatus, ToolView, VerdictsView,
 };
 
 use crate::analysis::assessment::domain_for_rule;
+use crate::doctor::{DoctorCheck, DoctorStatus};
 use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
 
 /// A summary of a stored run, with the verdicts it was recorded with when it has any.
@@ -96,5 +97,37 @@ pub(super) fn finding(stored: StoredFinding) -> FindingView {
                 detail: reference.detail,
             })
             .collect(),
+    }
+}
+
+/// What an instrument makes possible. A missing one lowers coverage; it never counts as a pass.
+fn enables(id: &str) -> &'static str {
+    match id {
+        "chromium" => {
+            "Browser-backed collection: rendered DOM, layout, interaction and runtime errors."
+        }
+        "node" => "The browser harness that drives Chromium.",
+        "axe" => "Rendered accessibility checks with axe-core.",
+        "lighthouse" => "Lighthouse performance and best-practice audits.",
+        "vnu" => "HTML conformance validation with the Nu HTML Checker.",
+        "testssl" => "TLS protocol and cipher enumeration with testssl.sh.",
+        _ => "",
+    }
+}
+
+/// An instrument check, as an interface shows it.
+pub(super) fn tool(check: &DoctorCheck) -> ToolView {
+    ToolView {
+        id: check.id.to_owned(),
+        name: check.name.to_owned(),
+        status: match check.status {
+            DoctorStatus::Ready => ToolStatus::Ready,
+            DoctorStatus::Optional => ToolStatus::Optional,
+            DoctorStatus::Missing => ToolStatus::Missing,
+            DoctorStatus::Unsupported => ToolStatus::Unsupported,
+        },
+        detail: check.detail.clone(),
+        hint: check.hint.clone(),
+        enables: enables(check.id).to_owned(),
     }
 }

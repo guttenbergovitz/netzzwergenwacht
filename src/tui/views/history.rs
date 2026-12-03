@@ -1,11 +1,12 @@
 //! History and system views.
 
+use crate::doctor::DoctorStatus;
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 use crate::tui::state::{AppState, format_rendered_diff_summary};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Row, Table};
+use ratatui::widgets::{Block, Borders, Paragraph, Row, Table, Wrap};
 
 use super::{MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH, window_start};
 
@@ -172,36 +173,25 @@ fn execution_lines(state: &AppState) -> Vec<Line<'_>> {
 
 /// Detected instruments, terminal settings and collector outcomes.
 fn instrument_lines(state: &AppState) -> Vec<Line<'_>> {
-    let mut right_lines = vec![
-        Line::from(Span::styled(
-            " DETECTED RUNTIME INSTRUMENTS",
-            state.theme.title_style(),
-        )),
-        Line::from(format!(
-            " Chromium:       {} ({})",
-            if state.instruments.chromium_available {
-                "Available"
-            } else {
-                "Unavailable"
-            },
-            state.instruments.chromium_detail
-        )),
-        Line::from(format!(
-            " axe-core:       {}",
-            if state.instruments.axe_available {
-                "Available"
-            } else {
-                "Unavailable"
-            }
-        )),
-        Line::from(format!(
-            " Lighthouse:     {}",
-            if state.instruments.lighthouse_available {
-                "Available"
-            } else {
-                "Unavailable"
-            }
-        )),
+    let mut right_lines = vec![Line::from(Span::styled(
+        " DETECTED RUNTIME INSTRUMENTS",
+        state.theme.title_style(),
+    ))];
+    for check in &state.instruments.tools {
+        right_lines.push(Line::from(format!(
+            " {:<24} {:<11} {}",
+            check.name,
+            check.status.label(),
+            sanitize_line(&check.detail, 48)
+        )));
+        if check.status != DoctorStatus::Ready {
+            right_lines.push(Line::from(format!(
+                "   hint: {}",
+                sanitize_line(&check.hint, 56)
+            )));
+        }
+    }
+    right_lines.extend([
         Line::from(format!(" Agent Provider: {}", state.instruments.llm_detail)),
         Line::from(""),
         Line::from(Span::styled(
@@ -220,7 +210,7 @@ fn instrument_lines(state: &AppState) -> Vec<Line<'_>> {
             " Glyph Set:      {:?} (press a to toggle)",
             state.theme.glyphs
         )),
-    ];
+    ]);
     right_lines.push(Line::from(""));
     right_lines.push(Line::from(Span::styled(
         " COLLECTOR OUTCOMES",
@@ -275,7 +265,9 @@ pub(super) fn render_system(frame: &mut Frame<'_>, area: Rect, state: &AppState)
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
     frame.render_widget(
-        Paragraph::new(instrument_lines(state)).block(right_block),
+        Paragraph::new(instrument_lines(state))
+            .wrap(Wrap { trim: false })
+            .block(right_block),
         cols[1],
     );
 }

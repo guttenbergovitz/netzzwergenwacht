@@ -98,14 +98,14 @@ Requirements:
   required.
 - Chromium, Google Chrome or a compatible binary for browser-backed collectors. Set
   `NZW_CHROMIUM_BIN` if it is not discoverable on `PATH`.
-- Optional: `axe` for `axe-core` checks and `lighthouse` for Lighthouse metrics.
+- Optional: `axe` for `axe-core` checks, `lighthouse` for Lighthouse metrics, `vnu` for HTML conformance and `testssl.sh` for TLS enumeration (`NZW_VNU_BIN`, `NZW_TESTSSL_BIN`).
 - The desktop Workbench only: the platform webview (WKWebView on macOS, WebView2 on Windows,
   WebKitGTK on Linux). It is built and checked on macOS. Linux and Windows are not yet verified.
   `rust-toolchain.toml` also installs the `wasm32-unknown-unknown` target, which the browser-facing
   crates are checked against.
 
 `nzw doctor` reports each of these as `ready`, `optional`, `missing` or `unsupported`, with a hint
-for anything that blocks the modes you intend to use.
+for anything that blocks the modes you intend to use. The desktop Workbench shows the same list on its Tools screen and does not bundle the instruments.
 
 ## Diagnostic instruments
 

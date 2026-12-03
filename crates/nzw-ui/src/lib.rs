@@ -15,6 +15,7 @@ pub mod nav;
 pub mod overview;
 pub mod palette;
 pub mod theme;
+pub mod tools;
 
 #[cfg(test)]
 mod testing;
@@ -27,6 +28,7 @@ pub use crate::audit::{AuditProgress, AuditWorkbench};
 pub use crate::domains::QualityDomains;
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
 pub use crate::overview::{OverviewState, ProductOverview};
+pub use crate::tools::{ToolsScreen, ToolsState};
 
 use crate::components::{Tabs, ThemeSwitch};
 use crate::icons::{Icon, IconName};
@@ -108,11 +110,19 @@ pub enum WorkbenchView {
     Findings,
     /// Start an audit and follow it.
     Audit,
+    /// Which instruments can be used on this machine.
+    Tools,
 }
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 4] = [Self::Overview, Self::Domains, Self::Findings, Self::Audit];
+    pub const ALL: [Self; 5] = [
+        Self::Overview,
+        Self::Domains,
+        Self::Findings,
+        Self::Audit,
+        Self::Tools,
+    ];
 
     /// The words in the navigation.
     #[must_use]
@@ -122,6 +132,7 @@ impl WorkbenchView {
             Self::Domains => "Domains",
             Self::Findings => "Findings",
             Self::Audit => "Audit",
+            Self::Tools => "Tools",
         }
     }
 
@@ -133,6 +144,7 @@ impl WorkbenchView {
             Self::Domains => IconName::ShieldCheck,
             Self::Findings => IconName::ListFilter,
             Self::Audit => IconName::Play,
+            Self::Tools => IconName::Wrench,
         }
     }
 }
@@ -143,9 +155,11 @@ impl WorkbenchView {
 pub fn Shell(
     overview: OverviewState,
     findings: FindingsState,
+    tools: ToolsState,
     audit: AuditProgress,
     onstart: EventHandler<RunRequest>,
     oncancel: EventHandler<()>,
+    onrecheck: EventHandler<()>,
 ) -> Element {
     let mut choice = use_signal(ThemeChoice::default);
     let mut active = use_signal(|| 0_usize);
@@ -170,6 +184,7 @@ pub fn Shell(
                     WorkbenchView::Overview => rsx! { ProductOverview { state: overview } },
                     WorkbenchView::Domains => rsx! { QualityDomains { state: overview } },
                     WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings } },
+                    WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
@@ -214,9 +229,11 @@ mod tests {
                 Shell {
                     overview: OverviewState::NeverAudited,
                     findings: FindingsState::NoRun,
+                    tools: ToolsState::Loading,
                     audit: AuditProgress::new(),
                     onstart: |_| {},
                     oncancel: |()| {},
+                    onrecheck: |()| {},
                 }
             }
         }
@@ -256,7 +273,10 @@ mod tests {
     #[test]
     fn the_navigation_lists_every_screen_once() {
         let labels: Vec<_> = WorkbenchView::ALL.iter().map(|v| v.label()).collect();
-        assert_eq!(labels, ["Overview", "Domains", "Findings", "Audit"]);
+        assert_eq!(
+            labels,
+            ["Overview", "Domains", "Findings", "Audit", "Tools"]
+        );
     }
 
     #[test]

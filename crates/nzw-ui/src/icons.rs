@@ -50,11 +50,15 @@ pub enum IconName {
     TriangleAlert,
     /// Lucide `info`.
     Info,
+    /// Lucide `wrench`.
+    Wrench,
+    /// Lucide `refresh-cw`.
+    RefreshCw,
 }
 
 impl IconName {
     /// Every icon, so a test can check each one.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::LayoutDashboard,
         Self::ShieldCheck,
         Self::Play,
@@ -75,6 +79,8 @@ impl IconName {
         Self::Link,
         Self::TriangleAlert,
         Self::Info,
+        Self::Wrench,
+        Self::RefreshCw,
     ];
 
     /// The SVG shapes of the icon, on a 24 by 24 grid.
@@ -132,6 +138,12 @@ impl IconName {
             }
             Self::Info => {
                 r#"<circle cx="12" cy="12" r="10"/> <path d="M12 16v-4"/> <path d="M12 8h.01"/>"#
+            }
+            Self::Wrench => {
+                r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>"#
+            }
+            Self::RefreshCw => {
+                r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/> <path d="M21 3v5h-5"/> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/> <path d="M8 16H3v5"/>"#
             }
         }
     }

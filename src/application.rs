@@ -20,7 +20,7 @@ use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::workbench::{
     FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RunDetailView, RunEvent, RunRef,
-    RunRequest, RunSummaryView, ScanRequest,
+    RunRequest, RunSummaryView, ScanRequest, ToolView,
 };
 use tokio::sync::mpsc;
 
@@ -62,6 +62,9 @@ pub enum ServiceError {
     /// The evidence store could not be read.
     #[error("{0}")]
     Store(#[from] StoreError),
+    /// Looking for the instruments did not finish.
+    #[error("the instruments could not be checked: {0}")]
+    Tools(String),
 }
 
 /// A run that was started, and the events it will emit.
@@ -242,6 +245,21 @@ impl LocalWorkbench {
             serious_findings,
             serious_findings_truncated: truncated,
         }))
+    }
+
+    /// Which instruments the engine drives can be used on this machine, in presentation order.
+    ///
+    /// The answer is the doctor's, so it agrees with `nzw doctor` and the terminal workbench. The
+    /// instruments are run with `--version`, so the check happens off the async threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Tools`] when the check itself panics or is cancelled.
+    pub async fn tools(&self) -> Result<Vec<ToolView>, ServiceError> {
+        tokio::task::spawn_blocking(crate::doctor::instrument_checks)
+            .await
+            .map(|checks| checks.iter().map(views::tool).collect())
+            .map_err(|error| ServiceError::Tools(error.to_string()))
     }
 
     /// Lists findings of a recorded run, with the evidence references recorded with them.
