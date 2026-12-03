@@ -7,6 +7,7 @@
 //! decide nothing about it.
 
 pub mod audit;
+pub mod code;
 pub mod components;
 pub mod domains;
 pub mod findings;

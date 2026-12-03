@@ -222,8 +222,8 @@ impl EvidenceStore {
         let mut stmt_finding_evidence = connection
             .prepare(
                 "INSERT INTO finding_evidence (run_id, page_url, finding_index,
-                                evidence_index, source, detail)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                                evidence_index, source, detail, excerpt_json)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                              ON CONFLICT(run_id, page_url, finding_index, evidence_index)
                                  DO NOTHING",
             )
@@ -249,6 +249,14 @@ impl EvidenceStore {
                     .map_err(classify)?;
 
                 for (evidence_index, reference) in finding.evidence_refs.iter().enumerate() {
+                    let excerpt = reference
+                        .excerpt
+                        .as_ref()
+                        .map(serde_json::to_string)
+                        .transpose()
+                        .map_err(|error| {
+                            WriteFailure::Permanent(super::StoreError::Excerpt(error.to_string()))
+                        })?;
                     stmt_finding_evidence
                         .execute((
                             run_id,
@@ -257,6 +265,7 @@ impl EvidenceStore {
                             count(evidence_index),
                             evidence_source_label(reference.source),
                             reference.detail.clone(),
+                            excerpt,
                         ))
                         .await
                         .map_err(classify)?;

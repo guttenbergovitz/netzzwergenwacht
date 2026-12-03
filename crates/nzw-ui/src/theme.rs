@@ -19,11 +19,16 @@ const LATO_BOLD: &[u8] = include_bytes!("../assets/fonts/Lato-Bold.woff2");
 /// License 1.1, see `assets/fonts/OFL-CommitMono.txt`).
 const COMMIT_MONO: &[u8] = include_bytes!("../assets/fonts/CommitMono-Regular.woff2");
 
-/// The faces to embed: family, weight and file.
-const FACES: [(&str, u16, &[u8]); 3] = [
-    ("Lato", 400, LATO_REGULAR),
-    ("Lato", 700, LATO_BOLD),
-    ("Commit Mono", 400, COMMIT_MONO),
+/// Geist Mono, variable weight, as released by Vercel (SIL Open Font License 1.1, see
+/// `assets/fonts/OFL-GeistMono.txt`). It sets the code window and nothing else.
+const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.woff2");
+
+/// The faces to embed: family, weight (or weight range) and file.
+const FACES: [(&str, &str, &[u8]); 4] = [
+    ("Lato", "400", LATO_REGULAR),
+    ("Lato", "700", LATO_BOLD),
+    ("Commit Mono", "400", COMMIT_MONO),
+    ("Geist Mono", "100 900", GEIST_MONO),
 ];
 
 /// Which colour variant the operator wants.
@@ -196,6 +201,19 @@ animation:none;transition:none;}\
 .nzw-palette{max-width:560px;padding:12px;background:var(--nzw-raised);border:1px solid var(--nzw-control-border);}\
 .nzw-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;}\
 .nzw-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;}\
+.nzw-code{margin:0 0 12px;background:var(--nzw-recessed);border:1px solid var(--nzw-hairline);}\
+.nzw-code figcaption.nzw-with-icon{display:flex;}\
+.nzw-code figcaption{padding:4px 12px;border-bottom:1px solid var(--nzw-hairline);color:var(--nzw-text-secondary);}\
+.nzw-code-body{overflow-x:auto;padding:8px 0;font-family:\"Geist Mono\",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.6;}\
+.nzw-code-row{display:grid;grid-template-columns:5ch 1fr;gap:0 12px;padding:0 12px;}\
+.nzw-code-gutter{text-align:right;color:var(--nzw-text-secondary);user-select:none;}\
+.nzw-code-line{margin:0;font:inherit;white-space:pre;}\
+.nzw-code-carets{color:var(--nzw-error);}\
+.nzw-code-help{max-width:none;margin:0;padding:4px 12px;border-top:1px solid var(--nzw-hairline);}\
+.tok-tag{color:var(--nzw-accent);}.tok-attribute{color:var(--nzw-info);}\
+.tok-value{color:var(--nzw-success);}.tok-number{color:var(--nzw-warning);}\
+.tok-comment{color:var(--nzw-text-secondary);font-style:italic;}\
+.code-hit{background:var(--nzw-selected);text-decoration:underline;text-decoration-color:var(--nzw-error);text-underline-offset:3px;}\
 .nzw-hint{margin:4px 0 0;color:var(--nzw-text-secondary);}\
 .tool-status{padding:0 8px;border-left:3px solid var(--nzw-text-secondary);}\
 .tool-ready{border-left-color:var(--nzw-success);}\
@@ -243,11 +261,15 @@ mod tests {
         for licence in [
             include_str!("../assets/fonts/OFL-Lato.txt"),
             include_str!("../assets/fonts/OFL-CommitMono.txt"),
+            include_str!("../assets/fonts/OFL-GeistMono.txt"),
         ] {
             assert!(licence.contains("SIL OPEN FONT LICENSE Version 1.1"));
         }
         assert!(include_str!("../assets/fonts/OFL-Lato.txt").contains("Lato"));
         assert!(include_str!("../assets/fonts/OFL-CommitMono.txt").contains("Commit Mono"));
+        assert!(
+            include_str!("../assets/fonts/OFL-GeistMono.txt").contains("Geist Project Authors")
+        );
         let css = stylesheet();
         assert!(css.contains("font-family:\"Lato\""));
         assert!(css.contains("font-family:\"Commit Mono\""));
@@ -256,6 +278,21 @@ mod tests {
         assert!(
             css.contains("data:font/woff2;base64,d09GMg"),
             "the base64 of `wOF2`"
+        );
+    }
+
+    #[test]
+    fn geist_mono_sets_the_code_window_and_nothing_else() {
+        let css = stylesheet();
+        let uses: Vec<_> = css.match_indices("font-family:\"Geist Mono\"").collect();
+        assert_eq!(uses.len(), 2, "the face and one rule");
+        let rule = css
+            .rfind(".nzw-code-body{")
+            .expect("the code window has a rule");
+        let (at, _) = uses[1];
+        assert!(
+            at > rule && css[rule..at].matches('}').count() == 0,
+            "the one use is inside the code window's rule"
         );
     }
 

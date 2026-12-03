@@ -68,7 +68,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -119,6 +119,9 @@ pub enum StoreError {
     /// A run's verdicts could not be encoded or decoded.
     #[error("evidence verdicts could not be encoded or decoded: {0}")]
     Verdicts(String),
+    /// A source excerpt could not be encoded or decoded.
+    #[error("evidence excerpt could not be encoded or decoded: {0}")]
+    Excerpt(String),
 }
 
 impl From<turso::Error> for StoreError {

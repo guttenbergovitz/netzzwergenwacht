@@ -4,13 +4,14 @@
 //! stays absent.
 
 use nzw_contracts::workbench::{
-    AcceptanceView, CoverageView, DomainView, EvidenceView, FindingView, RunRef, RunSummaryView,
-    ToolStatus, ToolView, VerdictsView,
+    AcceptanceView, CoverageView, DomainView, EvidenceView, ExcerptView, FindingView,
+    HighlightView, RunRef, RunSummaryView, ToolStatus, ToolView, VerdictsView,
 };
 
 use crate::analysis::assessment::domain_for_rule;
 use crate::doctor::{DoctorCheck, DoctorStatus};
 use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
+use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 
 /// A summary of a stored run, with the verdicts it was recorded with when it has any.
 pub(super) fn summary(run: &StoredRun, verdicts: Option<&StoredVerdicts>) -> RunSummaryView {
@@ -73,6 +74,43 @@ pub(super) fn verdicts(stored: &StoredVerdicts) -> VerdictsView {
     }
 }
 
+/// How long a cleaned snippet, label or help line may be.
+const EXCERPT_TEXT_CHARS: usize = 240;
+
+/// An excerpt as an interface may show it. The text comes from the audited application, so
+/// control and bidirectional characters are removed and credentials in the location are
+/// redacted, the same cleaning the terminal workbench applies.
+///
+/// Cleaning can change the snippet, which would move the highlighted span onto the wrong text.
+/// The span is kept only when the snippet came through unchanged.
+pub(super) fn excerpt(raw: &crate::domain::EvidenceExcerpt) -> ExcerptView {
+    let snippet = sanitize_line(&raw.snippet, EXCERPT_TEXT_CHARS);
+    let highlight = match (raw.highlight_start, raw.highlight_len) {
+        (Some(start), Some(len)) if snippet == raw.snippet => {
+            let fits = start
+                .checked_add(len)
+                .is_some_and(|end| end <= snippet.chars().count());
+            fits.then_some(HighlightView { start, len })
+        }
+        _ => None,
+    };
+    ExcerptView {
+        location: sanitize_url_for_display(&raw.location, 160),
+        line: raw.line,
+        column: raw.column,
+        snippet,
+        highlight,
+        label: raw
+            .label
+            .as_deref()
+            .map(|text| sanitize_line(text, EXCERPT_TEXT_CHARS)),
+        help: raw
+            .help
+            .as_deref()
+            .map(|text| sanitize_line(text, EXCERPT_TEXT_CHARS)),
+    }
+}
+
 /// A stored finding with the evidence references recorded with it.
 pub(super) fn finding(stored: StoredFinding) -> FindingView {
     FindingView {
@@ -95,6 +133,7 @@ pub(super) fn finding(stored: StoredFinding) -> FindingView {
                     _ => String::from("unknown"),
                 },
                 detail: reference.detail,
+                excerpt: reference.excerpt.as_ref().map(excerpt),
             })
             .collect(),
     }
@@ -129,5 +168,51 @@ pub(super) fn tool(check: &DoctorCheck) -> ToolView {
         detail: check.detail.clone(),
         hint: check.hint.clone(),
         enables: enables(check.id).to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::EvidenceExcerpt;
+
+    fn raw(snippet: &str, start: Option<usize>, len: Option<usize>) -> EvidenceExcerpt {
+        EvidenceExcerpt {
+            location: "https://user:pw@example.org/".to_owned(),
+            line: Some(4),
+            column: Some(9),
+            snippet: snippet.to_owned(),
+            highlight_start: start,
+            highlight_len: len,
+            label: Some("missing alt".to_owned()),
+            help: None,
+        }
+    }
+
+    #[test]
+    fn a_clean_excerpt_keeps_its_position_and_its_highlighted_span() {
+        let view = excerpt(&raw("<img src=a.png>", Some(1), Some(3)));
+        assert_eq!(view.snippet, "<img src=a.png>");
+        assert_eq!((view.line, view.column), (Some(4), Some(9)));
+        assert_eq!(view.highlight, Some(HighlightView { start: 1, len: 3 }));
+        assert_eq!(view.label.as_deref(), Some("missing alt"));
+        assert!(!view.location.contains("pw"), "{}", view.location);
+    }
+
+    #[test]
+    fn a_snippet_that_had_to_be_cleaned_loses_a_span_that_would_now_point_at_other_text() {
+        let view = excerpt(&raw("<a\u{202E}b>", Some(2), Some(1)));
+        assert_eq!(view.snippet, "<ab>", "the bidirectional override is gone");
+        assert_eq!(view.highlight, None);
+    }
+
+    #[test]
+    fn a_span_that_does_not_fit_the_snippet_is_dropped() {
+        assert_eq!(excerpt(&raw("<br>", Some(2), Some(9))).highlight, None);
+        assert_eq!(
+            excerpt(&raw("<br>", Some(usize::MAX), Some(2))).highlight,
+            None
+        );
+        assert_eq!(excerpt(&raw("<br>", Some(1), None)).highlight, None);
     }
 }

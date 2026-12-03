@@ -13,6 +13,7 @@ use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef};
 
+use crate::code::CodeWindow;
 use crate::components::{Panel, Select, SelectList, TextInput};
 use crate::icons::{Icon, IconName};
 use crate::overview::severity_label;
@@ -399,6 +400,9 @@ fn Detail(
                         li { key: "{index}",
                             code { "{item.source}" }
                             ": {item.detail}"
+                            if let Some(excerpt) = item.excerpt.as_ref() {
+                                CodeWindow { excerpt: excerpt.clone(), source: item.source.clone() }
+                            }
                         }
                     }
                 }
@@ -648,6 +652,37 @@ mod tests {
         assert!(html.contains("Severity, most severe first."), "{html}");
         assert!(html.contains("Same rule elsewhere"), "{html}");
         assert!(html.contains("for=\"filter-rule\""), "{html}");
+    }
+
+    #[test]
+    fn evidence_with_an_excerpt_is_shown_in_a_code_window_and_evidence_without_one_is_not() {
+        use nzw_contracts::workbench::{EvidenceView, ExcerptView};
+        let mut all = sample();
+        // The first finding in the list is the one shown in the detail pane.
+        all[2].evidence = vec![
+            EvidenceView {
+                source: "http_headers".to_owned(),
+                detail: "header=strict-transport-security".to_owned(),
+                excerpt: Some(ExcerptView {
+                    location: "https://x.test/b".to_owned(),
+                    line: None,
+                    column: None,
+                    snippet: "server: nginx".to_owned(),
+                    highlight: None,
+                    label: None,
+                    help: None,
+                }),
+            },
+            EvidenceView {
+                source: "http_status".to_owned(),
+                detail: "status=200".to_owned(),
+                excerpt: None,
+            },
+        ];
+        let html = render_with(loaded(all));
+        assert_eq!(html.matches("class=\"nzw-code\"").count(), 1, "{html}");
+        assert!(html.contains("data-language=\"header\""), "{html}");
+        assert!(html.contains("status=200"), "{html}");
     }
 
     #[test]

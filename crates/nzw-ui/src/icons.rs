@@ -54,11 +54,13 @@ pub enum IconName {
     Wrench,
     /// Lucide `refresh-cw`.
     RefreshCw,
+    /// Lucide `file-search`.
+    FileSearch,
 }
 
 impl IconName {
     /// Every icon, so a test can check each one.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::LayoutDashboard,
         Self::ShieldCheck,
         Self::Play,
@@ -81,6 +83,7 @@ impl IconName {
         Self::Info,
         Self::Wrench,
         Self::RefreshCw,
+        Self::FileSearch,
     ];
 
     /// The SVG shapes of the icon, on a 24 by 24 grid.
@@ -144,6 +147,9 @@ impl IconName {
             }
             Self::RefreshCw => {
                 r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/> <path d="M21 3v5h-5"/> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/> <path d="M8 16H3v5"/>"#
+            }
+            Self::FileSearch => {
+                r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/> <path d="M14 2v5a1 1 0 0 0 1 1h5"/> <circle cx="11.5" cy="14.5" r="2.5"/> <path d="M13.3 16.3 15 18"/>"#
             }
         }
     }
