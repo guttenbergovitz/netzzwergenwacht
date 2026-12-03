@@ -89,11 +89,11 @@ fn detail(overview: &OverviewView) -> Element {
     let counts = verdict_counts(&verdicts.domains);
     rsx! {
         Panel { title: "Quality domains".to_owned(),
-            p {
-                "Overall: "
+            p { class: "nzw-with-icon",
+                "Overall:"
                 VerdictBadge { verdict: verdicts.overall }
-                " The overall verdict comes from the engine and never hides a failure. There is no score."
             }
+            p { "The overall verdict comes from the engine and never hides a failure. There is no score." }
             ul { class: "nzw-tally",
                 for (verdict , count) in counts {
                     li { key: "{verdict_label(verdict)}",
