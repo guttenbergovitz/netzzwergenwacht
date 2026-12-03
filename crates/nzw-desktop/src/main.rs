@@ -14,9 +14,7 @@ use dioxus::prelude::*;
 use netzzwergenwacht::application::{LocalWorkbench, ServiceError, WorkbenchConfig};
 use netzzwergenwacht::config::PolicyConfig;
 use netzzwergenwacht::domain::ExecutionBudget;
-use nzw_contracts::workbench::{
-    FindingQuery, OverviewView, RunEvent, RunRef, RunRequest, ToolView,
-};
+use nzw_contracts::workbench::{OverviewView, RunEvent, RunRef, RunRequest, ToolView};
 use nzw_ui::findings::EXPLORER_LIMIT;
 use nzw_ui::{AuditProgress, FindingsData, FindingsState, OverviewState, Shell, ToolsState};
 
@@ -64,16 +62,7 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
     let Some(latest) = workbench.runs(1).await?.into_iter().next() else {
         return Ok(None);
     };
-    let findings = workbench
-        .findings(
-            &latest.run,
-            &FindingQuery {
-                page_url: None,
-                severity: None,
-                limit: EXPLORER_LIMIT,
-            },
-        )
-        .await?;
+    let read = workbench.all_findings(&latest.run, EXPLORER_LIMIT).await?;
     let detail = workbench.run(&latest.run).await?;
     let waived_findings = detail
         .as_ref()
@@ -83,8 +72,8 @@ async fn read_findings(workbench: &LocalWorkbench) -> Result<Option<FindingsData
     Ok(Some(FindingsData {
         run_summary: detail.map(|detail| detail.summary),
         run: latest.run,
-        truncated: findings.len() >= EXPLORER_LIMIT,
-        findings,
+        truncated: read.truncated,
+        findings: read.findings,
         waived_findings,
     }))
 }

@@ -40,6 +40,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- The Findings and Evidence screens read at most 256 findings of a run, because one store read is bounded, yet they compared the count with a bound of 2,000 and so never said a larger run was cut. `EvidenceStore::findings_up_to` reads successive windows (`findings_page` takes an offset) up to a limit and reports whether the run holds more, and `LocalWorkbench::all_findings` returns that, so the screens now list up to 2,000 findings and state when a run has more.
 - `pin-project-lite` is updated from the yanked 0.2.18 to 0.2.19, which `cargo deny` rejects.
 - The MCP `nzw_audit_url` tool assessed a report from its analyser results and treated a truncated HTTP response as complete, so `evidence_coverage` read `not_applicable` where the CLI and the library said `insufficient_evidence`. It now uses the same assessment as every other interface, and `nzw_scan_site` uses the assessment produced by the scan itself.
 

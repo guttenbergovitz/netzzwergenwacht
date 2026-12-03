@@ -80,7 +80,7 @@ const MAX_WRITE_CONNECTIONS: usize = 4;
 const MAX_WRITE_ATTEMPTS: u32 = 8;
 
 /// Maximum rows a single read operation may return.
-const MAX_READ_ROWS: usize = 256;
+pub const MAX_READ_ROWS: usize = 256;
 
 /// Failures produced by the evidence store.
 #[derive(Debug, thiserror::Error)]

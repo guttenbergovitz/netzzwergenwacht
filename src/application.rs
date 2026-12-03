@@ -67,6 +67,15 @@ pub enum ServiceError {
     Tools(String),
 }
 
+/// Findings read from a run, and whether the run holds more than were read.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FindingsRead {
+    /// The findings read.
+    pub findings: Vec<FindingView>,
+    /// Whether at least one more finding exists.
+    pub truncated: bool,
+}
+
 /// A run that was started, and the events it will emit.
 #[derive(Debug)]
 pub struct StartedRun {
@@ -284,6 +293,31 @@ impl LocalWorkbench {
             )
             .await?;
         Ok(found.into_iter().map(views::finding).collect())
+    }
+
+    /// Reads up to `limit` findings of a run, in the order page, then position, and says whether
+    /// the run holds more.
+    ///
+    /// One store read returns a bounded window, so the store reads successive windows. A run is
+    /// never shown as complete when it was cut: `truncated` is set when at least one more
+    /// finding exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn all_findings(
+        &self,
+        run: &RunRef,
+        limit: usize,
+    ) -> Result<FindingsRead, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(FindingsRead::default());
+        };
+        let (found, truncated) = store.findings_up_to(run.as_str(), limit).await?;
+        Ok(FindingsRead {
+            findings: found.into_iter().map(views::finding).collect(),
+            truncated,
+        })
     }
 
     /// Opens the store, or reports `None` when nothing was ever recorded, so reading never

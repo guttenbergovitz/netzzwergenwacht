@@ -344,6 +344,66 @@ impl EvidenceStore {
         severity: Option<Severity>,
         limit: usize,
     ) -> Result<Vec<StoredFinding>, StoreError> {
+        self.findings_page(run_id, page_url, severity, 0, limit)
+            .await
+    }
+
+    /// Reads up to `limit` findings of a run, however many reads that takes, and says whether the
+    /// run holds more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a query fails or a stored label is not recognised.
+    pub async fn findings_up_to(
+        &self,
+        run_id: &str,
+        limit: usize,
+    ) -> Result<(Vec<StoredFinding>, bool), StoreError> {
+        self.findings_up_to_in_windows(run_id, limit, super::MAX_READ_ROWS)
+            .await
+    }
+
+    pub(super) async fn findings_up_to_in_windows(
+        &self,
+        run_id: &str,
+        limit: usize,
+        window: usize,
+    ) -> Result<(Vec<StoredFinding>, bool), StoreError> {
+        // One more than asked for tells a run that fits from one that was cut.
+        let wanted = limit.saturating_add(1);
+        let mut found = Vec::new();
+        while found.len() < wanted {
+            let size = window.min(wanted - found.len());
+            let batch = self
+                .findings_page(run_id, None, None, found.len(), size)
+                .await?;
+            if batch.is_empty() {
+                break;
+            }
+            found.extend(batch);
+        }
+        let truncated = found.len() > limit;
+        found.truncate(limit);
+        Ok((found, truncated))
+    }
+
+    /// Lists one window of the retained findings of a run, in the order page, then position.
+    ///
+    /// A single read returns at most [`MAX_READ_ROWS`](super::MAX_READ_ROWS) rows, however large
+    /// the limit. A caller that needs more reads successive windows with a growing `offset`; the
+    /// order is stable, so the windows neither overlap nor skip a finding.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when a query fails or a stored label is not recognised.
+    pub async fn findings_page(
+        &self,
+        run_id: &str,
+        page_url: Option<&str>,
+        severity: Option<Severity>,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<StoredFinding>, StoreError> {
         let connection = self.database.connect()?;
         let severity_label_value = severity.map(severity_label);
         let mut rows = connection
@@ -355,8 +415,14 @@ impl EvidenceStore {
                    AND (?2 IS NULL OR page_url = ?2)
                    AND (?3 IS NULL OR severity = ?3)
                  ORDER BY page_url ASC, finding_index ASC
-                 LIMIT ?4",
-                (run_id, page_url, severity_label_value, bounded_limit(limit)),
+                 LIMIT ?4 OFFSET ?5",
+                (
+                    run_id,
+                    page_url,
+                    severity_label_value,
+                    bounded_limit(limit),
+                    count(offset),
+                ),
             )
             .await?;
 
