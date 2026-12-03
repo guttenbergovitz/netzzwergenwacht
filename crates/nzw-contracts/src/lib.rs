@@ -6,6 +6,7 @@
 //! the browser. A type moves here only when an interface that cannot link the engine needs it;
 //! the engine re-exports it under its original path.
 
+pub mod export;
 pub mod filter;
 pub mod finding;
 pub mod run_lifecycle;

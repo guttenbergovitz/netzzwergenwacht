@@ -34,7 +34,7 @@ pub const ORDER_POLICY: [&str; 6] = [
 
 /// The most findings the explorer asks the service for. A run with more is shown cut, and the
 /// screen says so.
-pub const EXPLORER_LIMIT: usize = 2_000;
+pub const EXPLORER_LIMIT: usize = nzw_contracts::export::EXPORT_FINDINGS;
 
 /// What the explorer has to show right now.
 #[derive(Debug, Clone, PartialEq, Eq)]
