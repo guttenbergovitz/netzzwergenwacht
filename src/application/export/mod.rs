@@ -3,9 +3,61 @@
 //! Every file is built from the same views the screens show and computes nothing of its own
 //! (ADR 0045). The service returns bytes and a suggested name; writing them is up to the host.
 
-#![allow(dead_code)] // Wired to `LocalWorkbench::export` in the next commits.
-
 mod csv;
 mod header;
 mod html;
 mod json;
+
+use nzw_contracts::export::{ExportFile, ExportFormat, ExportRequest, ExportScope};
+use nzw_contracts::workbench::{FindingView, RunDetailView};
+
+use self::header::{ExportFacts, file_name};
+use super::{FindingsRead, ServiceError};
+
+/// Builds the file for `request` from a run and the findings read from it.
+///
+/// A filter that restricts nothing is a whole-run export, and is named so.
+pub(super) fn build(
+    request: &ExportRequest,
+    detail: &RunDetailView,
+    read: &FindingsRead,
+) -> Result<ExportFile, ServiceError> {
+    let (selected, filters): (Vec<&FindingView>, String) = match &request.scope {
+        ExportScope::WholeRun => (read.findings.iter().collect(), String::new()),
+        ExportScope::Filtered(filter) => (
+            read.findings.iter().filter(|f| filter.admits(f)).collect(),
+            filter.describe(),
+        ),
+    };
+    let facts = ExportFacts::new(
+        &detail.summary,
+        selected.len(),
+        read.findings.len(),
+        filters,
+        read.truncated,
+        read.waivers_recorded,
+    );
+    let (mime, bytes) = match request.format {
+        ExportFormat::Csv => (
+            "text/csv; charset=utf-8",
+            csv::render(&facts, &selected).into_bytes(),
+        ),
+        ExportFormat::Json => (
+            "application/json",
+            json::render(&facts, detail, &selected)
+                .map_err(|error| ServiceError::Export(error.to_string()))?,
+        ),
+        ExportFormat::Html => (
+            "text/html; charset=utf-8",
+            html::render(&facts, detail, &selected).into_bytes(),
+        ),
+    };
+    Ok(ExportFile {
+        file_name: file_name(request.run.as_str(), facts.is_filtered(), request.format),
+        mime,
+        bytes,
+        findings: facts.shown,
+        of: facts.total,
+        truncated: facts.truncated,
+    })
+}

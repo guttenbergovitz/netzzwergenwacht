@@ -650,3 +650,162 @@ async fn the_subresources_a_scan_found_are_read_back_with_what_was_observed() {
         "a limit of zero leaves the resource out and says so"
     );
 }
+
+fn export_request(
+    run: &RunRef,
+    format: nzw_contracts::export::ExportFormat,
+    scope: nzw_contracts::export::ExportScope,
+) -> nzw_contracts::export::ExportRequest {
+    nzw_contracts::export::ExportRequest {
+        run: run.clone(),
+        format,
+        scope,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_whole_run_exports_every_finding_in_each_format() {
+    use nzw_contracts::export::{ExportFormat, ExportScope};
+
+    let address = spawn_site().await;
+    let workbench = service("export-whole");
+    let run = record(&workbench, scan(address)).await;
+    let read = workbench.all_findings(&run, 2_000).await.expect("read");
+    assert!(!read.findings.is_empty(), "the site has findings");
+
+    for format in ExportFormat::ALL {
+        let file = workbench
+            .export(&export_request(&run, format, ExportScope::WholeRun))
+            .await
+            .expect("export")
+            .expect("the run exists");
+        assert_eq!(
+            (file.findings, file.of, file.truncated),
+            (read.findings.len(), read.findings.len(), false),
+            "{format:?}"
+        );
+        assert!(
+            file.file_name.ends_with(format.extension()),
+            "{}",
+            file.file_name
+        );
+        assert!(!file.file_name.contains('/'), "{}", file.file_name);
+        assert!(file.bytes.len() > 2, "{format:?} holds content");
+    }
+
+    let csv = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::Csv,
+            ExportScope::WholeRun,
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    let text = String::from_utf8(csv.bytes).expect("UTF-8");
+    assert_eq!(
+        text.matches("\r\n").count(),
+        read.findings.len() + 1,
+        "a header and one row per finding"
+    );
+
+    let json = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::Json,
+            ExportScope::WholeRun,
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    let value: serde_json::Value = serde_json::from_slice(&json.bytes).expect("valid JSON");
+    let findings: Vec<nzw_contracts::workbench::FindingView> =
+        serde_json::from_value(value["findings"].clone()).expect("findings");
+    assert_eq!(
+        findings, read.findings,
+        "the file holds what the service reads"
+    );
+
+    let html = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::Html,
+            ExportScope::WholeRun,
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    let page = String::from_utf8(html.bytes).expect("UTF-8");
+    assert!(!page.contains("<script"));
+    assert!(page.contains(&format!("All {} findings", read.findings.len())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_filtered_export_holds_exactly_what_the_screen_filter_admits() {
+    use nzw_contracts::export::{ExportFormat, ExportScope};
+    use nzw_contracts::filter::FindingFilter;
+
+    let address = spawn_site().await;
+    let workbench = service("export-filtered");
+    let run = record(&workbench, scan(address)).await;
+    let read = workbench.all_findings(&run, 2_000).await.expect("read");
+    let rule = read.findings[0].rule_id.clone();
+
+    let filter = FindingFilter {
+        rule: rule.clone(),
+        ..FindingFilter::default()
+    };
+    let expected = read.findings.iter().filter(|f| filter.admits(f)).count();
+    assert!(
+        expected > 0 && expected < read.findings.len(),
+        "the filter cuts"
+    );
+
+    let file = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::Csv,
+            ExportScope::Filtered(filter.clone()),
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    assert_eq!((file.findings, file.of), (expected, read.findings.len()));
+    assert!(file.file_name.contains("filtered"), "{}", file.file_name);
+    let text = String::from_utf8(file.bytes).expect("UTF-8");
+    assert!(
+        text.contains("Filters: rule contains") && text.contains(&rule),
+        "the file names its filter: {}",
+        text.lines().nth(1).unwrap_or_default()
+    );
+    assert_eq!(text.matches("\r\n").count(), expected + 1);
+
+    // A filter that restricts nothing is the whole run, and is named so.
+    let all = workbench
+        .export(&export_request(
+            &run,
+            ExportFormat::Csv,
+            ExportScope::Filtered(FindingFilter::default()),
+        ))
+        .await
+        .expect("export")
+        .expect("exists");
+    assert!(all.file_name.contains("-all."), "{}", all.file_name);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unknown_run_exports_nothing() {
+    use nzw_contracts::export::{ExportFormat, ExportScope};
+
+    let workbench = service("export-unknown");
+    let absent = RunRef("absent".to_owned());
+    let file = workbench
+        .export(&export_request(
+            &absent,
+            ExportFormat::Json,
+            ExportScope::WholeRun,
+        ))
+        .await
+        .expect("export");
+    assert_eq!(file, None);
+}

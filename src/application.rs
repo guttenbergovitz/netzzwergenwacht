@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportRequest};
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::workbench::{
@@ -67,6 +68,9 @@ pub enum ServiceError {
     /// Looking for the instruments did not finish.
     #[error("the instruments could not be checked: {0}")]
     Tools(String),
+    /// The export file could not be built.
+    #[error("the export could not be built: {0}")]
+    Export(String),
 }
 
 /// Findings read from a run, and whether the run holds more than were read.
@@ -289,6 +293,26 @@ impl LocalWorkbench {
             resources: found.into_iter().map(views::resource).collect(),
             truncated,
         })
+    }
+
+    /// Builds an export of a recorded run, or reports `None` when the run is not in the store.
+    ///
+    /// Nothing is written: the file is returned as bytes with a suggested name, and the host
+    /// decides where it goes. The file holds what the screens show, never a recomputation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read, and
+    /// [`ServiceError::Export`] when the file cannot be encoded.
+    pub async fn export(
+        &self,
+        request: &ExportRequest,
+    ) -> Result<Option<ExportFile>, ServiceError> {
+        let Some(detail) = self.run(&request.run).await? else {
+            return Ok(None);
+        };
+        let read = self.all_findings(&request.run, EXPORT_FINDINGS).await?;
+        export::build(request, &detail, &read).map(Some)
     }
 
     /// Compares `current` with the older `baseline`, or reports `None` when either run is not in
