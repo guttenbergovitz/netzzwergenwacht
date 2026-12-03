@@ -1549,3 +1549,44 @@ async fn findings_up_to_reads_every_window_and_says_when_it_cut_the_run() {
         "a run that just fits is not cut"
     );
 }
+
+#[tokio::test]
+async fn the_comparison_basis_holds_the_bounds_the_observed_pages_and_the_unavailable_checks() {
+    let store = EvidenceStore::open(&store_path("basis"))
+        .await
+        .expect("open");
+    let crawl = summary();
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-basis",
+            application: "https://example.org",
+            summary: &crawl,
+            recorded_at_unix_secs: 1_700_000_000,
+            verdicts: None,
+        })
+        .await
+        .expect("record");
+
+    let basis = store
+        .comparison_basis("run-basis")
+        .await
+        .expect("read")
+        .expect("the run exists");
+    assert_eq!(basis.max_pages, crawl.coverage.max_pages);
+    assert_eq!(basis.max_depth, crawl.coverage.max_depth);
+    assert!(basis.observed_pages.contains("https://example.org/"));
+    assert!(
+        !basis.observed_pages.contains("https://example.org/missing"),
+        "a page that was not investigated is not an observation"
+    );
+    assert_eq!(basis.findings.len(), 1);
+    assert_eq!(basis.unavailable.get(&DwarfId::Sicherheits), Some(&0));
+    assert!(!basis.cut);
+    assert!(
+        store
+            .comparison_basis("absent")
+            .await
+            .expect("read")
+            .is_none()
+    );
+}

@@ -9,6 +9,7 @@
 //! This is a concrete service. A remote implementation, when one exists, will need the same
 //! methods, and the trait that joins the two is added with it, not before.
 
+mod comparison;
 mod views;
 
 use std::collections::HashMap;
@@ -19,8 +20,8 @@ use std::time::Duration;
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::workbench::{
-    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RunDetailView, RunEvent, RunRef,
-    RunRequest, RunSummaryView, ScanRequest, ToolView,
+    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RunComparisonView, RunDetailView,
+    RunEvent, RunRef, RunRequest, RunSummaryView, ScanRequest, ToolView,
 };
 use tokio::sync::mpsc;
 
@@ -254,6 +255,33 @@ impl LocalWorkbench {
             serious_findings,
             serious_findings_truncated: truncated,
         }))
+    }
+
+    /// Compares `current` with the older `baseline`, or reports `None` when either run is not in
+    /// the store.
+    ///
+    /// Runs that audited different applications or seeds, crawled under different bounds or were
+    /// recorded in the wrong order are refused with every reason, and nothing is compared. A
+    /// finding the other run could not confirm is neither new nor resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn compare(
+        &self,
+        baseline: &RunRef,
+        current: &RunRef,
+    ) -> Result<Option<RunComparisonView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(None);
+        };
+        let Some(before) = store.comparison_basis(baseline.as_str()).await? else {
+            return Ok(None);
+        };
+        let Some(after) = store.comparison_basis(current.as_str()).await? else {
+            return Ok(None);
+        };
+        Ok(Some(comparison::compare(&before, &after)))
     }
 
     /// Which instruments the engine drives can be used on this machine, in presentation order.

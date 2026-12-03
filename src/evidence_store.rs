@@ -49,6 +49,7 @@ use self::labels::{
 };
 pub use self::records::CrawlRecord;
 pub use self::records::RunVerdicts;
+pub use self::records::StoredComparisonBasis;
 pub use self::records::StoredCoverage;
 pub use self::records::StoredDependent;
 pub use self::records::StoredDwarfTotal;
@@ -81,6 +82,12 @@ const MAX_WRITE_ATTEMPTS: u32 = 8;
 
 /// Maximum rows a single read operation may return.
 pub const MAX_READ_ROWS: usize = 256;
+
+/// Most findings of one run a comparison reads. A run with more is not compared.
+pub const MAX_COMPARED_FINDINGS: usize = 10_000;
+
+/// Most observed pages of one run a comparison reads. A run with more is not compared.
+pub const MAX_COMPARED_PAGES: usize = 20_000;
 
 /// Failures produced by the evidence store.
 #[derive(Debug, thiserror::Error)]

@@ -287,6 +287,111 @@ pub struct OverviewView {
 /// How many critical and how many high findings the overview lists.
 pub const OVERVIEW_FINDINGS: usize = 20;
 
+/// The crawl bounds a run was recorded under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrawlBounds {
+    /// Page budget.
+    pub max_pages: usize,
+    /// Link depth budget.
+    pub max_depth: usize,
+}
+
+/// Why two runs cannot be compared. Findings of runs that differ in these ways would differ
+/// because the audits differ, not because the product changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum NotComparable {
+    /// The same run was chosen twice.
+    SameRun,
+    /// The baseline was recorded after the run it is compared with.
+    BaselineNotOlder,
+    /// The runs audited different applications.
+    DifferentApplication {
+        /// The baseline's application.
+        baseline: String,
+        /// The current run's application.
+        current: String,
+    },
+    /// The runs started from different seed URLs.
+    DifferentSeed {
+        /// The baseline's seed.
+        baseline: String,
+        /// The current run's seed.
+        current: String,
+    },
+    /// The runs crawled under different bounds.
+    DifferentBounds {
+        /// The baseline's bounds.
+        baseline: CrawlBounds,
+        /// The current run's bounds.
+        current: CrawlBounds,
+    },
+    /// A run holds more findings or pages than a comparison reads, so it would be partial.
+    TooLarge,
+}
+
+/// A finding in a comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindingChangeView {
+    /// The page.
+    pub page_url: String,
+    /// The rule.
+    pub rule_id: String,
+    /// The headline, from the newer run when the finding is in both.
+    pub title: String,
+    /// Severity in the baseline, when the finding is in it.
+    pub before: Option<Severity>,
+    /// Severity in the current run, when the finding is in it.
+    pub after: Option<Severity>,
+}
+
+/// Why a finding could not be called new or resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckLimit {
+    /// The page was not fully observed in the run that would have to confirm it.
+    PageNotFullyObserved,
+    /// The specialist had more checks unavailable in the run that would have to confirm it.
+    ChecksUnavailable,
+}
+
+/// A finding that the other run could not confirm either way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnconfirmedView {
+    /// The finding.
+    pub finding: FindingChangeView,
+    /// Why it is unconfirmed.
+    pub limit: CheckLimit,
+}
+
+/// How the findings of two comparable runs relate.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ComparedRuns {
+    /// In the current run only, on a page and for checks the baseline covered.
+    pub new: Vec<FindingChangeView>,
+    /// In both runs. `before` and `after` show a change of severity.
+    pub persistent: Vec<FindingChangeView>,
+    /// In the baseline only, on a page and for checks the current run covered.
+    pub resolved: Vec<FindingChangeView>,
+    /// In the baseline only, and the current run could not confirm it is gone.
+    pub unverified: Vec<UnconfirmedView>,
+    /// In the current run only, and the baseline could not have found it.
+    pub not_previously_checked: Vec<UnconfirmedView>,
+}
+
+/// The comparison of two recorded runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum RunComparisonView {
+    /// The runs differ in a way that makes their findings incomparable. Nothing is compared.
+    NotComparable {
+        /// Every reason found, not only the first.
+        reasons: Vec<NotComparable>,
+    },
+    /// The runs were compared.
+    Compared(ComparedRuns),
+}
+
 /// Whether an instrument the engine drives can be used on this machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
