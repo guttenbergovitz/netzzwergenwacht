@@ -90,6 +90,7 @@ pub(super) mod fixtures {
 
     pub(in crate::application::export) fn finding(rule: &str, severity: Severity) -> FindingView {
         FindingView {
+            theme: nzw_contracts::theme::Theme::Other,
             page_url: "https://x.test/a".to_owned(),
             finding_index: 0,
             domain: QualityDomain::SurfaceSecurity,

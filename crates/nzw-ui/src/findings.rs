@@ -12,6 +12,7 @@ use dioxus::prelude::*;
 use nzw_contracts::export::ExportRequest;
 pub use nzw_contracts::filter::{FindingFilter, WaiverFilter};
 use nzw_contracts::finding::{Confidence, Severity};
+use nzw_contracts::theme::{THEME_ORDER_POLICY, Theme, theme_tallies};
 use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{FindingView, RunRef, RunSummaryView};
 
@@ -222,6 +223,65 @@ pub(crate) fn run_notice(data: &FindingsData, onlatest: EventHandler<()>) -> Ele
     }
 }
 
+/// The themes of the findings the other filters let through, with a button each that narrows the
+/// list to that theme. Nothing is hidden: the findings of a theme stay reachable, and a theme with
+/// none is not listed.
+fn themes_panel(
+    findings: &[&FindingView],
+    active: Option<Theme>,
+    ontheme: EventHandler<Option<Theme>>,
+) -> Element {
+    let tallies = theme_tallies(findings.iter().copied());
+    if tallies.is_empty() {
+        return rsx! {};
+    }
+    rsx! {
+        Panel { title: "Themes".to_owned(),
+            p { "Findings with one cause are grouped. Select a theme to list its findings." }
+            if active.is_some() {
+                Button {
+                    label: "All themes".to_owned(),
+                    icon: IconName::Layers,
+                    onclick: move |()| ontheme.call(None),
+                }
+            }
+            table { class: "nzw-table",
+                thead {
+                    tr {
+                        th { scope: "col", "Theme" }
+                        th { scope: "col", "Findings" }
+                        th { scope: "col", "Pages" }
+                        th { scope: "col", "Worst" }
+                    }
+                }
+                tbody {
+                    for tally in tallies {
+                        tr { key: "{tally.theme.label()}",
+                            td {
+                                button {
+                                    class: "nzw-link",
+                                    r#type: "button",
+                                    "aria-pressed": "{active == Some(tally.theme)}",
+                                    onclick: move |_| ontheme.call(Some(tally.theme)),
+                                    "{tally.theme.label()}"
+                                }
+                            }
+                            td { "{tally.findings}" }
+                            td { "{tally.pages}" }
+                            td { "{severity_label(tally.worst)}" }
+                        }
+                    }
+                }
+            }
+            ol { class: "nzw-hint",
+                for line in THEME_ORDER_POLICY {
+                    li { key: "{line}", "{line}" }
+                }
+            }
+        }
+    }
+}
+
 /// What the screen says about waivers: how many findings they suppressed, and whether the run
 /// says which.
 fn waiver_notice(data: &FindingsData) -> Element {
@@ -284,6 +344,7 @@ fn Explorer(
     let mut rule = use_signal(String::new);
     let mut url = use_signal(String::new);
     let mut waiver = use_signal(|| 0_usize);
+    let mut theme = use_signal(|| None::<Theme>);
     let mut chosen = use_signal(|| None::<String>);
 
     let filter = FindingFilter {
@@ -293,11 +354,17 @@ fn Explorer(
         domain: domain()
             .checked_sub(1)
             .and_then(|i| QualityDomain::ALL.get(i).copied()),
+        theme: theme(),
         rule: rule(),
         url: url(),
         waiver: WaiverFilter::ALL.get(waiver()).copied().unwrap_or_default(),
     };
     let visible = ordered(&data.findings, &filter);
+    let scope = FindingFilter {
+        theme: None,
+        ..filter.clone()
+    };
+    let in_scope: Vec<&FindingView> = data.findings.iter().filter(|f| scope.admits(f)).collect();
     let pages = pages_per_rule(&data.findings);
     let items: Vec<String> = visible
         .iter()
@@ -366,6 +433,7 @@ fn Explorer(
                 }
             }
         }
+        {themes_panel(&in_scope, theme(), EventHandler::new(move |picked| theme.set(picked)))}
         ExportControl {
             run: data.run.clone(),
             filter: filter.clone(),
@@ -407,6 +475,7 @@ fn Explorer(
                         rule.set(String::new());
                         url.set(String::new());
                         waiver.set(0);
+                        theme.set(None);
                         chosen.set(Some(id));
                     },
                 }
@@ -542,6 +611,7 @@ mod tests {
         domain: QualityDomain,
     ) -> FindingView {
         FindingView {
+            theme: nzw_contracts::theme::Theme::Other,
             page_url: page.to_owned(),
             finding_index: index,
             domain,
@@ -875,6 +945,35 @@ mod tests {
             missing.contains("Show the latest run"),
             "a vanished run can be left: {missing}"
         );
+    }
+
+    fn themed() -> Vec<FindingView> {
+        let mut all = sample();
+        all[0].theme = Theme::TextAlternativesAndMedia;
+        all[1].theme = Theme::SecurityHeaders;
+        all[2].theme = Theme::SecurityHeaders;
+        all[3].theme = Theme::SecurityHeaders;
+        all
+    }
+
+    #[test]
+    fn themes_are_listed_with_their_counts_pages_and_worst_severity_and_the_order_is_printed() {
+        let html = render_with(loaded(themed()));
+        assert!(html.contains("<h2>Themes</h2>"), "{html}");
+        let headers = html.find("Security headers").expect("the theme");
+        let alternatives = html.find("Text alternatives and media").expect("the theme");
+        assert!(headers < alternatives, "worst severity first: {html}");
+        assert!(html.contains("Worst severity first."), "{html}");
+        assert!(
+            !html.contains("All themes"),
+            "no theme is chosen yet: {html}"
+        );
+        assert!(html.contains("aria-pressed=\"false\""), "{html}");
+    }
+
+    #[test]
+    fn a_run_without_findings_lists_no_themes() {
+        assert!(!render_with(loaded(Vec::new())).contains("<h2>Themes</h2>"));
     }
 
     #[test]

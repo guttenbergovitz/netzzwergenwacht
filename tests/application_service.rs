@@ -809,3 +809,23 @@ async fn an_unknown_run_exports_nothing() {
         .expect("export");
     assert_eq!(file, None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_findings_of_a_scan_are_placed_in_themes_whose_counts_add_up() {
+    use nzw_contracts::theme::{Theme, theme_tallies};
+
+    let address = spawn_site().await;
+    let workbench = service("themes");
+    let run = record(&workbench, scan(address)).await;
+    let read = workbench.all_findings(&run, 2_000).await.expect("read");
+    assert!(read.findings.len() > 1, "the site has findings");
+    assert!(
+        read.findings.iter().all(|f| f.theme != Theme::Other),
+        "a rule the engine emits has a theme"
+    );
+    let tallies = theme_tallies(&read.findings);
+    assert_eq!(
+        tallies.iter().map(|t| t.findings).sum::<usize>(),
+        read.findings.len()
+    );
+}

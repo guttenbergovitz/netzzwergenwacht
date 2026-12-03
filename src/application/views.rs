@@ -12,6 +12,7 @@ use nzw_contracts::workbench::{
 use std::collections::HashMap;
 
 use crate::analysis::assessment::domain_for_rule;
+use crate::analysis::themes::theme_for_rule;
 use crate::config::PolicyEvaluation;
 use crate::discovery::{ResourceKind, ResourceObservation, ResourceStatus};
 use crate::doctor::{DoctorCheck, DoctorStatus};
@@ -209,6 +210,7 @@ pub(super) fn finding(stored: StoredFinding, waivers: &Waivers) -> FindingView {
     FindingView {
         waiver: waivers.covering(&stored),
         domain: domain_for_rule(stored.dwarf_id, &stored.rule_id),
+        theme: theme_for_rule(&stored.rule_id),
         finding_index: stored.finding_index,
         page_url: stored.page_url,
         rule_id: stored.rule_id,

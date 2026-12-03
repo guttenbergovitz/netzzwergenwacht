@@ -593,6 +593,7 @@ mod tests {
         evidence: Vec<EvidenceView>,
     ) -> FindingView {
         FindingView {
+            theme: nzw_contracts::theme::Theme::Other,
             page_url: page.to_owned(),
             finding_index: index,
             domain,

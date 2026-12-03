@@ -55,6 +55,12 @@ Workbench does not install or bundle them. An audit that needs a missing instrum
 part as not evaluated and never as passed. The same list is in the terminal workbench (System view)
 and in `nzw doctor`.
 
+**Themes.** Findings with one cause are grouped under a theme, for example *Security headers* for
+a missing policy and several missing headers. The Themes panel lists each theme with its findings,
+pages and worst severity, the worst first, and selecting one narrows the list below to it; *All
+themes* undoes it. Themes count the findings the other filters let through. A rule the engine has
+not placed in a theme appears under *Other*, and every finding stays reachable from its theme.
+
 **Export.** Below the filters, *Export* writes the findings to a file. Choose a format and what
 it holds: the whole run, or exactly the findings the filters show. The system's save dialog asks
 where to put it, and closing the dialog writes nothing.
