@@ -437,6 +437,7 @@ not committed.
 | [CONFIG.md](CONFIG.md) | Configuration discovery, schema, routing, credentials and troubleshooting |
 | `docs/user-guide/zwergenleitstand.md` | Terminal workbench views, launcher and keymap |
 | `docs/user-guide/workbench.md` | Desktop Workbench screens, verdicts and limits |
+| `docs/product/workbench-m1-acceptance.md` | Milestone 1 demonstration script, acceptance record and known limitations |
 | `docs/conventions.md` | Branching, releases, commits and the workspace layout |
 | `docs/architecture/workbench-presentation-contracts.md` | How the Workbench's views map to the engine's types, and the verdict vocabularies |
 | `docs/architecture/collection-engine.md` | Collector design, bounds and evidence semantics |
