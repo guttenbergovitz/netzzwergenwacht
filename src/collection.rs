@@ -43,7 +43,7 @@ pub use self::sniff::sniff_image_dimensions;
 use self::sniff::{fold_fnv1a, header_text};
 pub use self::tls::ConditionalCheckOutcome;
 pub use self::tls::hydrate_browser_tls_and_caa;
-pub use self::tls::parse_server_hello;
+pub use self::tls::{ServerHelloObservation, parse_server_hello, parse_server_hello_observation};
 use self::tls::{
     build_client_hello, captured_now_i64, enrich_tls_evidence, extract_tls_evidence,
     lookup_dns_caa_records,
@@ -1326,12 +1326,12 @@ fn strip_ipv6_brackets(host: &str) -> &str {
 }
 
 /// Performs a bounded pure-Rust TLS `ClientHello`/`ServerHello` probe against
-/// an already-pinned [`SocketAddr`] to extract `(protocol_version, cipher_suite)`.
+/// an already-pinned [`SocketAddr`] to read what the server selected from its first record.
 async fn probe_tls_handshake(
     addr: SocketAddr,
     sni_host: &str,
     timeout: std::time::Duration,
-) -> Option<(String, String)> {
+) -> Option<ServerHelloObservation> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let hello = build_client_hello(sni_host);
     let mut stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
@@ -1359,7 +1359,7 @@ async fn probe_tls_handshake(
             }
         }
     }
-    parse_server_hello(&buf)
+    parse_server_hello_observation(&buf)
 }
 
 const fn is_redirect_status(status: StatusCode) -> bool {
@@ -1418,3 +1418,6 @@ mod caa_tests;
 
 #[cfg(test)]
 mod stale_retry_tests;
+
+#[cfg(test)]
+mod tls_probe_tests;
