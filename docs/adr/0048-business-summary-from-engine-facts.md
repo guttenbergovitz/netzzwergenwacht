@@ -6,7 +6,7 @@ Proposed
 
 ## Context
 
-The Overview gives a readiness verdict, domain verdicts and tables. A manager who does not read severities needs a short statement of where the product stands and what to do first. A model could write it, but ADR 0041 and the deterministic core forbid a result that depends on one, and a model's wording cannot be tested against the facts.
+The Overview gives a readiness verdict, domain verdicts and tables. A manager who does not read severities needs a short statement of where the product stands and what to do first. A model could write it, but ADR 0041 has the interfaces compute nothing the engine did not, and a model's wording cannot be tested against the facts.
 
 ## Decision
 
