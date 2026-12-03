@@ -167,7 +167,17 @@ fn summary() -> CrawlSummary {
                     EvidenceRef::new(
                         EvidenceSource::HttpHeaders,
                         "header=strict-transport-security",
-                    ),
+                    )
+                    .with_excerpt(crate::domain::EvidenceExcerpt {
+                        location: "https://example.org/".to_owned(),
+                        line: Some(3),
+                        column: Some(1),
+                        snippet: "server: nginx".to_owned(),
+                        highlight_start: Some(0),
+                        highlight_len: Some(6),
+                        label: Some("no strict-transport-security header".to_owned()),
+                        help: Some("add the header".to_owned()),
+                    }),
                     EvidenceRef::new(EvidenceSource::HttpStatus, "status=200"),
                 ],
                 fingerprint: crate::domain::FindingFingerprint::default(),
@@ -664,6 +674,18 @@ async fn findings_and_their_evidence_survive_the_round_trip() {
         "header=strict-transport-security"
     );
     assert_eq!(finding.evidence_refs[1].source, EvidenceSource::HttpStatus);
+    let excerpt = finding.evidence_refs[0]
+        .excerpt
+        .as_ref()
+        .expect("the excerpt is stored with its reference");
+    assert_eq!(excerpt.snippet, "server: nginx");
+    assert_eq!(excerpt.line, Some(3));
+    assert_eq!(excerpt.highlight_len, Some(6));
+    assert_eq!(excerpt.help.as_deref(), Some("add the header"));
+    assert_eq!(
+        finding.evidence_refs[1].excerpt, None,
+        "a reference without an excerpt reads as having none"
+    );
 }
 
 #[tokio::test]

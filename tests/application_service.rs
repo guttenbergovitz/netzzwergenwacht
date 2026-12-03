@@ -131,6 +131,29 @@ fn lifecycle_states(events: &[RunEvent]) -> Vec<RunLifecycleState> {
         .collect()
 }
 
+/// A page and an index identify one finding, and a stored finding keeps the source excerpt it was
+/// raised from.
+fn assert_identifiable_with_excerpts(findings: &[nzw_contracts::workbench::FindingView]) {
+    let mut identities: Vec<_> = findings
+        .iter()
+        .map(|f| (f.page_url.as_str(), f.finding_index))
+        .collect();
+    identities.sort_unstable();
+    identities.dedup();
+    assert_eq!(
+        identities.len(),
+        findings.len(),
+        "a page and an index identify one finding"
+    );
+    assert!(
+        findings
+            .iter()
+            .flat_map(|f| &f.evidence)
+            .any(|e| e.excerpt.as_ref().is_some_and(|x| !x.snippet.is_empty())),
+        "a stored finding keeps the source excerpt it was raised from"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_scan_is_followed_recorded_and_read_back() {
     let address = spawn_site().await;
@@ -209,17 +232,7 @@ async fn a_scan_is_followed_recorded_and_read_back() {
             .all(|f| !f.rule_id.is_empty() && !f.dwarf.is_empty()),
         "every finding names its rule and its specialist"
     );
-    let mut identities: Vec<_> = findings
-        .iter()
-        .map(|f| (f.page_url.as_str(), f.finding_index))
-        .collect();
-    identities.sort_unstable();
-    identities.dedup();
-    assert_eq!(
-        identities.len(),
-        findings.len(),
-        "a page and an index identify one finding"
-    );
+    assert_identifiable_with_excerpts(&findings);
     let narrowed = workbench
         .findings(
             &run,

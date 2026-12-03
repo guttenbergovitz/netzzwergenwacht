@@ -202,6 +202,37 @@ pub struct RunDetailView {
     pub verdicts: Option<VerdictsView>,
 }
 
+/// The part of an excerpt that shows the evidence, in characters from the start of the snippet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HighlightView {
+    /// Characters before the highlighted span.
+    pub start: usize,
+    /// Characters in the highlighted span.
+    pub len: usize,
+}
+
+/// A bounded excerpt of the captured source that a finding was raised from: one line of an HTML
+/// document, a header, a stylesheet rule. The text comes from the audited application and has
+/// been cleaned for display; it is never the whole document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExcerptView {
+    /// Where the excerpt was taken from, such as the audited URL or a header.
+    pub location: String,
+    /// 1-based line in the captured source, when known.
+    pub line: Option<usize>,
+    /// 1-based column in the captured source, when known.
+    pub column: Option<usize>,
+    /// The excerpt, on one line.
+    pub snippet: String,
+    /// The span of the snippet that shows the evidence. Absent when the engine recorded none, or
+    /// when cleaning the snippet changed it so the span no longer fits.
+    pub highlight: Option<HighlightView>,
+    /// What the highlighted span shows.
+    pub label: Option<String>,
+    /// Guidance for this excerpt.
+    pub help: Option<String>,
+}
+
 /// One piece of evidence behind a finding.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceView {
@@ -209,6 +240,8 @@ pub struct EvidenceView {
     pub source: String,
     /// What was observed.
     pub detail: String,
+    /// The excerpt of the source, when the engine recorded one.
+    pub excerpt: Option<ExcerptView>,
 }
 
 /// One finding of a run.
@@ -235,8 +268,8 @@ pub struct FindingView {
     pub summary: String,
     /// Guidance, when the rule has any.
     pub remediation: Option<String>,
-    /// The evidence references recorded with it. A stored finding keeps a source and a detail
-    /// for each, not the original excerpt.
+    /// The evidence references recorded with it, each with its source excerpt when one was
+    /// recorded.
     pub evidence: Vec<EvidenceView>,
 }
 

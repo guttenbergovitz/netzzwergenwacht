@@ -401,7 +401,7 @@ impl EvidenceStore {
     ) -> Result<Vec<EvidenceRef>, StoreError> {
         let mut rows = connection
             .query(
-                "SELECT source, detail FROM finding_evidence
+                "SELECT source, detail, excerpt_json FROM finding_evidence
                  WHERE run_id = ?1 AND page_url = ?2 AND finding_index = ?3
                  ORDER BY evidence_index ASC",
                 (run_id, page_url, count(finding_index)),
@@ -413,7 +413,14 @@ impl EvidenceStore {
             // A label this build cannot interpret is skipped rather than mapped onto a
             // plausible source, which would attach the evidence to the wrong observation.
             if let Some(source) = evidence_source_from_label(&label) {
-                refs.push(EvidenceRef::new(source, row.get::<String>(1)?));
+                let mut reference = EvidenceRef::new(source, row.get::<String>(1)?);
+                reference.excerpt = row
+                    .get::<String>(2)
+                    .ok()
+                    .map(|json| serde_json::from_str(&json))
+                    .transpose()
+                    .map_err(|error| StoreError::Excerpt(error.to_string()))?;
+                refs.push(reference);
             }
         }
         Ok(refs)

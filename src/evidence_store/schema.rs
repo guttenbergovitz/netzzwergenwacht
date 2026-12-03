@@ -90,6 +90,13 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
             .map_err(StoreError::from)?;
         version = 9;
     }
+    if version < 10 {
+        connection
+            .execute_batch(MIGRATION_V10)
+            .await
+            .map_err(StoreError::from)?;
+        version = 10;
+    }
     connection
         .execute(format!("PRAGMA user_version = {version}"), ())
         .await
@@ -306,4 +313,11 @@ CREATE TABLE IF NOT EXISTS run_verdicts (
     assessment_json TEXT NOT NULL,
     acceptance_json TEXT
 );
+";
+
+/// Keeps the source excerpt an evidence reference was raised from, so an interface can show the
+/// code behind a finding. Nullable: a reference recorded before this migration, or one that had
+/// no excerpt, reads as having none.
+pub(super) const MIGRATION_V10: &str = "
+ALTER TABLE finding_evidence ADD COLUMN excerpt_json TEXT;
 ";
