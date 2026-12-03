@@ -8,6 +8,7 @@
 
 use dioxus::prelude::*;
 use nzw_contracts::filter::FindingFilter;
+use nzw_contracts::summary::SummaryView;
 use nzw_contracts::trend::TrendView;
 use nzw_contracts::verdict::QualityDomain;
 use nzw_contracts::workbench::{DomainView, RunRef, VerdictsView};
@@ -35,6 +36,18 @@ pub enum TrendState {
     Loaded(Box<TrendView>),
 }
 
+/// What the summary at the top of the dashboard shows.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum SummaryState {
+    /// The summary is being written.
+    #[default]
+    Loading,
+    /// It could not be written. Nothing is claimed about the run.
+    Unavailable(String),
+    /// The lines of the summary, each with the fact it states.
+    Loaded(Box<SummaryView>),
+}
+
 /// The dashboard. `onopen` receives the filter of the tile or bar that was chosen, and the host
 /// shows the Findings screen narrowed by it.
 #[component]
@@ -43,10 +56,11 @@ pub fn Dashboard(
     onlatest: EventHandler<()>,
     onopen: EventHandler<FindingFilter>,
     #[props(default)] trend: TrendState,
+    #[props(default)] summary: SummaryState,
     #[props(default)] onchoose: EventHandler<RunRef>,
 ) -> Element {
     match state {
-        FindingsState::Loaded(data) => loaded(&data, &trend, onlatest, onopen, onchoose),
+        FindingsState::Loaded(data) => loaded(&data, &summary, &trend, onlatest, onopen, onchoose),
         FindingsState::Loading => rsx! {
             Panel { title: "Dashboard".to_owned(), p { "Reading the evidence store…" } }
         },
@@ -68,6 +82,7 @@ pub fn Dashboard(
 
 fn loaded(
     data: &FindingsData,
+    summary: &SummaryState,
     trend: &TrendState,
     onlatest: EventHandler<()>,
     onopen: EventHandler<FindingFilter>,
@@ -76,6 +91,7 @@ fn loaded(
     let (themes, hidden) = theme_rows(&data.findings, DASHBOARD_THEMES);
     rsx! {
         {header(data, onlatest)}
+        {summary_panel(summary)}
         Panel { title: "Where it hurts".to_owned(),
             {domain_map(data.verdicts.as_ref(), onopen)}
             BarChart {
@@ -126,6 +142,56 @@ fn skipped_sentence(skipped: &nzw_contracts::trend::SkippedRuns) -> Option<Strin
         skipped.total(),
         reasons.join(", ")
     ))
+}
+
+/// The summary: the sentences as one paragraph, and under it the fact each sentence states.
+fn summary_panel(summary: &SummaryState) -> Element {
+    let view = match summary {
+        SummaryState::Loading => {
+            return rsx! {
+                Panel { title: "Summary".to_owned(), p { "Writing the summary…" } }
+            };
+        }
+        SummaryState::Unavailable(reason) => {
+            return rsx! {
+                Panel { title: "Summary".to_owned(),
+                    p { class: "nzw-notice",
+                        "The summary could not be written, so nothing is said about the run: {reason}"
+                    }
+                }
+            };
+        }
+        SummaryState::Loaded(view) => view,
+    };
+    if view.lines.is_empty() {
+        return rsx! {
+            Panel { title: "Summary".to_owned(),
+                p { "The run recorded nothing the summary can state." }
+            }
+        };
+    }
+    let paragraph = view
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    rsx! {
+        Panel { title: "Summary".to_owned(),
+            p { class: "nzw-summary", "{paragraph}" }
+            details { class: "nzw-summary-facts",
+                summary { "Show the facts behind this" }
+                ul {
+                    for line in view.lines.iter() {
+                        li { key: "{line.text}",
+                            "{line.text}"
+                            small { "{line.fact}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn over_time(trend: &TrendState, onchoose: EventHandler<RunRef>) -> Element {
@@ -424,6 +490,90 @@ mod tests {
         let mut dom = VirtualDom::new_with_props(app, state);
         dom.rebuild_in_place();
         dioxus_ssr::render(&dom)
+    }
+
+    fn summary_of(lines: &[(&str, &str)]) -> SummaryState {
+        use nzw_contracts::summary::{SummaryLine, SummaryTopic};
+        SummaryState::Loaded(Box::new(SummaryView {
+            run: RunRef("run-1".to_owned()),
+            lines: lines
+                .iter()
+                .map(|(text, fact)| SummaryLine {
+                    topic: SummaryTopic::StartWith,
+                    text: (*text).to_owned(),
+                    fact: (*fact).to_owned(),
+                })
+                .collect(),
+        }))
+    }
+
+    fn render_summary(summary: SummaryState) -> String {
+        #[derive(Props, Clone, PartialEq)]
+        struct Held {
+            summary: SummaryState,
+        }
+        #[allow(non_snake_case)]
+        fn App(held: Held) -> Element {
+            rsx! {
+                Dashboard {
+                    state: FindingsState::Loaded(Box::new(data())),
+                    summary: held.summary,
+                    onlatest: |()| {},
+                    onopen: |_| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new_with_props(App, Held { summary });
+        dom.rebuild_in_place();
+        dioxus_ssr::render(&dom)
+    }
+
+    #[test]
+    fn the_summary_is_one_paragraph_with_each_fact_behind_a_keyboard_reachable_control() {
+        let html = render_summary(summary_of(&[
+            ("The crawl did not finish.", "Coverage: complete: no"),
+            ("Failed: Privacy.", "Verdict Failed: Privacy"),
+        ]));
+        assert!(
+            html.contains(
+                "<p class=\"nzw-summary\">The crawl did not finish. Failed: Privacy.</p>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<summary>Show the facts behind this</summary>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<small>Coverage: complete: no</small>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<small>Verdict Failed: Privacy</small>"),
+            "{html}"
+        );
+        let summary_at = html.find("nzw-summary").expect("summary");
+        let hurts_at = html.find("Where it hurts").expect("panel");
+        assert!(summary_at < hurts_at, "the summary comes before the tiles");
+    }
+
+    #[test]
+    fn a_summary_that_is_loading_failed_or_empty_claims_nothing_about_the_run() {
+        let loading = render_summary(SummaryState::Loading);
+        assert!(loading.contains("Writing the summary"), "{loading}");
+        let failed = render_summary(SummaryState::Unavailable("disk".to_owned()));
+        assert!(
+            failed.contains("so nothing is said about the run: disk"),
+            "{failed}"
+        );
+        let empty = render_summary(summary_of(&[]));
+        assert!(
+            empty.contains("The run recorded nothing the summary can state."),
+            "{empty}"
+        );
+        for html in [&loading, &failed, &empty] {
+            assert!(!html.contains("nzw-summary-facts"), "{html}");
+        }
     }
 
     #[test]

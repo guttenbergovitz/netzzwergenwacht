@@ -912,3 +912,62 @@ async fn the_trend_follows_comparable_scans_counts_what_the_run_holds_and_skips_
     let absent = RunRef("absent".to_owned());
     assert_eq!(workbench.trend(&absent, 12).await.expect("trend"), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_summary_of_a_recorded_run_is_built_from_what_the_store_holds() {
+    use nzw_contracts::summary::SummaryTopic;
+    use nzw_contracts::theme::theme_tallies;
+
+    let address = spawn_site().await;
+    let workbench = service("summary");
+    let first = record(&workbench, scan(address)).await;
+    let second = record(&workbench, scan(address)).await;
+
+    let view = workbench
+        .summary(&second)
+        .await
+        .expect("summary")
+        .expect("the run exists");
+    assert_eq!(view.run, second);
+    assert_ne!(view.lines.len(), 0);
+    assert!(
+        view.lines
+            .iter()
+            .all(|l| !l.text.is_empty() && !l.fact.is_empty())
+    );
+
+    // The theme to start with is the first theme the Findings screen would list.
+    let read = workbench.all_findings(&second, 2_000).await.expect("read");
+    let open = read.findings.iter().filter(|f| f.waiver.is_none());
+    let top = theme_tallies(open).into_iter().next().expect("findings");
+    let start = view
+        .lines
+        .iter()
+        .find(|l| l.topic == SummaryTopic::StartWith)
+        .expect("a theme to start with");
+    assert!(
+        start.text.contains(&top.theme.label().to_lowercase()),
+        "{}",
+        start.text
+    );
+
+    // The same scan twice changes no verdict, so no change is claimed.
+    assert!(view.lines.iter().all(|l| l.topic != SummaryTopic::Change));
+
+    // The same run gives the same summary, and the first run has no earlier run to compare to.
+    assert_eq!(workbench.summary(&second).await.expect("again"), Some(view));
+    let earliest = workbench
+        .summary(&first)
+        .await
+        .expect("summary")
+        .expect("run");
+    assert!(
+        earliest
+            .lines
+            .iter()
+            .all(|l| l.topic != SummaryTopic::Change)
+    );
+
+    let absent = RunRef("absent".to_owned());
+    assert_eq!(workbench.summary(&absent).await.expect("summary"), None);
+}

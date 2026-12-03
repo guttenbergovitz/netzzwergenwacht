@@ -17,9 +17,10 @@ The Overview gives a readiness verdict, domain verdicts and tables. A manager wh
 5. The same facts give the same text, in the same order, so two readers of one run read the same summary.
 6. The wording is English and plain. A German version is a separate decision.
 
-## Not yet decided
-
-The structure of the summary and how long it may be.
+7. The summary is built by the engine (`LocalWorkbench::summary`) and an interface only shows it. Each line has a topic, a sentence and the recorded fact it states. The Dashboard shows the sentences as one paragraph at its top, and the facts behind a collapsed control.
+8. The lines come in a fixed order: no verdict, what the crawl and the read did not cover, domains with no check run, a failed collection or too little evidence, checks that could not run, the domains that failed (or that none failed, said only when a domain passed), the accessibility note, changed verdicts, and the theme to start with. A test requires every gap to come before the first line that is not a gap.
+9. A change is a domain whose verdict differs from the previous comparable run (the same rules as the trend, ADR 0047). It is reported only when both runs have verdicts and both crawls were complete, and says nothing about counts of findings. When a crawl was partial, the summary says that changes are not reported. Without a previous run it says nothing.
+10. The theme to start with is the first theme in the Findings screen's order (worst severity, then number of findings, then name), counted without waived findings. It is left out when no unwaived finding exists. The summary is not a recommendation beyond that order.
 
 ## Consequences
 

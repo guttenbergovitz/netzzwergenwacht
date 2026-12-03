@@ -235,7 +235,8 @@ animation:none;transition:none;}\
 .verdict-not-evaluated{border-left-style:dashed;}\
 .nzw-chart{margin:0 0 16px;}\
 .nzw-chart figcaption{margin:0 0 4px;color:var(--nzw-text-secondary);}\
-.nzw-chart summary{cursor:pointer;color:var(--nzw-text-secondary);}\
+.nzw-chart summary,.nzw-summary-facts summary{cursor:pointer;color:var(--nzw-text-secondary);}\
+.nzw-summary-facts li{margin:.35rem 0;}.nzw-summary-facts small{display:block;color:var(--nzw-text-secondary);}\
 .nzw-bars{margin:0 0 8px;padding:0;list-style:none;}\
 .nzw-bar-row{display:grid;grid-template-columns:minmax(0,20rem) minmax(4rem,1fr) 4ch;gap:12px;align-items:center;padding:2px 0;}\
 .nzw-bar-label{padding:0;text-align:left;}\
