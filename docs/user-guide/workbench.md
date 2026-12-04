@@ -123,9 +123,14 @@ any error the engine recorded for each. A fact the response did not show reads *
 *absent*, and a body cut at the byte cap is shown as a lower bound. Which pages refer to a resource
 is not shown yet, and whether each collector succeeded on each page is not stored. A finding without a recorded observation says so, and nothing is filled in.
 
-**History** lists the runs in the evidence store, newest first. Select one to open it: its
-application, seed, time, verdict, policy outcome, page counts and the verdict of each quality
-domain. To compare two runs, choose the older one as the baseline and the other as the current run.
+**History** lists the audited sites on the left, with the number of runs of each, the time of the
+latest and its result in words, the site with the newest run first. Select a site to list its runs
+on the right, newest first. Select a run to open it: its application, seed, time, verdict, policy
+outcome, page counts and the verdict of each quality domain. The screen opens on the site of the run
+that Findings and Evidence show. It reads the newest 100 runs and says so when the store holds more,
+because an older run may then be missing. To compare two runs, choose the older one as the baseline
+and the other as the current run. Only the runs of the chosen site are offered, so two sites cannot
+be compared.
 The engine refuses a comparison when the runs audited different applications or seeds, crawled under
 different page or depth bounds, or are in the wrong order, and the screen gives every reason, because
 findings would then differ for those reasons and not because the product changed. A comparison

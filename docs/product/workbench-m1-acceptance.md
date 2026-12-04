@@ -20,7 +20,7 @@ eight screens:
 | Domains | Every quality domain with its verdict, finding counts and the engine's reason. |
 | Findings | Every finding, filtered, ordered by a printed policy, with evidence, systemic clusters, waivers. |
 | Evidence | The run, its domains, issues, findings, observations with source excerpts, and subresources. |
-| History | The recorded runs, one opened at a time, and the comparison of two. |
+| History | The audited sites with their runs, one run opened at a time, and the comparison of two runs of one site. |
 | Audit | Start a scan or a check, follow it, cancel it. |
 | Tools | Which instruments (Chromium, Node.js, axe-core, Lighthouse, vnu, testssl.sh) can be used. |
 

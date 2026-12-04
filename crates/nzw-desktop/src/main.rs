@@ -93,7 +93,7 @@ async fn run_export(workbench: &LocalWorkbench, request: &ExportRequest) -> Expo
 }
 
 /// How many recorded runs the History screen lists.
-const HISTORY_RUNS: usize = 100;
+const HISTORY_RUNS: usize = nzw_contracts::sites::RUNS_READ;
 
 /// What the History screen shows for the outcome of listing the recorded runs.
 fn history_state(read: Option<&Result<Vec<RunSummaryView>, ServiceError>>) -> HistoryState {
