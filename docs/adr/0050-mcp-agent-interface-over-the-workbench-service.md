@@ -33,6 +33,10 @@ Facts checked on 2026-12-04 in `src/mcp.rs` and the evidence store:
 
 Decided while building the first step: the new tools take no path and read the directory fixed by `nzw mcp --evidence-dir`. `nzw_run_context` returns a map and not the full file of ADR 0049. A problem is addressed by its rule and page, with no invented identifier, which is what the comparison of the Workbench already pairs by. The notice on the store tools follows their rows so that a client reading the first block as JSON keeps working. The response types are in the engine (`application::agent`) because only the MCP server uses them.
 
+## Step 2
+
+`nzw_compare` takes an optional `current` (the latest run) and an optional `baseline` (the previous run of the same site, seed and crawl limits, found as the trend does). It lists at most 50 findings of each kind, worst first, with the total and how many were left out. A comparison that cannot be made lists no change, because then nothing is new or resolved.
+
 ## Not decided
 
 Whether the detailed browser evidence is stored so that an agent can ask about it, whether `nzw_recheck` can also start from a local file and not a URL, and a German wording of the prompts.

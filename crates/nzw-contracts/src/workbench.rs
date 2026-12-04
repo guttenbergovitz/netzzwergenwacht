@@ -424,6 +424,34 @@ pub enum NotComparable {
     TooLarge,
 }
 
+impl NotComparable {
+    /// The words for the reason, so every interface says the same.
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::SameRun => "The same run was chosen twice.".to_owned(),
+            Self::BaselineNotOlder => {
+                "The baseline was recorded after the run it is compared with. Choose the older run as the baseline."
+                    .to_owned()
+            }
+            Self::DifferentApplication { baseline, current } => {
+                format!("The runs audited different applications: {baseline} and {current}.")
+            }
+            Self::DifferentSeed { baseline, current } => {
+                format!("The runs started from different seeds: {baseline} and {current}.")
+            }
+            Self::DifferentBounds { baseline, current } => format!(
+                "The runs crawled under different bounds: {} pages, depth {} against {} pages, depth {}. Their findings would differ because the audits differ.",
+                baseline.max_pages, baseline.max_depth, current.max_pages, current.max_depth
+            ),
+            Self::TooLarge => {
+                "A run holds more findings or pages than a comparison reads, so a comparison would be partial."
+                    .to_owned()
+            }
+        }
+    }
+}
+
 /// A finding in a comparison.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingChangeView {
@@ -447,6 +475,20 @@ pub enum CheckLimit {
     PageNotFullyObserved,
     /// The specialist had more checks unavailable in the run that would have to confirm it.
     ChecksUnavailable,
+}
+
+impl CheckLimit {
+    /// The words for why a finding could not be confirmed. `run` names the run that was supposed
+    /// to confirm it.
+    #[must_use]
+    pub fn words(self, run: &str) -> String {
+        match self {
+            Self::PageNotFullyObserved => format!("the {run} did not fully observe this page"),
+            Self::ChecksUnavailable => {
+                format!("the {run} had more checks unavailable for this specialist")
+            }
+        }
+    }
 }
 
 /// A finding that the other run could not confirm either way.

@@ -354,6 +354,23 @@ impl LocalWorkbench {
         self.summary_of(run, &detail, &read).await.map(Some)
     }
 
+    /// The run recorded just before `run` that audited the same application the same way, or
+    /// `None` when there is none or `run` is not in the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn previous_comparable(&self, run: &RunRef) -> Result<Option<RunRef>, ServiceError> {
+        // The trend lists comparable runs oldest first with the asked run last, so with two
+        // points the first one is the previous comparable run.
+        Ok(match self.trend(run, 2).await? {
+            Some(trend) if trend.points.len() == 2 => {
+                trend.points.first().map(|point| point.run.clone())
+            }
+            _ => None,
+        })
+    }
+
     /// Writes the summary from a run and findings that were already read.
     async fn summary_of(
         &self,
@@ -361,14 +378,9 @@ impl LocalWorkbench {
         detail: &RunDetailView,
         read: &FindingsRead,
     ) -> Result<SummaryView, ServiceError> {
-        // The trend lists comparable runs oldest first with the asked run last, so with two
-        // points the first one is the previous comparable run.
-        let previous = match self.trend(run, 2).await? {
-            Some(trend) if trend.points.len() == 2 => match trend.points.first() {
-                Some(point) => self.run(&point.run).await?,
-                None => None,
-            },
-            _ => None,
+        let previous = match self.previous_comparable(run).await? {
+            Some(earlier) => self.run(&earlier).await?,
+            None => None,
         };
         Ok(summary::compose(&summary::SummaryFacts {
             detail,

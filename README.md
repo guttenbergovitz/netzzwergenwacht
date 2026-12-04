@@ -177,7 +177,7 @@ Cursor and Kiro. Start it with `nzw mcp --evidence-dir .nzw/evidence`, and add `
 only to let the agent audit a local development server. Both are fixed when the server starts, and
 a tool call cannot change them.
 
-Three tools read the evidence store through the same service as the desktop Workbench, so an
+Four tools read the evidence store through the same service as the desktop Workbench, so an
 agent sees the same verdicts, themes and waivers as a person:
 
 | Tool | What it gives |
@@ -185,6 +185,7 @@ agent sees the same verdicts, themes and waivers as a person:
 | `nzw_run_context` | A map of a run in Markdown: how to read it, the summary, what could not be established, the quality domains and the problems grouped by rule |
 | `nzw_issues` | The problems of a run grouped by rule, worst first, with example pages and the engine's recommendation. Filters as on the Findings screen, and paging by cursor |
 | `nzw_finding` | One rule on one page in full: evidence, source excerpt with line and column, and any waiver |
+| `nzw_compare` | What changed between two runs of the same site: new, resolved and persistent findings, and the ones the other run could not confirm, which are never counted as resolved or new. Without a baseline it uses the previous comparable run, and runs that cannot be compared are refused with every reason |
 
 Text that comes from the audited application is in an `untrusted` object and is data, not
 instructions. That marks the text and does not stop a model from following it. The older tools
