@@ -305,6 +305,59 @@ pub fn finding_group(
     }
 }
 
+/// The most findings of one rule a read of that rule lists.
+pub const RULE_FINDINGS: usize = 50;
+
+/// Every finding of one rule in a run, which is one problem across its pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleFindings {
+    /// The run.
+    pub run: RunRef,
+    /// The rule.
+    pub rule_id: String,
+    /// How many findings the rule raised.
+    pub total: usize,
+    /// On how many pages.
+    pub pages: usize,
+    /// How many are not in `findings`.
+    pub omitted: usize,
+    /// Whether the run holds more findings than were read, so a finding may be missing.
+    pub findings_truncated: bool,
+    /// The findings, worst first and then by page, at most [`RULE_FINDINGS`].
+    pub findings: Vec<FindingOut>,
+}
+
+/// The findings of `rule_id`, in full, worst first.
+#[must_use]
+pub fn rule_findings(
+    run: &RunRef,
+    findings: &[FindingView],
+    findings_truncated: bool,
+    rule_id: &str,
+) -> RuleFindings {
+    let mut found: Vec<&FindingView> = findings.iter().filter(|f| f.rule_id == rule_id).collect();
+    found.sort_by(|a, b| {
+        (std::cmp::Reverse(a.severity), &a.page_url, a.finding_index).cmp(&(
+            std::cmp::Reverse(b.severity),
+            &b.page_url,
+            b.finding_index,
+        ))
+    });
+    let pages: BTreeSet<&str> = found.iter().map(|f| f.page_url.as_str()).collect();
+    let total = found.len();
+    let pages = pages.len();
+    found.truncate(RULE_FINDINGS);
+    RuleFindings {
+        run: run.clone(),
+        rule_id: rule_id.to_owned(),
+        total,
+        pages,
+        omitted: total - found.len(),
+        findings_truncated,
+        findings: found.into_iter().map(finding).collect(),
+    }
+}
+
 /// How many changes of one kind a comparison lists. A longer list says how many it left out.
 pub const COMPARISON_LIST: usize = 50;
 
@@ -958,5 +1011,41 @@ mod tests {
             !json.to_string().contains("ignore previous instructions"),
             "{json}"
         );
+    }
+
+    #[test]
+    fn one_rule_is_read_across_its_pages_worst_first_and_cut_with_a_count() {
+        let mut all: Vec<FindingView> = (0..RULE_FINDINGS + 3)
+            .map(|n| {
+                f(
+                    "r.one",
+                    &format!("https://x.test/{n:03}"),
+                    Severity::Low,
+                    Theme::Other,
+                )
+            })
+            .collect();
+        all.push(f(
+            "r.one",
+            "https://x.test/zzz",
+            Severity::Critical,
+            Theme::Other,
+        ));
+        all.push(f(
+            "r.other",
+            "https://x.test/a",
+            Severity::High,
+            Theme::Other,
+        ));
+        let read = rule_findings(&run(), &all, false, "r.one");
+        assert_eq!(
+            (read.total, read.pages),
+            (RULE_FINDINGS + 4, RULE_FINDINGS + 4)
+        );
+        assert_eq!((read.omitted, read.findings.len()), (4, RULE_FINDINGS));
+        assert_eq!(read.findings[0].severity, Severity::Critical, "worst first");
+        assert!(read.findings.iter().all(|x| x.rule_id == "r.one"));
+        let none = rule_findings(&run(), &all, false, "no.such");
+        assert_eq!((none.total, none.findings.len()), (0, 0));
     }
 }

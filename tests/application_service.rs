@@ -1517,15 +1517,12 @@ async fn a_fix_is_called_gone_only_where_the_audit_could_have_seen_it_still_ther
     };
     let page = format!("http://{address}/");
     let rules = |list: &serde_json::Value| -> Vec<String> {
-        list["shown"]
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|i| i["rule_id"].as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
+        list["shown"].as_array().map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .filter_map(|i| i["rule_id"].as_str().map(str::to_owned))
+                .collect()
+        })
     };
 
     // Nothing was fixed yet: nothing is gone.
@@ -1574,4 +1571,158 @@ async fn a_fix_is_called_gone_only_where_the_audit_could_have_seen_it_still_ther
         "a fix the audit cannot confirm is said to be unconfirmed: {after}"
     );
     assert_eq!(out["new"]["total"], 0, "{after}");
+}
+
+async fn rpc(
+    options: &netzzwergenwacht::mcp::McpOptions,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    let request =
+        serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    let reply = netzzwergenwacht::mcp::handle_mcp_request_line_with(&request.to_string(), options)
+        .await
+        .expect("a reply");
+    serde_json::from_str(&reply).expect("JSON")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_attaches_the_map_and_one_problem_of_a_run_as_resources_and_starts_the_prompts() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-resources");
+    let run = record(&workbench, scan(address)).await;
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+
+    let init = rpc(&options, "initialize", serde_json::json!({})).await;
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    assert!(init["result"]["capabilities"]["prompts"].is_object());
+
+    // The run is offered as a resource, and so are the two kinds of address.
+    let listed = rpc(&options, "resources/list", serde_json::json!({})).await;
+    let uri = format!("nzw://run/{}/context", run.as_str());
+    let resources = listed["result"]["resources"].as_array().expect("resources");
+    assert!(
+        resources.iter().any(|r| r["uri"] == uri.as_str()),
+        "{listed}"
+    );
+    let templates = rpc(&options, "resources/templates/list", serde_json::json!({})).await;
+    assert_eq!(
+        templates["result"]["resourceTemplates"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+
+    // The map reads as the tool returns it.
+    let map = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": uri }),
+    )
+    .await;
+    let contents = &map["result"]["contents"][0];
+    assert_eq!(contents["mimeType"], "text/markdown");
+    assert!(
+        contents["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("## Problems"),
+        "{map}"
+    );
+    let tool = mcp_call(
+        &options,
+        "nzw_run_context",
+        serde_json::json!({ "run": run.as_str() }),
+    )
+    .await;
+    assert_eq!(
+        contents["text"], tool["content"][0]["text"],
+        "the resource and the tool agree"
+    );
+
+    // One problem, by the rule an issue named.
+    let issues = mcp_call(&options, "nzw_issues", serde_json::json!({ "limit": 1 })).await;
+    let rule = issues["structuredContent"]["issues"][0]["rule_id"]
+        .as_str()
+        .expect("rule")
+        .to_owned();
+    let one = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": format!("nzw://run/{}/issue/{rule}", run.as_str()) }),
+    )
+    .await;
+    let found: serde_json::Value =
+        serde_json::from_str(one["result"]["contents"][0]["text"].as_str().expect("text"))
+            .expect("JSON");
+    assert_eq!(found["rule_id"], rule.as_str());
+    assert!(found["total"].as_u64().unwrap_or(0) >= 1, "{one}");
+    assert!(found["findings"][0]["untrusted"]["page_url"].is_string());
+
+    // What is not there is said so, and what is not an address of this server is refused.
+    let gone = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": "nzw://run/absent/context" }),
+    )
+    .await;
+    assert_eq!(gone["error"]["code"], -32002, "{gone}");
+    let no_rule = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": format!("nzw://run/{}/issue/no.such.rule", run.as_str()) }),
+    )
+    .await;
+    assert_eq!(no_rule["error"]["code"], -32002, "{no_rule}");
+    let alien = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": "file:///etc/passwd" }),
+    )
+    .await;
+    assert_eq!(alien["error"]["code"], -32602, "{alien}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_starts_the_prompts_that_name_the_tools_and_is_refused_a_prompt_that_does_not_exist()
+ {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let options = McpOptions::default();
+    let run = RunRef("run-9".to_owned());
+    let rule = "sec.headers.csp";
+    // The prompts.
+    let prompts = rpc(&options, "prompts/list", serde_json::json!({})).await;
+    let names: Vec<_> = prompts["result"]["prompts"]
+        .as_array()
+        .expect("prompts")
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["explain-run", "fix-run"]);
+    let fix = rpc(
+        &options,
+        "prompts/get",
+        serde_json::json!({ "name": "fix-run", "arguments": { "run": run.as_str(), "rule": rule } }),
+    )
+    .await;
+    let text = fix["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        text.contains(run.as_str()) && text.contains(rule) && text.contains("nzw_recheck"),
+        "{text}"
+    );
+    let unknown = rpc(
+        &options,
+        "prompts/get",
+        serde_json::json!({ "name": "nonsense" }),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
 }

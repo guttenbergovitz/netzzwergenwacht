@@ -443,6 +443,29 @@ impl LocalWorkbench {
         )))
     }
 
+    /// Every finding of one rule of a recorded run, in full, or `None` when the run is not in the
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn rule_findings(
+        &self,
+        run: &RunRef,
+        rule_id: &str,
+    ) -> Result<Option<agent::RuleFindings>, ServiceError> {
+        if self.run(run).await?.is_none() {
+            return Ok(None);
+        }
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        Ok(Some(agent::rule_findings(
+            run,
+            &read.findings,
+            read.truncated,
+            rule_id,
+        )))
+    }
+
     /// The findings of one rule on one page of a recorded run, in full, or `None` when the run is
     /// not in the store.
     ///
