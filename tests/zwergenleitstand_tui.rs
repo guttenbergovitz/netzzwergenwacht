@@ -390,7 +390,8 @@ fn operational_performance_handles_thousand_findings_and_rapid_events_under_budg
     let elapsed = start.elapsed();
     assert!(
         elapsed < Duration::from_millis(500),
-        "rendering all 9 views and all 19 evidence categories took {elapsed:?}"
+        "rendering all {} views and all 19 evidence categories took {elapsed:?}",
+        WorkbenchView::ALL.len()
     );
 }
 
