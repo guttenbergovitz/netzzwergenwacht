@@ -11,7 +11,7 @@ use nzw_contracts::filter::FindingFilter;
 use nzw_contracts::summary::SummaryView;
 use nzw_contracts::trend::TrendView;
 use nzw_contracts::verdict::QualityDomain;
-use nzw_contracts::workbench::{DomainView, RunRef, VerdictsView};
+use nzw_contracts::workbench::{DomainView, FindingView, RunRef, VerdictsView};
 
 use crate::VerdictBadge;
 use crate::charts::{
@@ -93,7 +93,7 @@ fn loaded(
         {header(data, onlatest)}
         {summary_panel(summary)}
         Panel { title: "Where it hurts".to_owned(),
-            {domain_map(data.verdicts.as_ref(), onopen)}
+            {domain_map(data.verdicts.as_ref(), &data.findings, onopen)}
         }
         div { class: "nzw-grid-2",
         Panel { title: "Findings by severity".to_owned(),
@@ -327,7 +327,11 @@ fn header(data: &FindingsData, onlatest: EventHandler<()>) -> Element {
     }
 }
 
-fn domain_map(verdicts: Option<&VerdictsView>, onopen: EventHandler<FindingFilter>) -> Element {
+fn domain_map(
+    verdicts: Option<&VerdictsView>,
+    findings: &[FindingView],
+    onopen: EventHandler<FindingFilter>,
+) -> Element {
     let Some(verdicts) = verdicts else {
         return rsx! {
             p { "This run was recorded without verdicts, and none is computed afterwards." }
@@ -339,7 +343,7 @@ fn domain_map(verdicts: Option<&VerdictsView>, onopen: EventHandler<FindingFilte
             ul { class: "nzw-tiles",
                 for domain in QualityDomain::ALL {
                     li { key: "{domain.label()}",
-                        {tile(domain, verdicts.domains.iter().find(|d| d.domain == domain), onopen)}
+                        {tile(domain, verdicts.domains.iter().find(|d| d.domain == domain), &raised_by(findings, domain), onopen)}
                     }
                 }
             }
@@ -374,9 +378,21 @@ fn domain_map(verdicts: Option<&VerdictsView>, onopen: EventHandler<FindingFilte
     }
 }
 
+/// The Zwerge that raised a finding in the domain, by name. A domain without findings names none,
+/// because nothing says who looked at it.
+fn raised_by(findings: &[FindingView], domain: QualityDomain) -> String {
+    let names: std::collections::BTreeSet<&str> = findings
+        .iter()
+        .filter(|f| f.domain == domain)
+        .map(|f| f.dwarf.as_str())
+        .collect();
+    names.into_iter().collect::<Vec<_>>().join(", ")
+}
+
 fn tile(
     domain: QualityDomain,
     view: Option<&DomainView>,
+    raised: &str,
     onopen: EventHandler<FindingFilter>,
 ) -> Element {
     let filter = FindingFilter {
@@ -398,6 +414,9 @@ fn tile(
                 }
                 if view.checks_unavailable > 0 {
                     span { class: "nzw-tile-counts", "{view.checks_unavailable} check(s) not run" }
+                }
+                if !raised.is_empty() {
+                    span { class: "nzw-tile-counts nzw-tile-zwerg", "Raised by {raised}" }
                 }
             } else {
                 span { class: "nzw-tile-counts", "Not part of this run's verdicts" }
@@ -612,6 +631,17 @@ mod tests {
                 || html.contains("Not part of this run's verdicts"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn a_tile_names_the_zwerg_that_raised_a_finding_in_its_domain_and_no_other() {
+        let html = render(FindingsState::Loaded(Box::new(data())));
+        assert_eq!(
+            html.matches("Raised by SicherheitsZwerg").count(),
+            1,
+            "only the domain with findings names a Zwerg: {html}"
+        );
+        assert!(!html.contains("Raised by </span>"), "{html}");
     }
 
     #[test]

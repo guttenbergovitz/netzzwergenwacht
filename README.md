@@ -150,6 +150,7 @@ one fixture through the library, the CLI, MCP, Ratatui and the Workbench's servi
 | Screen | What it shows |
 | --- | --- |
 | Dashboard | Opens first. A written summary of the run (what could not be established first, then what failed, what changed and which theme to start with, each sentence with the fact behind it), a tile per quality domain, findings by severity and theme, and the change over comparable runs. No score |
+| Brigade | Die Zwergenbrigade: the motto and the eleven Zwerge with their role, what each answers for and how many findings each raised in the run on screen |
 | Overview | The latest recorded run as recorded: application, policy outcome and violations, overall and per-domain verdicts, critical and high findings, page counts and why the crawl ended, known limitations |
 | Domains | Every quality domain with its verdict, counts and the engine's reason, and what each verdict means |
 | Findings | Every finding of a run, filtered and grouped by theme, with its evidence, waivers, and export to CSV, JSON, an HTML report or Markdown for an AI agent |

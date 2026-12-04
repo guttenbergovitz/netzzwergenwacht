@@ -66,11 +66,13 @@ pub enum IconName {
     Download,
     /// Lucide `chart-column`.
     ChartColumn,
+    /// Lucide `users`.
+    Users,
 }
 
 impl IconName {
     /// Every icon, so a test can check each one.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::LayoutDashboard,
         Self::ShieldCheck,
         Self::Play,
@@ -99,6 +101,7 @@ impl IconName {
         Self::History,
         Self::Download,
         Self::ChartColumn,
+        Self::Users,
     ];
 
     /// The SVG shapes of the icon, on a 24 by 24 grid.
@@ -175,6 +178,9 @@ impl IconName {
             }
             Self::Download => {
                 r#"<path d="M12 15V3"/> <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/> <path d="m7 10 5 5 5-5"/>"#
+            }
+            Self::Users => {
+                r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/> <path d="M16 3.128a4 4 0 0 1 0 7.744"/> <path d="M22 21v-2a4 4 0 0 0-3-3.87"/> <circle cx="9" cy="7" r="4"/>"#
             }
             Self::ChartColumn => {
                 r#"<path d="M3 3v16a2 2 0 0 0 2 2h16"/> <path d="M18 17V9"/> <path d="M13 17V5"/> <path d="M8 17v-3"/>"#

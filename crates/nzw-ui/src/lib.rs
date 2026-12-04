@@ -7,6 +7,7 @@
 //! decide nothing about it.
 
 pub mod audit;
+pub mod brigade;
 pub mod charts;
 pub mod code;
 pub mod components;
@@ -28,12 +29,14 @@ pub mod tools;
 mod testing;
 
 use dioxus::prelude::*;
+use nzw_contracts::brigade::BrigadeView;
 use nzw_contracts::export::ExportRequest;
 use nzw_contracts::filter::FindingFilter;
 use nzw_contracts::verdict::DomainVerdict;
 use nzw_contracts::workbench::{RunRef, RunRequest};
 
 pub use crate::audit::{AuditProgress, AuditWorkbench};
+pub use crate::brigade::BrigadeScreen;
 pub use crate::dashboard::{Dashboard, SummaryState, TrendState};
 pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
@@ -123,11 +126,13 @@ pub enum WorkbenchView {
     Audit,
     /// Which instruments can be used on this machine.
     Tools,
+    /// Die Zwergenbrigade: who checks what.
+    Brigade,
 }
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Dashboard,
         Self::Overview,
         Self::Domains,
@@ -136,6 +141,7 @@ impl WorkbenchView {
         Self::History,
         Self::Audit,
         Self::Tools,
+        Self::Brigade,
     ];
 
     /// The place of the screen in the navigation.
@@ -156,6 +162,7 @@ impl WorkbenchView {
             Self::History => "History",
             Self::Audit => "Audit",
             Self::Tools => "Tools",
+            Self::Brigade => "Brigade",
         }
     }
 
@@ -171,6 +178,7 @@ impl WorkbenchView {
             Self::History => IconName::History,
             Self::Audit => IconName::Play,
             Self::Tools => IconName::Wrench,
+            Self::Brigade => IconName::Users,
         }
     }
 }
@@ -182,6 +190,7 @@ pub fn Shell(
     overview: OverviewState,
     findings: FindingsState,
     tools: ToolsState,
+    brigade: BrigadeView,
     trend: TrendState,
     summary: SummaryState,
     history: HistoryModel,
@@ -245,12 +254,14 @@ pub fn Shell(
                     WorkbenchView::Findings => rsx! { FindingsExplorer { state: findings, onlatest, export, onexport, start: start() } },
                     WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings, onlatest } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
+                    WorkbenchView::Brigade => rsx! { BrigadeScreen { brigade: brigade.clone(), findings } },
                     WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
                 }
             }
+            footer { class: "nzw-footer", "{brigade.name}  ·  {brigade.motto}" }
         }
     }
 }
@@ -258,6 +269,14 @@ pub fn Shell(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_brigade() -> BrigadeView {
+        BrigadeView {
+            name: "Die Zwergenbrigade".to_owned(),
+            motto: "Kleine Zwerge. Große Sorgfalt.".to_owned(),
+            dwarfs: Vec::new(),
+        }
+    }
 
     fn render(app: fn() -> Element) -> String {
         let mut dom = VirtualDom::new(app);
@@ -291,6 +310,7 @@ mod tests {
                     overview: OverviewState::NeverAudited,
                     findings: FindingsState::NoRun,
                     tools: ToolsState::Loading,
+                    brigade: test_brigade(),
                     trend: TrendState::Loading,
                     summary: SummaryState::Loading,
                     history: HistoryModel::loading(),
@@ -323,6 +343,10 @@ mod tests {
             "no theme override by default"
         );
         assert!(html.contains("@font-face"), "the fonts are embedded");
+        assert!(
+            html.contains("<footer class=\"nzw-footer\">Die Zwergenbrigade  ·  Kleine Zwerge. Große Sorgfalt.</footer>"),
+            "the brigade and its motto close every screen: {html}"
+        );
         assert_eq!(
             html.matches("class=\"nzw-icon\"").count(),
             WorkbenchView::ALL.len() + 3,
@@ -366,7 +390,8 @@ mod tests {
                 "Evidence",
                 "History",
                 "Audit",
-                "Tools"
+                "Tools",
+                "Brigade"
             ]
         );
     }

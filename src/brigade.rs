@@ -11,6 +11,9 @@ use crate::domain::EvidenceLevel;
 /// Project motto for Die Zwergenbrigade.
 pub const MOTTO: &str = "Kleine Zwerge. Große Sorgfalt.";
 
+/// The collective name of the brigade.
+pub const NAME: &str = "Die Zwergenbrigade";
+
 /// Stable ASCII machine-readable identifier for each dwarf.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
@@ -289,6 +292,79 @@ mod tests {
         assert_eq!(ids.len(), 11);
         for d in ZWERGENBRIGADE {
             assert_eq!(profile(d.id).id, d.id);
+        }
+    }
+}
+
+/// The brigade as an interface shows it, built from [`ZWERGENBRIGADE`] and nothing else.
+#[must_use]
+pub fn view() -> nzw_contracts::brigade::BrigadeView {
+    use nzw_contracts::brigade::{BrigadeView, DwarfRoleView, DwarfView};
+
+    BrigadeView {
+        name: NAME.to_owned(),
+        motto: MOTTO.to_owned(),
+        dwarfs: ZWERGENBRIGADE
+            .iter()
+            .map(|profile| DwarfView {
+                display_name: profile.display_name.to_owned(),
+                responsibility: profile.responsibility.to_owned(),
+                character: profile.character.to_owned(),
+                role: match profile.role {
+                    DwarfRole::Collector => DwarfRoleView::Collector,
+                    DwarfRole::DeterministicAnalyser => DwarfRoleView::Analyser,
+                    DwarfRole::Reporting => DwarfRoleView::Reporting,
+                    DwarfRole::OptionalIntelligence => DwarfRoleView::Intelligence,
+                },
+                implemented: profile.status == ImplementationStatus::Implemented,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn the_view_names_every_zwerg_exactly_as_the_registry_does() {
+        let view = view();
+        assert_eq!(view.name, "Die Zwergenbrigade");
+        assert_eq!(view.motto, "Kleine Zwerge. Große Sorgfalt.");
+        assert_eq!(view.dwarfs.len(), ZWERGENBRIGADE.len());
+        assert_eq!(view.dwarfs.len(), 11);
+        for (shown, profile) in view.dwarfs.iter().zip(ZWERGENBRIGADE) {
+            assert_eq!(shown.display_name, profile.display_name);
+            assert_eq!(shown.responsibility, profile.responsibility);
+            assert_eq!(shown.character, profile.character);
+            assert_eq!(
+                shown.implemented,
+                profile.status == ImplementationStatus::Implemented
+            );
+        }
+        assert!(
+            view.dwarfs
+                .iter()
+                .any(|d| d.display_name == "ZugänglichkeitsZwerg"),
+            "umlauts are kept"
+        );
+    }
+
+    #[test]
+    fn a_finding_names_its_zwerg_as_the_view_does() {
+        // The Workbench counts findings by this name, so the two must agree for every member.
+        for id in [
+            DwarfId::Netz,
+            DwarfId::Sicherheits,
+            DwarfId::Zugaenglichkeits,
+            DwarfId::Kommandant,
+        ] {
+            assert!(
+                view()
+                    .dwarfs
+                    .iter()
+                    .any(|d| d.display_name == id.display_name())
+            );
         }
     }
 }

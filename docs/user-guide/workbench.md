@@ -44,6 +44,12 @@ Runs with other settings are left out and counted. A crawl that stopped early is
 because it has fewer findings for that reason. A run without verdicts is shown as such, not as
 zero. Select a column to choose that run. With fewer than two comparable runs there is no chart.
 
+**Brigade** introduces Die Zwergenbrigade: the motto and the eleven Zwerge, each with its character,
+its role, what it is responsible for and how many findings it raised in the run on screen. A
+Zwerg that the engine does not implement yet says *Planned*. When the run holds more findings
+than were read, the screen says that the counts cover only what was read. Dashboard tiles name the
+Zwerge that raised the findings of their domain.
+
 **Overview** shows the latest recorded run:
 
 - the application, the seed and when the run was recorded;
