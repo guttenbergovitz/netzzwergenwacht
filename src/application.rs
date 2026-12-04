@@ -9,6 +9,7 @@
 //! This is a concrete service. A remote implementation, when one exists, will need the same
 //! methods, and the trait that joins the two is added with it, not before.
 
+pub mod agent;
 mod comparison;
 mod export;
 mod summary;

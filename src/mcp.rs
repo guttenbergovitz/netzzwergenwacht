@@ -4,7 +4,7 @@
 //! bounded site-scan tools over line-delimited JSON-RPC on `stdin`/`stdout`.
 
 use std::io::{BufRead as _, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,15 +41,48 @@ struct JsonRpcError {
     message: String,
 }
 
+/// What the operator fixed when the server started. A tool call cannot change either setting.
+#[derive(Debug, Clone)]
+pub struct McpOptions {
+    /// Whether loopback and private network targets may be audited.
+    pub allow_private: bool,
+    /// The directory holding `evidence.db`, which the tools that read through the Workbench
+    /// service use. The older store tools still take a `db_path` argument.
+    pub evidence_dir: PathBuf,
+}
+
+impl Default for McpOptions {
+    fn default() -> Self {
+        Self {
+            allow_private: false,
+            evidence_dir: PathBuf::from(".nzw/evidence"),
+        }
+    }
+}
+
+/// Protocol versions the server answers, newest first.
+const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2024-11-05"];
+
+/// The version to answer with: the one the client asked for when the server knows it, otherwise
+/// the newest.
+fn negotiated_version(params: &Value) -> &'static str {
+    let asked = params.get("protocolVersion").and_then(Value::as_str);
+    PROTOCOL_VERSIONS
+        .iter()
+        .find(|version| Some(**version) == asked)
+        .copied()
+        .unwrap_or(PROTOCOL_VERSIONS[0])
+}
+
 /// Runs the blocking line-delimited MCP `stdio` loop until EOF.
 ///
-/// `allow_private` is fixed at server startup (`nzw mcp --allow-private`) and
-/// cannot be escalated by MCP tool callers.
+/// The options are fixed at server startup (`nzw mcp --allow-private`, `--evidence-dir`) and
+/// cannot be changed by MCP tool callers.
 ///
 /// # Errors
 ///
 /// Returns an `io::Error` if reading from `stdin` or writing to `stdout` fails.
-pub async fn run_stdio_server(allow_private: bool) -> std::io::Result<()> {
+pub async fn run_stdio_server(options: McpOptions) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
 
@@ -59,7 +92,7 @@ pub async fn run_stdio_server(allow_private: bool) -> std::io::Result<()> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_mcp_request_line(trimmed, allow_private).await {
+        if let Some(reply) = handle_mcp_request_line_with(trimmed, &options).await {
             stdout.write_all(reply.as_bytes())?;
             stdout.write_all(b"\n")?;
             stdout.flush()?;
@@ -68,8 +101,19 @@ pub async fn run_stdio_server(allow_private: bool) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Processes a single JSON-RPC 2.0 request line under the server's fixed `allow_private` policy.
+/// Processes a single JSON-RPC 2.0 request line under the server's fixed `allow_private` policy
+/// and the default evidence directory.
 pub async fn handle_mcp_request_line(line: &str, allow_private: bool) -> Option<String> {
+    let options = McpOptions {
+        allow_private,
+        ..McpOptions::default()
+    };
+    handle_mcp_request_line_with(line, &options).await
+}
+
+/// Processes a single JSON-RPC 2.0 request line under the server's fixed options.
+pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> Option<String> {
+    let allow_private = options.allow_private;
     let req: JsonRpcRequest = match serde_json::from_str(line) {
         Ok(req) => req,
         Err(err) => {
@@ -106,7 +150,7 @@ pub async fn handle_mcp_request_line(line: &str, allow_private: bool) -> Option<
         "initialize" => ok_response(
             id,
             json!({
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": negotiated_version(&req.params),
                 "capabilities": { "tools": {} },
                 "serverInfo": {
                     "name": "netzzwergenwacht",

@@ -104,8 +104,15 @@ pub(crate) fn doctor_command(args: DoctorArgs) -> ExitCode {
 }
 
 pub(crate) async fn mcp_command(args: McpArgs) -> ExitCode {
-    let McpArgs { allow_private } = args;
-    match netzzwergenwacht::mcp::run_stdio_server(allow_private).await {
+    let McpArgs {
+        allow_private,
+        evidence_dir,
+    } = args;
+    let options = netzzwergenwacht::mcp::McpOptions {
+        allow_private,
+        evidence_dir,
+    };
+    match netzzwergenwacht::mcp::run_stdio_server(options).await {
         Ok(()) => ExitCode::from(EXIT_OK),
         Err(err) => {
             eprintln!("mcp server error: {err}");

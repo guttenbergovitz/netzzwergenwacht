@@ -531,4 +531,9 @@ pub(crate) struct McpArgs {
     /// Allow loopback and private network targets for all MCP tool calls.
     #[arg(long)]
     pub(crate) allow_private: bool,
+
+    /// Directory holding `evidence.db`, which the tools that read through the Workbench service
+    /// use. A tool call cannot change it.
+    #[arg(long, default_value = ".nzw/evidence")]
+    pub(crate) evidence_dir: std::path::PathBuf,
 }
