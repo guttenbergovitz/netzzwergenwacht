@@ -40,6 +40,8 @@ pub enum WorkbenchView {
     History,
     /// `9`: Execution budget, collectors, LLM token ledger, and instrument availability.
     System,
+    /// `0`: The audited sites and their saved runs, read from the evidence store.
+    Runs,
 }
 
 /// Evidence families available in the Evidence Explorer (`5:Evidence`).
@@ -428,8 +430,8 @@ pub struct DiagnosticArtefacts {
 }
 
 impl WorkbenchView {
-    /// Ordered list of all nine workbench views.
-    pub const ALL: [Self; 9] = [
+    /// Ordered list of all ten workbench views.
+    pub const ALL: [Self; 10] = [
         Self::Overview,
         Self::Brigade,
         Self::Targets,
@@ -439,9 +441,10 @@ impl WorkbenchView {
         Self::Topology,
         Self::History,
         Self::System,
+        Self::Runs,
     ];
 
-    /// Numeric shortcut (`1`–`9`).
+    /// Numeric shortcut (`1`–`9`, and `0` for the tenth view).
     #[must_use]
     pub const fn number(self) -> u8 {
         match self {
@@ -454,6 +457,7 @@ impl WorkbenchView {
             Self::Topology => 7,
             Self::History => 8,
             Self::System => 9,
+            Self::Runs => 0,
         }
     }
 
@@ -470,6 +474,7 @@ impl WorkbenchView {
             Self::Topology => "7:Topology",
             Self::History => "8:History",
             Self::System => "9:System",
+            Self::Runs => "0:Runs",
         }
     }
 
@@ -485,7 +490,8 @@ impl WorkbenchView {
             Self::Investigation => Self::Topology,
             Self::Topology => Self::History,
             Self::History => Self::System,
-            Self::System => Self::Overview,
+            Self::System => Self::Runs,
+            Self::Runs => Self::Overview,
         }
     }
 
@@ -493,7 +499,7 @@ impl WorkbenchView {
     #[must_use]
     pub const fn prev(self) -> Self {
         match self {
-            Self::Overview => Self::System,
+            Self::Overview => Self::Runs,
             Self::Brigade => Self::Overview,
             Self::Targets => Self::Brigade,
             Self::Findings => Self::Targets,
@@ -502,6 +508,7 @@ impl WorkbenchView {
             Self::Topology => Self::Investigation,
             Self::History => Self::Topology,
             Self::System => Self::History,
+            Self::Runs => Self::System,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Modal keyboard translation for Zwergenleitstand.
 //!
-//! Ensures global navigation shortcuts (`1`–`9`, `j`/`k`, `q`, `c`, `/`, etc.)
+//! Ensures global navigation shortcuts (`0`–`9`, `j`/`k`, `q`, `c`, `/`, etc.)
 //! never interfere with text entry in the Launcher URL input or the bottom
 //! Search/Filter bar.
 
@@ -91,6 +91,7 @@ pub fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<UserAction
         KeyCode::Char('7') => Some(UserAction::SelectView(WorkbenchView::Topology)),
         KeyCode::Char('8') => Some(UserAction::SelectView(WorkbenchView::History)),
         KeyCode::Char('9') => Some(UserAction::SelectView(WorkbenchView::System)),
+        KeyCode::Char('0') => Some(UserAction::SelectView(WorkbenchView::Runs)),
         KeyCode::Char('j') | KeyCode::Down => Some(UserAction::MoveDown),
         KeyCode::Char('k') | KeyCode::Up => Some(UserAction::MoveUp),
         KeyCode::Char('h') | KeyCode::Left => Some(UserAction::MoveLeft),

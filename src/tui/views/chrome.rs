@@ -78,6 +78,7 @@ pub(super) fn render_navigation_bar(frame: &mut Frame<'_>, area: Rect, state: &A
                 WorkbenchView::Topology => "7:Top",
                 WorkbenchView::History => "8:Hst",
                 WorkbenchView::System => "9:Sys",
+                WorkbenchView::Runs => "0:Run",
             }
         } else {
             view.label()
@@ -117,7 +118,7 @@ pub(super) fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState)
     };
 
     let line2 = Line::from(vec![Span::styled(
-        " 1-9/Tab:View  j/k:Move  Enter:Inspect  /:Search  s:Sort  v:Severity  n:Launcher  w:Save  c:Cancel  ?:Help  q:Quit",
+        " 0-9/Tab:View  j/k:Move  Enter:Inspect  /:Search  s:Sort  v:Severity  n:Launcher  w:Save  c:Cancel  ?:Help  q:Quit",
         state.theme.muted_style(),
     )]);
 

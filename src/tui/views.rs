@@ -12,6 +12,7 @@ mod history;
 mod investigation;
 mod modals;
 mod overview;
+mod runs;
 
 use crate::tui::state::{AppState, WorkbenchView};
 use ratatui::Frame;
@@ -29,6 +30,7 @@ use self::modals::{
     render_help_modal, render_launcher_modal, render_overview_brief_modal, render_review_modal,
 };
 use self::overview::render_overview;
+use self::runs::render_runs;
 
 /// Minimum supported terminal width in columns.
 pub const MIN_TERMINAL_WIDTH: u16 = 80;
@@ -67,6 +69,7 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
         WorkbenchView::Topology => render_topology(frame, root_chunks[2], state),
         WorkbenchView::History => render_history(frame, root_chunks[2], state),
         WorkbenchView::System => render_system(frame, root_chunks[2], state),
+        WorkbenchView::Runs => render_runs(frame, root_chunks[2], state),
     }
 
     render_footer(frame, root_chunks[3], state);
@@ -115,3 +118,6 @@ mod tests;
 
 #[cfg(test)]
 mod navigation_tests;
+
+#[cfg(test)]
+mod runs_tests;

@@ -56,6 +56,7 @@ value; the panel states that credentials are session-only.
 | `7` | Topology | Application graph and coverage |
 | `8` | History | Stored audit runs and regression comparisons |
 | `9` | System | Collector availability, budgets, event delivery counters |
+| `0` | Runs | The audited sites and their saved runs, read from the evidence store: sites, then the runs of a site, then the findings of a run with their evidence |
 
 The Evidence view exposes the offline evidence query engine: HTTP and source, TLS, rendered content,
 source-versus-rendered diff, network resources, browser timeline, request chains and failures,
@@ -72,7 +73,7 @@ Values that were not observed are shown as `unobserved`, `unavailable`, `partial
 
 | Key | Action |
 | --- | --- |
-| `1`–`9` | Select view |
+| `0`–`9` | Select view |
 | `j` / `Down` | Move selection down |
 | `k` / `Up` | Move selection up |
 | `h` / `Left` | Previous item, previous evidence category, or previous launcher value |
@@ -147,6 +148,16 @@ the cancellation deadline expires and the background task has to be force-termin
 touching the network. Investigation and patrol reports carry the evidence snapshot they were derived
 from, so the Evidence view and the offline query tools work unchanged. When a report omits the
 snapshot, the workbench says the evidence is unavailable; it does not present an empty capture.
+
+**Runs (`0`)** reads the evidence store (`.nzw/evidence/evidence.db`, the same one the command
+line and the desktop Workbench write to) every time it is opened. It lists the audited sites, with the
+number of runs, the time and the result of the latest run, newest first. `Enter` opens the runs of
+the selected site, newest first, and `Enter` again reads the findings of the selected run, worst
+first, with their evidence, source excerpts and remediation. `Esc` goes up a level, `j`/`k` move,
+and `[` and `]` scroll the detail pane. A run shows its result, the pages it analysed and whether
+the crawl finished. The newest 100 runs are read, and the title says when older ones may be missing.
+A store that cannot be read says so, and a run that is no longer there is not shown as empty. This
+view is separate from History (`8`), which keeps loading the JSONL file given with `--history`.
 
 `nzw tui --history audit-history.jsonl` loads stored audit runs for regression inspection in the
 History view.

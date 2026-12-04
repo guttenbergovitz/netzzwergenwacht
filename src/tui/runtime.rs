@@ -522,6 +522,8 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
         active_task: None,
         pending_connection_test: None,
         pending_model_discovery: None,
+        pending_sites_read: None,
+        pending_run_read: None,
         pending_effects: initial_effects.into(),
     };
     let mut last_tick = Instant::now();
@@ -560,6 +562,8 @@ struct TuiRuntime<'a> {
     active_task: Option<ActiveBackgroundTask>,
     pending_connection_test: Option<mpsc::Receiver<ConnectionOutcome>>,
     pending_model_discovery: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
+    pending_sites_read: Option<mpsc::Receiver<AppAction>>,
+    pending_run_read: Option<mpsc::Receiver<AppAction>>,
     pending_effects: std::collections::VecDeque<AppEffect>,
 }
 
@@ -593,6 +597,14 @@ impl TuiRuntime<'_> {
                 }
                 AppEffect::DiscoverModels { spec, credential } => {
                     self.pending_model_discovery = Some(spawn_model_discovery(spec, credential));
+                }
+                AppEffect::ReadSites => {
+                    self.pending_sites_read =
+                        Some(spawn_read_sites(self.state.evidence_dir.clone()));
+                }
+                AppEffect::ReadRun(run) => {
+                    self.pending_run_read =
+                        Some(spawn_read_run(self.state.evidence_dir.clone(), run));
                 }
                 AppEffect::SaveReport(path) => {
                     let res = save_current_report(&self.state, &path);
@@ -631,6 +643,14 @@ impl TuiRuntime<'_> {
         {
             self.pending_connection_test = None;
             self.dispatch(AppAction::ConnectionTested(outcome));
+        }
+        for pending in [&mut self.pending_sites_read, &mut self.pending_run_read] {
+            if let Some(rx) = pending
+                && let Ok(action) = rx.try_recv()
+            {
+                *pending = None;
+                self.pending_effects.extend(reduce(&mut self.state, action));
+            }
         }
         if let Some(rx) = &mut self.pending_model_discovery
             && let Ok(result) = rx.try_recv()
@@ -760,6 +780,66 @@ fn spawn_model_discovery(
         let _ = tx.send(result).await;
     });
     rx
+}
+
+/// The service the Runs view reads through, over the evidence directory of the session.
+fn runs_service(evidence_dir: PathBuf) -> crate::application::LocalWorkbench {
+    crate::application::LocalWorkbench::new(crate::application::WorkbenchConfig {
+        evidence_dir,
+        budget: crate::domain::ExecutionBudget::default(),
+        policy: crate::config::PolicyConfig::default(),
+    })
+}
+
+/// Lists the recorded runs on a background task. The reducer groups them by site.
+fn spawn_read_sites(evidence_dir: PathBuf) -> mpsc::Receiver<AppAction> {
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let result = runs_service(evidence_dir)
+            .runs(nzw_contracts::sites::RUNS_READ)
+            .await
+            .map_err(|err| err.to_string());
+        let _ = tx.send(AppAction::SitesRead(result)).await;
+    });
+    rx
+}
+
+/// Reads one recorded run and its findings on a background task.
+fn spawn_read_run(
+    evidence_dir: PathBuf,
+    run: nzw_contracts::workbench::RunRef,
+) -> mpsc::Receiver<AppAction> {
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let result = read_saved_run(&runs_service(evidence_dir), &run)
+            .await
+            .map_err(|err| err.to_string());
+        let _ = tx.send(AppAction::RunRead(result)).await;
+    });
+    rx
+}
+
+/// A recorded run in full with its findings worst first, or `None` when the store does not hold
+/// it. The Runs view reads through this, and it reads what the desktop Workbench reads.
+///
+/// # Errors
+///
+/// Returns the service's reason when the evidence store cannot be read.
+pub async fn read_saved_run(
+    service: &crate::application::LocalWorkbench,
+    run: &nzw_contracts::workbench::RunRef,
+) -> Result<Option<Box<crate::tui::state::RunBrowse>>, crate::application::ServiceError> {
+    let Some(detail) = service.run(run).await? else {
+        return Ok(None);
+    };
+    let read = service
+        .all_findings(run, nzw_contracts::export::EXPORT_FINDINGS)
+        .await?;
+    Ok(Some(Box::new(crate::tui::state::RunBrowse::new(
+        detail,
+        read.findings,
+        read.truncated,
+    ))))
 }
 
 /// A credential typed into the launcher wins over one stored for the session.
