@@ -499,6 +499,87 @@ pub fn comparison(baseline: &RunRef, current: &RunRef, view: &RunComparisonView)
     }
 }
 
+/// What the recheck says about one page that was audited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageOut {
+    /// The run that recorded the audit, when it was recorded.
+    pub run: Option<RunRef>,
+    /// Whether the audit fully observed the page. When it did not, nothing there is called gone.
+    pub observed: bool,
+    /// Why the page could not be audited, when it could not.
+    pub problem: Option<String>,
+    /// The page.
+    pub untrusted: PageUntrusted,
+}
+
+/// The page, which the caller named and the audited application may have redirected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageUntrusted {
+    /// The page address.
+    pub page_url: String,
+}
+
+/// What a recheck says: for each problem of the baseline on the pages, whether it is gone, still
+/// there, new, or not established.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecheckOut {
+    /// The run the pages were compared with.
+    pub baseline: RunRef,
+    /// The pages, in the order they were asked for.
+    pub pages: Vec<PageOut>,
+    /// In the baseline and not in the audit, which had every check the specialist needed.
+    pub gone: Listed<ChangeOut>,
+    /// In both. Those whose severity changed come first.
+    pub still_there: Listed<ChangeOut>,
+    /// How many of those changed severity.
+    pub severity_changed: usize,
+    /// In the audit only, and the baseline could have found it.
+    pub new: Listed<ChangeOut>,
+    /// Neither gone nor new, because the page was not fully observed or the specialist lacked a
+    /// check. A finding with `after` absent was in the baseline, one with `before` absent was
+    /// found now.
+    pub not_established: Listed<UnconfirmedOut>,
+}
+
+/// The recheck, as an agent reads it.
+#[must_use]
+pub fn recheck_out(recheck: &super::recheck::Recheck) -> RecheckOut {
+    let compared = &recheck.compared;
+    let persistent: Vec<ChangeOut> = compared.persistent.iter().map(change).collect();
+    let severity_changed = persistent.iter().filter(|c| c.before != c.after).count();
+    let mut not_established = unconfirmed(&compared.unverified, "audit");
+    let also = unconfirmed(&compared.not_previously_checked, "baseline");
+    let total = not_established.total + also.total;
+    not_established.shown.extend(also.shown);
+    not_established.shown.truncate(COMPARISON_LIST);
+    not_established.omitted = total - not_established.shown.len();
+    not_established.total = total;
+    RecheckOut {
+        baseline: recheck.baseline.clone(),
+        pages: recheck
+            .pages
+            .iter()
+            .map(|page| PageOut {
+                run: page.run.clone(),
+                observed: page.observed,
+                problem: page.problem.clone(),
+                untrusted: PageUntrusted {
+                    page_url: page.page_url.clone(),
+                },
+            })
+            .collect(),
+        gone: listed(
+            compared.resolved.iter().map(change).collect(),
+            |c| c,
+            |_| false,
+        ),
+        still_there: listed(persistent, |c| c, |c| c.before != c.after),
+        severity_changed,
+        new: listed(compared.new.iter().map(change).collect(), |c| c, |_| false),
+        not_established,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,7 @@
 pub mod agent;
 mod comparison;
 mod export;
+pub mod recheck;
 mod summary;
 mod trend;
 mod views;
@@ -77,6 +78,9 @@ pub enum ServiceError {
     /// The export file could not be built.
     #[error("the export could not be built: {0}")]
     Export(String),
+    /// A recheck was asked for something it does not do.
+    #[error("{0}")]
+    Recheck(String),
 }
 
 /// Findings read from a run, and whether the run holds more than were read.
