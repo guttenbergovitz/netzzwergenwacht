@@ -163,7 +163,6 @@ portfolio.toml
 
 # Agent working specs and scratchpads
 .specs/
-/tmp/
 
 # Agent tooling directories (local-only; .agents/ is the single source of truth)
 .claude/
