@@ -1090,7 +1090,12 @@ async fn an_agent_reads_the_context_the_problems_and_one_finding_of_a_recorded_r
     .expect("list");
     let listed: serde_json::Value = serde_json::from_str(&listed).expect("JSON");
     let tools = listed["result"]["tools"].as_array().expect("tools");
-    for name in ["nzw_run_context", "nzw_issues", "nzw_finding"] {
+    for name in [
+        "nzw_run_context",
+        "nzw_issues",
+        "nzw_finding",
+        "nzw_compare",
+    ] {
         let tool = tools.iter().find(|t| t["name"] == name).expect(name);
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
     }
@@ -1270,5 +1275,90 @@ async fn the_runs_view_of_the_terminal_reads_the_runs_and_findings_the_window_re
             .await
             .expect("read")
             .is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_compares_a_run_with_the_one_before_it_and_is_told_when_runs_cannot_be_compared() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-compare");
+    let first = record(&workbench, scan(address)).await;
+    let second = record(&workbench, scan(address)).await;
+    let narrower = record(
+        &workbench,
+        RunRequest::Scan(ScanRequest {
+            url: format!("http://{address}/"),
+            max_pages: 5,
+            max_depth: 2,
+            allow_private: true,
+        }),
+    )
+    .await;
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+    let count = workbench
+        .all_findings(&second, 2_000)
+        .await
+        .expect("read")
+        .findings
+        .len();
+
+    // Without naming either run, the latest of the comparable runs is compared with the one
+    // recorded before it. Here that is `second` against `first`: the same site twice.
+    let named = mcp_call(
+        &options,
+        "nzw_compare",
+        serde_json::json!({ "current": second.as_str() }),
+    )
+    .await;
+    let out = &named["structuredContent"];
+    assert_eq!(out["outcome"], "compared", "{named}");
+    assert_eq!(out["baseline"], first.as_str());
+    assert_eq!(out["current"], second.as_str());
+    let changes = &out["changes"];
+    assert_eq!(changes["new"]["total"], 0);
+    assert_eq!(changes["resolved"]["total"], 0);
+    assert_eq!(
+        changes["persistent"]["total"].as_u64(),
+        u64::try_from(count).ok()
+    );
+    assert_eq!(out["reasons"].as_array().map(Vec::len), Some(0));
+
+    // The narrower scan crawled under other limits, so it cannot be compared with `second`, and
+    // the answer says why and lists nothing.
+    let refused = mcp_call(
+        &options,
+        "nzw_compare",
+        serde_json::json!({ "baseline": second.as_str(), "current": narrower.as_str() }),
+    )
+    .await;
+    let out = &refused["structuredContent"];
+    assert_eq!(out["outcome"], "not_comparable", "{refused}");
+    assert!(out["changes"].is_null());
+    assert!(
+        out["reasons"][0]
+            .as_str()
+            .unwrap_or_default()
+            .contains("different bounds"),
+        "{refused}"
+    );
+
+    // Left alone, the narrower run has no comparable run before it, and says so.
+    let alone = mcp_call(&options, "nzw_compare", serde_json::json!({})).await;
+    assert!(reason(&alone).contains("name a `baseline`"), "{alone}");
+
+    let missing = mcp_call(
+        &options,
+        "nzw_compare",
+        serde_json::json!({ "baseline": "absent", "current": second.as_str() }),
+    )
+    .await;
+    assert!(
+        reason(&missing).starts_with("run not found: absent"),
+        "{missing}"
     );
 }

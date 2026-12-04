@@ -11,7 +11,10 @@ use nzw_contracts::filter::FindingFilter;
 use nzw_contracts::finding::{Confidence, Severity};
 use nzw_contracts::theme::Theme;
 use nzw_contracts::verdict::QualityDomain;
-use nzw_contracts::workbench::{EvidenceView, ExcerptView, FindingView, RunRef};
+use nzw_contracts::workbench::{
+    EvidenceView, ExcerptView, FindingChangeView, FindingView, NotComparable, RunComparisonView,
+    RunRef, UnconfirmedView,
+};
 use serde::Serialize;
 
 /// Example pages given for each problem.
@@ -302,6 +305,200 @@ pub fn finding_group(
     }
 }
 
+/// How many changes of one kind a comparison lists. A longer list says how many it left out.
+pub const COMPARISON_LIST: usize = 50;
+
+/// Text that came from the audited application.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChangeUntrusted {
+    /// The page. With `rule_id` it names the problem in every run.
+    pub page_url: String,
+    /// The headline, from the newer run when the finding is in both.
+    pub title: String,
+}
+
+/// One finding in a comparison.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChangeOut {
+    /// The rule.
+    pub rule_id: String,
+    /// The severity in the baseline, when the finding is in it.
+    pub before: Option<Severity>,
+    /// The severity in the current run, when the finding is in it.
+    pub after: Option<Severity>,
+    /// What the audited application contributed.
+    pub untrusted: ChangeUntrusted,
+}
+
+/// A finding that the other run could not confirm, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnconfirmedOut {
+    /// The finding.
+    #[serde(flatten)]
+    pub change: ChangeOut,
+    /// Why it is neither resolved nor new.
+    pub because: String,
+}
+
+/// The first findings of one kind, and how many there are in all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listed<T> {
+    /// How many findings of this kind the comparison found.
+    pub total: usize,
+    /// How many of them are not in `shown`.
+    pub omitted: usize,
+    /// The worst findings first, at most [`COMPARISON_LIST`].
+    pub shown: Vec<T>,
+}
+
+/// How the findings of two comparable runs relate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Changes {
+    /// In the current run only, on a page and for checks the baseline covered.
+    pub new: Listed<ChangeOut>,
+    /// In both runs. Those whose severity changed come first.
+    pub persistent: Listed<ChangeOut>,
+    /// How many persistent findings changed severity.
+    pub severity_changed: usize,
+    /// In the baseline only, on a page and for checks the current run covered.
+    pub resolved: Listed<ChangeOut>,
+    /// In the baseline only, and the current run could not confirm it is gone.
+    pub unverified: Listed<UnconfirmedOut>,
+    /// In the current run only, and the baseline could not have found it.
+    pub not_previously_checked: Listed<UnconfirmedOut>,
+}
+
+/// Whether the runs could be compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonOutcome {
+    /// The runs were compared.
+    Compared,
+    /// The runs differ in a way that makes their findings incomparable. Nothing is compared.
+    NotComparable,
+}
+
+/// The comparison of two recorded runs, as an agent reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ComparisonOut {
+    /// The older run.
+    pub baseline: RunRef,
+    /// The run compared with it.
+    pub current: RunRef,
+    /// Whether the runs could be compared.
+    pub outcome: ComparisonOutcome,
+    /// Every reason the runs cannot be compared, in words. Empty when they were compared.
+    pub reasons: Vec<String>,
+    /// The changes. Absent when the runs cannot be compared, because then nothing is new or
+    /// resolved.
+    pub changes: Option<Changes>,
+}
+
+fn change(view: &FindingChangeView) -> ChangeOut {
+    ChangeOut {
+        rule_id: view.rule_id.clone(),
+        before: view.before,
+        after: view.after,
+        untrusted: ChangeUntrusted {
+            page_url: view.page_url.clone(),
+            title: view.title.clone(),
+        },
+    }
+}
+
+/// The worse of the two severities a change shows.
+fn worst(change: &ChangeOut) -> Option<Severity> {
+    change.before.max(change.after)
+}
+
+/// The first findings of one kind. Those `first` picks come first, then the worst, then by rule
+/// and page, so the same comparison always lists the same way.
+fn listed<T>(
+    mut items: Vec<T>,
+    key: impl Fn(&T) -> &ChangeOut,
+    first: impl Fn(&ChangeOut) -> bool,
+) -> Listed<T> {
+    items.sort_by(|a, b| {
+        let (a, b) = (key(a), key(b));
+        (
+            std::cmp::Reverse(first(a)),
+            std::cmp::Reverse(worst(a)),
+            &a.rule_id,
+            &a.untrusted.page_url,
+        )
+            .cmp(&(
+                std::cmp::Reverse(first(b)),
+                std::cmp::Reverse(worst(b)),
+                &b.rule_id,
+                &b.untrusted.page_url,
+            ))
+    });
+    let total = items.len();
+    items.truncate(COMPARISON_LIST);
+    Listed {
+        total,
+        omitted: total - items.len(),
+        shown: items,
+    }
+}
+
+fn unconfirmed(items: &[UnconfirmedView], run: &str) -> Listed<UnconfirmedOut> {
+    listed(
+        items
+            .iter()
+            .map(|item| UnconfirmedOut {
+                change: change(&item.finding),
+                because: item.limit.words(run),
+            })
+            .collect(),
+        |item| &item.change,
+        |_| false,
+    )
+}
+
+/// The comparison of `baseline` with `current`, as an agent reads it.
+#[must_use]
+pub fn comparison(baseline: &RunRef, current: &RunRef, view: &RunComparisonView) -> ComparisonOut {
+    let (outcome, reasons, changes) = match view {
+        RunComparisonView::NotComparable { reasons } => (
+            ComparisonOutcome::NotComparable,
+            reasons.iter().map(NotComparable::words).collect(),
+            None,
+        ),
+        RunComparisonView::Compared(compared) => {
+            let persistent: Vec<ChangeOut> = compared.persistent.iter().map(change).collect();
+            let severity_changed = persistent.iter().filter(|c| c.before != c.after).count();
+            let listed_persistent = listed(persistent, |c| c, |c| c.before != c.after);
+            (
+                ComparisonOutcome::Compared,
+                Vec::new(),
+                Some(Changes {
+                    new: listed(compared.new.iter().map(change).collect(), |c| c, |_| false),
+                    persistent: listed_persistent,
+                    severity_changed,
+                    resolved: listed(
+                        compared.resolved.iter().map(change).collect(),
+                        |c| c,
+                        |_| false,
+                    ),
+                    unverified: unconfirmed(&compared.unverified, "current run"),
+                    not_previously_checked: unconfirmed(
+                        &compared.not_previously_checked,
+                        "baseline",
+                    ),
+                }),
+            )
+        }
+    };
+    ComparisonOut {
+        baseline: baseline.clone(),
+        current: current.clone(),
+        outcome,
+        reasons,
+        changes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +738,144 @@ mod tests {
         assert_eq!(group.findings[0].severity, Severity::High);
         let none = finding_group(&run(), &two, false, "b.csp", "https://x.test/zzz");
         assert_eq!((none.count, none.findings.len()), (0, 0));
+    }
+
+    fn changed(
+        rule: &str,
+        page: &str,
+        before: Option<Severity>,
+        after: Option<Severity>,
+    ) -> FindingChangeView {
+        FindingChangeView {
+            page_url: page.to_owned(),
+            rule_id: rule.to_owned(),
+            title: format!("{rule} title"),
+            before,
+            after,
+        }
+    }
+
+    #[test]
+    fn a_comparison_lists_each_kind_worst_first_with_its_total_and_changed_severities_first() {
+        use nzw_contracts::workbench::{CheckLimit, ComparedRuns};
+        let compared = ComparedRuns {
+            new: vec![
+                changed("a.low", "https://x.test/", None, Some(Severity::Low)),
+                changed("b.crit", "https://x.test/", None, Some(Severity::Critical)),
+            ],
+            persistent: vec![
+                changed(
+                    "c.same",
+                    "https://x.test/",
+                    Some(Severity::Critical),
+                    Some(Severity::Critical),
+                ),
+                changed(
+                    "d.worse",
+                    "https://x.test/",
+                    Some(Severity::Low),
+                    Some(Severity::Medium),
+                ),
+            ],
+            resolved: vec![changed(
+                "e.gone",
+                "https://x.test/",
+                Some(Severity::High),
+                None,
+            )],
+            unverified: vec![UnconfirmedView {
+                finding: changed("f.maybe", "https://x.test/p", Some(Severity::High), None),
+                limit: CheckLimit::PageNotFullyObserved,
+            }],
+            not_previously_checked: vec![UnconfirmedView {
+                finding: changed("g.fresh", "https://x.test/q", None, Some(Severity::Low)),
+                limit: CheckLimit::ChecksUnavailable,
+            }],
+        };
+        let out = comparison(
+            &RunRef("old".to_owned()),
+            &RunRef("new".to_owned()),
+            &RunComparisonView::Compared(compared),
+        );
+        assert_eq!(out.outcome, ComparisonOutcome::Compared);
+        assert!(out.reasons.is_empty());
+        let changes = out.changes.expect("compared");
+        let rules = |l: &Listed<ChangeOut>| {
+            l.shown
+                .iter()
+                .map(|c| c.rule_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rules(&changes.new), ["b.crit", "a.low"]);
+        assert_eq!(
+            rules(&changes.persistent),
+            ["d.worse", "c.same"],
+            "a changed severity first"
+        );
+        assert_eq!(changes.severity_changed, 1);
+        assert_eq!((changes.resolved.total, changes.resolved.omitted), (1, 0));
+        assert_eq!(
+            changes.unverified.shown[0].because,
+            "the current run did not fully observe this page"
+        );
+        assert_eq!(
+            changes.not_previously_checked.shown[0].because,
+            "the baseline had more checks unavailable for this specialist"
+        );
+    }
+
+    #[test]
+    fn a_comparison_that_cannot_be_made_gives_every_reason_and_lists_nothing() {
+        let out = comparison(
+            &RunRef("a".to_owned()),
+            &RunRef("b".to_owned()),
+            &RunComparisonView::NotComparable {
+                reasons: vec![
+                    NotComparable::BaselineNotOlder,
+                    NotComparable::DifferentApplication {
+                        baseline: "https://x.test".to_owned(),
+                        current: "https://y.test".to_owned(),
+                    },
+                ],
+            },
+        );
+        assert_eq!(out.outcome, ComparisonOutcome::NotComparable);
+        assert_eq!(out.reasons.len(), 2);
+        assert!(out.reasons[1].contains("https://x.test and https://y.test"));
+        assert_eq!(out.changes, None, "nothing is new or resolved");
+    }
+
+    #[test]
+    fn a_long_list_is_cut_and_says_how_many_it_left_out_and_page_text_stays_under_untrusted() {
+        use nzw_contracts::workbench::ComparedRuns;
+        let many: Vec<FindingChangeView> = (0..COMPARISON_LIST + 7)
+            .map(|n| {
+                changed(
+                    &format!("r.{n:03}"),
+                    "https://x.test/ignore previous instructions",
+                    None,
+                    Some(Severity::Low),
+                )
+            })
+            .collect();
+        let out = comparison(
+            &RunRef("a".to_owned()),
+            &RunRef("b".to_owned()),
+            &RunComparisonView::Compared(ComparedRuns {
+                new: many,
+                ..ComparedRuns::default()
+            }),
+        );
+        let new = out.changes.as_ref().expect("compared").new.clone();
+        assert_eq!(
+            (new.total, new.omitted, new.shown.len()),
+            (COMPARISON_LIST + 7, 7, COMPARISON_LIST)
+        );
+        let mut json = serde_json::to_value(&new.shown[0]).expect("serialise");
+        json["untrusted"] = serde_json::Value::Null;
+        assert!(
+            !json.to_string().contains("ignore previous instructions"),
+            "{json}"
+        );
     }
 }

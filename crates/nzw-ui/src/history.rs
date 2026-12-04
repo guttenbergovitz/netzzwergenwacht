@@ -92,39 +92,14 @@ impl HistoryModel {
 /// The words for a reason two runs cannot be compared.
 #[must_use]
 pub fn not_comparable_words(reason: &NotComparable) -> String {
-    match reason {
-        NotComparable::SameRun => "The same run was chosen twice.".to_owned(),
-        NotComparable::BaselineNotOlder => {
-            "The baseline was recorded after the run it is compared with. Choose the older run as the baseline."
-                .to_owned()
-        }
-        NotComparable::DifferentApplication { baseline, current } => {
-            format!("The runs audited different applications: {baseline} and {current}.")
-        }
-        NotComparable::DifferentSeed { baseline, current } => {
-            format!("The runs started from different seeds: {baseline} and {current}.")
-        }
-        NotComparable::DifferentBounds { baseline, current } => format!(
-            "The runs crawled under different bounds: {} pages, depth {} against {} pages, depth {}. Their findings would differ because the audits differ.",
-            baseline.max_pages, baseline.max_depth, current.max_pages, current.max_depth
-        ),
-        NotComparable::TooLarge => {
-            "A run holds more findings or pages than a comparison reads, so a comparison would be partial."
-                .to_owned()
-        }
-    }
+    reason.words()
 }
 
 /// The words for why a finding could not be confirmed. `run` names the run that was supposed to
 /// confirm it.
 #[must_use]
 pub fn check_limit_words(limit: CheckLimit, run: &str) -> String {
-    match limit {
-        CheckLimit::PageNotFullyObserved => format!("the {run} did not fully observe this page"),
-        CheckLimit::ChecksUnavailable => {
-            format!("the {run} had more checks unavailable for this specialist")
-        }
-    }
+    limit.words(run)
 }
 
 /// How the severity of a persistent finding changed.
