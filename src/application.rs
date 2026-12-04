@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use nzw_contracts::export::{EXPORT_FINDINGS, ExportFile, ExportFormat, ExportRequest};
+use nzw_contracts::filter::FindingFilter;
 use nzw_contracts::finding::Severity;
 use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::summary::SummaryView;
@@ -375,6 +376,80 @@ impl LocalWorkbench {
             findings_truncated: read.truncated,
             previous: previous.as_ref(),
         }))
+    }
+
+    /// The map of a recorded run for an agent (ADR 0050), or `None` when it is not in the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn agent_context(&self, run: &RunRef) -> Result<Option<String>, ServiceError> {
+        let Some(detail) = self.run(run).await? else {
+            return Ok(None);
+        };
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        let summary = self.summary_of(run, &detail, &read).await?;
+        let page = agent::issues(
+            run,
+            &read.findings,
+            read.truncated,
+            &FindingFilter::default(),
+            0,
+            agent::MAX_ISSUES_PER_PAGE,
+        );
+        Ok(Some(export::agent_map(&detail, &read, &summary, &page)))
+    }
+
+    /// One page of the problems of a recorded run, grouped by rule, or `None` when the run is not
+    /// in the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn issues(
+        &self,
+        run: &RunRef,
+        filter: &FindingFilter,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Option<agent::IssuePage>, ServiceError> {
+        if self.run(run).await?.is_none() {
+            return Ok(None);
+        }
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        Ok(Some(agent::issues(
+            run,
+            &read.findings,
+            read.truncated,
+            filter,
+            offset,
+            limit,
+        )))
+    }
+
+    /// The findings of one rule on one page of a recorded run, in full, or `None` when the run is
+    /// not in the store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn finding_group(
+        &self,
+        run: &RunRef,
+        rule_id: &str,
+        page_url: &str,
+    ) -> Result<Option<agent::FindingGroup>, ServiceError> {
+        if self.run(run).await?.is_none() {
+            return Ok(None);
+        }
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        Ok(Some(agent::finding_group(
+            run,
+            &read.findings,
+            read.truncated,
+            rule_id,
+            page_url,
+        )))
     }
 
     /// Builds an export of a recorded run, or reports `None` when the run is not in the store.

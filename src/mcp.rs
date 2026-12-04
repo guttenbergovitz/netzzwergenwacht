@@ -14,6 +14,8 @@ use crate::discovery::{CrawlBudget, PageCrawlStatus, ResourceKind};
 use crate::domain::{AuditTarget, ExecutionBudget, Severity, TargetPolicy};
 use crate::evidence_store::EvidenceStore;
 
+mod agent;
+
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
     /// Protocol version; absent values are tolerated, other versions are rejected.
@@ -113,7 +115,6 @@ pub async fn handle_mcp_request_line(line: &str, allow_private: bool) -> Option<
 
 /// Processes a single JSON-RPC 2.0 request line under the server's fixed options.
 pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> Option<String> {
-    let allow_private = options.allow_private;
     let req: JsonRpcRequest = match serde_json::from_str(line) {
         Ok(req) => req,
         Err(err) => {
@@ -160,7 +161,7 @@ pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> O
         ),
         "ping" => ok_response(id, json!({})),
         "tools/list" => ok_response(id, json!({ "tools": mcp_tool_definitions() })),
-        "tools/call" => handle_tool_call(id, &req.params, allow_private).await,
+        "tools/call" => handle_tool_call(id, &req.params, options).await,
         other => err_response(id, -32601, format!("Method not found: {other}")),
     };
     serde_json::to_string(&response).ok()
@@ -187,6 +188,7 @@ fn err_response(id: Value, code: i64, message: String) -> JsonRpcResponse {
 fn mcp_tool_definitions() -> Value {
     let mut defs = mcp_live_tool_definitions();
     defs.extend(mcp_store_tool_definitions());
+    defs.extend(agent::definitions());
     Value::Array(defs)
 }
 
@@ -324,11 +326,16 @@ fn tool_error_response(id: Value, message: &str) -> JsonRpcResponse {
     )
 }
 
-async fn handle_tool_call(id: Value, params: &Value, allow_private: bool) -> JsonRpcResponse {
+async fn handle_tool_call(id: Value, params: &Value, options: &McpOptions) -> JsonRpcResponse {
+    let allow_private = options.allow_private;
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return err_response(id, -32602, "Missing tool `name`".to_owned());
     };
     let args = params.get("arguments").unwrap_or(&Value::Null);
+
+    if agent::is_agent_tool(name) {
+        return agent::call(id, name, args, options).await;
+    }
 
     if matches!(
         name,
