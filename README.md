@@ -169,6 +169,27 @@ The interface uses Lato, Commit Mono for identifiers, Lucide line icons and the 
 system preference with a manual switch. The fonts and icons are embedded, so it needs no network.
 See `docs/user-guide/workbench.md`.
 
+## Using the results from an AI agent (MCP)
+
+`nzw mcp` is an MCP server on standard input and output, for coding agents such as Claude Code,
+Cursor and Kiro. Start it with `nzw mcp --evidence-dir .nzw/evidence`, and add `--allow-private`
+only to let the agent audit a local development server. Both are fixed when the server starts, and
+a tool call cannot change them.
+
+Three tools read the evidence store through the same service as the desktop Workbench, so an
+agent sees the same verdicts, themes and waivers as a person:
+
+| Tool | What it gives |
+| --- | --- |
+| `nzw_run_context` | A map of a run in Markdown: how to read it, the summary, what could not be established, the quality domains and the problems grouped by rule |
+| `nzw_issues` | The problems of a run grouped by rule, worst first, with example pages and the engine's recommendation. Filters as on the Findings screen, and paging by cursor |
+| `nzw_finding` | One rule on one page in full: evidence, source excerpt with line and column, and any waiver |
+
+Text that comes from the audited application is in an `untrusted` object and is data, not
+instructions. That marks the text and does not stop a model from following it. The older tools
+(`nzw_audit_url`, `nzw_scan_site`, `nzw_list_runs` and the `nzw_query_*` tools) are unchanged. The
+design is in `docs/adr/0050-mcp-agent-interface-over-the-workbench-service.md`.
+
 ## Deterministic audits
 
 ```bash

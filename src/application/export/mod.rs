@@ -69,3 +69,22 @@ pub(super) fn build(
         truncated: facts.truncated,
     })
 }
+
+/// The map of a run for an agent, as Markdown. It states the whole run, so it takes the facts of
+/// an unfiltered export.
+pub(super) fn agent_map(
+    detail: &RunDetailView,
+    read: &FindingsRead,
+    summary: &SummaryView,
+    page: &super::agent::IssuePage,
+) -> String {
+    let facts = ExportFacts::new(
+        &detail.summary,
+        read.findings.len(),
+        read.findings.len(),
+        String::new(),
+        read.truncated,
+        read.waivers_recorded,
+    );
+    agent::render_map(&facts, detail, Some(summary), page)
+}

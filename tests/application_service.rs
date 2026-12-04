@@ -1041,3 +1041,191 @@ async fn the_agent_export_of_a_scan_lists_every_finding_and_states_the_summary()
     assert!(text.contains("describe the whole run"), "{text}");
     assert!(text.contains("## Summary"));
 }
+
+async fn mcp_call(
+    options: &netzzwergenwacht::mcp::McpOptions,
+    name: &str,
+    arguments: serde_json::Value,
+) -> serde_json::Value {
+    let request = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments }
+    });
+    let reply = netzzwergenwacht::mcp::handle_mcp_request_line_with(&request.to_string(), options)
+        .await
+        .expect("a reply");
+    let value: serde_json::Value = serde_json::from_str(&reply).expect("JSON");
+    value["result"].clone()
+}
+
+fn reason(result: &serde_json::Value) -> String {
+    assert_eq!(result["isError"], true, "{result}");
+    result["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_reads_the_context_the_problems_and_one_finding_of_a_recorded_run() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-agent");
+    let run = record(&workbench, scan(address)).await;
+    let read = workbench.all_findings(&run, 2_000).await.expect("read");
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+
+    // The tools are listed, read-only, and the protocol version is negotiated.
+    let listed = netzzwergenwacht::mcp::handle_mcp_request_line_with(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+        &options,
+    )
+    .await
+    .expect("list");
+    let listed: serde_json::Value = serde_json::from_str(&listed).expect("JSON");
+    let tools = listed["result"]["tools"].as_array().expect("tools");
+    for name in ["nzw_run_context", "nzw_issues", "nzw_finding"] {
+        let tool = tools.iter().find(|t| t["name"] == name).expect(name);
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    }
+    for (asked, answered) in [
+        ("2024-11-05", "2024-11-05"),
+        ("2025-06-18", "2025-06-18"),
+        ("1999-01-01", "2025-06-18"),
+    ] {
+        let request = format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"initialize","params":{{"protocolVersion":"{asked}"}}}}"#
+        );
+        let reply = netzzwergenwacht::mcp::handle_mcp_request_line_with(&request, &options)
+            .await
+            .expect("init");
+        let reply: serde_json::Value = serde_json::from_str(&reply).expect("JSON");
+        assert_eq!(reply["result"]["protocolVersion"], answered);
+    }
+
+    // The map of the latest run, without naming it.
+    let context = mcp_call(&options, "nzw_run_context", serde_json::json!({})).await;
+    let map = context["content"][0]["text"].as_str().expect("text");
+    assert!(
+        map.contains("## How to read this file") && map.contains("## Problems"),
+        "{map}"
+    );
+    assert!(
+        map.contains(run.as_str()),
+        "the latest run is the one mapped"
+    );
+    assert!(!map.contains("## Details"));
+
+    // The problems agree with the findings the window reads.
+    let issues = mcp_call(&options, "nzw_issues", serde_json::json!({ "limit": 50 })).await;
+    let page = &issues["structuredContent"];
+    assert_eq!(page["run"], run.as_str());
+    let listed_issues = page["issues"].as_array().expect("issues");
+    let counted: u64 = listed_issues
+        .iter()
+        .map(|i| i["findings"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(
+        page["next_cursor"],
+        serde_json::Value::Null,
+        "the site has few rules"
+    );
+    assert_eq!(Some(counted), u64::try_from(read.findings.len()).ok());
+    let rules: std::collections::BTreeSet<_> =
+        read.findings.iter().map(|f| f.rule_id.as_str()).collect();
+    assert_eq!(page["total"].as_u64(), u64::try_from(rules.len()).ok());
+    assert_eq!(issues["content"][0]["type"], "text");
+
+    // A page of one says where the next starts, and the cursor reads it.
+    let first = mcp_call(&options, "nzw_issues", serde_json::json!({ "limit": 1 })).await;
+    assert_eq!(first["structuredContent"]["next_cursor"], "1");
+    let second = mcp_call(
+        &options,
+        "nzw_issues",
+        serde_json::json!({ "limit": 1, "cursor": "1" }),
+    )
+    .await;
+    assert_eq!(second["structuredContent"]["offset"], 1);
+    assert_ne!(
+        first["structuredContent"]["issues"][0]["rule_id"],
+        second["structuredContent"]["issues"][0]["rule_id"]
+    );
+
+    // One finding, by the rule and the page an issue named.
+    let issue = &listed_issues[0];
+    let rule_id = issue["rule_id"].as_str().expect("rule");
+    let page_url = issue["untrusted"]["sample_urls"][0].as_str().expect("page");
+    let one = mcp_call(
+        &options,
+        "nzw_finding",
+        serde_json::json!({ "rule_id": rule_id, "page_url": page_url }),
+    )
+    .await;
+    let group = &one["structuredContent"];
+    assert!(group["count"].as_u64().unwrap_or(0) >= 1, "{one}");
+    assert_eq!(group["findings"][0]["untrusted"]["page_url"], page_url);
+    assert_eq!(group["findings"][0]["rule_id"], rule_id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_is_told_why_a_question_cannot_be_answered() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let (_, dir) = service_in("mcp-agent-empty");
+    let options = McpOptions {
+        allow_private: false,
+        evidence_dir: dir.clone(),
+    };
+    let empty = mcp_call(&options, "nzw_issues", serde_json::json!({})).await;
+    assert!(
+        reason(&empty).starts_with("no run is recorded in "),
+        "{empty}"
+    );
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-agent-errors");
+    record(&workbench, scan(address)).await;
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+    let missing = mcp_call(
+        &options,
+        "nzw_run_context",
+        serde_json::json!({ "run": "absent" }),
+    )
+    .await;
+    assert_eq!(reason(&missing), "run not found: absent");
+    for (arguments, fragment) in [
+        (serde_json::json!({ "severity": "dire" }), "`severity`"),
+        (serde_json::json!({ "domain": "nonsense" }), "`domain`"),
+        (serde_json::json!({ "theme": "nonsense" }), "`theme`"),
+        (serde_json::json!({ "waiver": "maybe" }), "`waiver`"),
+        (serde_json::json!({ "cursor": "x" }), "`cursor`"),
+    ] {
+        let result = mcp_call(&options, "nzw_issues", arguments).await;
+        assert!(reason(&result).contains(fragment), "{result}");
+    }
+    let incomplete = mcp_call(
+        &options,
+        "nzw_finding",
+        serde_json::json!({ "rule_id": "x" }),
+    )
+    .await;
+    assert!(reason(&incomplete).contains("`rule_id` and `page_url`"));
+    // A pair that matches nothing is an empty answer and not an error: the page may be clean.
+    let none = mcp_call(
+        &options,
+        "nzw_finding",
+        serde_json::json!({ "rule_id": "no.such", "page_url": "https://nowhere.test/" }),
+    )
+    .await;
+    assert_eq!(none["structuredContent"]["count"], 0);
+    assert!(none.get("isError").is_none());
+}
