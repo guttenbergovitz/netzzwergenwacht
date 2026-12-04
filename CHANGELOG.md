@@ -12,6 +12,8 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+## [0.4.0-alpha.1] - 2026-12-04
+
 ### Breaking Changes
 
 - `DomainVerdict` gains `not_evaluated` and `execution_error` in every JSON report that carries a quality assessment (`overall_verdict` and each domain's `verdict`). A domain whose checks were all skipped or unavailable, or none ran, is now `not_evaluated` where it was `insufficient_evidence`. A domain with nothing established whose collector failed (HTTP for every domain; the browser, Lighthouse or axe for the domains that depend on them) is `execution_error`, and so is an aggregate that has no failed domain but at least one faulted one. A scan that acquired no page is `execution_error` overall. Consumers that match verdicts exhaustively must handle the two new values. The coverage gate `require_complete_coverage` treats both like `insufficient_evidence`.
