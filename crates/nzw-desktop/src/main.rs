@@ -350,6 +350,7 @@ fn app() -> Element {
         let workbench = summary_reader.clone();
         async move { read_summary(&workbench, run.as_ref()).await }
     });
+    let brigade = use_hook(netzzwergenwacht::brigade::view);
     let tools = use_resource(move || {
         // Reading the counter makes the instruments be looked for again on request.
         let _ = recheck();
@@ -395,6 +396,7 @@ fn app() -> Element {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref(), chosen().is_some()),
             summary: summary_state(summary.read().as_ref(), chosen().is_some()),
+            brigade: brigade.clone(),
             trend: trend_state(trend.read().as_ref(), chosen().is_some()),
             tools: tools_state(tools.read().as_ref()),
             history: HistoryModel {

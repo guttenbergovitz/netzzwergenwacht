@@ -23,6 +23,7 @@ eight screens:
 | History | The audited sites with their runs, one run opened at a time, and the comparison of two runs of one site. |
 | Audit | Start a scan or a check, follow it, cancel it. |
 | Tools | Which instruments (Chromium, Node.js, axe-core, Lighthouse, vnu, testssl.sh) can be used. |
+| Brigade | Die Zwergenbrigade: the eleven Zwerge, what each answers for, and what each raised in the shown run. |
 
 The window decides nothing. Verdicts, severities, readiness, comparisons and waivers come from the
 engine, and a missing fact is shown as missing.
