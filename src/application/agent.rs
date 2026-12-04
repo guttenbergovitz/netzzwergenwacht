@@ -798,7 +798,7 @@ mod tests {
             &RunComparisonView::Compared(compared),
         );
         assert_eq!(out.outcome, ComparisonOutcome::Compared);
-        assert!(out.reasons.is_empty());
+        assert_eq!(out.reasons.len(), 0);
         let changes = out.changes.expect("compared");
         let rules = |l: &Listed<ChangeOut>| {
             l.shown
