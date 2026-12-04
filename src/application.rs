@@ -12,6 +12,7 @@
 pub mod agent;
 mod comparison;
 mod export;
+pub mod recheck;
 mod summary;
 mod trend;
 mod views;
@@ -77,6 +78,9 @@ pub enum ServiceError {
     /// The export file could not be built.
     #[error("the export could not be built: {0}")]
     Export(String),
+    /// A recheck was asked for something it does not do.
+    #[error("{0}")]
+    Recheck(String),
 }
 
 /// Findings read from a run, and whether the run holds more than were read.
@@ -436,6 +440,29 @@ impl LocalWorkbench {
             filter,
             offset,
             limit,
+        )))
+    }
+
+    /// Every finding of one rule of a recorded run, in full, or `None` when the run is not in the
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn rule_findings(
+        &self,
+        run: &RunRef,
+        rule_id: &str,
+    ) -> Result<Option<agent::RuleFindings>, ServiceError> {
+        if self.run(run).await?.is_none() {
+            return Ok(None);
+        }
+        let read = self.all_findings(run, EXPORT_FINDINGS).await?;
+        Ok(Some(agent::rule_findings(
+            run,
+            &read.findings,
+            read.truncated,
+            rule_id,
         )))
     }
 

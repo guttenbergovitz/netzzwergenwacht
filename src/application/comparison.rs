@@ -154,9 +154,56 @@ pub(super) fn compare(
     if !reasons.is_empty() {
         return RunComparisonView::NotComparable { reasons };
     }
+    RunComparisonView::Compared(classify(baseline, current, None))
+}
 
-    let before = grouped(&baseline.findings);
-    let after = grouped(&current.findings);
+/// Compares only the findings on `pages`, which `current` audited by itself, with the run
+/// `baseline` that crawled them among others.
+///
+/// The two runs differ in their bounds by design, so that is not an obstacle. What changes is how
+/// much is needed to call a finding gone or new. The totals of unavailable checks cover the whole
+/// crawl of the baseline and one page of `current`, so they cannot be set against each other. A
+/// finding is gone only when its specialist had no check lacking evidence in `current`, and new
+/// only when its specialist had none in the baseline. Otherwise it is unconfirmed.
+pub(super) fn compare_pages(
+    baseline: &StoredComparisonBasis,
+    current: &StoredComparisonBasis,
+    pages: &BTreeSet<String>,
+) -> ComparedRuns {
+    classify(baseline, current, Some(pages))
+}
+
+fn classify(
+    baseline: &StoredComparisonBasis,
+    current: &StoredComparisonBasis,
+    scope: Option<&BTreeSet<String>>,
+) -> ComparedRuns {
+    let in_scope =
+        |finding: &&StoredFinding| scope.is_none_or(|pages| pages.contains(&finding.page_url));
+    let before_findings: Vec<StoredFinding> =
+        baseline.findings.iter().filter(in_scope).cloned().collect();
+    let after_findings: Vec<StoredFinding> =
+        current.findings.iter().filter(in_scope).cloned().collect();
+    let strict = scope.is_some();
+    // Whether the run that would have to confirm that a finding is gone lacked evidence for it.
+    let cannot_confirm_gone = |dwarf: DwarfId| {
+        if strict {
+            unavailable(current, dwarf) > 0
+        } else {
+            unavailable(current, dwarf) > unavailable(baseline, dwarf)
+        }
+    };
+    // Whether the baseline, which would have had to find a new finding, lacked evidence for it.
+    let could_not_have_found = |dwarf: DwarfId| {
+        if strict {
+            unavailable(baseline, dwarf) > 0
+        } else {
+            unavailable(baseline, dwarf) > unavailable(current, dwarf)
+        }
+    };
+
+    let before = grouped(&before_findings);
+    let after = grouped(&after_findings);
     let keys: BTreeSet<Key<'_>> = before.keys().chain(after.keys()).copied().collect();
     let none = Vec::new();
     let mut out = ComparedRuns::default();
@@ -176,7 +223,7 @@ pub(super) fn compare(
                     finding,
                     limit: CheckLimit::PageNotFullyObserved,
                 });
-            } else if unavailable(current, gone.dwarf_id) > unavailable(baseline, gone.dwarf_id) {
+            } else if cannot_confirm_gone(gone.dwarf_id) {
                 out.unverified.push(UnconfirmedView {
                     finding,
                     limit: CheckLimit::ChecksUnavailable,
@@ -193,7 +240,7 @@ pub(super) fn compare(
                     finding,
                     limit: CheckLimit::PageNotFullyObserved,
                 });
-            } else if unavailable(baseline, added.dwarf_id) > unavailable(current, added.dwarf_id) {
+            } else if could_not_have_found(added.dwarf_id) {
                 out.not_previously_checked.push(UnconfirmedView {
                     finding,
                     limit: CheckLimit::ChecksUnavailable,
@@ -209,7 +256,7 @@ pub(super) fn compare(
     order(&mut out.resolved);
     order_unconfirmed(&mut out.unverified);
     order_unconfirmed(&mut out.not_previously_checked);
-    RunComparisonView::Compared(out)
+    out
 }
 
 #[cfg(test)]
@@ -477,5 +524,102 @@ mod tests {
                 reasons: vec![NotComparable::BaselineNotOlder]
             }
         );
+    }
+
+    fn only(pages: &[&str]) -> BTreeSet<String> {
+        pages.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_page_check_is_compared_with_a_crawl_of_other_bounds_and_only_on_the_pages_it_names() {
+        // The crawl found a problem on both pages and the check looked at one of them.
+        let mut crawl = basis(
+            "crawl",
+            10,
+            &[A, B],
+            vec![
+                finding("gone", A, Severity::High, DwarfId::Netz),
+                finding("kept", A, Severity::Low, DwarfId::Netz),
+                finding("elsewhere", B, Severity::High, DwarfId::Netz),
+            ],
+        );
+        crawl.max_pages = 50;
+        let mut check = basis(
+            "check",
+            20,
+            &[A],
+            vec![
+                finding("kept", A, Severity::Low, DwarfId::Netz),
+                finding("fresh", A, Severity::Medium, DwarfId::Netz),
+            ],
+        );
+        check.max_pages = 1;
+        check.max_depth = 0;
+        let out = compare_pages(&crawl, &check, &only(&[A]));
+        let rules =
+            |list: &[FindingChangeView]| list.iter().map(|c| c.rule_id.clone()).collect::<Vec<_>>();
+        assert_eq!(rules(&out.resolved), ["gone"]);
+        assert_eq!(rules(&out.persistent), ["kept"]);
+        assert_eq!(rules(&out.new), ["fresh"]);
+        assert!(
+            out.unverified.is_empty(),
+            "a problem on a page the check did not name is not called gone: {out:?}"
+        );
+        // The same two runs are refused by the whole-run comparison, because their bounds differ.
+        assert!(matches!(
+            compare(&crawl, &check),
+            RunComparisonView::NotComparable { .. }
+        ));
+    }
+
+    #[test]
+    fn a_problem_is_gone_only_when_its_specialist_had_every_check_it_needed() {
+        let crawl = basis(
+            "crawl",
+            10,
+            &[A],
+            vec![finding("old", A, Severity::High, DwarfId::Leistungs)],
+        );
+        let mut check = basis("check", 20, &[A], Vec::new());
+        // A crawl that lacked checks all over does not make a clean page unconfirmed...
+        let mut lacking_crawl = crawl.clone();
+        lacking_crawl.unavailable.insert(DwarfId::Leistungs, 9);
+        let out = compare_pages(&lacking_crawl, &check, &only(&[A]));
+        assert_eq!(out.resolved.len(), 1, "{out:?}");
+        // ...but a check that lacked even one for that specialist cannot say the problem is gone.
+        check.unavailable.insert(DwarfId::Leistungs, 1);
+        let out = compare_pages(&crawl, &check, &only(&[A]));
+        assert_eq!(out.resolved.len(), 0);
+        assert_eq!(out.unverified.len(), 1);
+        assert_eq!(out.unverified[0].limit, CheckLimit::ChecksUnavailable);
+    }
+
+    #[test]
+    fn a_page_the_check_did_not_fully_observe_is_never_called_clean() {
+        let crawl = basis(
+            "crawl",
+            10,
+            &[A],
+            vec![finding("old", A, Severity::High, DwarfId::Netz)],
+        );
+        let check = basis("check", 20, &[], Vec::new());
+        let out = compare_pages(&crawl, &check, &only(&[A]));
+        assert_eq!(out.resolved.len(), 0);
+        assert_eq!(out.unverified[0].limit, CheckLimit::PageNotFullyObserved);
+    }
+
+    #[test]
+    fn a_new_problem_is_unconfirmed_when_the_crawl_lacked_checks_for_its_specialist() {
+        let mut crawl = basis("crawl", 10, &[A], Vec::new());
+        crawl.unavailable.insert(DwarfId::Leistungs, 3);
+        let check = basis(
+            "check",
+            20,
+            &[A],
+            vec![finding("fresh", A, Severity::Low, DwarfId::Leistungs)],
+        );
+        let out = compare_pages(&crawl, &check, &only(&[A]));
+        assert_eq!(out.new.len(), 0);
+        assert_eq!(out.not_previously_checked.len(), 1);
     }
 }

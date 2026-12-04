@@ -1362,3 +1362,367 @@ async fn an_agent_compares_a_run_with_the_one_before_it_and_is_told_when_runs_ca
         "{missing}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_rechecks_pages_against_a_baseline_and_is_refused_what_it_may_not_audit() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-recheck");
+    let baseline = record(&workbench, scan(address)).await;
+    let page = format!("http://{address}/");
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir.clone(),
+    };
+    let before = workbench.runs(100).await.expect("runs").len();
+
+    let done = mcp_call(
+        &options,
+        "nzw_recheck",
+        serde_json::json!({ "baseline": baseline.as_str(), "pages": [page] }),
+    )
+    .await;
+    let out = &done["structuredContent"];
+    assert_eq!(out["baseline"], baseline.as_str(), "{done}");
+    assert_eq!(out["pages"].as_array().map(Vec::len), Some(1));
+    let audited = &out["pages"][0];
+    assert!(audited["problem"].is_null(), "{done}");
+    assert!(
+        audited["run"].is_string(),
+        "the audit is recorded as a run: {done}"
+    );
+    assert_eq!(audited["untrusted"]["page_url"], page);
+    let after = workbench.runs(100).await.expect("runs").len();
+    assert_eq!(after, before + 1, "one audit, one recorded run");
+
+    // Every finding of the baseline on that page is accounted for in exactly one list.
+    let on_page = workbench
+        .all_findings(&baseline, 2_000)
+        .await
+        .expect("read")
+        .findings
+        .iter()
+        .filter(|f| f.page_url == page)
+        .count();
+    let total = |key: &str| out[key]["total"].as_u64().unwrap_or(0);
+    let accounted = total("gone") + total("still_there") + total("not_established");
+    assert!(
+        accounted >= u64::try_from(on_page).unwrap_or(u64::MAX),
+        "{on_page} findings on the page, accounted for {accounted}: {done}"
+    );
+
+    // What the caller may not audit is refused before anything is audited.
+    let elsewhere = mcp_call(
+        &options,
+        "nzw_recheck",
+        serde_json::json!({ "baseline": baseline.as_str(), "pages": ["http://127.0.0.2/"] }),
+    )
+    .await;
+    assert!(
+        reason(&elsewhere).contains("is not on the application the baseline audited"),
+        "{elsewhere}"
+    );
+    for (arguments, fragment) in [
+        (serde_json::json!({ "pages": [] }), "between 1 and 10 pages"),
+        (serde_json::json!({}), "`pages` must be a list"),
+        (serde_json::json!({ "pages": [1] }), "only strings"),
+        (
+            serde_json::json!({ "baseline": "absent", "pages": [page] }),
+            "run not found: absent",
+        ),
+    ] {
+        let result = mcp_call(&options, "nzw_recheck", arguments).await;
+        assert!(reason(&result).contains(fragment), "{result}");
+    }
+    let public_only = McpOptions {
+        allow_private: false,
+        evidence_dir: dir,
+    };
+    let refused = mcp_call(
+        &public_only,
+        "nzw_recheck",
+        serde_json::json!({ "baseline": baseline.as_str(), "pages": [page] }),
+    )
+    .await;
+    assert!(
+        reason(&refused).starts_with("target refused"),
+        "a loopback page needs --allow-private: {refused}"
+    );
+    assert_eq!(
+        workbench.runs(100).await.expect("runs").len(),
+        after,
+        "a refused recheck audits nothing"
+    );
+}
+
+/// A site whose home page is fixed when `fixed` is set: it declares its charset and gives its
+/// image a text alternative.
+async fn spawn_fixable_site(
+    fixed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> std::net::SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let fixed = std::sync::Arc::clone(&fixed);
+            tokio::spawn(async move {
+                let mut buffer = [0_u8; 2048];
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                let path = request
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                let done = fixed.load(Ordering::SeqCst);
+                let home = if done {
+                    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Home Page</title></head><body><h1>Home</h1><img src=\"/logo.png\" alt=\"Logo\"></body></html>"
+                } else {
+                    "<!doctype html><html lang=\"en\"><head><title>Home Page</title></head><body><h1>Home</h1><img src=\"/logo.png\"></body></html>"
+                };
+                let body = match path {
+                    "/" => home,
+                    "/robots.txt" => "User-agent: *\nAllow: /\n",
+                    _ => "",
+                };
+                let status = if body.is_empty() {
+                    "404 Not Found"
+                } else {
+                    "200 OK"
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    address
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fix_is_called_gone_only_where_the_audit_could_have_seen_it_still_there() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let fixed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let address = spawn_fixable_site(std::sync::Arc::clone(&fixed)).await;
+    let (workbench, dir) = service_in("mcp-recheck-fix");
+    let baseline = record(&workbench, scan(address)).await;
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+    let page = format!("http://{address}/");
+    let rules = |list: &serde_json::Value| -> Vec<String> {
+        list["shown"].as_array().map_or_else(Vec::new, |items| {
+            items
+                .iter()
+                .filter_map(|i| i["rule_id"].as_str().map(str::to_owned))
+                .collect()
+        })
+    };
+
+    // Nothing was fixed yet: nothing is gone.
+    let unchanged = mcp_call(
+        &options,
+        "nzw_recheck",
+        serde_json::json!({ "baseline": baseline.as_str(), "pages": [page.clone()] }),
+    )
+    .await;
+    let out = &unchanged["structuredContent"];
+    assert_eq!(out["gone"]["total"], 0, "{unchanged}");
+    assert!(
+        rules(&out["still_there"]).contains(&"str.doc.charset".to_owned()),
+        "{unchanged}"
+    );
+
+    // The page is fixed. The charset problem is gone, because the audit that found it again
+    // would have had every check. The image problem belongs to a specialist whose checks lack
+    // evidence without an instrument, so it is never called gone and never still there.
+    fixed.store(true, Ordering::SeqCst);
+    let after = mcp_call(
+        &options,
+        "nzw_recheck",
+        serde_json::json!({ "baseline": baseline.as_str(), "pages": [page] }),
+    )
+    .await;
+    let out = &after["structuredContent"];
+    assert!(
+        rules(&out["gone"]).contains(&"str.doc.charset".to_owned()),
+        "{after}"
+    );
+    assert!(
+        !rules(&out["still_there"]).contains(&"str.doc.charset".to_owned()),
+        "{after}"
+    );
+    assert!(
+        !rules(&out["still_there"]).contains(&"a11y.images.alt".to_owned()),
+        "{after}"
+    );
+    assert!(
+        !rules(&out["gone"]).contains(&"a11y.images.alt".to_owned()),
+        "{after}"
+    );
+    assert!(
+        rules(&out["not_established"]).contains(&"a11y.images.alt".to_owned()),
+        "a fix the audit cannot confirm is said to be unconfirmed: {after}"
+    );
+    assert_eq!(out["new"]["total"], 0, "{after}");
+}
+
+async fn rpc(
+    options: &netzzwergenwacht::mcp::McpOptions,
+    method: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    let request =
+        serde_json::json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    let reply = netzzwergenwacht::mcp::handle_mcp_request_line_with(&request.to_string(), options)
+        .await
+        .expect("a reply");
+    serde_json::from_str(&reply).expect("JSON")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_attaches_the_map_and_one_problem_of_a_run_as_resources_and_starts_the_prompts() {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let address = spawn_site().await;
+    let (workbench, dir) = service_in("mcp-resources");
+    let run = record(&workbench, scan(address)).await;
+    let options = McpOptions {
+        allow_private: true,
+        evidence_dir: dir,
+    };
+
+    let init = rpc(&options, "initialize", serde_json::json!({})).await;
+    assert!(init["result"]["capabilities"]["resources"].is_object());
+    assert!(init["result"]["capabilities"]["prompts"].is_object());
+
+    // The run is offered as a resource, and so are the two kinds of address.
+    let listed = rpc(&options, "resources/list", serde_json::json!({})).await;
+    let uri = format!("nzw://run/{}/context", run.as_str());
+    let resources = listed["result"]["resources"].as_array().expect("resources");
+    assert!(
+        resources.iter().any(|r| r["uri"] == uri.as_str()),
+        "{listed}"
+    );
+    let templates = rpc(&options, "resources/templates/list", serde_json::json!({})).await;
+    assert_eq!(
+        templates["result"]["resourceTemplates"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+
+    // The map reads as the tool returns it.
+    let map = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": uri }),
+    )
+    .await;
+    let contents = &map["result"]["contents"][0];
+    assert_eq!(contents["mimeType"], "text/markdown");
+    assert!(
+        contents["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("## Problems"),
+        "{map}"
+    );
+    let tool = mcp_call(
+        &options,
+        "nzw_run_context",
+        serde_json::json!({ "run": run.as_str() }),
+    )
+    .await;
+    assert_eq!(
+        contents["text"], tool["content"][0]["text"],
+        "the resource and the tool agree"
+    );
+
+    // One problem, by the rule an issue named.
+    let issues = mcp_call(&options, "nzw_issues", serde_json::json!({ "limit": 1 })).await;
+    let rule = issues["structuredContent"]["issues"][0]["rule_id"]
+        .as_str()
+        .expect("rule")
+        .to_owned();
+    let one = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": format!("nzw://run/{}/issue/{rule}", run.as_str()) }),
+    )
+    .await;
+    let found: serde_json::Value =
+        serde_json::from_str(one["result"]["contents"][0]["text"].as_str().expect("text"))
+            .expect("JSON");
+    assert_eq!(found["rule_id"], rule.as_str());
+    assert!(found["total"].as_u64().unwrap_or(0) >= 1, "{one}");
+    assert!(found["findings"][0]["untrusted"]["page_url"].is_string());
+
+    // What is not there is said so, and what is not an address of this server is refused.
+    let gone = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": "nzw://run/absent/context" }),
+    )
+    .await;
+    assert_eq!(gone["error"]["code"], -32002, "{gone}");
+    let no_rule = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": format!("nzw://run/{}/issue/no.such.rule", run.as_str()) }),
+    )
+    .await;
+    assert_eq!(no_rule["error"]["code"], -32002, "{no_rule}");
+    let alien = rpc(
+        &options,
+        "resources/read",
+        serde_json::json!({ "uri": "file:///etc/passwd" }),
+    )
+    .await;
+    assert_eq!(alien["error"]["code"], -32602, "{alien}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_starts_the_prompts_that_name_the_tools_and_is_refused_a_prompt_that_does_not_exist()
+ {
+    use netzzwergenwacht::mcp::McpOptions;
+
+    let options = McpOptions::default();
+    let run = RunRef("run-9".to_owned());
+    let rule = "sec.headers.csp";
+    // The prompts.
+    let prompts = rpc(&options, "prompts/list", serde_json::json!({})).await;
+    let names: Vec<_> = prompts["result"]["prompts"]
+        .as_array()
+        .expect("prompts")
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["explain-run", "fix-run"]);
+    let fix = rpc(
+        &options,
+        "prompts/get",
+        serde_json::json!({ "name": "fix-run", "arguments": { "run": run.as_str(), "rule": rule } }),
+    )
+    .await;
+    let text = fix["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .expect("text");
+    assert!(
+        text.contains(run.as_str()) && text.contains(rule) && text.contains("nzw_recheck"),
+        "{text}"
+    );
+    let unknown = rpc(
+        &options,
+        "prompts/get",
+        serde_json::json!({ "name": "nonsense" }),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+}

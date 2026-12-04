@@ -37,6 +37,10 @@ Decided while building the first step: the new tools take no path and read the d
 
 `nzw_compare` takes an optional `current` (the latest run) and an optional `baseline` (the previous run of the same site, seed and crawl limits, found as the trend does). It lists at most 50 findings of each kind, worst first, with the total and how many were left out. A comparison that cannot be made lists no change, because then nothing is new or resolved.
 
+## Step 3
+
+`nzw_recheck` records each page audit as a run, since every interface records the runs it makes (ADR 0041). The comparison of a page with a crawl cannot set the totals of unavailable checks against each other, because they cover a whole crawl on one side and one page on the other. A finding is therefore called gone only when its specialist had no check lacking evidence in the audit, and new only when its specialist had none lacking in the baseline. This makes a fix that the audit cannot confirm `not_established`. The cost is that many findings of a specialist whose instruments are not installed (accessibility without axe, performance without Lighthouse) cannot be called gone until the instrument is there. A page must be on the application the baseline audited, so a recheck cannot audit another site. Resources are `nzw://run/{run}/context` and `nzw://run/{run}/issue/{rule}`, and prompts are `explain-run` and `fix-run`.
+
 ## Not decided
 
 Whether the detailed browser evidence is stored so that an agent can ask about it, whether `nzw_recheck` can also start from a local file and not a URL, and a German wording of the prompts.

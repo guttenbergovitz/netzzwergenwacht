@@ -15,6 +15,7 @@ use crate::domain::{AuditTarget, ExecutionBudget, Severity, TargetPolicy};
 use crate::evidence_store::EvidenceStore;
 
 mod agent;
+mod resources;
 
 #[derive(Debug, Deserialize)]
 struct JsonRpcRequest {
@@ -152,7 +153,7 @@ pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> O
             id,
             json!({
                 "protocolVersion": negotiated_version(&req.params),
-                "capabilities": { "tools": {} },
+                "capabilities": { "tools": {}, "resources": {}, "prompts": {} },
                 "serverInfo": {
                     "name": "netzzwergenwacht",
                     "version": env!("CARGO_PKG_VERSION")
@@ -162,6 +163,9 @@ pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> O
         "ping" => ok_response(id, json!({})),
         "tools/list" => ok_response(id, json!({ "tools": mcp_tool_definitions() })),
         "tools/call" => handle_tool_call(id, &req.params, options).await,
+        method if resources::is_resource_method(method) => {
+            resources::handle(id, method, &req.params, options).await
+        }
         other => err_response(id, -32601, format!("Method not found: {other}")),
     };
     serde_json::to_string(&response).ok()

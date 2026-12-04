@@ -305,6 +305,59 @@ pub fn finding_group(
     }
 }
 
+/// The most findings of one rule a read of that rule lists.
+pub const RULE_FINDINGS: usize = 50;
+
+/// Every finding of one rule in a run, which is one problem across its pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuleFindings {
+    /// The run.
+    pub run: RunRef,
+    /// The rule.
+    pub rule_id: String,
+    /// How many findings the rule raised.
+    pub total: usize,
+    /// On how many pages.
+    pub pages: usize,
+    /// How many are not in `findings`.
+    pub omitted: usize,
+    /// Whether the run holds more findings than were read, so a finding may be missing.
+    pub findings_truncated: bool,
+    /// The findings, worst first and then by page, at most [`RULE_FINDINGS`].
+    pub findings: Vec<FindingOut>,
+}
+
+/// The findings of `rule_id`, in full, worst first.
+#[must_use]
+pub fn rule_findings(
+    run: &RunRef,
+    findings: &[FindingView],
+    findings_truncated: bool,
+    rule_id: &str,
+) -> RuleFindings {
+    let mut found: Vec<&FindingView> = findings.iter().filter(|f| f.rule_id == rule_id).collect();
+    found.sort_by(|a, b| {
+        (std::cmp::Reverse(a.severity), &a.page_url, a.finding_index).cmp(&(
+            std::cmp::Reverse(b.severity),
+            &b.page_url,
+            b.finding_index,
+        ))
+    });
+    let pages: BTreeSet<&str> = found.iter().map(|f| f.page_url.as_str()).collect();
+    let total = found.len();
+    let pages = pages.len();
+    found.truncate(RULE_FINDINGS);
+    RuleFindings {
+        run: run.clone(),
+        rule_id: rule_id.to_owned(),
+        total,
+        pages,
+        omitted: total - found.len(),
+        findings_truncated,
+        findings: found.into_iter().map(finding).collect(),
+    }
+}
+
 /// How many changes of one kind a comparison lists. A longer list says how many it left out.
 pub const COMPARISON_LIST: usize = 50;
 
@@ -496,6 +549,87 @@ pub fn comparison(baseline: &RunRef, current: &RunRef, view: &RunComparisonView)
         outcome,
         reasons,
         changes,
+    }
+}
+
+/// What the recheck says about one page that was audited.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageOut {
+    /// The run that recorded the audit, when it was recorded.
+    pub run: Option<RunRef>,
+    /// Whether the audit fully observed the page. When it did not, nothing there is called gone.
+    pub observed: bool,
+    /// Why the page could not be audited, when it could not.
+    pub problem: Option<String>,
+    /// The page.
+    pub untrusted: PageUntrusted,
+}
+
+/// The page, which the caller named and the audited application may have redirected.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PageUntrusted {
+    /// The page address.
+    pub page_url: String,
+}
+
+/// What a recheck says: for each problem of the baseline on the pages, whether it is gone, still
+/// there, new, or not established.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecheckOut {
+    /// The run the pages were compared with.
+    pub baseline: RunRef,
+    /// The pages, in the order they were asked for.
+    pub pages: Vec<PageOut>,
+    /// In the baseline and not in the audit, which had every check the specialist needed.
+    pub gone: Listed<ChangeOut>,
+    /// In both. Those whose severity changed come first.
+    pub still_there: Listed<ChangeOut>,
+    /// How many of those changed severity.
+    pub severity_changed: usize,
+    /// In the audit only, and the baseline could have found it.
+    pub new: Listed<ChangeOut>,
+    /// Neither gone nor new, because the page was not fully observed or the specialist lacked a
+    /// check. A finding with `after` absent was in the baseline, one with `before` absent was
+    /// found now.
+    pub not_established: Listed<UnconfirmedOut>,
+}
+
+/// The recheck, as an agent reads it.
+#[must_use]
+pub fn recheck_out(recheck: &super::recheck::Recheck) -> RecheckOut {
+    let compared = &recheck.compared;
+    let persistent: Vec<ChangeOut> = compared.persistent.iter().map(change).collect();
+    let severity_changed = persistent.iter().filter(|c| c.before != c.after).count();
+    let mut not_established = unconfirmed(&compared.unverified, "audit");
+    let also = unconfirmed(&compared.not_previously_checked, "baseline");
+    let total = not_established.total + also.total;
+    not_established.shown.extend(also.shown);
+    not_established.shown.truncate(COMPARISON_LIST);
+    not_established.omitted = total - not_established.shown.len();
+    not_established.total = total;
+    RecheckOut {
+        baseline: recheck.baseline.clone(),
+        pages: recheck
+            .pages
+            .iter()
+            .map(|page| PageOut {
+                run: page.run.clone(),
+                observed: page.observed,
+                problem: page.problem.clone(),
+                untrusted: PageUntrusted {
+                    page_url: page.page_url.clone(),
+                },
+            })
+            .collect(),
+        gone: listed(
+            compared.resolved.iter().map(change).collect(),
+            |c| c,
+            |_| false,
+        ),
+        still_there: listed(persistent, |c| c, |c| c.before != c.after),
+        severity_changed,
+        new: listed(compared.new.iter().map(change).collect(), |c| c, |_| false),
+        not_established,
     }
 }
 
@@ -877,5 +1011,41 @@ mod tests {
             !json.to_string().contains("ignore previous instructions"),
             "{json}"
         );
+    }
+
+    #[test]
+    fn one_rule_is_read_across_its_pages_worst_first_and_cut_with_a_count() {
+        let mut all: Vec<FindingView> = (0..RULE_FINDINGS + 3)
+            .map(|n| {
+                f(
+                    "r.one",
+                    &format!("https://x.test/{n:03}"),
+                    Severity::Low,
+                    Theme::Other,
+                )
+            })
+            .collect();
+        all.push(f(
+            "r.one",
+            "https://x.test/zzz",
+            Severity::Critical,
+            Theme::Other,
+        ));
+        all.push(f(
+            "r.other",
+            "https://x.test/a",
+            Severity::High,
+            Theme::Other,
+        ));
+        let read = rule_findings(&run(), &all, false, "r.one");
+        assert_eq!(
+            (read.total, read.pages),
+            (RULE_FINDINGS + 4, RULE_FINDINGS + 4)
+        );
+        assert_eq!((read.omitted, read.findings.len()), (4, RULE_FINDINGS));
+        assert_eq!(read.findings[0].severity, Severity::Critical, "worst first");
+        assert!(read.findings.iter().all(|x| x.rule_id == "r.one"));
+        let none = rule_findings(&run(), &all, false, "no.such");
+        assert_eq!((none.total, none.findings.len()), (0, 0));
     }
 }
