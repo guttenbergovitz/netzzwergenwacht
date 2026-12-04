@@ -7,6 +7,7 @@
 //! unconfirmed, never as resolved or new.
 
 use dioxus::prelude::*;
+use nzw_contracts::sites::{RUNS_READ, sites};
 use nzw_contracts::workbench::{
     CheckLimit, ComparedRuns, FindingChangeView, NotComparable, RunComparisonView, RunDetailView,
     RunRef, RunSummaryView, UnconfirmedView,
@@ -191,6 +192,31 @@ pub fn AuditHistory(
     }
 }
 
+/// The marker that leads a list line: the verdict of the run in words, so colour is never the
+/// only signal.
+fn verdict_lead(run: &RunSummaryView) -> Lead {
+    Lead {
+        text: run
+            .overall
+            .map_or("No verdict", |v| crate::verdict_label(v))
+            .to_owned(),
+        tone: match run.overall {
+            Some(DomainVerdict::Pass) => "lead-pass",
+            Some(DomainVerdict::Fail | DomainVerdict::ExecutionError) => "lead-critical",
+            Some(_) => "lead-high",
+            None => "lead-none",
+        },
+    }
+}
+
+fn runs_word(count: usize) -> String {
+    if count == 1 {
+        "1 run".to_owned()
+    } else {
+        format!("{count} runs")
+    }
+}
+
 #[component]
 fn Runs(
     runs: Vec<RunSummaryView>,
@@ -201,75 +227,134 @@ fn Runs(
     oncompare: EventHandler<(RunRef, RunRef)>,
     onchoose: EventHandler<RunRef>,
 ) -> Element {
+    let all_sites = sites(&runs);
+    let lengths: Vec<usize> = all_sites.iter().map(|s| s.runs.len()).collect();
+    // The screen opens on the site of the run the other screens show.
+    let first_site = chosen
+        .as_ref()
+        .and_then(|run| {
+            all_sites
+                .iter()
+                .position(|s| s.runs.iter().any(|r| &r.run == run))
+        })
+        .unwrap_or(0);
+    let mut site = use_signal(|| first_site);
     let mut selected = use_signal(|| 0_usize);
-    let mut baseline = use_signal(|| 1_usize.min(runs.len() - 1));
+    let mut baseline = use_signal(|| 1_usize);
     let mut current = use_signal(|| 0_usize);
-    let items: Vec<String> = runs
+
+    let site_at = site().min(all_sites.len().saturating_sub(1));
+    let Some(shown) = all_sites.get(site_at) else {
+        return rsx! {};
+    };
+    let site_items: Vec<String> = all_sites
         .iter()
-        .map(|run| {
+        .map(|s| {
+            let latest = s
+                .latest()
+                .map_or_else(String::new, |r| format_utc(r.recorded_at_unix_secs));
             format!(
-                "{}  {}  {} URL(s)",
-                run.run.as_str(),
-                format_utc(run.recorded_at_unix_secs),
-                run.discovered_urls
+                "{}  {}  latest {latest}",
+                s.application,
+                runs_word(s.runs.len())
             )
         })
         .collect();
-    let leads: Vec<Lead> = runs
+    let site_leads: Vec<Lead> = all_sites
         .iter()
-        .map(|run| Lead {
-            text: run
-                .overall
-                .map_or("No verdict", |v| crate::verdict_label(v))
-                .to_owned(),
-            tone: match run.overall {
-                Some(DomainVerdict::Pass) => "lead-pass",
-                Some(DomainVerdict::Fail | DomainVerdict::ExecutionError) => "lead-critical",
-                Some(_) => "lead-high",
-                None => "lead-none",
-            },
+        .map(|s| {
+            s.latest().map_or_else(
+                || Lead {
+                    text: "No run".to_owned(),
+                    tone: "lead-none",
+                },
+                verdict_lead,
+            )
         })
         .collect();
-    let options: Vec<String> = runs.iter().map(run_option).collect();
-    let open_runs = runs.clone();
-    let compare_runs = runs.clone();
-    let count = runs.len();
+    let run_items: Vec<String> = shown
+        .runs
+        .iter()
+        .map(|run| {
+            format!(
+                "{}  {} URL(s)  {}",
+                format_utc(run.recorded_at_unix_secs),
+                run.discovered_urls,
+                run.run.as_str()
+            )
+        })
+        .collect();
+    let run_leads: Vec<Lead> = shown.runs.iter().map(verdict_lead).collect();
+    let options: Vec<String> = shown.runs.iter().map(run_option).collect();
+    let last = shown.runs.len().saturating_sub(1);
+    let (baseline_at, current_at) = (baseline().min(last), current().min(last));
+    let open_runs = shown.runs.clone();
+    let compare_runs = shown.runs.clone();
+    let title = format!("Runs of {}", shown.application);
+    let site_count = all_sites.len();
+    let cut = runs.len() >= RUNS_READ;
     rsx! {
-        Panel { title: "Audit history".to_owned(),
-            p { "{count} recorded run(s), newest first. Select one to open it." }
-            div { class: "nzw-mono",
-                SelectList {
-                    id: "history-runs".to_owned(),
-                    label: "Recorded runs".to_owned(),
-                    items,
-                    leads,
-                    selected: selected(),
-                    onselect: move |index: usize| selected.set(index),
-                    onactivate: move |index: usize| {
-                        selected.set(index);
-                        if let Some(run) = open_runs.get(index) {
-                            onopen.call(run.run.clone());
-                        }
-                    },
+        div { class: "nzw-grid-2",
+            Panel { title: "Sites".to_owned(),
+                p { "{site_count} audited site(s), the one with the newest run first. Select one to list its runs." }
+                div { class: "nzw-mono",
+                    SelectList {
+                        id: "history-sites".to_owned(),
+                        label: "Audited sites".to_owned(),
+                        items: site_items,
+                        leads: site_leads,
+                        selected: site_at,
+                        onselect: move |index: usize| {
+                            site.set(index);
+                            selected.set(0);
+                            baseline.set(1.min(lengths.get(index).copied().unwrap_or(1).saturating_sub(1)));
+                            current.set(0);
+                        },
+                        onactivate: |_| {},
+                    }
+                }
+                if cut {
+                    p { class: "nzw-notice",
+                        "Only the newest {RUNS_READ} runs are read, so older runs of these or of other sites are not listed."
+                    }
                 }
             }
-            p { class: "nzw-hint", "Enter or a click opens the run." }
+            Panel { title,
+                p { "Newest first. Select a run to open it." }
+                div { class: "nzw-mono",
+                    SelectList {
+                        id: "history-runs".to_owned(),
+                        label: "Runs of the site".to_owned(),
+                        items: run_items,
+                        leads: run_leads,
+                        selected: selected().min(last),
+                        onselect: move |index: usize| selected.set(index),
+                        onactivate: move |index: usize| {
+                            selected.set(index);
+                            if let Some(run) = open_runs.get(index) {
+                                onopen.call(run.run.clone());
+                            }
+                        },
+                    }
+                }
+                p { class: "nzw-hint", "Enter or a click opens the run." }
+            }
         }
         {opened_run(&opened, chosen.as_ref(), onchoose)}
-        Panel { title: "Compare two runs".to_owned(),
+        Panel { title: "Compare two runs of this site".to_owned(),
             div { class: "nzw-filters",
                 Select {
                     id: "compare-baseline".to_owned(),
                     label: "Baseline (the older run)".to_owned(),
                     options: options.clone(),
-                    selected: baseline(),
+                    selected: baseline_at,
                     onchange: move |index| baseline.set(index),
                 }
                 Select {
                     id: "compare-current".to_owned(),
                     label: "Current run".to_owned(),
                     options,
-                    selected: current(),
+                    selected: current_at,
                     onchange: move |index| current.set(index),
                 }
             }
@@ -279,8 +364,8 @@ fn Runs(
                     icon: IconName::ArrowUpRight,
                     onclick: move |()| {
                         if let (Some(before), Some(now)) = (
-                            compare_runs.get(baseline()),
-                            compare_runs.get(current()),
+                            compare_runs.get(baseline_at),
+                            compare_runs.get(current_at),
                         ) {
                             oncompare.call((before.run.clone(), now.run.clone()));
                         }
@@ -574,6 +659,113 @@ mod tests {
         }
     }
 
+    fn at_site(
+        id: &str,
+        application: &str,
+        at: u64,
+        overall: Option<DomainVerdict>,
+    ) -> RunSummaryView {
+        RunSummaryView {
+            application: application.to_owned(),
+            overall,
+            ..summary(id, at)
+        }
+    }
+
+    fn three_sites(chosen: Option<RunRef>, extra: usize) -> HistoryModel {
+        let mut runs = vec![
+            at_site("z2", "https://z.test", 900, Some(DomainVerdict::Pass)),
+            at_site("x2", "https://x.test", 800, Some(DomainVerdict::Fail)),
+            at_site("y1", "https://y.test", 700, None),
+            at_site("x1", "https://x.test", 600, Some(DomainVerdict::Pass)),
+            at_site("z1", "https://z.test", 500, Some(DomainVerdict::Fail)),
+        ];
+        for n in 0..extra {
+            runs.push(at_site(&format!("old-{n}"), "https://old.test", 100, None));
+        }
+        HistoryModel {
+            runs: HistoryState::Loaded(runs),
+            opened: OpenedState::Nothing,
+            comparison: ComparisonState::Idle,
+            chosen,
+        }
+    }
+
+    #[test]
+    fn each_site_is_listed_once_with_its_runs_and_the_runs_of_one_site_are_not_mixed_with_another()
+    {
+        let html = render(three_sites(None, 0));
+        assert!(html.contains("3 audited site(s)"), "{html}");
+        let z = html.find("https://z.test  2 runs").expect("z");
+        let x = html.find("https://x.test  2 runs").expect("x");
+        let y = html.find("https://y.test  1 run").expect("y");
+        assert!(z < x && x < y, "the site with the newest run first: {html}");
+        // The runs list and the comparison hold the runs of the first site, and no other.
+        assert!(html.contains("Runs of https://z.test"), "{html}");
+        assert!(
+            html.contains("  z2</span>") && html.contains("  z1</span>"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("  x2</span>") && !html.contains("  y1</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<option value=\"0\" selected=true>z2"),
+            "{html}"
+        );
+        assert!(
+            !html.contains(">x2  "),
+            "the comparison offers only this site: {html}"
+        );
+        assert!(html.contains("Compare two runs of this site"), "{html}");
+    }
+
+    #[test]
+    fn the_latest_result_of_each_site_is_said_in_words() {
+        let html = render(three_sites(None, 0));
+        assert!(
+            html.contains(
+                "lead-pass\">Passed</span><span class=\"nzw-option-text\">https://z.test"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "lead-critical\">Failed</span><span class=\"nzw-option-text\">https://x.test"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "lead-none\">No verdict</span><span class=\"nzw-option-text\">https://y.test"
+            ),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn the_screen_opens_on_the_site_of_the_run_the_other_screens_show() {
+        let html = render(three_sites(Some(RunRef("x1".to_owned())), 0));
+        assert!(html.contains("Runs of https://x.test"), "{html}");
+        assert!(
+            html.contains("  x2</span>") && html.contains("  x1</span>"),
+            "{html}"
+        );
+        assert!(!html.contains("  z2</span>"), "{html}");
+    }
+
+    #[test]
+    fn a_store_that_holds_more_runs_than_are_read_says_that_older_runs_are_missing() {
+        let few = render(three_sites(None, 0));
+        assert!(!few.contains("are not listed"), "{few}");
+        let many = render(three_sites(None, nzw_contracts::sites::RUNS_READ));
+        assert!(
+            many.contains("Only the newest 100 runs are read, so older runs of these or of other sites are not listed."),
+            "{many}"
+        );
+    }
+
     #[test]
     fn a_severity_change_is_said_in_words_with_its_direction() {
         let was = Some(Severity::Medium);
@@ -631,8 +823,15 @@ mod tests {
     #[test]
     fn the_list_offers_every_run_and_defaults_the_comparison_to_the_two_newest() {
         let html = render(model(ComparisonState::Idle));
-        assert!(html.contains("2 recorded run(s)"), "{html}");
-        assert!(html.contains("run-2  2023-11-14"), "{html}");
+        assert!(html.contains("1 audited site(s)"), "{html}");
+        assert!(
+            html.contains("https://x.test  2 runs  latest 2023-11-14"),
+            "{html}"
+        );
+        assert!(
+            html.contains("2023-11-14 22:15 UTC  5 URL(s)  run-2"),
+            "{html}"
+        );
         assert!(html.contains("for=\"compare-baseline\""), "{html}");
         assert!(html.contains("for=\"compare-current\""), "{html}");
         assert!(

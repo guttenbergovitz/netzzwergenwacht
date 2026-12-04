@@ -10,6 +10,7 @@ pub mod export;
 pub mod filter;
 pub mod finding;
 pub mod run_lifecycle;
+pub mod sites;
 pub mod summary;
 pub mod theme;
 pub mod time;
