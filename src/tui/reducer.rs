@@ -61,6 +61,7 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
             state.status_message = format!("Diagnostic run failed: {clean}");
             Vec::new()
         }
+        AppAction::SitesRead(_) | AppAction::RunRead(_) => reduce_store_read(state, action),
         AppAction::CancellationSettled { escalated } => {
             state.lifecycle = state
                 .lifecycle
@@ -141,26 +142,27 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
     }
 
     match action {
-        UserAction::NextView => {
-            state.overview_brief_open = false;
-            state.active_view = state.active_view.next();
-        }
-        UserAction::PrevView => {
-            state.overview_brief_open = false;
-            state.active_view = state.active_view.prev();
-        }
-        UserAction::SelectView(view) => {
-            state.overview_brief_open = false;
-            state.active_view = view;
-        }
+        UserAction::NextView => return enter_view(state, state.active_view.next()),
+        UserAction::PrevView => return enter_view(state, state.active_view.prev()),
+        UserAction::SelectView(view) => return enter_view(state, view),
         UserAction::MoveDown => move_selection(state, 1),
         UserAction::MoveUp => move_selection(state, -1),
         UserAction::PageDown => move_selection(state, 16),
         UserAction::PageUp => move_selection(state, -16),
         UserAction::FirstItem => move_to_edge(state, false),
         UserAction::LastItem => move_to_edge(state, true),
-        UserAction::MoveLeft => shift_view_or_category(state, false),
-        UserAction::MoveRight => shift_view_or_category(state, true),
+        UserAction::MoveLeft => return shift_view_or_category(state, false),
+        UserAction::MoveRight => return shift_view_or_category(state, true),
+        UserAction::Activate if state.active_view == WorkbenchView::Runs => {
+            return activate_runs(state);
+        }
+        UserAction::BackOrClose if state.active_view == WorkbenchView::Runs => go_up_in_runs(state),
+        UserAction::ScrollDetailDown if state.active_view == WorkbenchView::Runs => {
+            state.runs.scroll_detail(true);
+        }
+        UserAction::ScrollDetailUp if state.active_view == WorkbenchView::Runs => {
+            state.runs.scroll_detail(false);
+        }
         UserAction::Activate => handle_activate_in_active_view(state),
         UserAction::BackOrClose => clear_filters_or_leave_evidence(state),
         UserAction::OpenSearch => open_search(state),
@@ -205,8 +207,32 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
     Vec::new()
 }
 
+/// Takes what the evidence store answered for the Runs view.
+fn reduce_store_read(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
+    match action {
+        AppAction::SitesRead(result) => state
+            .runs
+            .sites_read(result, nzw_contracts::sites::RUNS_READ),
+        AppAction::RunRead(result) => state.runs.run_read(result),
+        _ => {}
+    }
+    Vec::new()
+}
+
+/// Opens `view`. The Runs view asks the evidence store for the recorded runs every time it is
+/// opened, so it shows what the store holds now, including a run another interface recorded.
+fn enter_view(state: &mut AppState, view: WorkbenchView) -> Vec<AppEffect> {
+    state.overview_brief_open = false;
+    state.active_view = view;
+    if view == WorkbenchView::Runs {
+        state.runs.start_reading_sites();
+        return vec![AppEffect::ReadSites];
+    }
+    Vec::new()
+}
+
 /// Left and right move through evidence categories, or through the views elsewhere.
-fn shift_view_or_category(state: &mut AppState, forward: bool) {
+fn shift_view_or_category(state: &mut AppState, forward: bool) -> Vec<AppEffect> {
     if state.active_view == WorkbenchView::Evidence {
         state.evidence_category = if forward {
             state.evidence_category.next()
@@ -215,12 +241,32 @@ fn shift_view_or_category(state: &mut AppState, forward: bool) {
         };
         state.evidence_offset = 0;
         state.selected_evidence_row = 0;
+        Vec::new()
     } else {
-        state.active_view = if forward {
+        let next = if forward {
             state.active_view.next()
         } else {
             state.active_view.prev()
         };
+        enter_view(state, next)
+    }
+}
+
+/// `Enter` in the Runs view goes one level down, and reads the run when it reaches the findings.
+fn activate_runs(state: &mut AppState) -> Vec<AppEffect> {
+    match state.runs.go_down() {
+        Some(run) => {
+            state.status_message = format!("Reading run {} from the evidence store.", run.as_str());
+            vec![AppEffect::ReadRun(run)]
+        }
+        None => Vec::new(),
+    }
+}
+
+/// `Esc` in the Runs view goes one level up.
+fn go_up_in_runs(state: &mut AppState) {
+    if !state.runs.go_up() {
+        state.status_message = String::from("Already at the list of sites.");
     }
 }
 
@@ -795,6 +841,7 @@ fn try_launch_from_launcher(state: &mut AppState) -> Vec<AppEffect> {
 fn move_selection(state: &mut AppState, delta: isize) {
     match state.active_view {
         WorkbenchView::System => {}
+        WorkbenchView::Runs => state.runs.move_by(delta),
         WorkbenchView::Overview | WorkbenchView::Brigade => {
             state.selected_brigade_index = step_index(
                 state.selected_brigade_index,
@@ -857,6 +904,7 @@ fn move_selection(state: &mut AppState, delta: isize) {
 fn move_to_edge(state: &mut AppState, last: bool) {
     match state.active_view {
         WorkbenchView::System => {}
+        WorkbenchView::Runs => state.runs.move_to_edge(last),
         WorkbenchView::Overview | WorkbenchView::Brigade => {
             state.selected_brigade_index = if last {
                 state.brigade_rows.len().saturating_sub(1)

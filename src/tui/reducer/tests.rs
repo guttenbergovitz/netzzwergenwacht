@@ -422,3 +422,118 @@ fn saving_without_a_report_explains_instead_of_requesting_a_write() {
             .contains("No AuditReport available to save")
     );
 }
+
+fn run_summary(id: &str, application: &str, at: u64) -> nzw_contracts::workbench::RunSummaryView {
+    nzw_contracts::workbench::RunSummaryView {
+        run: nzw_contracts::workbench::RunRef(id.to_owned()),
+        application: application.to_owned(),
+        seed_url: format!("{application}/"),
+        recorded_at_unix_secs: at,
+        complete: true,
+        discovered_urls: 3,
+        overall: None,
+        acceptance: None,
+    }
+}
+
+fn plain_state() -> AppState {
+    let mut state = AppState::default();
+    state.launcher.open = false;
+    state
+}
+
+#[test]
+fn opening_the_runs_view_reads_the_store_every_time_and_other_views_read_nothing() {
+    let mut state = plain_state();
+    let effects = reduce(
+        &mut state,
+        AppAction::User(UserAction::SelectView(WorkbenchView::Runs)),
+    );
+    assert_eq!(effects, [AppEffect::ReadSites]);
+    assert_eq!(state.active_view, WorkbenchView::Runs);
+    assert_eq!(state.runs.sites, crate::tui::state::Read::Reading);
+
+    let none = reduce(
+        &mut state,
+        AppAction::User(UserAction::SelectView(WorkbenchView::Findings)),
+    );
+    assert_eq!(none.len(), 0);
+    // The tab key reaches the Runs view too, and asks the same.
+    state.active_view = WorkbenchView::System;
+    let tabbed = reduce(&mut state, AppAction::User(UserAction::NextView));
+    assert_eq!(tabbed, [AppEffect::ReadSites]);
+    assert_eq!(WorkbenchView::Runs.next(), WorkbenchView::Overview);
+    assert_eq!(WorkbenchView::Overview.prev(), WorkbenchView::Runs);
+}
+
+#[test]
+fn the_operator_goes_from_a_site_to_a_run_to_its_findings_and_back_with_escape() {
+    let mut state = plain_state();
+    reduce(
+        &mut state,
+        AppAction::User(UserAction::SelectView(WorkbenchView::Runs)),
+    );
+    reduce(
+        &mut state,
+        AppAction::SitesRead(Ok(vec![
+            run_summary("z1", "https://z.test", 90),
+            run_summary("x2", "https://x.test", 80),
+            run_summary("x1", "https://x.test", 60),
+        ])),
+    );
+    assert_eq!(state.runs.site_list().len(), 2);
+
+    reduce(&mut state, AppAction::User(UserAction::MoveDown));
+    assert_eq!(
+        state.runs.current_site().map(|s| s.application.as_str()),
+        Some("https://x.test")
+    );
+    let into_site = reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert_eq!(into_site.len(), 0, "a site opens its runs without reading");
+    reduce(&mut state, AppAction::User(UserAction::MoveDown));
+    let into_run = reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert_eq!(
+        into_run,
+        [AppEffect::ReadRun(nzw_contracts::workbench::RunRef(
+            "x1".to_owned()
+        ))]
+    );
+    assert_eq!(state.runs.level, crate::tui::state::RunsLevel::Findings);
+
+    reduce(&mut state, AppAction::User(UserAction::BackOrClose));
+    assert_eq!(state.runs.level, crate::tui::state::RunsLevel::Runs);
+    reduce(&mut state, AppAction::User(UserAction::BackOrClose));
+    assert_eq!(state.runs.level, crate::tui::state::RunsLevel::Sites);
+    // Esc on the top level changes nothing else.
+    reduce(&mut state, AppAction::User(UserAction::BackOrClose));
+    assert_eq!(state.active_view, WorkbenchView::Runs);
+}
+
+#[test]
+fn the_zero_key_selects_the_runs_view_and_does_not_leak_into_text_entry() {
+    use crossterm::event::{KeyCode, KeyEvent};
+    let state = plain_state();
+    let key = KeyEvent::from(KeyCode::Char('0'));
+    assert_eq!(
+        crate::tui::keymap::translate_key_event(key, &state),
+        Some(UserAction::SelectView(WorkbenchView::Runs))
+    );
+    let mut typing = plain_state();
+    typing.search_focused = true;
+    assert_eq!(
+        crate::tui::keymap::translate_key_event(key, &typing),
+        Some(UserAction::InputChar('0')),
+        "a zero typed into the search bar is a character"
+    );
+}
+
+#[test]
+fn a_failed_read_is_kept_as_a_failure_and_never_as_an_empty_store() {
+    let mut state = plain_state();
+    reduce(&mut state, AppAction::SitesRead(Err("disk".to_owned())));
+    assert_eq!(
+        state.runs.sites,
+        crate::tui::state::Read::Failed("disk".to_owned())
+    );
+    assert_eq!(state.runs.site_list().len(), 0);
+}

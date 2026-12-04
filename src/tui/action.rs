@@ -132,6 +132,10 @@ pub enum AppAction {
         /// `true` when the cooperative deadline expired before the task stopped.
         escalated: bool,
     },
+    /// The runs the evidence store listed, newest first, or why they could not be read.
+    SitesRead(Result<Vec<nzw_contracts::workbench::RunSummaryView>, String>),
+    /// A saved run read in full, or `None` when it is not in the store.
+    RunRead(Result<Option<Box<crate::tui::state::RunBrowse>>, String>),
 }
 
 /// Side-effects requested by the pure state reducer and executed by the runtime.
@@ -157,6 +161,10 @@ pub enum AppEffect {
     },
     /// Persist the current [`crate::analysis::AuditReport`] to the specified path.
     SaveReport(PathBuf),
+    /// Read the list of recorded runs from the evidence store.
+    ReadSites,
+    /// Read one recorded run and its findings from the evidence store.
+    ReadRun(nzw_contracts::workbench::RunRef),
     /// Terminate the TUI event loop and restore the terminal.
     Quit,
 }

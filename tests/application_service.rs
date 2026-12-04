@@ -1229,3 +1229,46 @@ async fn an_agent_is_told_why_a_question_cannot_be_answered() {
     assert_eq!(none["structuredContent"]["count"], 0);
     assert!(none.get("isError").is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_runs_view_of_the_terminal_reads_the_runs_and_findings_the_window_reads() {
+    use netzzwergenwacht::tui::runtime::read_saved_run;
+    use nzw_contracts::sites::{RUNS_READ, sites};
+
+    let address = spawn_site().await;
+    let workbench = service("tui-runs");
+    let first = record(&workbench, scan(address)).await;
+    let second = record(&workbench, scan(address)).await;
+
+    // Both runs audited one site, so the list holds one site with two runs, newest first.
+    let listed = workbench.runs(RUNS_READ).await.expect("runs");
+    let grouped = sites(&listed);
+    assert_eq!(grouped.len(), 1);
+    let order: Vec<_> = grouped[0].runs.iter().map(|r| r.run.clone()).collect();
+    assert_eq!(order, [second.clone(), first]);
+
+    // A run is read in full, with the findings the window reads, worst first.
+    let browse = read_saved_run(&workbench, &second)
+        .await
+        .expect("read")
+        .expect("the run exists");
+    let all = workbench.all_findings(&second, 2_000).await.expect("read");
+    assert_eq!(browse.findings.len(), all.findings.len());
+    assert_eq!(browse.detail.summary.run, second);
+    assert!(
+        browse
+            .findings
+            .windows(2)
+            .all(|pair| pair[0].severity >= pair[1].severity)
+    );
+    assert!(!browse.truncated);
+
+    // A run the store does not hold is not an empty run.
+    let absent = RunRef("absent".to_owned());
+    assert!(
+        read_saved_run(&workbench, &absent)
+            .await
+            .expect("read")
+            .is_none()
+    );
+}

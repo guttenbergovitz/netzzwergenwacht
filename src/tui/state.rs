@@ -6,6 +6,7 @@
 //! dialogs) so rendering remains pure, fast, and deterministic.
 
 mod rows;
+mod runs;
 mod types;
 
 use crate::analysis::AuditReport;
@@ -28,6 +29,7 @@ use self::rows::{
     append_graph_finding_rows, build_systemic_finding_rows, evidence_category_for, finding_to_row,
     outcome_status, outcome_summary, sanitize_excerpt,
 };
+pub use self::runs::{Read, RunBrowse, RunsLevel, RunsState};
 pub use self::types::BrigadeActivityRow;
 pub use self::types::DiagnosticArtefacts;
 pub use self::types::EvidenceCategory;
@@ -192,6 +194,8 @@ pub struct AppState {
     pub crawl_summary: Option<crate::discovery::CrawlSummary>,
     /// Directory holding the persisted application-wide evidence store.
     pub evidence_dir: PathBuf,
+    /// The Runs view: audited sites, their saved runs and the findings of one run.
+    pub runs: RunsState,
     /// Page bound applied to reconnaissance crawls launched from the workbench.
     pub crawl_max_pages: usize,
     /// Link-following depth bound applied to reconnaissance crawls.
@@ -315,6 +319,7 @@ impl AppState {
             audit_report: None,
             crawl_summary: None,
             evidence_dir: PathBuf::from(".nzw/evidence"),
+            runs: RunsState::default(),
             crawl_max_pages: 50,
             crawl_max_depth: 2,
             history_reports: Vec::new(),
