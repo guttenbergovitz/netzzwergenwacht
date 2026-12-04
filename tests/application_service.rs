@@ -1136,13 +1136,10 @@ async fn an_agent_reads_the_context_the_problems_and_one_finding_of_a_recorded_r
         serde_json::Value::Null,
         "the site has few rules"
     );
-    assert_eq!(counted as usize, read.findings.len());
+    assert_eq!(Some(counted), u64::try_from(read.findings.len()).ok());
     let rules: std::collections::BTreeSet<_> =
         read.findings.iter().map(|f| f.rule_id.as_str()).collect();
-    assert_eq!(
-        page["total"].as_u64().map(|n| n as usize),
-        Some(rules.len())
-    );
+    assert_eq!(page["total"].as_u64(), u64::try_from(rules.len()).ok());
     assert_eq!(issues["content"][0]["type"], "text");
 
     // A page of one says where the next starts, and the cursor reads it.

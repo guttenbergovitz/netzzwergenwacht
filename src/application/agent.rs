@@ -89,7 +89,7 @@ pub fn issues(
     for finding in findings.iter().filter(|f| filter.admits(f)) {
         groups.entry(&finding.rule_id).or_default().push(finding);
     }
-    let mut all: Vec<IssueView> = groups.into_iter().map(|(_, group)| issue(&group)).collect();
+    let mut all: Vec<IssueView> = groups.into_values().map(|group| issue(&group)).collect();
     all.sort_by(|a, b| {
         (
             std::cmp::Reverse(a.worst),
