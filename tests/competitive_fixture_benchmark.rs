@@ -140,21 +140,14 @@ async fn spawn_fixture_server() -> std::net::SocketAddr {
     addr
 }
 
-#[tokio::test]
-#[allow(clippy::too_many_lines)]
-async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
-    let addr = spawn_fixture_server().await;
-    let target =
-        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
-    let dir = std::env::temp_dir().join(format!(
-        "nzw-bench-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-
-    let req = ScanExecutionRequest {
+/// The request every scenario of this file scans with. Only the strategy and the cache differ.
+fn scan_request(
+    target: &AuditTarget,
+    dir: &std::path::Path,
+    strategy: CrawlStrategy,
+    use_cache: bool,
+) -> ScanExecutionRequest {
+    ScanExecutionRequest {
         target: target.clone(),
         crawl_budget: CrawlBudget {
             max_pages: 10,
@@ -169,14 +162,31 @@ async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
             max_concurrency: 4,
         },
         policy: TargetPolicy::AllowPrivate,
-        strategy: CrawlStrategy::Http,
+        strategy,
         rule_selection: RuleSelection::default(),
-        use_cache: true,
+        use_cache,
         auto_instruments: false,
         browser_sample: 0,
         check_external: false,
-        evidence_dir: dir.clone(),
-    };
+        evidence_dir: dir.to_path_buf(),
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn reproducible_cold_and_warm_fixture_benchmark() {
+    let addr = spawn_fixture_server().await;
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-bench-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+
+    let req = scan_request(&target, &dir, CrawlStrategy::Http, true);
 
     // 1. Cold scan
     let cold = execute_scan(&req).await;
@@ -238,14 +248,33 @@ async fn reproducible_cold_warm_and_adaptive_fixture_benchmark() {
     );
     assert_eq!(warm.summary.page_resources, cold.summary.page_resources);
 
-    // 3. Adaptive strategy over SPA shell + standard pages
-    let mut adaptive_req = req.clone();
-    adaptive_req.strategy = CrawlStrategy::Adaptive;
-    adaptive_req.use_cache = false;
-    let adaptive = execute_scan(&adaptive_req).await;
-    assert_eq!(adaptive.summary.pages.len(), 4);
-
     let store = EvidenceStore::open(&db_path).await.unwrap();
     let runs = store.runs(10).await.unwrap();
     assert_eq!(runs.len(), 1);
+}
+
+/// The adaptive strategy renders the SPA shell with a browser and still finds the pages a source
+/// crawl finds. It needs a local Chromium and Node.js with `ws`, like the other rendered crawls,
+/// so it runs with `--ignored`, in the live browser job. Without them the crawl would fall back to
+/// a single page and the assertion would say so for the wrong reason.
+#[tokio::test]
+#[ignore = "requires local Chromium and Node.js with ws"]
+async fn adaptive_strategy_finds_the_standard_pages_beside_the_spa_shell() {
+    let addr = spawn_fixture_server().await;
+    let target =
+        AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-bench-adaptive-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let adaptive = execute_scan(&scan_request(&target, &dir, CrawlStrategy::Adaptive, false)).await;
+    assert_eq!(
+        adaptive.summary.pages.len(),
+        4,
+        "expected /, /docs, /pricing, /app: {:?}",
+        adaptive.summary.coverage
+    );
 }

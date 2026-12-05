@@ -489,7 +489,7 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
     );
     assert!(
         !resp.anomalies.is_empty(),
-        "expected responsive anomalies for the overflowing mobile fixture"
+        "expected responsive anomalies for the overflowing mobile fixture: {resp:?}"
     );
 
     // 11. Link Graph & Forms

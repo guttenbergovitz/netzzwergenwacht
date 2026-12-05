@@ -89,6 +89,7 @@ jobs:
           cargo test --locked
           --test sensory_collectors_live
           --test browser_timeline
+          --test competitive_fixture_benchmark
           -- --ignored --test-threads=1
 
   security-audit:
