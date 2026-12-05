@@ -55,6 +55,20 @@ function findBrowser() {
   return 'chromium';
 }
 
+/**
+ * Removes the browser profile. The helper processes of the browser can still write to it for a
+ * moment after the main process is killed, so the removal is retried. A directory that cannot be
+ * removed must never turn a capture that was already printed into a failure, so the error is only
+ * reported.
+ */
+function removeProfile(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (err) {
+    console.error(`nzw: could not remove the browser profile ${dir}: ${err?.message || err}`);
+  }
+}
+
 (async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nzw-chrome-'));
   const chromeArgs = [
@@ -1413,7 +1427,7 @@ function findBrowser() {
   } finally {
     if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     chrome.kill('SIGKILL');
-    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 4 });
+    removeProfile(userDataDir);
   }
 })().catch((err) => {
   console.error(err?.stack || String(err));
