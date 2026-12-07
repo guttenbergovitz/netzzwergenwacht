@@ -514,7 +514,7 @@ function removeProfile(dir) {
         width: vp.width,
         height: vp.height,
         deviceScaleFactor: 1,
-        mobile: vp.name === 'mobile',
+        mobile: false,
       });
       const evalRes = await call('Runtime.evaluate', {
         expression: `(() => {
