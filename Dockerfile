@@ -9,6 +9,7 @@ ARG RUNTIME_IMAGE=debian:bookworm-slim
 FROM ${RUST_IMAGE} AS builder
 
 ARG CARGO_BUILD_JOBS=default
+ARG TARGETPLATFORM
 
 WORKDIR /usr/src/netzzwergenwacht
 
@@ -17,10 +18,12 @@ COPY crates ./crates
 COPY src ./src
 
 # Build only the engine binary (`nzw`), skipping the native desktop webview host.
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/usr/src/netzzwergenwacht/target \
-    cargo build --release --locked --package netzzwergenwacht --bin nzw && \
+# Per-platform cache IDs and `sharing=locked` prevent concurrent multi-arch BuildKit
+# workers from racing inside `/usr/local/cargo/registry` (`File exists (os error 17)`).
+RUN --mount=type=cache,id=cargo-registry-${TARGETPLATFORM},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=cargo-git-${TARGETPLATFORM},target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,id=cargo-target-${TARGETPLATFORM},target=/usr/src/netzzwergenwacht/target,sharing=locked \
+    cargo build --release --locked --package netzzwergenwacht --bin nzw --jobs "${CARGO_BUILD_JOBS}" && \
     cp /usr/src/netzzwergenwacht/target/release/nzw /usr/local/bin/nzw
 
 # ------------------------------------------------------------------------------
