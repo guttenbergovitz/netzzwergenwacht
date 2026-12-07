@@ -297,6 +297,7 @@ tasks:
     env:
       URL: '{{.URL | default .TARGET | default .DEFAULT_URL}}'
     cmds:
+      - mkdir -p .nzw
       - docker compose run --rm nzw check --auto-instruments
 
   docker:tui:
@@ -304,11 +305,13 @@ tasks:
     env:
       URL: '{{.URL | default .TARGET | default .DEFAULT_URL}}'
     cmds:
+      - mkdir -p .nzw
       - docker compose --profile tui run --rm tui
 
   docker:test:
     desc: Start the containerised Zwergenprüfstand fixture server and run a full Level 2/3 audit against it
     cmds:
+      - mkdir -p .nzw
       - defer: docker compose --profile test down
       - docker compose --profile test run --rm pruefstand-check
 
@@ -318,6 +321,7 @@ tasks:
       NZW_LLM_MODEL: '{{.MODEL | default "qwen2.5-coder:7b"}}'
       URL: '{{.URL | default "http://pruefstand:8080/healthy.html"}}'
     cmds:
+      - mkdir -p .nzw
       - docker compose --profile ai up -d ollama pruefstand
       - docker compose --profile ai exec ollama ollama pull {{.MODEL | default "qwen2.5-coder:7b"}}
       - docker compose --profile ai run --rm investigate
