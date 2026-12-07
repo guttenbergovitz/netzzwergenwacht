@@ -42,7 +42,20 @@ jobs:
       - name: Verify nzw doctor (${{ matrix.target }})
         run: |
           docker run --rm netzzwergenwacht:${{ matrix.target }} --version
-          docker run --rm netzzwergenwacht:${{ matrix.target }} doctor
+          if [ "${{ matrix.target }}" = "full" ]; then
+            docker run --rm netzzwergenwacht:full doctor
+          else
+            set +e
+            docker run --rm netzzwergenwacht:slim doctor
+            status=$?
+            set -e
+            # The slim image intentionally omits Chromium and Node.js, so `nzw doctor`
+            # reports 2 missing browser requirements and exits with status 2.
+            if [ "$status" -ne 2 ]; then
+              echo "Expected exit code 2 from slim doctor, got $status"
+              exit 1
+            fi
+          fi
 
       - name: Verify Zwergenprüfstand audit in Compose (full)
         if: matrix.target == 'full'
@@ -50,6 +63,8 @@ jobs:
           NZW_IMAGE: netzzwergenwacht
           NZW_TAG: full
         run: |
+          mkdir -p .nzw
+          chmod 0777 .nzw
           set +e
           docker compose --profile test run --rm pruefstand-check
           status=$?
