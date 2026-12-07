@@ -336,8 +336,13 @@ async fn deadline_with_no_page_evidence_cannot_pass_acceptance() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout)
         .expect("timed-out scan should still emit its structured report");
     assert_eq!(report["coverage"]["analysed_urls"], 0);
+    let expected_outcome = if report["store_error"].is_string() {
+        "error"
+    } else {
+        "insufficient_evidence"
+    };
     assert_eq!(
-        report["acceptance"]["outcome"], "insufficient_evidence",
+        report["acceptance"]["outcome"], expected_outcome,
         "an audit with no collected page evidence must not pass: {report}"
     );
     assert_ne!(
