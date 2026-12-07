@@ -195,6 +195,8 @@ async fn retain_evidence(
         acceptance: Some(acceptance),
     };
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(Some(directory));
+    let persistence_deadline =
+        audit_deadline.max(tokio::time::Instant::now() + std::time::Duration::from_millis(500));
     let (stored_at, store_error) = match netzzwergenwacht::orchestration::persist_crawl_run(
         &store_path,
         run_id,
@@ -202,7 +204,7 @@ async fn retain_evidence(
         summary,
         unix_now_secs(),
         Some(verdicts),
-        Some(audit_deadline),
+        Some(persistence_deadline),
     )
     .await
     {
