@@ -1,0 +1,11 @@
+# NetzZwergenWacht container configuration for local Ollama orchestration
+# (`docker-compose.yml` gives the `ollama` service the `ollama.localhost`
+# network alias so plain HTTP passes local-endpoint transport validation).
+
+[policy]
+allow_private = true
+
+[models.default]
+provider = "ollama"
+model = "qwen2.5-coder:7b"
+base_url = "http://ollama.localhost:11434"

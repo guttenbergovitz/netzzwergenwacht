@@ -108,6 +108,38 @@ Requirements:
 `nzw doctor` reports each of these as `ready`, `optional`, `missing` or `unsupported`, with a hint
 for anything that blocks the modes you intend to use. The desktop Workbench shows the same list on its Tools screen and does not bundle the instruments.
 
+### Docker and Docker Compose
+
+The repository provides a multi-target `Dockerfile` and a profile-driven `docker-compose.yml`:
+
+- **`full` (`guttenbergovitz/netzzwergenwacht:latest` / `:full`)**: bundles `nzw` together with
+  headless Chromium, Node.js 22, `@axe-core/cli`, Lighthouse, the Nu HTML Checker (`vnu`) and
+  `testssl.sh` so all Level 1, Level 2 and Level 3 instruments report `ready` out of the box.
+- **`slim` (`guttenbergovitz/netzzwergenwacht:slim`)**: minimal `debian:bookworm-slim` image (~50 MB
+  compressed) containing only the statically-linked `nzw` binary, root certificates and `tini` for
+  fast deterministic Level 1 audits, diffing, verification and MCP serving.
+
+```bash
+# Run a full audit with all instruments enabled
+docker run --rm --shm-size=1gb guttenbergovitz/netzzwergenwacht:full check --auto-instruments https://example.org
+
+# Bake a default target URL and private-network policy at build time
+docker build --target full \
+  --build-arg NZW_DEFAULT_URL=http://pruefstand:8080/healthy.html \
+  --build-arg NZW_ALLOW_PRIVATE=true \
+  -t netzzwergenwacht:custom .
+
+# Override the target URL at runtime via NZW_TARGET_URL or URL
+URL=https://example.org docker compose run --rm nzw check --auto-instruments
+
+# Run the full Level 2/3 suite against the containerised Zwergenprüfstand fixture server
+task docker:test
+
+# Launch the interactive Zwergenleitstand TUI or local Ollama AI investigation via Compose profiles
+task docker:tui URL=https://example.org
+task docker:ai MODEL=qwen2.5-coder:7b
+```
+
 ## Diagnostic instruments
 
 | Instrument | Used by | Availability |

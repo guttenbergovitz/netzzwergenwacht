@@ -1,0 +1,151 @@
+name: netzzwergenwacht
+
+x-nzw-common: &nzw-common
+  image: ${NZW_IMAGE:-guttenbergovitz/netzzwergenwacht}:${NZW_TAG:-full}
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: ${NZW_TARGET:-full}
+    args:
+      CARGO_BUILD_JOBS: ${CARGO_BUILD_JOBS:-default}
+      NZW_DEFAULT_URL: ${NZW_DEFAULT_URL:-https://example.org}
+      NZW_ALLOW_PRIVATE: ${NZW_ALLOW_PRIVATE:-false}
+  shm_size: "1gb"
+  security_opt:
+    - no-new-privileges:true
+  environment: &nzw-env
+    NZW_CONFIG: ${NZW_CONFIG:-/etc/nzw/nzw.toml}
+    NZW_DEFAULT_URL: ${NZW_DEFAULT_URL:-https://example.org}
+    NZW_TARGET_URL: ${URL:-}
+    NZW_LLM_API_KEY: ${NZW_LLM_API_KEY:-}
+    NZW_LLM_BASE_URL: ${NZW_LLM_BASE_URL:-}
+    NZW_LLM_MODEL: ${NZW_LLM_MODEL:-}
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+    OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+  volumes:
+    - ${NZW_STATE_DIR:-nzw-state}:/workspace/.nzw
+  networks:
+    - zwergennetz
+
+services:
+  # Default one-shot CLI runner (`docker compose run --rm nzw check https://example.org`)
+  nzw:
+    <<: *nzw-common
+    command: ["check"]
+
+  # Interactive Zwergenleitstand TUI workbench (`docker compose run --rm tui`)
+  tui:
+    <<: *nzw-common
+    profiles: ["tui"]
+    stdin_open: true
+    tty: true
+    command: ["tui"]
+
+  # Model Context Protocol (MCP) stdio server (`docker compose run --rm -i mcp`)
+  mcp:
+    <<: *nzw-common
+    profiles: ["mcp"]
+    stdin_open: true
+    command: ["mcp"]
+
+  # Local Zwergenprüfstand static fixture target for deterministic integration audits
+  pruefstand:
+    image: nginx:1.27-alpine-slim
+    profiles: ["test", "pruefstand", "ai"]
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    volumes:
+      - ./fixtures/zwergenpruefstand:/usr/share/nginx/html:ro
+    ports:
+      - "127.0.0.1:${PRUEFSTAND_PORT:-18080}:8080"
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cat <<'EOF' > /tmp/nginx.conf
+        pid /var/run/nginx.pid;
+        worker_processes 1;
+        events { worker_connections 128; }
+        http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          access_log off;
+          error_log /dev/stderr notice;
+          server {
+            listen 8080;
+            server_name _;
+            root /usr/share/nginx/html;
+            autoindex on;
+          }
+        }
+        EOF
+        exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/manifest.json >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      zwergennetz:
+        aliases:
+          - pruefstand
+          - pruefstand.localhost
+
+  # Self-contained audit run against the local Zwergenprüfstand fixture server
+  pruefstand-check:
+    <<: *nzw-common
+    profiles: ["test"]
+    depends_on:
+      pruefstand:
+        condition: service_healthy
+    environment:
+      <<: *nzw-env
+      NZW_DEFAULT_URL: ${PRUEFSTAND_URL:-http://pruefstand:8080/healthy.html}
+    command:
+      - check
+      - --allow-private
+      - --auto-instruments
+
+  # Local Ollama inference server for AI-assisted `investigate` and `patrol` runs
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai", "ollama"]
+    volumes:
+      - ollama-models:/root/.ollama
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    networks:
+      zwergennetz:
+        aliases:
+          - ollama
+          - ollama.localhost
+
+  # AI-assisted investigation wired to the local Ollama service
+  investigate:
+    <<: *nzw-common
+    profiles: ["ai"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      <<: *nzw-env
+      NZW_CONFIG: /etc/nzw/nzw.ollama.toml
+    command: ["investigate"]
+
+volumes:
+  nzw-state:
+  ollama-models:
+
+networks:
+  zwergennetz:
+    driver: bridge

@@ -20,6 +20,7 @@ vars:
   BIN: nzw
   INSTALL_DIR: '{{.HOME}}/.cargo/bin'
   DEFAULT_URL: https://example.org
+  DOCKER_IMAGE: guttenbergovitz/netzzwergenwacht
 
 tasks:
   default:
@@ -260,3 +261,82 @@ tasks:
     desc: Remove build artefacts
     cmds:
       - cargo clean
+
+  docker:build:
+    desc: Build the full Docker image with Chromium, Lighthouse, axe, vnu and testssl.sh (optional URL=… ALLOW_PRIVATE=false JOBS=default)
+    cmds:
+      - >-
+        docker build
+        --target full
+        --build-arg CARGO_BUILD_JOBS={{.JOBS | default "default"}}
+        --build-arg NZW_DEFAULT_URL={{.URL | default .DEFAULT_URL}}
+        --build-arg NZW_ALLOW_PRIVATE={{.ALLOW_PRIVATE | default "false"}}
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:full
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:latest
+        .
+
+  docker:build:slim:
+    desc: Build the slim deterministic Docker image (~50 MB compressed; optional URL=… ALLOW_PRIVATE=false JOBS=default)
+    cmds:
+      - >-
+        docker build
+        --target slim
+        --build-arg CARGO_BUILD_JOBS={{.JOBS | default "default"}}
+        --build-arg NZW_DEFAULT_URL={{.URL | default .DEFAULT_URL}}
+        --build-arg NZW_ALLOW_PRIVATE={{.ALLOW_PRIVATE | default "false"}}
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:slim
+        .
+
+  docker:doctor:
+    desc: Report which instruments are available inside the Docker image (optional TAG=full)
+    cmds:
+      - docker run --rm {{.IMAGE | default .DOCKER_IMAGE}}:{{.TAG | default "full"}} doctor
+
+  docker:run:
+    desc: Run a containerised audit via Docker Compose (optional URL=https://example.org)
+    env:
+      URL: '{{.URL | default .TARGET | default .DEFAULT_URL}}'
+    cmds:
+      - docker compose run --rm nzw check --auto-instruments
+
+  docker:tui:
+    desc: Launch the interactive Zwergenleitstand TUI workbench in Docker Compose (optional URL=https://example.org)
+    env:
+      URL: '{{.URL | default .TARGET | default .DEFAULT_URL}}'
+    cmds:
+      - docker compose --profile tui run --rm tui
+
+  docker:test:
+    desc: Start the containerised Zwergenprüfstand fixture server and run a full Level 2/3 audit against it
+    cmds:
+      - defer: docker compose --profile test down
+      - docker compose --profile test run --rm pruefstand-check
+
+  docker:ai:
+    desc: Run an AI-assisted investigation against Zwergenprüfstand using the Compose Ollama service (optional MODEL=qwen2.5-coder:7b URL=http://pruefstand:8080/healthy.html)
+    env:
+      NZW_LLM_MODEL: '{{.MODEL | default "qwen2.5-coder:7b"}}'
+      URL: '{{.URL | default "http://pruefstand:8080/healthy.html"}}'
+    cmds:
+      - docker compose --profile ai up -d ollama pruefstand
+      - docker compose --profile ai exec ollama ollama pull {{.MODEL | default "qwen2.5-coder:7b"}}
+      - docker compose --profile ai run --rm investigate
+
+  docker:push:
+    desc: Build and push multi-arch (linux/amd64,linux/arm64) slim and full images to Docker Hub (optional IMAGE=guttenbergovitz/netzzwergenwacht VERSION=latest)
+    cmds:
+      - >-
+        docker buildx build
+        --platform linux/amd64,linux/arm64
+        --target full
+        --push
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:full
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:{{.VERSION | default "latest"}}
+        .
+      - >-
+        docker buildx build
+        --platform linux/amd64,linux/arm64
+        --target slim
+        --push
+        -t {{.IMAGE | default .DOCKER_IMAGE}}:slim
+        .
