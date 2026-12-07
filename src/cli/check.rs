@@ -128,7 +128,7 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
     let mut assessment =
         netzzwergenwacht::analysis::profile::assess_with_profile(&report, quality_profile.as_ref());
     let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
-    let check_run_id = format!("check-{}", report.captured_at_unix_secs);
+    let check_run_id = netzzwergenwacht::orchestration::unique_run_id("check");
     if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
         &default_store,
         &check_run_id,
@@ -202,7 +202,7 @@ pub(crate) async fn persist_check_history(
     }
     let store_path = history_path.with_extension("evidence.db");
     if let Ok(store) = netzzwergenwacht::evidence_store::EvidenceStore::open(&store_path).await {
-        let run_id = format!("check-{}", report.captured_at_unix_secs);
+        let run_id = netzzwergenwacht::orchestration::unique_run_id("check");
         let _ = store
             .record_audit_report(
                 &run_id,

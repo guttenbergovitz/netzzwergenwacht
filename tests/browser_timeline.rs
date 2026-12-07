@@ -388,6 +388,7 @@ async fn live_cli_diffs_saved_rendered_fingerprints_without_acquisition() {
     let target = format!("http://{address}/identity-history");
 
     let first = tokio::process::Command::new(binary)
+        .current_dir(&files)
         .args([
             "check",
             &target,
@@ -399,8 +400,14 @@ async fn live_cli_diffs_saved_rendered_fingerprints_without_acquisition() {
         .output()
         .await
         .unwrap();
-    assert!(matches!(first.status.code(), Some(0 | 1)));
+    assert!(
+        matches!(first.status.code(), Some(0 | 1)),
+        "first check failed ({:?}): {}",
+        first.status.code(),
+        String::from_utf8_lossy(&first.stderr)
+    );
     let second = tokio::process::Command::new(binary)
+        .current_dir(&files)
         .args([
             "check",
             &target,
@@ -412,7 +419,12 @@ async fn live_cli_diffs_saved_rendered_fingerprints_without_acquisition() {
         .output()
         .await
         .unwrap();
-    assert!(matches!(second.status.code(), Some(0 | 1)));
+    assert!(
+        matches!(second.status.code(), Some(0 | 1)),
+        "second check failed ({:?}): {}",
+        second.status.code(),
+        String::from_utf8_lossy(&second.stderr)
+    );
     std::fs::write(&current, &second.stdout).unwrap();
     server.abort();
 
