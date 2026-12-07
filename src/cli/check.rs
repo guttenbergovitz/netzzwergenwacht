@@ -129,6 +129,8 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
         netzzwergenwacht::analysis::profile::assess_with_profile(&report, quality_profile.as_ref());
     let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let check_run_id = netzzwergenwacht::orchestration::unique_run_id("check");
+    let persistence_deadline =
+        audit_deadline.max(tokio::time::Instant::now() + Duration::from_millis(500));
     if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
         &default_store,
         &check_run_id,
@@ -137,7 +139,7 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
             assessment: &assessment,
             acceptance: Some(&eval),
         }),
-        audit_deadline,
+        persistence_deadline,
     )
     .await
     {

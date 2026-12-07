@@ -1,5 +1,7 @@
 //! Schema creation and forward-only migrations.
 
+use std::fmt::Write as _;
+
 use turso::Database;
 
 use super::{SCHEMA_VERSION, StoreError};
@@ -27,18 +29,18 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
         .await
         .map_err(StoreError::from)?;
     let mut version = found;
+    let mut batch = String::from("BEGIN;\n");
     for (index, migration) in MIGRATIONS.iter().enumerate() {
         let target = i64::try_from(index + 1).unwrap_or(i64::MAX);
         if version < target {
-            connection
-                .execute_batch(migration)
-                .await
-                .map_err(StoreError::from)?;
+            batch.push_str(migration);
+            batch.push('\n');
             version = target;
         }
     }
+    let _ = writeln!(batch, "PRAGMA user_version = {version};\nCOMMIT;");
     connection
-        .execute(format!("PRAGMA user_version = {version}"), ())
+        .execute_batch(&batch)
         .await
         .map_err(StoreError::from)?;
     Ok(())
