@@ -1,0 +1,31 @@
+# Ignore version control and git worktrees
+.git
+.github
+.gitignore
+.gitattributes
+
+# Ignore local build artefacts, caches, and agent workspaces
+target
+.nzw
+.specs
+.beads
+.agents
+.claude
+.codex
+.cursor
+.kiro
+.pi
+.serena
+node_modules
+
+# Ignore documentation, research, and legacy Python tree not needed for compilation
+docs
+legacy
+CHANGELOG.md
+CLAUDE.md
+AGENTS.md
+README.md
+Taskfile.yml
+deny.toml
+clippy.toml
+rustfmt.toml
