@@ -589,3 +589,40 @@ async fn check_fails_when_its_evidence_cannot_be_retained() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn consecutive_checks_in_same_second_do_not_collide_in_evidence_store() {
+    let address = spawn_gate_fixture().await;
+    let tmp = std::env::temp_dir().join(format!(
+        "nzw-cli-check-back-to-back-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let target = format!("http://{address}/");
+
+    for attempt in 1..=2 {
+        let output = Command::new(nzw_bin())
+            .current_dir(&tmp)
+            .args(["check", &target, "--allow-private", "--format", "json"])
+            .output()
+            .expect("run nzw check");
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("valid JSON report");
+        assert!(
+            report["store_error"].is_null(),
+            "attempt {attempt} hit unexpected store_error: {}",
+            report["store_error"]
+        );
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "attempt {attempt} exited with {:?}: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
