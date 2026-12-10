@@ -6,9 +6,9 @@
 use std::fmt::Write as _;
 
 use crate::analysis::AuditReport;
-use crate::analysis::assessment::{QualityAssessment, compute_health_score};
+use crate::analysis::assessment::QualityAssessment;
 use crate::discovery::{CrawlSummary, FixScope, group_fixes_by_component};
-use crate::domain::Measurement;
+use crate::domain::CheckStatus;
 
 const OPEN_UNTRUSTED: &str = "<untrusted_audit_evidence>";
 const CLOSE_UNTRUSTED: &str = "</untrusted_audit_evidence>";
@@ -42,15 +42,17 @@ fn domain_verdicts(assessment: &QualityAssessment) -> String {
 /// Untrusted web-originating text is wrapped in `<untrusted_audit_evidence>` delimiters.
 #[must_use]
 pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) -> String {
-    let score = compute_health_score(&report.analysers);
-    let score_label = match score.overall_score {
-        Measurement::Measured { value, .. } => {
-            format!("{value}/100 ({})", score.grade.map_or("?", |g| g.as_str()))
-        }
-        Measurement::Unavailable { .. }
-        | Measurement::Failed { .. }
-        | Measurement::Skipped { .. } => "unavailable".to_owned(),
-    };
+    // Facts about observation coverage, never a score: a 0 to 100 number has no empirically
+    // justified measurement model and interfaces must not show one (ADR 0041, ADR 0016).
+    let (observed, unobserved) = report.analysers.iter().flat_map(|a| &a.checks).fold(
+        (0_usize, 0_usize),
+        |(observed, unobserved), check| match check {
+            CheckStatus::Passed { .. } | CheckStatus::Failed { .. } => (observed + 1, unobserved),
+            CheckStatus::Skipped { .. } | CheckStatus::Unavailable { .. } => {
+                (observed, unobserved + 1)
+            }
+        },
+    );
 
     let mut out = String::new();
     let _ = writeln!(out, "# NetzZwergenWacht LLM Audit Summary");
@@ -67,8 +69,7 @@ pub fn render_audit_llm(report: &AuditReport, assessment: &QualityAssessment) ->
     let _ = writeln!(out, "domain_verdicts: {}", domain_verdicts(assessment));
     let _ = writeln!(
         out,
-        "health_score: {score_label} (observed_checks={}, unobserved_checks={})",
-        score.observed_checks, score.unobserved_checks
+        "observed_checks: {observed}, unobserved_checks: {unobserved}"
     );
     let _ = writeln!(
         out,
@@ -216,8 +217,8 @@ mod tests {
     use super::*;
     use crate::analysis::assessment::assess_from_analysers;
     use crate::domain::{
-        AuditTarget, CollectorOutcome, EvidenceSnapshot, HttpEvidence, MeasurementUnit,
-        TargetPolicy,
+        AuditTarget, CollectorOutcome, EvidenceSnapshot, HttpEvidence, Measurement,
+        MeasurementUnit, TargetPolicy,
     };
 
     fn snapshot() -> EvidenceSnapshot {
@@ -260,6 +261,33 @@ mod tests {
         let llm = render_audit_llm(&report, &assessment);
         assert!(llm.contains("# NetzZwergenWacht LLM Audit Summary"));
         assert!(llm.contains("fix_prompt:"));
+    }
+
+    #[test]
+    fn the_llm_format_states_observation_coverage_without_a_score() {
+        let snap = snapshot();
+        let report = crate::analysis::run_all(&snap);
+        let assessment = assess_from_analysers(&report.analysers, true, Vec::new());
+        let llm = render_audit_llm(&report, &assessment);
+        assert!(
+            !llm.contains("/100") && !llm.contains("health_score"),
+            "a 0 to 100 score has no empirically justified measurement model and no interface may show one (ADR 0041): {llm}"
+        );
+        let line = llm
+            .lines()
+            .find(|l| l.starts_with("observed_checks:"))
+            .expect("the coverage line");
+        let (observed, unobserved) = report.analysers.iter().flat_map(|a| &a.checks).fold(
+            (0_usize, 0_usize),
+            |(o, u), check| match check {
+                CheckStatus::Passed { .. } | CheckStatus::Failed { .. } => (o + 1, u),
+                CheckStatus::Skipped { .. } | CheckStatus::Unavailable { .. } => (o, u + 1),
+            },
+        );
+        assert_eq!(
+            line,
+            format!("observed_checks: {observed}, unobserved_checks: {unobserved}")
+        );
     }
 
     #[test]
