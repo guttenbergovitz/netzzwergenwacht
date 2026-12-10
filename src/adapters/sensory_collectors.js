@@ -1983,6 +1983,14 @@ function assembleSensoryInventories(params, sha256HexFn) {
   // Responsive comparison requires two real viewport observations. A missing
   // viewport must never be replaced by an assumed width, and an unknown metric
   // must never be coerced to zero.
+  //
+  // Overflow is measured against the layout viewport, not the device width: a
+  // page without a viewport meta is laid out at Chromium's 980px fallback and
+  // scaled down, so it reports no overflow here. That page's defect is the
+  // missing viewport meta itself, raised by the `vis.mobile.viewport_meta`
+  // rule. `mobile_horizontal_overflow` fires only when the page declared a
+  // mobile viewport and its content is still wider, which is the real
+  // horizontal-scroll defect a user experiences.
   const observedNumber = (value) =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
   const observedViewport = (name) => {
