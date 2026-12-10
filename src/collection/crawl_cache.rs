@@ -196,8 +196,10 @@ impl CrawlHttpCache {
         target: &AuditTarget,
         http_timeout: std::time::Duration,
         policy: TargetPolicy,
-    ) -> Result<reqwest::Client, CollectionError> {
+    ) -> Result<(reqwest::Client, Vec<std::net::SocketAddr>, u64), CollectionError> {
+        let dns_started = Instant::now();
         let pinned_addrs = resolve_and_validate(target, policy).await?;
+        let dns_elapsed_ms = u64::try_from(dns_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let host_for_pin = strip_ipv6_brackets(target.host());
         let key = format!(
             "{host_for_pin}|{pinned_addrs:?}|{}",
@@ -205,7 +207,7 @@ impl CrawlHttpCache {
         );
 
         if let Some(client) = lock_recovering(&self.clients).get(&key) {
-            return Ok(client.clone());
+            return Ok((client.clone(), pinned_addrs, dns_elapsed_ms));
         }
 
         let client = build_pinned_client(host_for_pin, &pinned_addrs, http_timeout)?;
@@ -215,7 +217,7 @@ impl CrawlHttpCache {
             clients.clear();
         }
         clients.insert(key, client.clone());
-        Ok(client)
+        Ok((client, pinned_addrs, dns_elapsed_ms))
     }
 }
 

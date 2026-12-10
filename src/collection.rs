@@ -43,11 +43,11 @@ pub use self::sniff::sniff_image_dimensions;
 use self::sniff::{fold_fnv1a, header_text};
 pub use self::tls::ConditionalCheckOutcome;
 pub use self::tls::hydrate_browser_tls_and_caa;
-pub use self::tls::{ServerHelloObservation, parse_server_hello, parse_server_hello_observation};
-use self::tls::{
-    build_client_hello, captured_now_i64, enrich_tls_evidence, extract_tls_evidence,
-    lookup_dns_caa_records,
+pub use self::tls::{
+    ServerHelloObservation, parse_server_hello, parse_server_hello_observation,
+    probe_rustls_handshake,
 };
+use self::tls::{build_client_hello, enrich_tls_evidence, lookup_dns_caa_records};
 
 pub mod external_links;
 
@@ -198,8 +198,8 @@ pub async fn fetch_resource(
 ) -> ResourceFetch {
     const RESOURCE_SAMPLE_CAP: usize = 64 * 1024;
     let cap = u64::try_from(max_bytes.max(1)).unwrap_or(u64::MAX);
-    let client = match cache.client_for(target, http_timeout, policy).await {
-        Ok(client) => client,
+    let (client, _, _) = match cache.client_for(target, http_timeout, policy).await {
+        Ok(resolved) => resolved,
         Err(error) => {
             return ResourceFetch {
                 error: Some(error.to_string()),
@@ -1070,15 +1070,18 @@ async fn execute_bounded_get(
     let started = Instant::now();
     let mut current_target = initial_target.clone();
     let mut redirect_chain = Vec::new();
-    let mut last_dns_elapsed_ms: Option<u64> = None;
-    let mut last_pinned_addrs: Option<Vec<SocketAddr>> = None;
+    let mut last_dns_elapsed_ms: Option<u64>;
+    let mut last_pinned_addrs: Option<Vec<SocketAddr>>;
 
     loop {
         let client = match source {
             ClientSource::Cached(cache) => {
-                cache
+                let (client, pinned_addrs, dns_elapsed_ms) = cache
                     .client_for(&current_target, budget.http_timeout, policy)
-                    .await?
+                    .await?;
+                last_dns_elapsed_ms = Some(dns_elapsed_ms);
+                last_pinned_addrs = Some(pinned_addrs);
+                client
             }
             ClientSource::Fresh | ClientSource::FreshWithUserAgent(_) => {
                 let ua = match source {
@@ -1273,16 +1276,24 @@ async fn probe_tls_certificate_unverified(
         .build()
         .ok()?;
     let response = client.head(target.as_str()).send().await.ok()?;
-    match extract_tls_evidence(target, &response, captured_now_i64()) {
+    let mut tls = enrich_tls_evidence(
+        target,
+        &response,
+        None,
+        pinned_addrs.first().copied(),
+        timeout,
+    )
+    .await;
+    match &mut tls {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             Some(CollectorOutcome::Partial {
-                data,
+                data: std::mem::take(data),
                 warnings: vec![format!(
                     "TLS verification failed ({verification_error}); certificate captured via diagnostic probe"
                 )],
             })
         }
-        other => Some(other),
+        _ => Some(tls),
     }
 }
 

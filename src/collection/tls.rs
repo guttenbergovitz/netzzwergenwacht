@@ -176,9 +176,15 @@ pub(super) async fn enrich_tls_evidence(
         data.dns_elapsed_ms = dns_elapsed_ms;
         if let Some(addr) = pinned_addr {
             let probe_timeout = http_timeout.min(std::time::Duration::from_secs(2));
-            if let Some(seen) =
-                probe_tls_handshake(addr, strip_ipv6_brackets(target.host()), probe_timeout).await
+            let sni_host = strip_ipv6_brackets(target.host());
+            if let Some((protocol_version, negotiated_cipher)) =
+                probe_rustls_handshake(addr, sni_host, probe_timeout).await
             {
+                data.protocol_version = Some(protocol_version);
+                data.negotiated_cipher = Some(negotiated_cipher);
+                data.handshake_completed = true;
+                data.probe_provenance = Some("rustls_completed_handshake".to_owned());
+            } else if let Some(seen) = probe_tls_handshake(addr, sni_host, probe_timeout).await {
                 data.protocol_version = Some(seen.protocol_version.clone());
                 data.negotiated_cipher = Some(seen.cipher_suite.clone());
                 // One record was observed. No handshake of the probe's own completed.
@@ -443,5 +449,107 @@ pub(super) fn cipher_suite_name(id: u16) -> String {
         0xcca8 => "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
         0xcca9 => "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256".to_owned(),
         other => format!("0x{other:04x}"),
+    }
+}
+
+/// Performs a bounded full TLS handshake via `tokio-rustls` against `addr` and returns the
+/// negotiated `(protocol_version, cipher_suite_name)`.
+///
+/// The diagnostic probe only observes protocol version and cipher suite selection; certificate
+/// chain trust verification is performed on the primary HTTP connection and evaluated by
+/// `sec.tls.certificate_verification`, so this probe accepts the peer certificate to inspect
+/// handshake parameters even against local or self-signed test servers.
+pub async fn probe_rustls_handshake(
+    addr: SocketAddr,
+    sni_host: &str,
+    timeout: std::time::Duration,
+) -> Option<(String, String)> {
+    let config = diagnostic_rustls_client_config()?;
+    let connector = tokio_rustls::TlsConnector::from(config);
+    let server_name = rustls_pki_types::ServerName::try_from(sni_host.to_owned()).ok()?;
+    let tcp = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    let tls_stream = tokio::time::timeout(timeout, connector.connect(server_name, tcp))
+        .await
+        .ok()?
+        .ok()?;
+    let (_, conn) = tls_stream.get_ref();
+    let version = match conn.protocol_version()? {
+        rustls::ProtocolVersion::TLSv1_3 => "TLSv1.3".to_owned(),
+        rustls::ProtocolVersion::TLSv1_2 => "TLSv1.2".to_owned(),
+        rustls::ProtocolVersion::TLSv1_1 => "TLSv1.1".to_owned(),
+        rustls::ProtocolVersion::TLSv1_0 => "TLSv1.0".to_owned(),
+        other => format!("0x{:04x}", u16::from(other)),
+    };
+    let cipher = cipher_suite_name(u16::from(conn.negotiated_cipher_suite()?.suite()));
+    Some((version, cipher))
+}
+
+fn diagnostic_rustls_client_config() -> Option<std::sync::Arc<rustls::ClientConfig>> {
+    static CONFIG: std::sync::OnceLock<Option<std::sync::Arc<rustls::ClientConfig>>> =
+        std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .dangerous()
+                .with_custom_certificate_verifier(std::sync::Arc::new(NoCertificateVerification))
+                .with_no_client_auth();
+            Some(std::sync::Arc::new(config))
+        })
+        .clone()
+}
+
+#[derive(Debug)]
+struct NoCertificateVerification;
+
+impl rustls::client::danger::ServerCertVerifier for NoCertificateVerification {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls_pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls_pki_types::CertificateDer<'_>],
+        _server_name: &rustls_pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls_pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls_pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
