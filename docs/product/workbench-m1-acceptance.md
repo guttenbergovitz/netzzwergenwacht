@@ -5,13 +5,13 @@ decision 7). Nothing in the repository has been empirically validated against re
 (`docs/roadmap.md`), and automated accessibility checks never prove WCAG or European Accessibility
 Act conformance.
 
-Recorded on 2026-12-03 at `develop` `885de67` with `rustc 1.100.0` on macOS. Everything below says
+Recorded on 2026-12-10 at `develop` with `rustc 1.100.0` on macOS. Everything below says
 whether a claim was checked by an automated test, by a dry run of the commands, or not checked.
 
 ## What milestone 1 shows
 
 A desktop window over the same engine and the same evidence store as the `nzw` command line, with
-eight screens:
+nine screens:
 
 | Screen | Shows |
 | --- | --- |
@@ -123,16 +123,16 @@ exists yet.
 | Evidence Explorer | Run to domain to issue to finding to observation to evidence to provenance; only what the engine retains; missing stated. | test | `nzw-ui` `evidence` and `resources` tests. Per-page collector status and the pages that refer to a resource are not shown (see below). |
 | Audit history | List and open runs, and show an older run's findings and evidence; compare only compatible runs and say why others are not; new, resolved and persistent. | test and dry run | `application::comparison` tests (nine) and `two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_refuses_to_compare`. Dry run on the demo site: the second run showed 0 new, 53 persistent and 8 resolved findings, and both runs were listed. `the_explorers_follow_the_run_the_operator_chose_and_say_when_it_is_not_the_latest` in `nzw-desktop` covers choosing a run. |
 | Tools | Status of the external instruments. | test and dry run | `every_instrument_is_listed_with_what_it_enables_and_what_to_do_when_it_is_missing`. Dry run: Chromium, Node.js, axe-core and Lighthouse ready, `vnu` and `testssl.sh` optional and missing. |
-| Linux and Windows | The shell starts and renders there. | **not checked** | See the checklist. |
+| Linux and Windows | The shell starts and renders there. | **not checked** | Tracked separately in `netzzwergenwacht-e34.2.8`; see the checklist below. |
 
-### Gates at `develop` `885de67`
+### Gates at `develop`
 
 | Gate | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | clean |
 | `cargo clippy --all-targets --locked -- -D warnings` | no issues |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked` | clean |
-| `cargo test --all-targets --locked` | 770 passed, 19 ignored |
+| `cargo test --all-targets --locked` | 951 passed, 21 ignored |
 | `cargo check -p nzw-contracts -p nzw-ui --target wasm32-unknown-unknown --locked` | clean |
 | `task deny` | advisories, bans, licences and sources ok |
 | `task machete` | no unused dependencies |
@@ -200,15 +200,16 @@ These are known and are not hidden by the interface.
   or `testssl.sh`. They must be installed on the machine (milestone 3).
 - No signed package or installer exists. The window is started from the repository with
   `task desktop`.
-- The visual language (ADR 0044) is proposed, not accepted, and ADR 0041 to 0043 are also proposed.
+- ADR 0041, ADR 0042, and ADR 0044 to ADR 0048 are accepted. ADR 0043 (managed diagnostic runtime,
+  milestone 3) and ADR 0049 (Markdown export for an AI agent) remain proposed.
 
 ## Checklist for Linux and Windows
 
-Not done. Run it on each platform, record the result in ADR 0042 and then tick the task.
+Not done (tracked in `netzzwergenwacht-e34.2.8`). Run it on each platform, record the result in ADR 0042 and then tick the task.
 
 1. Install the webview prerequisite: WebKitGTK (Linux) or the WebView2 runtime (Windows).
 2. `cargo run --locked -p nzw-desktop` starts and a window opens without a panic.
-3. The seven navigation tabs are visible, each with its icon, and the arrow keys move between them.
+3. The nine navigation tabs are visible, each with its icon, and the arrow keys move between them.
 4. Text is set in Lato, identifiers in Commit Mono and the code window in Geist Mono (no fallback
    font).
 5. The theme switch changes between system, dark and light.
