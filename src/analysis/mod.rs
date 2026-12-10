@@ -140,6 +140,12 @@ pub struct AuditReport {
     /// Set by the caller after persistence; a run whose evidence was lost fails acceptance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_error: Option<String>,
+    /// True when the run was cancelled before it finished; the report is partial and must
+    /// never be read as a verdict on the target. A cancelled run fails acceptance as an
+    /// execution error, because no claim about the target can be drawn from an aborted audit.
+    /// Reports recorded before this field existed deserialise with it unset.
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Runs all Phase 1 deterministic Zwerg analysers against `snapshot`.
@@ -352,6 +358,7 @@ pub fn run_all_with_events_and_probes(
         summary,
         ai_synthesis: None,
         store_error: None,
+        cancelled: false,
     }
 }
 
@@ -991,4 +998,62 @@ pub fn apply_rule_selection_to_crawl(
     summary
         .systemic_issues
         .retain(|s| selection.matches_rule(s.rule_id.as_str()));
+}
+
+#[cfg(test)]
+mod cancellation_serde_tests {
+    use super::*;
+
+    #[test]
+    fn a_report_recorded_before_the_cancellation_flag_reads_as_not_cancelled() {
+        let snap = crate::domain::EvidenceSnapshot {
+            target: crate::domain::AuditTarget::parse(
+                "http://example.org/",
+                crate::domain::TargetPolicy::PublicOnly,
+            )
+            .unwrap(),
+            captured_at_unix_secs: 0,
+            http: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            tls: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            browser: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            lighthouse: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            axe: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            external_links: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+            user_agent_comparisons: crate::domain::CollectorOutcome::Skipped {
+                reason: "test".to_owned(),
+            },
+        };
+        let report = run_all(&snap);
+        let json = serde_json::to_string(&report).expect("serialise");
+        let back: AuditReport = serde_json::from_str(&json).expect("deserialise");
+        assert!(!back.cancelled);
+
+        // JSON recorded before the flag existed simply lacks it.
+        let mut cancelled = report;
+        cancelled.cancelled = true;
+        let json = serde_json::to_string(&cancelled).expect("serialise");
+        assert!(json.contains("\"cancelled\":true"));
+        let back: AuditReport = serde_json::from_str(&json).expect("deserialise");
+        assert!(back.cancelled);
+        let old_json = json.replacen(",\"cancelled\":true", "", 1);
+        assert!(
+            !old_json.contains("\"cancelled\""),
+            "field was stripped from serialised JSON"
+        );
+        let back: AuditReport = serde_json::from_str(&old_json)
+            .expect("a report recorded before the cancellation flag still reads");
+        assert!(!back.cancelled);
+    }
 }

@@ -402,6 +402,10 @@ pub fn evaluate_policy_at(
         execution_error = true;
         violations.push(format!("evidence persistence failed: {err}"));
     }
+    if report.cancelled {
+        execution_error = true;
+        violations.push("the run was cancelled; the report is partial".to_owned());
+    }
     if matches!(report.http, CollectorOutcome::Failed { .. }) {
         execution_error = true;
         violations.push("HTTP collection failed".to_owned());

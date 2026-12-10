@@ -626,10 +626,12 @@ pub async fn execute_check_observed(
     let mut report =
         analysis::run_all_with_events_and_probes(&snapshot, origin_probes.as_ref(), sink);
     apply_check_vnu_and_testssl(req, &snapshot, plan.as_ref(), deadline, cancel, &mut report).await;
+    let cancelled = cancel.is_cancelled();
+    report.cancelled = cancelled;
     CheckExecution {
         snapshot,
         report,
-        cancelled: cancel.is_cancelled(),
+        cancelled,
     }
 }
 

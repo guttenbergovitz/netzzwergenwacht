@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -37,3 +37,8 @@ The repository is one crate with a library and a `nzw` binary. The brief lists t
 - The native WebView renderer (Dioxus desktop default) works on macOS. Linux and Windows behaviour is checked before the milestone 1 demonstration.
 - The workspace shares one `Cargo.lock`. `deny.toml` needs a recorded decision for the `libfuzzer-sys` NCSA licence.
 - Dioxus brings a large dependency tree. `cargo deny` and `cargo machete` must stay green and build-time impact is measured.
+
+## Open verification items
+
+- Linux and Windows WebView behaviour remains unverified (`netzzwergenwacht-e34.2.8`); the desktop demonstration is macOS-verified until it closes.
+- The `dx` CLI, the web renderer and packaging are unverified; they belong to milestones 3 and 4 and no claim is made for them here.
