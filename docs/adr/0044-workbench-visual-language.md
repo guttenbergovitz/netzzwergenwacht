@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -38,7 +38,7 @@ Facts checked on 2026-12-01:
 6. **Colour is never the only signal.** Severities and verdicts always carry a text label (`CRIT`, `HIGH`, `PASSED`, `FAILED`, `INSUFFICIENT`, `NOT EVALUATED`, `ERROR`), matching ADR 0015 and ADR 0041.
 7. **Text colour discipline.** Running text, labels and values use `fg`, `fg_light` or `fg_dark`. `fg_dim` and `semantic.comment` are decorative only and never carry required information. Status and accent colours are used for markers, fills and rules. Where a status colour must be text, the application uses a token verified at 4.5:1 or more on its surface. If the palette has none for the light variant, a derived token is defined in the application and proposed upstream.
 8. **Interactive boundaries.** The palette `ui.border` (about 1.3:1) is decorative. Input fields, buttons and focus rings use a stronger border or an outline of at least 3:1 and a visible focus indicator.
-9. **Reduced motion and zoom.** No decorative animation. Layout works at 200 % zoom. Automated contrast and accessibility checks support but do not prove WCAG conformance, in line with the project's honest-claims rule.
+9. **Reduced motion and zoom.** No decorative animation, amended by ADR 0047 decision 6, which allows state-change motion of at most 200 ms, never looping and off under `prefers-reduced-motion`. Layout works at 200 % zoom. Automated contrast and accessibility checks support but do not prove WCAG conformance, in line with the project's honest-claims rule.
 10. The identity of Die Zwergenbrigade is part of the visual language: the Brigade screen shows the motto and the eleven Zwerge with their German names, every screen ends with the collective name and the motto, and a Dashboard tile names the Zwerge that raised findings in its domain. The words come from the engine's registry and the screens add none of their own. Characters are not drawn, because a character needs an illustration and the style here is flat lines.
 11. The knowledge base note "UX Design Principle: Cohesive Layout" (shared tokens, one header height, one component set) applies as a principle only. Its typeface and radius do not.
 
