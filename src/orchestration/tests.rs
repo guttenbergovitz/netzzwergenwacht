@@ -1203,3 +1203,46 @@ async fn a_cancelled_scan_keeps_its_page_counts_consistent() {
     assert!(result.cancelled);
     assert_page_counts_are_consistent(&result.summary);
 }
+
+/// A cancelled check keeps its partial report, and the report itself records the
+/// cancellation, so no consumer can read the partial evidence as a verdict on the target.
+#[tokio::test]
+async fn a_cancelled_check_keeps_a_partial_report_marked_cancelled() {
+    let (handle, signal) = crate::cancellation::CancellationSignal::channel();
+    handle.cancel();
+    let req = CheckExecutionRequest {
+        target: AuditTarget::parse("http://127.0.0.1:9/", TargetPolicy::AllowPrivate).unwrap(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        caa_doh_endpoint: None,
+        requested_instruments: BTreeSet::new(),
+        auto_instruments: false,
+        check_external: false,
+    };
+    let execution =
+        execute_check_observed(&req, &crate::events::DiagnosticEventSink::noop(), &signal).await;
+
+    assert!(
+        execution.cancelled,
+        "the execution records the cancellation"
+    );
+    assert!(
+        execution.report.cancelled,
+        "the partial report keeps the cancellation with it"
+    );
+    assert!(
+        !matches!(execution.report.http, CollectorOutcome::Captured { .. }),
+        "the pre-cancelled run never collected HTTP evidence"
+    );
+    assert!(
+        !crate::config::evaluate_policy(&execution.report, &crate::config::PolicyConfig::default())
+            .passed,
+        "a cancelled partial report must never pass acceptance"
+    );
+}

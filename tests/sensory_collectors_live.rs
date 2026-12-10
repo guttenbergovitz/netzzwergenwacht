@@ -26,6 +26,7 @@ const SENSORY_FIXTURE_HTML: &str = r##"<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sensory Ground Truth Shop</title>
   <link rel="canonical" href="/sensory-page">
   <link rel="alternate" hreflang="en" href="/sensory-page">
@@ -471,7 +472,7 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
     assert!(sd.social_card.og_complete);
     assert!(sd.social_card.rendered_title_fingerprint.is_some());
 
-    // 10. Responsive Comparison (mobile 375px vs 620px wide banner -> horizontal overflow)
+    // 10. Responsive Comparison (mobile 390px vs 620px wide banner -> horizontal overflow)
     let resp = evidence
         .responsive_comparison
         .as_ref()

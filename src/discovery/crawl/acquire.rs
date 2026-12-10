@@ -18,9 +18,27 @@ use crate::collection;
 use crate::domain::{AuditTarget, CollectorOutcome, ExecutionBudget, TargetPolicy};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 use url::Url;
+
+/// Budget the browser path must leave untouched, so the pages the source crawl already
+/// found can still be fetched. Rendering is enrichment of a page the crawl holds; a
+/// hanging browser may cost the rendered evidence of that page only, never the pages
+/// waiting behind it. Rendering is also not attempted below this remaining budget.
+const RENDER_FLOOR: Duration = Duration::from_secs(5);
+
+/// The most one page's browser session may hold, however much of the crawl budget
+/// remains.
+const MAX_BROWSER_BUDGET: Duration = Duration::from_secs(20);
+
+/// The longest browser session one page may hold: the crawl budget minus the reserve
+/// the source pages still need, capped at [`MAX_BROWSER_BUDGET`].
+fn browser_budget(remaining: Duration) -> Duration {
+    remaining
+        .saturating_sub(RENDER_FLOOR)
+        .min(MAX_BROWSER_BUDGET)
+}
 
 /// Everything one acquisition contributes to the crawl result.
 pub(super) struct PageOutcome {
@@ -257,7 +275,7 @@ pub(super) async fn acquire_page(
         }
         _ => false,
     };
-    if should_render && remaining > std::time::Duration::from_secs(5) {
+    if should_render && remaining > RENDER_FLOOR {
         let render_target = match &snapshot.http {
             CollectorOutcome::Captured { data } => {
                 AuditTarget::parse(&data.final_url, policy).unwrap_or_else(|_| target.clone())
@@ -266,7 +284,7 @@ pub(super) async fn acquire_page(
         };
         snapshot.browser = crate::adapters::browser::run_browser_with_policy(
             &render_target,
-            remaining.min(std::time::Duration::from_secs(20)),
+            browser_budget(remaining),
             policy,
         )
         .await;
@@ -688,4 +706,37 @@ pub(super) fn extract_page_validator(
         last_modified,
         cached_page: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_browser_never_holds_the_reserve_the_source_pages_need() {
+        assert_eq!(
+            browser_budget(Duration::from_secs(10)),
+            Duration::from_secs(5),
+            "a hanging browser burns half the ten-second deadline, leaving five seconds for the queued pages"
+        );
+        assert_eq!(
+            browser_budget(Duration::from_secs(25)),
+            Duration::from_secs(20),
+            "a generous budget still caps one page's browser session"
+        );
+        assert_eq!(
+            browser_budget(Duration::from_secs(60)),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            browser_budget(Duration::from_secs(3)),
+            Duration::ZERO,
+            "below the render floor nothing is held back and nothing is spent"
+        );
+        assert_eq!(
+            browser_budget(RENDER_FLOOR),
+            Duration::ZERO,
+            "exactly at the floor there is nothing left for the browser"
+        );
+    }
 }

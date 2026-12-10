@@ -471,3 +471,54 @@ fn outcome_precedence_is_error_then_fail_then_insufficient_evidence() {
     let clean_late = evaluate_crawl_policy_at(&clean, &policy, true, None, 0);
     assert_eq!(clean_late.outcome, AcceptanceOutcome::InsufficientEvidence);
 }
+
+#[test]
+fn a_cancelled_report_never_passes_acceptance() {
+    let target = AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
+    let snap = EvidenceSnapshot {
+        target,
+        captured_at_unix_secs: 0,
+        http: CollectorOutcome::Captured {
+            data: HttpEvidence {
+                final_url: "http://example.org/".to_owned(),
+                status_code: 200,
+                redirect_chain: Vec::new(),
+                headers: Vec::new(),
+                elapsed_ms: Measurement::Measured {
+                    value: 10,
+                    unit: MeasurementUnit::Milliseconds,
+                },
+                body_bytes: 0,
+                body_truncated: false,
+                body_text: String::new(),
+            },
+        },
+        tls: CollectorOutcome::Skipped {
+            reason: "http".to_owned(),
+        },
+        browser: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
+    };
+    let mut report = analysis::run_all(&snap);
+    let crit_only = PolicyConfig {
+        fail_on_severity: Some(Severity::Critical),
+        ..PolicyConfig::default()
+    };
+    assert!(
+        evaluate_policy(&report, &crit_only).passed,
+        "baseline: the clean report passes"
+    );
+
+    report.cancelled = true;
+    let eval = evaluate_policy(&report, &crit_only);
+    assert!(!eval.passed, "a cancelled run never passes");
+    assert_eq!(eval.outcome, AcceptanceOutcome::Error);
+    assert!(
+        eval.violations.iter().any(|v| v.contains("cancelled")),
+        "the violation names the cause: {:?}",
+        eval.violations
+    );
+}

@@ -79,6 +79,7 @@ pub async fn sample_browser_on_crawl(
                 rendered_history: None,
                 ai_synthesis: None,
                 store_error: None,
+                cancelled: false,
             },
         ));
     }
