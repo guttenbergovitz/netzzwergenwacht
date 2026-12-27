@@ -90,7 +90,9 @@ fn nzw_bin() -> &'static str {
     env!("CARGO_BIN_EXE_nzw")
 }
 
-async fn spawn_slow_fixture() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+async fn spawn_slow_fixture(
+    delay: Duration,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -101,7 +103,7 @@ async fn spawn_slow_fixture() -> (std::net::SocketAddr, tokio::task::JoinHandle<
             tokio::spawn(async move {
                 let mut request = [0; 2048];
                 let _ = socket.read(&mut request).await;
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(delay).await;
                 let body =
                     "<!doctype html><html lang=\"en\"><title>Slow</title><body>ok</body></html>";
                 let response = format!(
@@ -302,7 +304,7 @@ async fn cli_scan_enforces_domain_wide_gates_coverage_and_waivers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn deadline_with_no_page_evidence_cannot_pass_acceptance() {
-    let (address, server) = spawn_slow_fixture().await;
+    let (address, server) = spawn_slow_fixture(Duration::from_secs(2)).await;
     let tmp = std::env::temp_dir().join(format!(
         "nzw-cli-deadline-{}",
         std::time::SystemTime::now()
@@ -630,4 +632,41 @@ async fn consecutive_checks_in_same_second_do_not_collide_in_evidence_store() {
     }
 
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// `nzw diff` gates a pipeline on new findings, so a comparison that compared nothing must not
+/// look like a pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cli_diff_does_not_pass_when_nothing_could_be_compared() {
+    let (address, server) = spawn_slow_fixture(Duration::ZERO).await;
+    let tmp = std::env::temp_dir().join(format!("nzw-cli-diff-{}", address.port()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let audit = |url: String, file: &str| {
+        let output = Command::new(nzw_bin())
+            .args(["check", &url, "--allow-private", "--format", "json"])
+            .current_dir(&tmp)
+            .output()
+            .unwrap();
+        std::fs::write(tmp.join(file), output.stdout).unwrap();
+    };
+    audit(format!("http://{address}/"), "up.json");
+    audit(format!("http://{address}/other"), "other.json");
+    server.abort();
+    let _ = server.await;
+    audit(format!("http://{address}/"), "down.json");
+
+    let diff = |baseline: &str, current: &str| {
+        Command::new(nzw_bin())
+            .args(["diff", baseline, current])
+            .current_dir(&tmp)
+            .output()
+            .unwrap()
+            .status
+            .code()
+    };
+    assert_eq!(diff("up.json", "up.json"), Some(0));
+    assert_eq!(diff("up.json", "other.json"), Some(2), "different targets");
+    assert_eq!(diff("up.json", "down.json"), Some(2), "current run failed");
+    assert_eq!(diff("down.json", "up.json"), Some(2), "baseline run failed");
+    let _ = std::fs::remove_dir_all(tmp);
 }

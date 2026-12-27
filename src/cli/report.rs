@@ -1,6 +1,7 @@
 //! `nzw report` and `nzw diff`: offline reading and comparison of saved reports.
 
 use netzzwergenwacht::config::{self, PolicyConfig};
+use netzzwergenwacht::domain::CollectorOutcome;
 use netzzwergenwacht::persistence::{self};
 use std::path::Path;
 use std::process::ExitCode;
@@ -140,7 +141,22 @@ pub(crate) fn run_diff(
     };
 
     let diff = persistence::diff_reports(&baseline, &current);
-    let code = if diff.summary.new_count > 0 {
+    // "No new findings" is only a pass when two complete audits of one target were compared.
+    let not_compared = diff.not_comparable_reason.as_deref().or(
+        if matches!(baseline.http, CollectorOutcome::Failed { .. }) {
+            Some("the baseline audit failed to collect the target")
+        } else if matches!(current.http, CollectorOutcome::Failed { .. }) {
+            Some("the current audit failed to collect the target")
+        } else if current.cancelled {
+            Some("the current audit was cancelled and is partial")
+        } else {
+            None
+        },
+    );
+    let code = if let Some(reason) = not_compared {
+        eprintln!("not compared: {reason}");
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+    } else if diff.summary.new_count > 0 {
         ExitCode::from(EXIT_FINDINGS)
     } else {
         ExitCode::from(EXIT_OK)

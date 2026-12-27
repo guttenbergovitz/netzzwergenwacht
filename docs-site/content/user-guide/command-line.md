@@ -34,7 +34,7 @@ nzw check https://example.org -f json > current.json
 nzw diff baseline.json current.json
 ```
 
-A finding that the new run could not check is listed as unverified, not as resolved.
+A finding that the new run could not check is listed as unverified, not as resolved. `diff` exits with `1` on new findings and with `2` when the two reports cannot be compared, for example because their URLs differ.
 
 ## Leave rules or paths out of a scan
 
