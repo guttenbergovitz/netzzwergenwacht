@@ -1,0 +1,36 @@
+# The GitHub Actions example of the handbook (docs-site/content/user-guide/ci.md), runnable by hand.
+name: Audit example
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: URL to audit
+        default: https://example.org
+        required: true
+      fail_on:
+        description: Lowest severity that fails the gate
+        type: choice
+        options: [critical, high, medium, low, info]
+        default: high
+
+permissions:
+  contents: read
+
+jobs:
+  web-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Audit
+        env:
+          TARGET_URL: ${{ inputs.url }}
+          FAIL_ON: ${{ inputs.fail_on }}
+        run: >
+          docker run --rm guttenbergovitz/netzzwergenwacht:main-slim
+          check "$TARGET_URL" --fail-on "$FAIL_ON" -f sarif > nzw.sarif
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nzw-report
+          path: nzw.sarif

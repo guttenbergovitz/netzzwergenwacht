@@ -12,6 +12,10 @@ nzw check https://staging.example.com --fail-on high
 
 **Always set a threshold.** Without one, any finding of severity low or higher fails the build.
 
+## Exit codes
+
+`0` passed, `1` failed, `2` could not do the job, `3` not enough evidence. Details are in [Exit codes](@/reference/exit-codes.md).
+
 ## GitHub Actions
 
 ```yaml
@@ -22,10 +26,35 @@ jobs:
       - name: Audit staging
         run: >
           docker run --rm guttenbergovitz/netzzwergenwacht:main-slim
-          check https://staging.example.com --fail-on high -f github
+          check https://staging.example.com --fail-on high -f sarif > nzw.sarif
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nzw-report
+          path: nzw.sarif
 ```
 
-`-f github` prints workflow annotations.
+`if: always()` keeps the report when the gate fails. Use `-f github` instead to get workflow annotations in the log. [audit-example.yml](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/.github/workflows/audit-example.yml) is this job as a workflow you can run by hand.
+
+## GitLab CI
+
+This example has not been run on a GitLab runner.
+
+```yaml
+web-quality:
+  image:
+    name: guttenbergovitz/netzzwergenwacht:main-slim
+    entrypoint: [""]
+  script:
+    - nzw check https://staging.example.com --fail-on high -f junit > nzw.xml
+  artifacts:
+    when: always
+    reports:
+      junit: nzw.xml
+```
+
+The image runs as an unprivileged user. If the job cannot write `nzw.xml` or `.nzw/`, check the permissions of the runner's build directory.
 
 ## Reports
 
