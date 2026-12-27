@@ -262,6 +262,23 @@ Chromium/Chrome, and retains the coverage and resource observations in the local
 `.nzw/evidence/evidence.db`. Coverage is reported as a partition of the discovered population, so a
 bounded scan never presents itself as a complete one.
 
+## CI/CD
+
+`nzw` asks no questions and reports its result in the exit code, so a pipeline step is one command:
+
+```bash
+docker run --rm guttenbergovitz/netzzwergenwacht:main-slim check https://staging.example.com --fail-on high
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The quality gate passed |
+| `1` | The gate failed |
+| `2` | Bad input, refused target, failed collection or another execution error |
+| `3` | Not enough evidence to pass |
+
+Set `--fail-on`: without a threshold, any finding of severity low or higher fails the build. Examples for GitHub Actions and GitLab CI, report formats and waivers are in [Use it in CI](https://guttenbergovitz.github.io/netzzwergenwacht/user-guide/ci/).
+
 ## Agentic investigations
 
 ```bash
