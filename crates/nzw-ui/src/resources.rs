@@ -102,6 +102,20 @@ pub fn size_words(resource: &ResourceView) -> String {
     }
 }
 
+/// The pages that refer to a subresource, or `not recorded` when none were stored.
+#[must_use]
+pub fn referring_pages_words(resource: &ResourceView) -> String {
+    if resource.referring_pages.is_empty() {
+        return "not recorded".to_owned();
+    }
+    let joined = resource.referring_pages.join(", ");
+    if resource.referring_pages_truncated {
+        format!("{joined}, and more")
+    } else {
+        joined
+    }
+}
+
 /// The resources of a run and what was observed about each.
 #[component]
 pub fn ResourcesPanel(resources: Vec<ResourceView>, truncated: bool) -> Element {
@@ -191,6 +205,11 @@ pub fn ResourcesPanel(resources: Vec<ResourceView>, truncated: bool) -> Element 
                                     td { colspan: "8", "Failed: {error}" }
                                 }
                             }
+                            if !resource.referring_pages.is_empty() {
+                                tr { key: "{index}-pages",
+                                    td { colspan: "8", "Referenced on: {referring_pages_words(resource)}" }
+                                }
+                            }
                         }
                     }
                 }
@@ -199,7 +218,7 @@ pub fn ResourcesPanel(resources: Vec<ResourceView>, truncated: bool) -> Element 
                 }
             }
             p { class: "nzw-hint",
-                "Which pages refer to a resource is not shown here yet. Whether each collector succeeded on each page is not stored."
+                "Whether each collector succeeded on each page is not stored."
             }
         }
     }
@@ -225,6 +244,8 @@ mod tests {
             error: None,
             sniffed_mime: None,
             image_dimensions: None,
+            referring_pages: Vec::new(),
+            referring_pages_truncated: false,
         }
     }
 
@@ -316,6 +337,10 @@ mod tests {
             ResourceStatusView::Failed,
         );
         failed.error = Some("connection reset".to_owned());
+        failed.referring_pages = vec![
+            "https://x.test/".to_owned(),
+            "https://x.test/about".to_owned(),
+        ];
         let mut big = resource(
             "https://x.test/c.png",
             ResourceKindView::Image,
@@ -325,8 +350,18 @@ mod tests {
         big.truncated = true;
         big.http_status = Some(200);
         big.etag_present = Some(true);
+        big.referring_pages = vec!["https://x.test/".to_owned()];
+        big.referring_pages_truncated = true;
         let html = render(vec![failed, big], true);
         assert!(html.contains("Failed: connection reset"), "{html}");
+        assert!(
+            html.contains("Referenced on: https://x.test/, https://x.test/about"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Referenced on: https://x.test/, and more"),
+            "{html}"
+        );
         assert!(html.contains("at least 2048 B"), "{html}");
         assert!(html.contains("<td>sent</td>"), "{html}");
         assert!(html.contains("more subresources than the"), "{html}");

@@ -120,7 +120,7 @@ exists yet.
 | Audit Workbench | Configure, follow live progress, cancel. | test | `a_check_started_from_the_screen_ends_recorded_with_a_verdict`, `a_scan_cancelled_from_the_screen_stops_and_records_nothing`, `a_refused_target_is_reported_before_anything_runs`. |
 | Quality Domains | Every domain with verdict and reason. | test | `nzw-ui` `domains` tests. |
 | Findings Explorer | Filter by severity, domain, rule and URL; stable identities; systemic clusters; affected resources; evidence; waivers; related findings; printed order. | test | `nzw-ui` `findings` tests, `a_waived_finding_is_marked_with_its_reason_and_the_filter_can_pick_it_or_skip_it`, `tests/application_service.rs` `a_waived_finding_is_marked_with_its_reason_and_the_rest_are_not`. *Affected resources* is met by the pages listed under *Same rule elsewhere*. |
-| Evidence Explorer | Run to domain to issue to finding to observation to evidence to provenance; only what the engine retains; missing stated. | test | `nzw-ui` `evidence` and `resources` tests. Per-page collector status and the pages that refer to a resource are not shown (see below). |
+| Evidence Explorer | Run to domain to issue to finding to observation to evidence to provenance; only what the engine retains; missing stated; pages that refer to each subresource. | test | `nzw-ui` `evidence` and `resources` tests, and `the_subresources_a_scan_found_are_read_back_with_what_was_observed`. Per-page collector status is not shown (see below). |
 | Audit history | List and open runs, and show an older run's findings and evidence; compare only compatible runs and say why others are not; new, resolved and persistent. | test and dry run | `application::comparison` tests (nine) and `two_scans_of_the_same_site_compare_as_unchanged_and_a_different_bound_refuses_to_compare`. Dry run on the demo site: the second run showed 0 new, 53 persistent and 8 resolved findings, and both runs were listed. `the_explorers_follow_the_run_the_operator_chose_and_say_when_it_is_not_the_latest` in `nzw-desktop` covers choosing a run. |
 | Tools | Status of the external instruments. | test and dry run | `every_instrument_is_listed_with_what_it_enables_and_what_to_do_when_it_is_missing`. Dry run: Chromium, Node.js, axe-core and Lighthouse ready, `vnu` and `testssl.sh` optional and missing. |
 | Linux and Windows | The shell starts and renders there. | **not checked** | Tracked separately in `netzzwergenwacht-e34.2.8`; see the checklist below. |
@@ -161,7 +161,6 @@ These are known and are not hidden by the interface.
 - Whole response headers, certificates, DOM trees and tool reports. The store keeps the
   observations findings cite and, when one was taken, a one-line source excerpt.
 - Whether each collector succeeded on each page.
-- Which pages refer to a subresource. The store has it; no screen reads it yet.
 - Source excerpts and fingerprints for runs recorded before schema 10 and 11. Such a run shows its
   evidence without excerpts, and its waivers as a count without marks.
 - The checks a specialist could not evaluate per rule. A comparison can only tell that a specialist

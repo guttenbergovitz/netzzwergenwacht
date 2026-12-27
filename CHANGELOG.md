@@ -12,6 +12,10 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Added
+
+- The Evidence Explorer says which pages refer to each subresource, at most 20 per resource, with credentials and sensitive query values redacted. `ResourceView` gains `referring_pages` and `referring_pages_truncated`.
+
 ### Fixed
 
 - The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.

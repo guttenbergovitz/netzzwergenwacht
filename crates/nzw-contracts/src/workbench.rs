@@ -365,7 +365,17 @@ pub struct ResourceView {
     pub sniffed_mime: Option<String>,
     /// Pixel width and height read from an image header.
     pub image_dimensions: Option<(u32, u32)>,
+    /// Pages that refer to this subresource, in URL order, up to [`RESOURCE_REFERRING_PAGES`].
+    #[serde(default)]
+    pub referring_pages: Vec<String>,
+    /// Whether more pages refer to this subresource than [`referring_pages`](Self::referring_pages)
+    /// lists.
+    #[serde(default)]
+    pub referring_pages_truncated: bool,
 }
+
+/// How many referring pages a [`ResourceView`] carries before truncating.
+pub const RESOURCE_REFERRING_PAGES: usize = 20;
 
 /// What the product overview shows: the latest recorded run and its most serious findings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
