@@ -409,7 +409,7 @@ fn config_check(
             name: "Configuration",
             status: DoctorStatus::Missing,
             detail: error.to_string(),
-            hint: "fix the reported field or pass --config with a valid file; see CONFIG.md"
+            hint: "fix the reported field or pass --config with a valid file; see https://guttenbergovitz.github.io/netzzwergenwacht/getting-started/configuration/"
                 .to_owned(),
         },
     }

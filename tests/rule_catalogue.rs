@@ -191,3 +191,98 @@ fn every_theme_holds_at_least_one_declared_rule() {
         .collect();
     assert!(empty.is_empty(), "themes no rule reaches: {empty:?}");
 }
+
+/// Compares a generated handbook page with the committed one; `NZW_BLESS_DOCS=1` rewrites it.
+fn assert_page(relative: &str, expected: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    if std::env::var_os("NZW_BLESS_DOCS").is_some() {
+        fs::write(&path, expected).unwrap();
+    }
+    assert!(
+        fs::read_to_string(&path).is_ok_and(|found| found == expected),
+        "{relative} is out of date; run `NZW_BLESS_DOCS=1 cargo test --test rule_catalogue`"
+    );
+}
+
+#[test]
+fn the_rule_reference_matches_the_code() {
+    use netzzwergenwacht::analysis::themes::theme_for_rule;
+    use nzw_contracts::theme::Theme;
+    use std::fmt::Write as _;
+
+    let mut ids = declared_rule_ids();
+    ids.sort();
+    let mut page = format!(
+        "+++\ntitle = \"Rules\"\ndescription = \"Every rule identifier, grouped by theme.\"\nweight = 3\n+++\n\n\
+         {} rules. A finding in a report carries its title, evidence and recommendation. Use an \
+         identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.\n",
+        ids.len()
+    );
+    for theme in Theme::ALL {
+        let members: Vec<&String> = ids
+            .iter()
+            .filter(|id| theme_for_rule(id) == theme)
+            .collect();
+        if members.is_empty() {
+            continue;
+        }
+        write!(page, "\n## {}\n\n", theme.label()).unwrap();
+        for id in members {
+            writeln!(page, "- `{id}`").unwrap();
+        }
+    }
+    assert_page("docs-site/content/reference/rules.md", &page);
+}
+
+fn help(args: &[&str]) -> String {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_nzw"))
+        .args(args)
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "nzw {args:?} --help failed");
+    let text = String::from_utf8(output.stdout).unwrap();
+    text.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn the_command_reference_matches_the_binary() {
+    use std::fmt::Write as _;
+
+    let root = help(&[]);
+    let commands: Vec<&str> = root
+        .lines()
+        .skip_while(|line| *line != "Commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|name| *name != "help")
+        .collect();
+    let mut page = String::from(
+        "+++\ntitle = \"Commands\"\ndescription = \"The help text of every nzw command.\"\nweight = 1\n+++\n",
+    );
+    for command in commands {
+        write!(
+            page,
+            "\n## nzw {command}\n\n```text\n{}\n```\n",
+            help(&[command]).trim_end()
+        )
+        .unwrap();
+    }
+    assert_page("docs-site/content/reference/commands.md", &page);
+}
+
+#[test]
+fn the_handbook_shows_the_current_version() {
+    let config =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs-site/config.toml"))
+            .unwrap();
+    let claim = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
+    assert!(
+        config.contains(&claim),
+        "docs-site/config.toml must state `{claim}`"
+    );
+}
