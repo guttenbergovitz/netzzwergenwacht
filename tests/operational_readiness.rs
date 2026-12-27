@@ -9,9 +9,9 @@ use netzzwergenwacht::events::DiagnosticRunMode;
 use netzzwergenwacht::tui::AppState;
 
 const README: &str = include_str!("../README.md");
-const CONFIG_DOC: &str = include_str!("../CONFIG.md");
+const CONFIG_DOC: &str = include_str!("../docs-site/content/getting-started/configuration.md");
 const TASKFILE: &str = include_str!("../Taskfile.yml");
-const WORKBENCH_GUIDE: &str = include_str!("../docs/user-guide/zwergenleitstand.md");
+const WORKBENCH_GUIDE: &str = include_str!("../docs-site/content/user-guide/terminal-workbench.md");
 
 #[test]
 fn readme_documents_the_operational_workflow() {

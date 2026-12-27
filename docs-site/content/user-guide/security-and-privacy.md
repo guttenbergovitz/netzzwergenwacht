@@ -1,4 +1,8 @@
-# Security and privacy
++++
+title = "Security and privacy"
+description = "What is validated, what leaves your network and how credentials are handled."
+weight = 7
++++
 
 NetzZwergenWacht is an external auditing tool. It makes requests to systems you do not control, it
 reads untrusted content, and — when you configure one — it sends diagnostic material to a language

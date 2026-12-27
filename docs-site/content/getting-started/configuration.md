@@ -1,4 +1,8 @@
-# Configuration
++++
+title = "Configuration"
+description = "Discovery, schema, model routing, credentials, budgets and troubleshooting."
+weight = 4
++++
 
 NetzZwergenWacht uses one TOML configuration model for the CLI and for Zwergenleitstand. Every
 example in this document is a complete, valid file, and `examples/` contains the same files so they

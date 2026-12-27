@@ -181,3 +181,6 @@ portfolio.toml
 
 # Standalone script crates build into their own target directory.
 scripts/*/target/
+
+# Handbook build output
+docs-site/public/

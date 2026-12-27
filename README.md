@@ -112,16 +112,16 @@ for anything that blocks the modes you intend to use. The desktop Workbench show
 
 The repository provides a multi-target `Dockerfile` and a profile-driven `docker-compose.yml`:
 
-- **`full` (`guttenbergovitz/netzzwergenwacht:latest` / `:full`)**: bundles `nzw` together with
+- **full (`guttenbergovitz/netzzwergenwacht:main`)**: bundles `nzw` together with
   headless Chromium, Node.js 22, `@axe-core/cli`, Lighthouse, the Nu HTML Checker (`vnu`) and
   `testssl.sh` so all Level 1, Level 2 and Level 3 instruments report `ready` out of the box.
-- **`slim` (`guttenbergovitz/netzzwergenwacht:slim`)**: minimal `debian:bookworm-slim` image (~50 MB
+- **slim (`guttenbergovitz/netzzwergenwacht:main-slim`)**: minimal `debian:bookworm-slim` image (~50 MB
   compressed) containing only the statically-linked `nzw` binary, root certificates and `tini` for
   fast deterministic Level 1 audits, diffing, verification and MCP serving.
 
 ```bash
 # Run a full audit with all instruments enabled
-docker run --rm --shm-size=1gb guttenbergovitz/netzzwergenwacht:full check --auto-instruments https://example.org
+docker run --rm --shm-size=1gb guttenbergovitz/netzzwergenwacht:main check --auto-instruments https://example.org
 
 # Bake a default target URL and private-network policy at build time
 docker build --target full \
@@ -166,7 +166,7 @@ The `Overview` dashboard presents a measured Domain Scoreboard, Verified Check P
 honest EAA / WCAG 2.1 AA automated signals, and an interactive Executive Domain Brief (`Enter` on
 any specialist), while `Findings` and `Evidence` render `cargo`-style source excerpts for observed
 defects. Press `e` to export a self-contained HTML report.
-See `docs/user-guide/zwergenleitstand.md` for the full keymap.
+See [the terminal workbench guide](docs-site/content/user-guide/terminal-workbench.md) for the full keymap.
 
 ## Starting the desktop Workbench
 
@@ -201,7 +201,7 @@ nothing.
 The interface uses Lato, Commit Mono for identifiers, Lucide line icons and the dark or light variant of the
 [Guttenbergovitz theme](https://github.com/guttenbergovitz/guttenbergovitz-theme), following the
 system preference with a manual switch. The fonts and icons are embedded, so it needs no network.
-See `docs/user-guide/workbench.md`.
+See [the desktop workbench guide](docs-site/content/user-guide/desktop-workbench.md).
 
 ## Using the results from an AI agent (MCP)
 
@@ -325,7 +325,7 @@ Credentials are never written to disk by NetzZwergenWacht. The workbench holds a
 in a session-scoped store keyed by provider and endpoint, masks it in the interface, excludes it
 from reports, events and subprocess environments, and discards it when the session ends. The CLI
 reads credentials from the environment variables named in configuration. Full details are in
-[CONFIG.md](CONFIG.md).
+[the configuration guide](docs-site/content/getting-started/configuration.md).
 
 ## Reports and historical comparison
 
@@ -509,9 +509,10 @@ not committed.
 
 | Document | Purpose |
 | --- | --- |
-| [CONFIG.md](CONFIG.md) | Configuration discovery, schema, routing, credentials and troubleshooting |
-| `docs/user-guide/zwergenleitstand.md` | Terminal workbench views, launcher and keymap |
-| `docs/user-guide/workbench.md` | Desktop Workbench screens, verdicts and limits |
+| [Handbook](https://guttenbergovitz.github.io/netzzwergenwacht/) | Installation, user guide, command and rule reference |
+| [Configuration](docs-site/content/getting-started/configuration.md) | Configuration discovery, schema, routing, credentials and troubleshooting |
+| `docs-site/content/user-guide/terminal-workbench.md` | Terminal workbench views, launcher and keymap |
+| `docs-site/content/user-guide/desktop-workbench.md` | Desktop Workbench screens, verdicts and limits |
 | `docs/product/workbench-m1-acceptance.md` | Milestone 1 demonstration script, acceptance record and known limitations |
 | `docs/conventions.md` | Branching, releases, commits and the workspace layout |
 | `docs/architecture/workbench-presentation-contracts.md` | How the Workbench's views map to the engine's types, and the verdict vocabularies |

@@ -200,6 +200,16 @@ tasks:
     cmds:
       - cargo test --release --locked --test crawler_benchmark -- --ignored --nocapture
 
+  docs:serve:
+    desc: Serve the handbook locally with live reload (needs Zola)
+    dir: docs-site
+    cmds: [zola serve]
+
+  docs:build:
+    desc: Check links and build the handbook (needs Zola)
+    dir: docs-site
+    cmds: [zola check --skip-external-links, zola build]
+
   doc:
     desc: Build API documentation and fail on broken intra-doc links
     env:
