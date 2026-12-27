@@ -16,6 +16,17 @@ nzw check https://staging.example.com --fail-on high
 
 `0` passed, `1` failed, `2` could not do the job, `3` not enough evidence. Details are in [Exit codes](@/reference/exit-codes.md).
 
+## Fail only on new findings
+
+An application with many existing findings can be gated on change instead of a threshold:
+
+```bash
+nzw check https://staging.example.com -f json > current.json
+nzw diff baseline.json current.json
+```
+
+The first command still exits with `1` on findings, so do not let it stop the step. `diff` exits with `1` on any new finding and with `2` when it cannot compare the two, so both reports must be of the same URL.
+
 ## GitHub Actions
 
 ```yaml
