@@ -74,6 +74,14 @@ zeroize = "1"
 x509-parser = "0.17"
 zstd = "0.14"
 
+# Full debug info made `target/` and every test link much larger than needed. Line tables keep
+# file and line in backtraces; dependencies carry none, as nobody steps through them here.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

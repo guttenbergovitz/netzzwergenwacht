@@ -168,13 +168,14 @@ pub(super) async fn enrich_tls_evidence(
     target: &AuditTarget,
     response: &reqwest::Response,
     dns_elapsed_ms: Option<u64>,
-    pinned_addr: Option<SocketAddr>,
     http_timeout: std::time::Duration,
 ) -> CollectorOutcome<TlsEvidence> {
     let mut tls = extract_tls_evidence(target, response, captured_now_i64());
     if let CollectorOutcome::Captured { data } = &mut tls {
         data.dns_elapsed_ms = dns_elapsed_ms;
-        if let Some(addr) = pinned_addr {
+        // Probe the address the request actually reached: the first resolved one may be
+        // unreachable (`::1` for a server bound to IPv4 only). Clients here bypass proxies.
+        if let Some(addr) = response.remote_addr() {
             let probe_timeout = http_timeout.min(std::time::Duration::from_secs(2));
             let sni_host = strip_ipv6_brackets(target.host());
             if let Some((protocol_version, negotiated_cipher)) =
