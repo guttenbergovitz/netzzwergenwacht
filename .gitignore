@@ -158,6 +158,7 @@ output/
 
 # Local configuration and patrol memory
 config.toml
+!docs-site/config.toml
 portfolio.toml
 .nzw/
 
