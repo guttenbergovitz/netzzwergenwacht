@@ -1071,16 +1071,14 @@ async fn execute_bounded_get(
     let mut current_target = initial_target.clone();
     let mut redirect_chain = Vec::new();
     let mut last_dns_elapsed_ms: Option<u64>;
-    let mut last_pinned_addrs: Option<Vec<SocketAddr>>;
 
     loop {
         let client = match source {
             ClientSource::Cached(cache) => {
-                let (client, pinned_addrs, dns_elapsed_ms) = cache
+                let (client, _, dns_elapsed_ms) = cache
                     .client_for(&current_target, budget.http_timeout, policy)
                     .await?;
                 last_dns_elapsed_ms = Some(dns_elapsed_ms);
-                last_pinned_addrs = Some(pinned_addrs);
                 client
             }
             ClientSource::Fresh | ClientSource::FreshWithUserAgent(_) => {
@@ -1092,7 +1090,6 @@ async fn execute_bounded_get(
                 let pinned_addrs = resolve_and_validate(&current_target, policy).await?;
                 last_dns_elapsed_ms =
                     Some(u64::try_from(dns_started.elapsed().as_millis()).unwrap_or(u64::MAX));
-                last_pinned_addrs = Some(pinned_addrs.clone());
                 let host_for_pin = strip_ipv6_brackets(current_target.host());
                 build_pinned_client_with_ua(host_for_pin, &pinned_addrs, budget.http_timeout, ua)?
             }
@@ -1136,9 +1133,6 @@ async fn execute_bounded_get(
             &current_target,
             &response,
             last_dns_elapsed_ms,
-            last_pinned_addrs
-                .as_deref()
-                .and_then(|a| a.first().copied()),
             budget.http_timeout,
         )
         .await;
@@ -1276,14 +1270,7 @@ async fn probe_tls_certificate_unverified(
         .build()
         .ok()?;
     let response = client.head(target.as_str()).send().await.ok()?;
-    let mut tls = enrich_tls_evidence(
-        target,
-        &response,
-        None,
-        pinned_addrs.first().copied(),
-        timeout,
-    )
-    .await;
+    let mut tls = enrich_tls_evidence(target, &response, None, timeout).await;
     match &mut tls {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             Some(CollectorOutcome::Partial {

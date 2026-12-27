@@ -642,6 +642,12 @@ async fn the_subresources_a_scan_found_are_read_back_with_what_was_observed() {
         Some(404),
         "what the server answered, not a guess"
     );
+    assert_eq!(
+        logo.referring_pages,
+        vec![format!("http://{address}/")],
+        "the page that embeds the image is recorded as its referrer"
+    );
+    assert!(!logo.referring_pages_truncated);
 
     let cut = workbench.resources(&run, 0).await.expect("cut");
     assert_eq!(cut.resources.len(), 0);

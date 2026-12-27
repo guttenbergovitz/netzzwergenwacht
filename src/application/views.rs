@@ -175,7 +175,11 @@ const RESOURCE_TEXT_CHARS: usize = 240;
 
 /// A subresource observation as an interface may show it. Its URL, the headers the audited server
 /// sent and the error text come from outside, so they are cleaned like an excerpt is.
-pub(super) fn resource(observed: ResourceObservation) -> ResourceView {
+pub(super) fn resource(
+    observed: ResourceObservation,
+    referring_pages: Vec<String>,
+    referring_pages_truncated: bool,
+) -> ResourceView {
     let clean = |text: String| sanitize_line(&text, RESOURCE_TEXT_CHARS);
     ResourceView {
         url: sanitize_url_for_display(&observed.url, 300),
@@ -202,6 +206,11 @@ pub(super) fn resource(observed: ResourceObservation) -> ResourceView {
         error: observed.error.map(clean),
         sniffed_mime: observed.sniffed_mime.map(clean),
         image_dimensions: observed.image_dimensions,
+        referring_pages: referring_pages
+            .into_iter()
+            .map(|page| sanitize_url_for_display(&page, 300))
+            .collect(),
+        referring_pages_truncated,
     }
 }
 
@@ -314,22 +323,34 @@ mod tests {
 
     #[test]
     fn a_resource_that_was_not_acquired_claims_no_header_and_outside_text_is_cleaned() {
-        let skipped = resource(ResourceObservation {
-            url: "https://user:pw@example.org/a.js".to_owned(),
-            kind: ResourceKind::Script,
-            status: ResourceStatus::SkippedBudget,
-            ..ResourceObservation::default()
-        });
+        let skipped = resource(
+            ResourceObservation {
+                url: "https://user:pw@example.org/a.js".to_owned(),
+                kind: ResourceKind::Script,
+                status: ResourceStatus::SkippedBudget,
+                ..ResourceObservation::default()
+            },
+            vec!["https://user:pw@example.org/page".to_owned()],
+            false,
+        );
         assert_eq!(skipped.status, ResourceStatusView::SkippedBudget);
         assert_eq!(skipped.etag_present, None);
         assert_eq!(skipped.http_status, None);
         assert!(!skipped.url.contains("pw"), "{}", skipped.url);
+        assert_eq!(
+            skipped.referring_pages,
+            vec!["https://REDACTED:REDACTED@example.org/page"]
+        );
 
-        let hostile = resource(ResourceObservation {
-            content_type: Some("text/css\u{202E}\x1b[31m".to_owned()),
-            error: Some("boom\nsecond line".to_owned()),
-            ..ResourceObservation::default()
-        });
+        let hostile = resource(
+            ResourceObservation {
+                content_type: Some("text/css\u{202E}\x1b[31m".to_owned()),
+                error: Some("boom\nsecond line".to_owned()),
+                ..ResourceObservation::default()
+            },
+            Vec::new(),
+            false,
+        );
         assert_eq!(hostile.content_type.as_deref(), Some("text/css"));
         assert_eq!(hostile.error.as_deref(), Some("boom second line"));
     }

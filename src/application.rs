@@ -29,8 +29,9 @@ use nzw_contracts::run_lifecycle::{LifecycleEvent, RunLifecycleState};
 use nzw_contracts::summary::SummaryView;
 use nzw_contracts::trend::{TREND_SCAN_RUNS, TrendView};
 use nzw_contracts::workbench::{
-    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, ResourceView, RunComparisonView,
-    RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView, ScanRequest, ToolView,
+    FindingQuery, FindingView, OVERVIEW_FINDINGS, OverviewView, RESOURCE_REFERRING_PAGES,
+    ResourceView, RunComparisonView, RunDetailView, RunEvent, RunRef, RunRequest, RunSummaryView,
+    ScanRequest, ToolView,
 };
 use tokio::sync::mpsc;
 
@@ -299,8 +300,23 @@ impl LocalWorkbench {
             return Ok(ResourcesRead::default());
         };
         let (found, truncated) = store.resources_up_to(run.as_str(), limit).await?;
+        let mut resources = Vec::with_capacity(found.len());
+        let page_limit = RESOURCE_REFERRING_PAGES.saturating_add(1);
+        for observed in found {
+            let mut dependents = store
+                .resource_dependents(run.as_str(), &observed.url, page_limit)
+                .await?;
+            let referring_pages_truncated = dependents.len() > RESOURCE_REFERRING_PAGES;
+            dependents.truncate(RESOURCE_REFERRING_PAGES);
+            let referring_pages = dependents.into_iter().map(|d| d.page_url).collect();
+            resources.push(views::resource(
+                observed,
+                referring_pages,
+                referring_pages_truncated,
+            ));
+        }
         Ok(ResourcesRead {
-            resources: found.into_iter().map(views::resource).collect(),
+            resources,
             truncated,
         })
     }
