@@ -1,6 +1,6 @@
 # Minimal configuration: built-in budgets, public-target policy and one model.
 # Credentials are never stored here; supply them through the environment or the
-# Zwergenleitstand session store (see CONFIG.md).
+# Zwergenleitstand session store (see docs-site/content/getting-started/configuration.md).
 
 [models.default]
 provider = "openai"

@@ -1,4 +1,8 @@
-# Zwergenleitstand user guide
++++
+title = "Terminal workbench"
+description = "Zwergenleitstand: views, launcher and keymap."
+weight = 4
++++
 
 Zwergenleitstand ("dwarf control desk") is the interactive Ratatui workbench. It launches runs,
 streams structured events, and lets you inspect the retained evidence behind every finding without

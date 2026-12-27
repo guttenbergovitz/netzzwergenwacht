@@ -14,6 +14,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Added
 
+- A handbook at https://guttenbergovitz.github.io/netzzwergenwacht/, built with Zola from `docs-site/`. `CONFIG.md` and the guides in `docs/user-guide/` moved there. The command and rule reference pages are generated from the code and checked by tests.
 - The Evidence Explorer says which pages refer to each subresource, at most 20 per resource, with credentials and sensitive query values redacted. `ResourceView` gains `referring_pages` and `referring_pages_truncated`.
 
 ### Fixed

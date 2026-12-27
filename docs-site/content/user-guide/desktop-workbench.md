@@ -1,8 +1,12 @@
-# Desktop Workbench
++++
+title = "Desktop workbench"
+description = "Screens, verdicts and limits of the desktop application."
+weight = 5
++++
 
 The desktop Workbench is an early alpha. It starts an audit, follows it, and shows what the engine
 recorded. It is built on the same engine as the command line and the terminal workbench
-(`docs/user-guide/zwergenleitstand.md`), so it never reaches a different verdict from the same
+([guide](@/user-guide/terminal-workbench.md)), so it never reaches a different verdict from the same
 evidence.
 
 ## Opening it
