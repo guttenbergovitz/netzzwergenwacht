@@ -12,6 +12,10 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Fixed
+
+- The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.
+
 ## [0.4.0-alpha.1] - 2026-12-04
 
 ### Breaking Changes
