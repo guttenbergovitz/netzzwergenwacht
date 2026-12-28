@@ -90,7 +90,10 @@ pub(super) fn connected_components(node_count: usize, edges: &[(usize, usize)]) 
     clusters
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Duplicate cluster findings need the rule, severity, cluster members and evidence context passed together"
+)]
 pub(super) fn record_duplicate_cluster_finding(
     hashed: &[(&str, u64)],
     clusters: &[Vec<usize>],

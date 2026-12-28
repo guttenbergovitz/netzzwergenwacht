@@ -119,7 +119,6 @@ pub struct RunSummaryView {
 
 /// Page counts of a run. See `CrawlCoverage` in the engine for how the counters relate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[allow(clippy::struct_excessive_bools)] // Independent facts of one stored record, not a state machine.
 pub struct CoverageView {
     /// Discovered URLs, including those never acquired.
     pub discovered: usize,

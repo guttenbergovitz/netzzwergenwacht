@@ -53,7 +53,10 @@ pub enum FindingsState {
 }
 
 /// The findings of one run.
-#[allow(clippy::struct_excessive_bools)] // Independent facts about what was read, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts about what was read, not a state machine"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindingsData {
     /// The run the findings belong to.

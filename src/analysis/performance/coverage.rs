@@ -105,7 +105,10 @@ pub fn disjoint_used_bytes(ranges: &[(u64, u64, u64)]) -> u64 {
     used
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Coverage evaluator forwards rule metadata, byte totals and evidence references for one rule"
+)]
 pub(super) fn evaluate_unused_coverage(
     rule_id: &'static str,
     label: &str,

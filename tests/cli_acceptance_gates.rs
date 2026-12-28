@@ -118,7 +118,10 @@ async fn spawn_slow_fixture(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One end-to-end CLI scenario exercises coverage, waiver and domain gates against one fixture"
+)]
 async fn cli_scan_enforces_domain_wide_gates_coverage_and_waivers() {
     let addr = spawn_gate_fixture().await;
     let tmp = std::env::temp_dir().join(format!(

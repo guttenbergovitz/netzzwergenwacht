@@ -106,7 +106,10 @@ pub async fn collect_http_cached(
 /// The body is streamed, counted and discarded: `byte_len` reports the bytes read before the read
 /// stopped, and `truncated` states whether the byte cap was reached, so a truncated read is never
 /// presented as the complete size of the resource.
-#[allow(clippy::struct_excessive_bools)] // Independent observed facts of one response, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent observed facts of one response, not a state machine"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ResourceFetch {
     /// Response status code, when a response was received.

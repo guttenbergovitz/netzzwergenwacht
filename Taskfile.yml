@@ -124,6 +124,17 @@ tasks:
     cmds:
       - cargo clippy --all-targets --locked -- -D warnings
 
+  lint:ratchet:
+    desc: Count candidate lint warnings without failing (non-gating; override LINTS="clippy::lint_a ...")
+    cmds:
+      - |
+        FLAGS=""
+        for lint in {{.LINTS | default "clippy::as_conversions"}}; do FLAGS="$FLAGS -W $lint"; done
+        cargo clippy --all-targets --locked --message-format=short -- $FLAGS 2>&1 \
+          | grep -E "^[^ ]+:[0-9]+:[0-9]+: warning:" \
+          | sed -E 's#^[^:]+:[0-9]+:[0-9]+: warning: ([^[]+).*#\1#' \
+          | sort | uniq -c | sort -rn | head -n 50 || true
+
   wasm:
     desc: Prove the browser-facing crates compile for wasm32 (nzw-contracts, nzw-ui)
     cmds:

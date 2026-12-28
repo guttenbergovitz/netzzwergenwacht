@@ -28,7 +28,10 @@ const TINY_PNG: &[u8] = &[
     0x42, 0x60, 0x82,
 ];
 
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Fixture server defines the full static corpus of routes in one handler table"
+)]
 async fn spawn_fixture_server() -> std::net::SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -173,7 +176,6 @@ fn scan_request(
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn reproducible_cold_and_warm_fixture_benchmark() {
     let addr = spawn_fixture_server().await;
     let target =

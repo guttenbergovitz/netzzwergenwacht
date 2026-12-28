@@ -356,7 +356,10 @@ fn push_css_dep(
 
 /// Compact content-level signals extracted from a bounded JS/CSS body sample
 /// during acquisition (the raw payload is discarded immediately).
-#[allow(clippy::struct_excessive_bools)] // Independent observed facts in a serialised JSON contract; not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent observed facts in a serialised JSON contract; not a state machine"
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourceContentSignals {
     /// True when a >= 10 KiB JS/CSS sample appears unminified (multiline / low density).
@@ -1071,7 +1074,10 @@ pub fn analyse_resource_observations_with_coverage(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Rule emitter forwards rule metadata, finding text and evidence references without an intermediate struct"
+)]
 fn emit_resource_rule(
     rule_id: &'static str,
     severity: crate::domain::Severity,

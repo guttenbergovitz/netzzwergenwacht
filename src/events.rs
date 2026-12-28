@@ -694,7 +694,10 @@ impl DiagnosticEventSink {
     /// If the bounded channel is full:
     /// - Coalescable progress events increment `dropped_progress_events` and return `false`.
     /// - Critical events also attempt `try_send` and return `false` if full in synchronous contexts.
-    #[allow(clippy::must_use_candidate)]
+    #[expect(
+        clippy::must_use_candidate,
+        reason = "Callers that do not observe backpressure may drop the delivery flag for non-critical events"
+    )]
     pub fn emit(&self, context: EventContext, payload: DiagnosticEventPayload) -> bool {
         let Some(tx) = &self.inner.tx else {
             return false;

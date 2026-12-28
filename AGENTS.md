@@ -39,6 +39,7 @@ Follow `docs/conventions.md` strictly:
    - Prefer explicit algebraic types (`enum`, newtypes, `Result`) over generic JSON maps or stringly-typed contracts.
 4. **No Arbitrary `.unwrap()` or `.expect()`**:
    - Denied in production code (`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`). Propagate errors explicitly with `Result` and `?`.
+   - Lint exceptions use `#[expect(lint, reason = "...")]` with a concrete invariant or bound, never `#[allow]` (`clippy::allow_attributes` is denied).
 5. **Idiomatic Ownership, No Needless Heap**:
    - Never use `.clone()` to appease the borrow checker. Fix the design instead: borrow, restructure, consume `self`, or share with `Arc::clone(&x)`. Clone only at a real ownership boundary.
    - Do not allocate on the heap at runtime without need: prefer `&str`, slices, iterators, `Cow`, enums and `&'static str` over `String`, `Vec`, `Box<dyn _>`. Use `map_or_else` for allocating fallbacks.
@@ -66,9 +67,15 @@ When `Cargo.toml` or `Cargo.lock` change, also run `task deny` and `task machete
 
 - **Serena** (LSP symbol navigation and edits for Rust via `rust-analyzer`): prefer its symbol tools (`find_symbol`, `find_referencing_symbols`) over grepping whole files. Project config is `.serena/project.yml`; memories stay local.
 - **rtk**: prefix shell commands to keep output compact.
-- **caveman** and **ponytail** (global skills in `~/.agents/skills`): use caveman for terse replies when asked. Ponytail's "minimum code" never overrides the standards in section 4.
+- **caveman** and **ponytail** (global skills in `~/.agents/skills`): use caveman for terse replies when asked. Ponytail's "minimum code" never overrides the standards in section 4. Compressed chat styles stay in chat replies only; code comments, documentation, error messages and commit messages use normal, clear British English.
 
 Prefer `rtk` (Rust Token Killer) as a command prefix (for example `rtk cargo test ...`, `rtk git status`) whenever available in the shell to keep command output compact.
+
+## 5b. Starting and Handing Off Work
+
+- Check `git status` before starting and preserve any existing uncommitted work. Run the narrowest relevant tests while iterating; `task check` is the completion gate.
+- When behaviour or implementation status changes, update `README.md`, `docs/roadmap.md`, `CHANGELOG.md` (`[Unreleased]`) and relevant reference or handbook pages in the same change. Label proposals and planned work clearly; never describe planned behaviour as implemented.
+- In the handoff report, state what changed, which commands you actually ran with their outcomes, and any remaining limitations. Never claim a check passed if it was not run.
 
 Follow **Git Flow** for branching (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`) as defined in `docs/conventions.md`. Follow **Conventional Commits** in `en-GB`. Keep commits atomic and never commit secrets or files from `.specs/`.
 

@@ -9,8 +9,6 @@
 //! Every assertion here runs offline against a hand-built [`EvidenceSnapshot`]; no
 //! collector, browser or network operation is performed.
 
-#![allow(clippy::too_many_lines)]
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
