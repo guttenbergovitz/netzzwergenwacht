@@ -21,7 +21,10 @@ pub use nzw_contracts::verdict::{DomainVerdict, QualityDomain, aggregate_verdict
 ///
 /// A failed source turns a domain with nothing else established into `ExecutionError`. A skipped
 /// or partial one never does: that is a coverage gap.
-#[allow(clippy::struct_excessive_bools)] // Independent facts about four separate collectors, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent facts about four separate collectors, not a state machine"
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FailedCollectors {
     http: bool,

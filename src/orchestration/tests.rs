@@ -138,7 +138,10 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One fixture-and-assert scenario; splitting it would hide the setup"
+)]
 async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -255,7 +258,10 @@ async fn interrupted_scan_saves_checkpoint_and_resumes_cleanly() {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // One fixture-and-assert scenario; splitting it would hide the setup.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One fixture-and-assert scenario; splitting it would hide the setup"
+)]
 async fn cold_and_warm_scan_produce_equivalent_routes_findings_and_resources() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

@@ -27,7 +27,7 @@ Follow this sequence for every non-trivial code change so work stays small, idio
 ## 3. Implement idiomatically
 
 - Model invalid states out of existence with explicit domain types and enums instead of passing raw primitives or generic JSON maps.
-- Propagate errors explicitly with `Result` and `?`. Do not bypass strict lints with silent `#[allow(...)]`.
+- Propagate errors explicitly with `Result` and `?`. Do not bypass strict lints; use `#[expect(lint, reason = "...")]` only for a concrete invariant or bound, never `#[allow(...)]`.
 - Prefer borrowing (`&T`, `&[u8]`, `Cow<'_, str>`) over gratuitous `.clone()`.
 - Write plain, direct `en-GB` docstrings explaining *purpose* and *invariants*, not obvious syntax.
 - Add external dependencies to `Cargo.toml` only when genuinely justified.

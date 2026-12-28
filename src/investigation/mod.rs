@@ -137,7 +137,10 @@ pub async fn run_investigation_with_specialists(
 
 /// Executes the multi-turn `KommandantZwerg` investigation loop while streaming
 /// structured [`crate::events::DiagnosticEvent`] notifications to `sink`.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Top-level investigation driver wires target, policy, instruments, routing and event sink"
+)]
 pub async fn run_investigation_with_events(
     target: AuditTarget,
     objective: String,
@@ -167,7 +170,11 @@ pub async fn run_investigation_with_events(
 /// answer: `KommandantZwerg` proposes and evaluates hypotheses, specialist dwarfs answer
 /// their own consultations. When no provider is configured for the required dwarf the
 /// run stops with an explicit reason instead of silently substituting another model.
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "Router variant shares the full investigation lifecycle and adds explicit provider routing inputs"
+)]
 pub async fn run_investigation_with_events_and_router(
     target: AuditTarget,
     objective: String,
@@ -551,7 +558,11 @@ pub async fn run_investigation_with_events_and_router(
 /// # Provider Routing
 /// Currently uses the passed `llm` provider (typically Kommandant's model).
 /// P1: Should accept `ProviderRouter` to resolve per-specialist models.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Specialist consultation keeps the prompt, evidence query context and report assembly in one step"
+)]
 async fn consult_specialist_during_investigation(
     dwarf_id: DwarfId,
     question: &str,

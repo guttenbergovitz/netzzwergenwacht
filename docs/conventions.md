@@ -8,6 +8,7 @@ Standards for code, documentation, branching, and commits in NetzZwergenWacht.
 - **German (`de-DE`)**: dwarf display names (which may contain umlauts, e.g. *ZugänglichkeitsZwerg*), collective branding (*Die Zwergenbrigade*), motto (*Kleine Zwerge. Große Sorgfalt.*), and selected decorative presentation elements. Do not mix German and English within individual dwarf names.
 - Keep prose plain and direct.
 - In-code documentation should explain **purpose, invariants, and trade-offs** so both developers and LLMs understand *why* a piece of code exists and what guarantees it upholds. Do not narrate trivial mechanics that are already obvious from the code.
+- Mark a known shortcut's limit or precondition where it is introduced, so later readers can tell what the shortcut does not cover.
 
 ## Rust coding standards
 
@@ -17,6 +18,12 @@ Standards for code, documentation, branching, and commits in NetzZwergenWacht.
 - Propagate errors explicitly via `Result` and `?`, using well-typed domain errors at module boundaries.
 - Never coerce a failed, skipped, or unavailable measurement into `0` or a passing check; use `Measurement<T>`.
 - Tests may use `.unwrap()` / `.expect()` freely (allowed via `clippy.toml`).
+
+### Lint exceptions
+
+- Never write `#[allow(...)]` or `#![allow(...)]` (`clippy::allow_attributes` is denied in `[workspace.lints.clippy]`). Write `#[expect(lint, reason = "...")]` instead so the compiler warns once the expectation is no longer fulfilled.
+- State the concrete invariant or bound in `reason` (for example, that a percentage was checked to lie within `0.0..=100.0` before an integer cast, or that booleans in a serialised contract are independent facts rather than a state machine), not a generic phrase.
+- When `unfulfilled_lint_expectations` fires, remove the `#[expect]` or delete dead code — do not silence the warning with a wider reason or a fresh `#[expect]`.
 
 ### Ownership and allocations
 
@@ -35,6 +42,7 @@ Standards for code, documentation, branching, and commits in NetzZwergenWacht.
 - Format all code with `rustfmt` (`cargo fmt --all`).
 - Treat `clippy` warnings seriously (`cargo clippy --all-targets --locked -- -D warnings`), including `missing_docs`, `pedantic`, `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro`, and `clone_on_ref_ptr`.
 - Practise test-driven development (TDD): define expected behaviour, edge cases, and failure modes in tests alongside or before implementation.
+- To evaluate a candidate lint before enforcing it, run `task lint:ratchet LINTS="clippy::lint_name"` (`task lint:ratchet` defaults to `clippy::as_conversions`). It is a non-gating counter and never part of `task check`; a lint enters `Cargo.toml` only once the codebase is at zero violations.
 
 ## Dependency policy
 
@@ -47,6 +55,7 @@ attack surface.
 - **Licences** are an allow-list compatible with an MIT binary. MPL-2.0 is accepted only as
   file-level copyleft (`scraper`'s CSS stack). Add a licence only in a reviewed commit.
 - **Sources** are crates.io only; git dependencies are denied.
+- **Native TLS libraries** are denied through `openssl-sys` in `[bans]`: the HTTP and TLS stack is pure `rustls`, so a transitive dependency must never pull in C OpenSSL.
 - **Pre-release dependencies** need a recorded reason. `turso` is pinned with `=` to an exact
   `0.9.0-pre.N` version behind `EvidenceStore` (ADR 0032, ADR 0033). Update it deliberately: read the
   release notes, run `tests/durable_recovery.rs` and the evidence-store tests, and record any

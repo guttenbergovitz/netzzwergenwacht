@@ -536,7 +536,10 @@ fn emit_behavioural_summary(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Behavioural check emitter forwards rule metadata, verdict and evidence fields without a wrapper struct"
+)]
 fn emit_behavioural_check(
     rule_id: &'static str,
     failed: bool,

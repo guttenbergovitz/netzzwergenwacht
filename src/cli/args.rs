@@ -187,7 +187,10 @@ pub(crate) const fn target_policy(allow_private: bool) -> TargetPolicy {
 }
 
 #[derive(Debug, clap::Args)]
-#[allow(clippy::struct_excessive_bools)] // Flat clap flags, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Flat clap flags, not a state machine"
+)]
 pub(crate) struct CheckArgs {
     /// Target HTTP or HTTPS URL to audit.
     pub(crate) url: String,
@@ -294,7 +297,10 @@ pub(crate) struct DoctorArgs {
 }
 
 #[derive(Debug, clap::Args)]
-#[allow(clippy::struct_excessive_bools)] // Flat clap flags, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Flat clap flags, not a state machine"
+)]
 pub(crate) struct ScanArgs {
     /// Target HTTP or HTTPS URL to reconnaissance.
     pub(crate) url: String,
@@ -472,7 +478,10 @@ pub(crate) struct ReportArgs {
 }
 
 #[derive(Debug, clap::Args)]
-#[allow(clippy::struct_excessive_bools)] // Flat clap flags, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Flat clap flags, not a state machine"
+)]
 pub(crate) struct TuiArgs {
     /// Optional target HTTP or HTTPS URL to audit or investigate immediately.
     pub(crate) url: Option<String>,

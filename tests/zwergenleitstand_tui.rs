@@ -61,7 +61,6 @@ fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)]
 async fn vertical_slice_live_deterministic_audit_to_tui_evidence_and_saved_report() {
     let target_str = spawn_fixture_http_server().await;
     let policy = TargetPolicy::AllowPrivate;
@@ -170,7 +169,10 @@ async fn vertical_slice_live_deterministic_audit_to_tui_evidence_and_saved_repor
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Stress scenario drives a thousand findings and rapid events through one reducer session"
+)]
 fn operational_performance_handles_thousand_findings_and_rapid_events_under_budget() {
     let target = AuditTarget::parse("http://127.0.0.1:8080/", TargetPolicy::AllowPrivate)
         .expect("valid target");

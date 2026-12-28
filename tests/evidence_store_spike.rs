@@ -749,7 +749,10 @@ mod turso_experiment {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Benchmark spike runs all store modes sequentially against one shared fixture setup"
+    )]
     pub async fn run() {
         let (database, path) = open("turso.db").await;
         let mode = enable_mvcc(&database).await;

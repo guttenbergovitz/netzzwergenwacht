@@ -26,7 +26,7 @@ Audit the diff against NetzZwergenWacht's architectural boundaries and Rust stan
 
 ## 3. Error handling and lint integrity
 
-- Inspect every `#[allow(...)]` attribute in the diff. Reject any `#[allow(clippy::unwrap_used)]`, `#[allow(clippy::expect_used)]`, or `#[allow(clippy::panic)]` in production code unless an invariant is provably unbreakable and explicitly explained in a comment.
+- Reject any `#[allow(...)]` in the diff (`clippy::allow_attributes` is denied). Inspect every `#[expect(lint, reason = "...")]`: the reason must state a concrete invariant or bound, and an expectation for `unwrap_used`, `expect_used` or `panic` in production code is acceptable only when the invariant is provably unbreakable.
 - Ensure failure modes are modelled as explicit, actionable domain error variants rather than stringly-typed errors.
 
 ## 4. Anti-over-engineering (KISS)
