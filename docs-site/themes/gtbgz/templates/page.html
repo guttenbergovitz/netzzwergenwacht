@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}{{ page.title }} · {{ config.title }}{% endblock %}
+{% block description %}{{ page.description | default(value=config.description) }}{% endblock %}
+
+{% block layout %}
+<div class="gtbgz-docs-shell">
+  {% include "partials/gtbgz-sidebar.html" %}
+
+  <main class="gtbgz-docs-main">
+    <article class="gtbgz-docs-prose">
+      {% set parent_path = page.ancestors | last %}
+      {% if parent_path %}
+        {% set parent = get_section(path=parent_path) %}
+        <nav class="gtbgz-breadcrumb" aria-label="Breadcrumb">
+          <a class="gtbgz-link" href="{{ config.base_url }}/">Docs</a>
+          <span aria-hidden="true">/</span>
+          <a class="gtbgz-link" href="{{ parent.permalink }}">{{ parent.title }}</a>
+          <span aria-hidden="true">/</span>
+          <span aria-current="page">{{ page.title }}</span>
+        </nav>
+      {% endif %}
+
+      <h1>{{ page.title }}</h1>
+      {% if page.description %}<p class="gtbgz-docs-lead">{{ page.description }}</p>{% endif %}
+
+      {{ page.content | safe }}
+
+      {% if page.higher or page.lower %}
+        <nav class="gtbgz-docs-pager" aria-label="Page navigation">
+          {% if page.lower %}
+            <a class="gtbgz-docs-pager__link" href="{{ page.lower.permalink }}">
+              <span class="gtbgz-docs-pager__label">← Previous</span>
+              <span class="gtbgz-docs-pager__title">{{ page.lower.title }}</span>
+            </a>
+          {% endif %}
+          {% if page.higher %}
+            <a class="gtbgz-docs-pager__link gtbgz-docs-pager__link--next" href="{{ page.higher.permalink }}">
+              <span class="gtbgz-docs-pager__label">Next →</span>
+              <span class="gtbgz-docs-pager__title">{{ page.higher.title }}</span>
+            </a>
+          {% endif %}
+        </nav>
+      {% endif %}
+    </article>
+  </main>
+
+  {% if page.toc %}
+    <aside class="gtbgz-docs-toc" aria-label="On this page">
+      <p class="gtbgz-docs-toc__title">On this page</p>
+      <ul>
+        {% for h2 in page.toc %}
+          <li><a href="#{{ h2.id }}">{{ h2.title }}</a></li>
+        {% endfor %}
+      </ul>
+    </aside>
+  {% endif %}
+</div>
+{% endblock %}

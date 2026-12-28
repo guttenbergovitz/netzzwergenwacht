@@ -39,6 +39,10 @@ jobs:
           rm zola.tar.gz
           zola --version
 
+      - name: Reject hand edits of the shared theme
+        working-directory: docs-site/themes/gtbgz
+        run: sha256sum --check --strict --quiet CHECKSUMS
+
       - name: Check internal links and build site
         working-directory: docs-site
         run: |
