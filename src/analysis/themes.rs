@@ -21,9 +21,8 @@ pub fn theme_for_rule(rule_id: &str) -> Theme {
         "sec.headers" | "sec.csp" | "sec.exposure" => Theme::SecurityHeaders,
         "sec.tls" | "sec.transport" => Theme::TransportAndTls,
         "sec.cookies" => Theme::Cookies,
-        "sec.dom" | "sec.forms" | "sec.integrity" | "sec.resources" | "sec.deploy" => {
-            Theme::PageAndFormSecurity
-        }
+        "sec.access" | "sec.dom" | "sec.forms" | "sec.integrity" | "sec.resources"
+        | "sec.deploy" => Theme::PageAndFormSecurity,
         "sec.privacy" | "adblock.easylist" | "adblock.easyprivacy" | "browser.analytics" => {
             Theme::PrivacyAndTracking
         }

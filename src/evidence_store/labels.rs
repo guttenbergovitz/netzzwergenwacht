@@ -86,6 +86,7 @@ pub(super) const fn evidence_source_label(source: EvidenceSource) -> &'static st
         EvidenceSource::LighthouseReport => "lighthouse_report",
         EvidenceSource::AxeReport => "axe_report",
         EvidenceSource::VisualLayout => "visual_layout",
+        EvidenceSource::ProbeExchange => "probe_exchange",
     }
 }
 
@@ -102,6 +103,7 @@ pub(super) fn evidence_source_from_label(label: &str) -> Option<EvidenceSource> 
         "lighthouse_report" => Some(EvidenceSource::LighthouseReport),
         "axe_report" => Some(EvidenceSource::AxeReport),
         "visual_layout" => Some(EvidenceSource::VisualLayout),
+        "probe_exchange" => Some(EvidenceSource::ProbeExchange),
         _ => None,
     }
 }

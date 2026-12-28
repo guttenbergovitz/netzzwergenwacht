@@ -593,6 +593,8 @@ pub enum EvidenceSource {
     AxeReport,
     /// Browser viewport layout and visual asset observations.
     VisualLayout,
+    /// Request of an access control probe. It is kept in the probe report, not in a snapshot.
+    ProbeExchange,
 }
 
 /// Bounded `cargo`-style source excerpt pinpointing observed evidence.

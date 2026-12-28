@@ -292,6 +292,36 @@ Options:
   -h, --help                     Print help
 ```
 
+## nzw probe
+
+```text
+Test whether one identity can read a resource of another (active, needs a probe file).
+
+Sends `GET` requests with the credentials of the identities named in the file, only to its origin and path prefixes. Run it only against an application you are authorised to test.
+
+Usage: nzw probe [OPTIONS] <FILE>
+
+Arguments:
+  <FILE>
+          TOML file with the scope, the identities and the probes
+
+Options:
+  -f, --format <FORMAT>
+          Output format
+
+          [default: text]
+          [possible values: text, json]
+
+  -o, --output <OUTPUT>
+          Optional file path to write the rendered output
+
+      --allow-private
+          Allow loopback, private network and unencrypted `http` origins
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## nzw report
 
 ```text

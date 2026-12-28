@@ -184,7 +184,8 @@ pub(super) fn evidence_category_for(source: EvidenceSource, detail: &str) -> Evi
         | EvidenceSource::HttpRedirectChain
         | EvidenceSource::HttpHeaders
         | EvidenceSource::HttpTiming
-        | EvidenceSource::HttpBody => EvidenceCategory::Http,
+        | EvidenceSource::HttpBody
+        | EvidenceSource::ProbeExchange => EvidenceCategory::Http,
         EvidenceSource::TlsCertificate => EvidenceCategory::Tls,
         EvidenceSource::BrowserRuntime | EvidenceSource::VisualLayout => {
             if detail.starts_with("rendered-block") {

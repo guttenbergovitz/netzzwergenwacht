@@ -14,6 +14,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Added
 
+- `nzw probe <file>` tests whether one identity can read a resource of another (ADR 0051). It is active, reads its scope from the file, sends only `GET` requests and takes credentials only from environment variables. The rules `sec.access.cross_identity_read` and `sec.access.anonymous_read` and the evidence source `probe_exchange` are new. Older versions cannot read a report that contains this source.
 - A handbook at https://guttenbergovitz.github.io/netzzwergenwacht/, built with Zola from `docs-site/`. `CONFIG.md` and the guides in `docs/user-guide/` moved there. The command and rule reference pages are generated from the code and checked by tests.
 - The Evidence Explorer says which pages refer to each subresource, at most 20 per resource, with credentials and sensitive query values redacted. `ResourceView` gains `referring_pages` and `referring_pages_truncated`.
 - Non-gating `task lint:ratchet` task for counting candidate Clippy lints before enforcing them.
