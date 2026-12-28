@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block layout %}
+<div class="gtbgz-docs-shell gtbgz-docs-shell--home">
+  {% include "partials/gtbgz-sidebar.html" %}
+
+  <main class="gtbgz-docs-main gtbgz-stack gtbgz-u-gap-large">
+    <section class="gtbgz-docs-hero gtbgz-stack">
+      {% block hero %}
+      <h1>{{ config.extra.brand | default(value=config.title) }}</h1>
+      <p class="gtbgz-docs-lead">{{ config.description }}</p>
+      {% endblock %}
+    </section>
+
+    <section class="gtbgz-docs-card-grid gtbgz-docs-card-grid--two" aria-label="Sections">
+      {% for slug in config.extra.sections %}
+        {% set sec = get_section(path=slug ~ "/_index.md") %}
+        <a class="gtbgz-docs-card" href="{{ sec.permalink }}">
+          <h2>{{ sec.title }}</h2>
+          <p>{{ sec.description }}</p>
+          <span class="gtbgz-docs-card__cta">Browse {{ sec.title | lower }} →</span>
+        </a>
+      {% endfor %}
+    </section>
+  </main>
+</div>
+{% endblock %}

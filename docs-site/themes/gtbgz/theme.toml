@@ -1,0 +1,4 @@
+name = "gtbgz"
+description = "Handbook theme built on guttenbergovitz-ui."
+license = "UNLICENSED"
+min_version = "0.22.0"

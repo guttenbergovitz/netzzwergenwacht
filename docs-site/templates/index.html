@@ -1,47 +1,12 @@
-{% extends "base.html" %}
+{% extends "gtbgz/templates/index.html" %}
 
-{% block layout %}
-<div class="docs-shell docs-shell--home">
-  <aside class="docs-sidebar" data-docs-sidebar aria-label="Documentation navigation">
-    {% set groups = ["getting-started", "user-guide", "reference", "developer-guide"] %}
-    {% for slug in groups %}
-      {% set sec = get_section(path=slug ~ "/_index.md") %}
-      <div class="docs-nav__group">
-        <a class="docs-nav__heading" href="{{ sec.permalink }}">{{ sec.title }}</a>
-        <ul class="docs-nav__list">
-          {% for item in sec.pages %}
-            <li>
-              <a class="docs-nav__link" href="{{ item.permalink }}">{{ item.title }}</a>
-            </li>
-          {% endfor %}
-        </ul>
-      </div>
-    {% endfor %}
-  </aside>
-
-  <main class="docs-main ui-stack u-gap-large">
-    <section class="docs-hero ui-stack">
-      <p class="eyebrow">NetzZwergenWacht handbook · v{{ config.extra.version }}</p>
-      <h1>NetzZwergenWacht</h1>
-      <p class="docs-lead">An external web quality and reliability audit that shows its evidence. Run it from the command line or in CI, explore a run in the terminal or desktop workbench, or give it to a coding agent over MCP. A language model is optional.</p>
-      <div class="ui-cluster u-gap-small">
-        <a class="button button-primary" href="{{ get_url(path='@/getting-started/quick-start.md') }}">Quick start</a>
-        <a class="button button-secondary" href="{{ get_url(path='@/user-guide/ci.md') }}">Use it in CI</a>
-        <a class="button button-secondary" href="{{ get_url(path='@/reference/commands.md') }}">Command reference</a>
-      </div>
-    </section>
-
-    <section class="docs-card-grid docs-card-grid--two" aria-label="Handbook sections">
-      {% set sections = ["getting-started", "user-guide", "reference", "developer-guide"] %}
-      {% for slug in sections %}
-        {% set sec = get_section(path=slug ~ "/_index.md") %}
-        <a class="docs-card" href="{{ sec.permalink }}">
-          <h2>{{ sec.title }}</h2>
-          <p>{{ sec.description }}</p>
-          <span class="docs-card__cta">Browse {{ sec.title | lower }} →</span>
-        </a>
-      {% endfor %}
-    </section>
-  </main>
+{% block hero %}
+<p class="gtbgz-eyebrow">NetzZwergenWacht handbook · v{{ config.extra.version }}</p>
+<h1>NetzZwergenWacht</h1>
+<p class="gtbgz-docs-lead">An external web quality and reliability audit that shows its evidence. Run it from the command line or in CI, explore a run in the terminal or desktop workbench, or give it to a coding agent over MCP. A language model is optional.</p>
+<div class="gtbgz-cluster gtbgz-u-gap-small">
+  <a class="gtbgz-button gtbgz-button--primary" href="{{ get_url(path='@/getting-started/quick-start.md') }}">Quick start</a>
+  <a class="gtbgz-button gtbgz-button--secondary" href="{{ get_url(path='@/user-guide/ci.md') }}">Use it in CI</a>
+  <a class="gtbgz-button gtbgz-button--secondary" href="{{ get_url(path='@/reference/commands.md') }}">Command reference</a>
 </div>
 {% endblock %}

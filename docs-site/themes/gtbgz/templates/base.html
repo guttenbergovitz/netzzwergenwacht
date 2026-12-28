@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-GB" data-base-url="{{ config.base_url }}" data-theme-key="{{ config.extra.theme_key }}" data-search-hint="{{ config.extra.search_hint | default(value='Type to search the documentation.') }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>{% block title %}{{ config.title }}{% endblock %}</title>
+  <meta name="description" content="{% block description %}{{ config.description }}{% endblock %}">
+  <link rel="icon" href="{{ get_url(path='favicon.svg') }}" type="image/svg+xml">
+{% for sheet in ["css/tokens.css", "css/base.css", "css/components.css", "css/docs.css"] %}  <link rel="stylesheet" href="{{ get_url(path=sheet) }}">
+  {% endfor %}<script>try{document.documentElement.dataset.theme=localStorage.getItem('{{ config.extra.theme_key }}')||'royal'}catch{document.documentElement.dataset.theme='royal'}</script>
+  <script src="{{ get_url(path='js/docs.js') }}" defer></script>
+</head>
+<body>
+  <header class="gtbgz-docs-topbar">
+    <a class="gtbgz-brand" href="{{ config.base_url }}/">
+      <span class="gtbgz-brand-mark" aria-hidden="true">{% include "partials/gtbgz-logo.html" %}</span>
+      <span><strong>{{ config.extra.brand | default(value=config.title) }}</strong><small>Documentation</small></span>
+    </a>
+    <nav class="gtbgz-docs-topbar__nav" aria-label="Primary sections">
+      {% for slug in config.extra.sections %}
+        {% set sec = get_section(path=slug ~ "/_index.md") %}
+        <a class="gtbgz-docs-topbar__link" href="{{ sec.permalink }}"{% if current_path is starting_with("/" ~ slug) %} aria-current="page"{% endif %}>{{ sec.title }}</a>
+      {% endfor %}
+    </nav>
+    <div class="gtbgz-docs-topbar__tools">
+      <span class="gtbgz-badge gtbgz-docs-topbar__version">v{{ config.extra.version }}</span>
+      <button type="button" class="gtbgz-button gtbgz-button--secondary gtbgz-command-trigger" data-search-open aria-label="Search documentation">
+        <svg class="gtbgz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="gtbgz-docs-search-label">Search…</span><kbd class="gtbgz-kbd">⌘K</kbd>
+      </button>
+      <button type="button" class="gtbgz-button gtbgz-button--secondary gtbgz-docs-menu-btn" data-docs-menu aria-expanded="false" aria-label="Toggle navigation">Menu</button>
+      <span class="gtbgz-theme-controls" role="group" aria-label="Colour theme">
+        <button type="button" class="gtbgz-theme-toggle" data-theme-choice="royal" aria-pressed="true" aria-label="Royal theme" title="Royal theme">
+          <svg class="gtbgz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/></svg>
+        </button>
+        <button type="button" class="gtbgz-theme-toggle" data-theme-choice="dark" aria-pressed="false" aria-label="Dark theme" title="Dark theme">
+          <svg class="gtbgz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+        </button>
+        <button type="button" class="gtbgz-theme-toggle" data-theme-choice="light" aria-pressed="false" aria-label="Light theme" title="Light theme">
+          <svg class="gtbgz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M19 5l-1.5 1.5m-11 11L5 19"/></svg>
+        </button>
+      </span>
+    </div>
+  </header>
+
+  {% block layout %}{% endblock %}
+
+  <footer class="gtbgz-docs-footer">
+    <span>{{ config.extra.brand | default(value=config.title) }} v{{ config.extra.version }}{% if config.extra.tagline %} · {{ config.extra.tagline }}{% endif %}</span>
+    <div class="gtbgz-cluster gtbgz-u-gap-small">
+      <a class="gtbgz-link" href="{{ config.extra.repo_url }}">GitHub</a>
+      {% for slug in config.extra.sections %}
+        {% set sec = get_section(path=slug ~ "/_index.md") %}
+        <a class="gtbgz-link" href="{{ sec.permalink }}">{{ sec.title }}</a>
+      {% endfor %}
+    </div>
+  </footer>
+
+  <dialog class="gtbgz-dialog gtbgz-command-dialog" data-search-dialog aria-label="Search documentation">
+    <div class="gtbgz-command-dialog__header">
+      <input class="gtbgz-command-dialog__input" type="search" placeholder="Search documentation…" aria-label="Search documentation" autocomplete="off" data-search-input>
+      <kbd class="gtbgz-kbd">Esc</kbd>
+    </div>
+    <div class="gtbgz-command-dialog__results" data-search-results></div>
+    <div class="gtbgz-command-dialog__footer">
+      <span><kbd class="gtbgz-kbd">⌘K</kbd> Toggle search</span>
+      <span><kbd class="gtbgz-kbd">Esc</kbd> Close</span>
+    </div>
+  </dialog>
+</body>
+</html>

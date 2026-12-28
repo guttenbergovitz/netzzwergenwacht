@@ -1,6 +1,6 @@
 (() => {
   const root = document.documentElement;
-  const THEME_KEY = 'nzw-docs-theme';
+  const THEME_KEY = root.dataset.themeKey;
 
   const syncThemeButtons = () => {
     const current = root.dataset.theme || 'royal';
@@ -26,13 +26,13 @@
   });
 
   // Upgrade prose tables to the shared responsive mobile card table primitive.
-  document.querySelectorAll('.docs-prose table').forEach(table => {
+  document.querySelectorAll('.gtbgz-docs-prose table').forEach(table => {
     const headers = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
     if (headers.length === 0) return;
-    table.classList.add('ui-table', 'ui-table--stacked');
-    if (!table.parentElement?.classList.contains('ui-table-scroll')) {
+    table.classList.add('gtbgz-table', 'gtbgz-table--stacked');
+    if (!table.parentElement?.classList.contains('gtbgz-table-scroll')) {
       const wrap = document.createElement('div');
-      wrap.className = 'ui-table-scroll docs-table-wrap';
+      wrap.className = 'gtbgz-table-scroll gtbgz-docs-table-wrap';
       table.parentNode.insertBefore(wrap, table);
       wrap.appendChild(table);
     }
@@ -74,21 +74,21 @@
     if (!resultsEl) return;
     const q = query.trim().toLowerCase();
     if (!q) {
-      resultsEl.innerHTML = '<p class="ui-command-dialog__empty">Type to search guides, commands, rules and configuration.</p>';
+      resultsEl.innerHTML = `<p class="gtbgz-command-dialog__empty">${root.dataset.searchHint}</p>`;
       return;
     }
     const matches = searchDocs
       .filter(doc => doc.title.toLowerCase().includes(q) || doc.body.toLowerCase().includes(q))
       .slice(0, 10);
     if (matches.length === 0) {
-      resultsEl.innerHTML = '<p class="ui-command-dialog__empty">No matching documentation pages.</p>';
+      resultsEl.innerHTML = '<p class="gtbgz-command-dialog__empty">No matching documentation pages.</p>';
       return;
     }
     resultsEl.innerHTML = matches
       .map(doc => {
         const snippet = doc.body.slice(0, 110).replace(/</g, '&lt;');
         const title = doc.title.replace(/</g, '&lt;');
-        return `<a class="ui-command-item" href="${doc.url}"><span class="ui-command-item__title">${title}</span><span class="ui-command-item__meta">${snippet}</span></a>`;
+        return `<a class="gtbgz-command-item" href="${doc.url}"><span class="gtbgz-command-item__title">${title}</span><span class="gtbgz-command-item__meta">${snippet}</span></a>`;
       })
       .join('');
   }

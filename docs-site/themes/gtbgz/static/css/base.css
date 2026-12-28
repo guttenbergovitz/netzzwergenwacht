@@ -1,0 +1,91 @@
+/* Optional: fonts, element defaults and responsive type. */
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../fonts/dm-sans-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'DM Sans';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('../fonts/dm-sans-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'DM Serif Text';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/dm-serif-text-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'DM Serif Text';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/dm-serif-text-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/dm-mono-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'DM Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/dm-mono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+html { min-width: 320px; background: var(--gtbgz-bg); }
+body { margin: 0; background: var(--gtbgz-bg); color: var(--gtbgz-text); font-family: var(--gtbgz-font-ui); font-size: var(--gtbgz-type-body); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+*, *::before, *::after { box-sizing: border-box; }
+button, input, textarea, select { color: inherit; font: inherit; }
+button, a, input, textarea, select { -webkit-tap-highlight-color: transparent; }
+a { color: inherit; text-decoration: none; }
+button, a { touch-action: manipulation; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.45; }
+h1, h2, h3, p { margin-top: 0; }
+h1, h2, h3 { color: var(--gtbgz-text-strong); }
+h1 { margin-bottom: var(--gtbgz-space-3); font-family: var(--gtbgz-font-display); font-weight: 400; font-size: var(--gtbgz-type-h1); line-height: 1.15; letter-spacing: -0.02em; }
+h2 { margin-bottom: var(--gtbgz-space-3); font-family: var(--gtbgz-font-ui); font-weight: 400; font-size: var(--gtbgz-type-h2); line-height: 1.25; letter-spacing: -0.015em; }
+h3 { margin-bottom: var(--gtbgz-space-2); font-family: var(--gtbgz-font-ui); font-weight: 500; font-size: var(--gtbgz-type-h3); line-height: 1.35; letter-spacing: -0.01em; }
+:focus-visible { outline: 3px solid var(--gtbgz-info); outline-offset: 3px; }
+::selection { background: var(--gtbgz-accent-soft); color: var(--gtbgz-text-strong); }
+
+@media (max-width: 1050px) {
+  :root {
+    --gtbgz-type-h1: 2rem;
+    --gtbgz-type-login-title: 1.875rem;
+    --gtbgz-type-h2: 1.375rem;
+  }
+}
+@media (max-width: 800px) {
+  :root {
+    --gtbgz-type-h1: 1.75rem;
+    --gtbgz-type-login-title: 1.75rem;
+    --gtbgz-type-h2: 1.25rem;
+    --gtbgz-type-section-title: 1.125rem;
+  }
+}
+@media (max-width: 560px) {
+  :root {
+    --gtbgz-type-h1: 1.5rem;
+    --gtbgz-type-login-title: 1.5rem;
+    --gtbgz-type-h2: 1.1875rem;
+    --gtbgz-type-card-title: 1rem;
+    --gtbgz-type-h3: 1rem;
+  }
+}
