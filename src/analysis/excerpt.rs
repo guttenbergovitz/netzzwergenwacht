@@ -163,6 +163,8 @@ fn build_excerpt_for_ref(
         EvidenceSource::VisualLayout => {
             excerpt_from_prefixed("Visual layout: ", location, &ev.detail, label, help)
         }
+        // A probe records no body, so there is no source to quote.
+        EvidenceSource::ProbeExchange => None,
     }
 }
 

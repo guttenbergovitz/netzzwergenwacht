@@ -50,6 +50,7 @@ pub use self::tls::{
 use self::tls::{build_client_hello, enrich_tls_evidence, lookup_dns_caa_records};
 
 pub mod external_links;
+pub(crate) mod identified;
 
 const USER_AGENT: &str = concat!("NetzZwergenWacht/", env!("CARGO_PKG_VERSION"));
 

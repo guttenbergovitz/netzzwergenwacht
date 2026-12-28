@@ -32,6 +32,7 @@ pub mod mcp;
 pub mod orchestration;
 pub mod patrol;
 pub mod persistence;
+pub mod probe;
 pub mod report_ci;
 pub mod report_html;
 pub mod report_llm;

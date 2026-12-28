@@ -102,6 +102,15 @@ The evaluation is a pure function from the recorded exchanges to a `ProbeOutcome
 
 One local fixture server with a deliberate defect and its corrected version. The defect must give `Violated` and the correction `Enforced`. Further tests cover an expired session of the other identity, a page that always returns 200, a truncated body and a redirect to another origin, which must receive no request.
 
+## Decided while building the first slice
+
+- Two identities with the same credential are refused, because a read by the other would then prove nothing.
+- The answer to the control of the other identity must not contain the marker of the owner. A marker that is on every page would otherwise be reported as a violation.
+- An `http` origin needs `--allow-private`, because it sends credentials unencrypted.
+- A file without probes is an error and not a pass, and a parser error does not quote the file, which may hold a misplaced credential.
+- The report has its own JSON shape and carries the findings and checks in an `AnalyserResult`. SARIF and `nzw diff` do not read it yet.
+- Both rules belong to the theme for page and form security until there are enough of them for a theme of their own.
+
 ## Not decided
 
 Methods that write, import of HAR files, sign-in flows and token renewal, cookies with CSRF tokens, storing probe runs in the evidence store, and the presentation in the Workbench and the TUI. Each needs its own decision, and methods that write also need a model of consent and clean-up.

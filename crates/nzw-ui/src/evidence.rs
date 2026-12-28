@@ -38,6 +38,7 @@ pub fn source_label(source: &str) -> &str {
         "lighthouse_report" => "Lighthouse report",
         "axe_report" => "axe-core report",
         "visual_layout" => "Layout and visual assets",
+        "probe_exchange" => "Access control probe",
         other => other,
     }
 }
