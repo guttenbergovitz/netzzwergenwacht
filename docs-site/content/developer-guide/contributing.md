@@ -17,3 +17,10 @@ After changing a command option or a rule, regenerate the reference pages:
 ```bash
 NZW_BLESS_DOCS=1 cargo test --test rule_catalogue
 ```
+
+## Handbook theme
+
+The theme in `docs-site/themes/gtbgz` is a copy from `guttenbergovitz-ui`, so do not edit it
+here: the documentation workflow compares it with its `CHECKSUMS` and fails on a difference.
+Change the library and run its `bin/sync zola <path to docs-site>`. Project-specific changes
+belong in `docs-site/templates`, which overrides the theme.

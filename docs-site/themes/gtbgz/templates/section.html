@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}{{ section.title }} · {{ config.title }}{% endblock %}
+{% block description %}{{ section.description | default(value=config.description) }}{% endblock %}
+
+{% block layout %}
+<div class="gtbgz-docs-shell">
+  {% include "partials/gtbgz-sidebar.html" %}
+
+  <main class="gtbgz-docs-main">
+    <article class="gtbgz-docs-prose gtbgz-stack">
+      <p class="gtbgz-eyebrow">Section</p>
+      <h1>{{ section.title }}</h1>
+      {% if section.description %}<p class="gtbgz-docs-lead">{{ section.description }}</p>{% endif %}
+      {{ section.content | safe }}
+
+      <div class="gtbgz-docs-card-grid gtbgz-docs-card-grid--two">
+        {% for item in section.pages %}
+          <a class="gtbgz-docs-card" href="{{ item.permalink }}">
+            <h3>{{ item.title }}</h3>
+            {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+            <span class="gtbgz-docs-card__cta">Read →</span>
+          </a>
+        {% endfor %}
+      </div>
+    </article>
+  </main>
+</div>
+{% endblock %}

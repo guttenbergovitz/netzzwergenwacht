@@ -1,0 +1,15 @@
+  <aside class="gtbgz-docs-sidebar" data-docs-sidebar aria-label="Documentation navigation">
+    {% for slug in config.extra.sections %}
+      {% set sec = get_section(path=slug ~ "/_index.md") %}
+      <div class="gtbgz-docs-nav__group">
+        <a class="gtbgz-docs-nav__heading" href="{{ sec.permalink }}">{{ sec.title }}</a>
+        <ul class="gtbgz-docs-nav__list">
+          {% for item in sec.pages %}
+            <li>
+              <a class="gtbgz-docs-nav__link" href="{{ item.permalink }}"{% if current_path == item.path %} aria-current="page"{% endif %}>{{ item.title }}</a>
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    {% endfor %}
+  </aside>
