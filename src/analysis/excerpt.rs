@@ -7,7 +7,7 @@
 
 use crate::domain::{
     AnalyserResult, CollectorOutcome, EvidenceExcerpt, EvidenceRef, EvidenceSnapshot,
-    EvidenceSource, Finding, HttpEvidence, Measurement,
+    EvidenceSource, HttpEvidence, Measurement,
 };
 
 const MAX_EXCERPT_CHARS: usize = 120;
@@ -840,14 +840,6 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     } else {
         let head: String = clean.chars().take(max_chars.saturating_sub(3)).collect();
         format!("{head}...")
-    }
-}
-
-/// Convenience helper for callers attaching an excerpt directly to a [`Finding`].
-#[allow(dead_code)]
-pub(crate) fn attach_first_excerpt(finding: &mut Finding, excerpt: EvidenceExcerpt) {
-    if let Some(first) = finding.evidence_refs.first_mut() {
-        first.excerpt = Some(excerpt);
     }
 }
 

@@ -37,6 +37,7 @@ A compiler error about moves or lifetimes is a design signal. Fix the design bef
 - Model failures with `thiserror` enums in library modules. `anyhow` is for `main.rs` only.
 - Pass newtypes and enums, not `String` and `bool` flags.
 - Keep `unwrap`, `expect`, `panic` out of production paths (denied by lint).
+- Express lint exceptions as `#[expect(lint, reason = "...")]` naming the concrete invariant or bound; `clippy::allow_attributes` is denied. Remove an `expect` once the compiler reports it unfulfilled.
 
 ## 4. Tokio hygiene
 

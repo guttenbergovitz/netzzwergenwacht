@@ -16,6 +16,11 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 - A handbook at https://guttenbergovitz.github.io/netzzwergenwacht/, built with Zola from `docs-site/`. `CONFIG.md` and the guides in `docs/user-guide/` moved there. The command and rule reference pages are generated from the code and checked by tests.
 - The Evidence Explorer says which pages refer to each subresource, at most 20 per resource, with credentials and sensitive query values redacted. `ResourceView` gains `referring_pages` and `referring_pages_truncated`.
+- Non-gating `task lint:ratchet` task for counting candidate Clippy lints before enforcing them.
+
+### Changed
+
+- Engineering standards tightened: `clippy::allow_attributes` is denied in favour of `#[expect(lint, reason = "...")]`, `cargo-deny` bans `openssl-sys` to keep the TLS stack on pure `rustls`, and `AGENTS.md` and `docs/conventions.md` record handoff verification, documentation-sync and chat-style rules.
 
 ### Fixed
 

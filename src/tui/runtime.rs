@@ -37,7 +37,10 @@ static RUN_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const CANCELLATION_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Startup configuration passed from the CLI (`nzw tui` or `--tui`) into the workbench runtime.
-#[allow(clippy::struct_excessive_bools)] // Independent launch switches, not a state machine.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent launch switches, not a state machine"
+)]
 #[derive(Debug, Clone)]
 pub struct TuiStartupOptions {
     /// Optional initial target URL. If `Some` and no report/history path is provided, starts immediately.
@@ -992,7 +995,10 @@ fn build_run_router(
 ///
 /// Returns an error string if target resolution, mandatory execution steps fail, or
 /// the operator cancels the run.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Entry point mirrors the public run signature and adds cancellation context"
+)]
 pub async fn execute_diagnostic_run_cancellable(
     spec: RunLaunchSpec,
     policy: TargetPolicy,
@@ -1378,11 +1384,6 @@ async fn run_autonomous_patrol(
     })
 }
 
-/// Executes an application-wide reconnaissance crawl and retains its evidence.
-///
-/// Kept in its own future so the crawl and evidence-store state do not inflate the
-/// top-level run future; the caller boxes it for the same reason.
-#[allow(clippy::too_many_arguments)]
 /// Lower-case crawl status label understood by the workbench reducer.
 const fn status_label(status: crate::discovery::PageCrawlStatus) -> &'static str {
     use crate::discovery::PageCrawlStatus;

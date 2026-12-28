@@ -210,7 +210,11 @@ fn plan_initial_patrol(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Returning patrol planner combines history, memory, policy bounds and candidate scoring in one pass"
+)]
 fn plan_returning_patrol(
     seed: &AuditTarget,
     candidates: &[AuditTarget],
@@ -375,7 +379,10 @@ fn plan_returning_patrol(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Selection builder enforces deduplication and depth limits from its explicit inputs"
+)]
 fn try_push_selection(
     url: &AuditTarget,
     reason: SelectionReason,

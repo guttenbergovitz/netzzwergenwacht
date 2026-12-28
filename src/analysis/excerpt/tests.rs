@@ -1,8 +1,9 @@
 use super::*;
 use crate::brigade::DwarfId;
 use crate::domain::{
-    AuditTarget, CaaLookupOutcome, Confidence, EvidenceLevel, FindingFingerprint, FindingKind,
-    HttpHeader, LighthouseMetrics, MeasurementUnit, RuleId, Severity, TargetPolicy, TlsEvidence,
+    AuditTarget, CaaLookupOutcome, Confidence, EvidenceLevel, Finding, FindingFingerprint,
+    FindingKind, HttpHeader, LighthouseMetrics, MeasurementUnit, RuleId, Severity, TargetPolicy,
+    TlsEvidence,
 };
 
 fn sample_snapshot(html: &str, headers: Vec<HttpHeader>) -> EvidenceSnapshot {

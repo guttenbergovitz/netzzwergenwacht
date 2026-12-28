@@ -126,7 +126,10 @@ async fn spawn_fixture() -> Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One end-to-end pipeline test asserts crawl, persistence and query results together"
+)]
 async fn crawl_persists_coverage_findings_and_shared_resource_dependents() {
     let fixture = spawn_fixture().await;
     let seed = AuditTarget::parse(

@@ -117,7 +117,10 @@ pub enum LauncherField {
 }
 
 /// Runtime availability of external diagnostic instruments and AI providers.
-#[allow(clippy::struct_excessive_bools)] // One independent probe result per instrument.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "One independent probe result per instrument"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstrumentAvailability {
     /// Whether a headless Chromium binary was detected.
@@ -140,7 +143,10 @@ pub struct InstrumentAvailability {
 ///
 /// `Debug` is hand-written because `credential_input` holds a secret until it is
 /// moved into the session credential store.
-#[allow(clippy::struct_excessive_bools)] // Independent launcher toggles and an open flag; overlays may layer.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent launcher toggles and an open flag; overlays may layer"
+)]
 #[derive(Clone, PartialEq, Eq)]
 pub struct LauncherState {
     /// Whether the Launcher modal is currently visible.

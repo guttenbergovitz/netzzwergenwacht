@@ -24,6 +24,8 @@ todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
 clone_on_ref_ptr = "deny"
+# Lint exceptions must carry a reason via #[expect] and expire once satisfied.
+allow_attributes = "deny"
 # Allocation hygiene: a clone must be a deliberate ownership transfer, never a borrow-checker workaround.
 redundant_clone = "warn"
 rc_buffer = "warn"

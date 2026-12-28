@@ -267,7 +267,10 @@ pub(super) struct RawHypothesisDecision {
     pub(super) conclusion: Option<String>,
 }
 
-#[allow(clippy::struct_excessive_bools)] // One "cited" flag per evidence family in the model JSON contract.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "One \"cited\" flag per evidence family in the model JSON contract"
+)]
 #[derive(Debug, Deserialize)]
 pub(super) struct RawEvaluationDecision {
     pub(super) status: HypothesisStatus,

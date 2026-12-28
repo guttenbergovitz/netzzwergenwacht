@@ -548,7 +548,10 @@ mod tests {
         struct Held {
             summary: SummaryState,
         }
-        #[allow(non_snake_case)]
+        #[expect(
+            non_snake_case,
+            reason = "Dioxus component function uses the framework's PascalCase naming convention"
+        )]
         fn App(held: Held) -> Element {
             rsx! {
                 Dashboard {

@@ -169,7 +169,10 @@ async fn spawn_sensory_fixture() -> (std::net::SocketAddr, tokio::task::JoinHand
 
 #[tokio::test]
 #[ignore = "requires local Chromium and Node.js with ws"]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One end-to-end live browser scenario verifies all sensory collectors against the same fixture"
+)]
 async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_offline_queries() {
     let (address, server) = spawn_sensory_fixture().await;
     let policy = TargetPolicy::AllowPrivate;

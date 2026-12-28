@@ -104,7 +104,7 @@ pub fn parse_lighthouse_json(raw: &str) -> Result<LighthouseMetrics, AdapterErro
         .and_then(|s| {
             let pct = (s * 100.0).round();
             if (0.0..=100.0).contains(&pct) {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "Percentage is checked to lie within 0.0..=100.0 immediately before the cast")]
                 Some(pct as u8)
             } else {
                 None
@@ -150,7 +150,11 @@ fn extract_ms_audit(audits: Option<&Value>, key: &str) -> Measurement<u64> {
     };
 
     if val.is_finite() && val >= 0.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "Lighthouse millisecond metric is checked finite and non-negative and rounded to an integer before conversion"
+        )]
         let rounded = val.round() as u64;
         Measurement::Measured {
             value: rounded,
@@ -175,7 +179,11 @@ fn extract_cls_milli(audits: Option<&Value>) -> Measurement<u64> {
     };
 
     if val.is_finite() && val >= 0.0 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "Lighthouse fractional-second metric is checked finite and non-negative and scaled and rounded before conversion"
+        )]
         let milli = (val * 1000.0).round() as u64;
         Measurement::Measured {
             value: milli,

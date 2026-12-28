@@ -41,6 +41,9 @@ confidence-threshold = 0.8
 multiple-versions = "warn"
 wildcards = "deny"
 highlight = "all"
+deny = [
+    { name = "openssl-sys", reason = "Use rustls instead of OpenSSL for a static, C-TLS-free deployment." },
+]
 
 [sources]
 unknown-registry = "deny"
