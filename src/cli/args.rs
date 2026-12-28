@@ -50,6 +50,11 @@ pub(crate) enum Command {
     Verify(VerifyArgs),
     /// Run an autonomous recurring web quality patrol requiring only a target URL or `--targets`.
     Patrol(PatrolArgs),
+    /// Test whether one identity can read a resource of another (active, needs a probe file).
+    ///
+    /// Sends `GET` requests with the credentials of the identities named in the file, only to its
+    /// origin and path prefixes. Run it only against an application you are authorised to test.
+    Probe(ProbeArgs),
     /// Present a stored Patrol, Investigation, or Audit JSON/JSONL report.
     Report(ReportArgs),
     /// Launch Zwergenleitstand, the interactive Ratatui investigation workbench.
@@ -275,6 +280,27 @@ pub(crate) struct BatchArgs {
 pub(crate) struct ConfigArgs {
     #[command(subcommand)]
     pub(crate) action: ConfigAction,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum ProbeFormat {
+    Text,
+    Json,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ProbeArgs {
+    /// TOML file with the scope, the identities and the probes.
+    pub(crate) file: PathBuf,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = ProbeFormat::Text)]
+    pub(crate) format: ProbeFormat,
+    /// Optional file path to write the rendered output.
+    #[arg(short, long)]
+    pub(crate) output: Option<PathBuf>,
+    /// Allow loopback, private network and unencrypted `http` origins.
+    #[arg(long)]
+    pub(crate) allow_private: bool,
 }
 
 #[derive(Debug, clap::Args)]

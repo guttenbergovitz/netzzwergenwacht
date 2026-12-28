@@ -11,6 +11,7 @@ pub(crate) mod exit;
 pub(crate) mod investigate;
 pub(crate) mod output;
 pub(crate) mod patrol;
+pub(crate) mod probe;
 pub(crate) mod report;
 pub(crate) mod scan;
 pub(crate) mod tui;
