@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -155,3 +155,4 @@ Methods that write, import of HAR files, sign-in flows and token renewal, cookie
 ## Status history
 
 - Status history (2026-12-29): first slice `nzw probe` is implemented. Held at `Proposed` pending the named `docs/architecture/security-model.md` update (tracked under `netzzwergenwacht-a7v.5.5` E4) and explicit decisions on remaining `Not decided` items (non-GET methods, HAR import, sign-in flows, store/TUI presentation). Later hardening recorded in rules 4 and 6: `value_env` names must start with `NZW_PROBE_` and plain `http` is loopback/private only, and declared `refusal.body_markers` must be absent on positive controls.
+- 2026-12-29 promotion to `Accepted`: rules for active `GET` probes are settled and implemented. The `Not decided` list explicitly defers non-`GET` methods (tracked in `netzzwergenwacht-yi2.11`), HAR import, sign-in flows and store/TUI presentation to separate future ADRs (`Each needs its own decision`), so they are out of scope of this ADR rather than conditions of its acceptance. `docs/architecture/security-model.md` now names `nzw probe` and ADR 0018 interaction boundaries instead of the obsolete `--active-scan` flag, and `docs/product/vision-and-strategy.md` lists the Access Control Probe operating mode, satisfying the named acceptance documentation requirement.

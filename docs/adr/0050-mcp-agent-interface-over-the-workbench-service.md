@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -56,3 +56,4 @@ Whether the detailed browser evidence is stored so that an agent can ask about i
 ## Status history
 
 - Implementation status note (2026-12-29): the MCP agent interface described here is implemented in code, but the ADR status is deliberately held at `Proposed` until legacy `db_path` store access in MCP tools is aligned with C3 fixed-evidence-directory, read-only store confinement (`netzzwergenwacht-a7v.3.3`). Promote to `Accepted` once that reconciliation is closed.
+- 2026-12-29 promotion to `Accepted`: the agent-interface decision itself is settled and implemented; per `docs/adr/README.md` an `Accepted` status marks the normative decision rather than the absence of tracked audit defects. Remaining legacy `db_path` store-access hardening is tracked against this decision in `netzzwergenwacht-a7v.3.3` (C3) rather than holding the ADR at `Proposed`.
