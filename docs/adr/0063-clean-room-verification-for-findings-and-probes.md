@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -41,3 +41,7 @@ An adjacent offensive-security tool (`ARTEX`, `docs/clean-room-retest.md`) handl
 - Routine verification stays fast, reproducible and model-free, while opt-in agentic verification resists confirmation bias and false "fixed" claims.
 - Restricting clean-room context means the session may occasionally return `not_established` on ambiguous cases that a heavily prompted agent might have guessed at; that conservatism matches ADR 0016 and ADR 0053.
 - Stage 2 increases per-verification isolation effort (a dedicated tool allowlist and prompt contract) and remains strictly opt-in behind explicit operator flags.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.16`): promoted to `Accepted` and implemented the core module in `src/investigation/clean_room.rs` (`evaluate_deterministic_replay`, `CleanRoomRequest`, `filter_clean_room_tools`, `FORBIDDEN_CLEAN_ROOM_TOOLS`, `generate_verification_marker`, `build_clean_room_prompt`, `certify_clean_room_session`). Stage 1 stays model-free and returns `NotEstablished` on `429`/challenges, transport errors, failed controls or mid-run baseline version mutation. Stage 2 structurally omits finding titles, severity, summary and history tools, frames inputs with `NonceEnvelope` (ADR 0052) and requires a fresh CSPRNG `nzw-verify-*` marker plus unchanged baseline `evidence_version` before confirming `Reproduced`. CLI/MCP opt-in wiring to invoke Stage 2 sessions follows alongside ADR 0054's persisted `evidence_version`.

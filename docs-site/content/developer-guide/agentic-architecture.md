@@ -19,6 +19,7 @@ NetzZwergenWacht uses `rig-core` (`0.47.2`) strictly inside the boundary set by 
 | Hypothesis evidence gate (ADR 0053) | `src/investigation/evidence_gate.rs` | Pure `EvidenceRequirement` gate (`ObservationPresence`, `BaselineContrast`, `NegativeControl`) and collector-outcome check covering all follow-up tools before `Supported`/`Rejected` persists. |
 
 | Operational lessons in shadow mode (ADR 0062) | `src/patrol/lessons.rs` | Deterministic single-`ApplicationId` lessons (`Positive`/`Negative`/`Caution`) with idempotent links, `withdrawn_at_unix_secs` retraction, `Off`/`Shadow`/`Inject` rollout (default `Off`) and `NonceEnvelope` framing on `Inject`. |
+| Clean-room verification (ADR 0063) | `src/investigation/clean_room.rs` | Stage 1 model-free deterministic replay plus Stage 2 blind prompt/tool isolation, fresh CSPRNG `nzw-verify-*` marker and baseline version mutation check. |
 
 ## Planned safeguards (`Proposed` — not yet implemented)
 
@@ -27,6 +28,5 @@ These ADRs define the next steps for hardening agentic trust, traceability and v
 - **Evidence-version-bound reports ([ADR 0054](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0054-evidence-version-bound-reports.md)):** binds generated narratives to `evidence_version` and SHA-256 `evidence_digest` with optimistic writes and honest stale/unversioned markers.
 - **Probe lineage graph ([ADR 0057](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md)):** persists typed `lineage_nodes` and six edge kinds (`motivated_by`, `produced`, `supports`, `refutes`, `approved_by`, `supersedes`) alongside immutable snapshots so operators can audit what was tried, approved and proven without mixing facts and model narrative.
 - **Verifiable evidence bundles ([ADR 0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md)):** exports atomic ZIP bundles with `manifest.json` (no probe bodies or secrets) and offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
-- **Clean-room verification ([ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md)):** deterministic read-only replay first (model-free), then an opt-in blind session stripped of finding metadata and bound to fresh engine-owned markers and controls.
 
 The companion file [`docs/architecture/agentic-loop-and-trust-boundaries.md`](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/architecture/agentic-loop-and-trust-boundaries.md) tracks the exact active trust-boundary gaps in code.
