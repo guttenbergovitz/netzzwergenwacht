@@ -1,7 +1,10 @@
 # ADR 0004: Optional Intelligence Layer (`KommandantZwerg`)
 
-- **Status**: Amended by [ADR 0005](0005-agentic-investigation-architecture.md) (narrow scope: post-audit synthesis only)
 - **Date**: 2026-11-24
+
+## Status
+
+Accepted (Amended by 0005, 0008, 0024)
 
 ## Context
 
@@ -22,3 +25,7 @@
 
 - `nzw check` remains 100% deterministic and key-free by default; `--ai` is strictly opt-in.
 - If `--ai` is requested without `NZW_LLM_API_KEY` or if the LLM endpoint fails, the deterministic audit report and exit code are preserved and a diagnostic warning is emitted to `stderr`.
+
+## Status history
+
+- Normalised the legacy `- **Status**:` bullet to canonical `Accepted (Amended by 0005, 0008, 0024)`. ADR 0005 broadened this layer from narrow post-audit synthesis to agentic investigation (the narrow-scope wording in the original status bullet and body is superseded by 0005). The provider is `RigCompletionProvider` over `rig-core` rather than a bespoke minimal `reqwest`-only client (ADR 0008, ADR 0024). Non-authoritative AI output and independence of audit exit codes from optional AI remain in force.

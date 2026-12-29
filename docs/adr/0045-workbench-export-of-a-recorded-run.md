@@ -35,3 +35,7 @@ Whether a comparison of two runs is exported, and the themes of ADR 0046, which 
 - Every field added to a view must be added to the export on purpose, and a test per format fails when they drift.
 - Writing files is new attack surface on the desktop host. The location is chosen by the operator, and the host, not `nzw-ui`, performs the write, so the shared UI keeps compiling for `wasm32`.
 - The dialog is native code that the tests cannot drive. Its behaviour on macOS, Linux and Windows is checked by hand, with the portal on Linux, and recorded with the other platform checks (ADR 0042).
+
+## Status history
+
+- Status history clarification: the drafting note `Not decided: themes` in the body predates theme export support. Themes are now available in export filtering via `theme` on the report filter (`crates/nzw-contracts/src/filter.rs`) and under ADR 0046/ADR 0049.

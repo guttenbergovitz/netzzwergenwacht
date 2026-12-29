@@ -33,3 +33,7 @@ We need a predictable concurrency and state management model for Zwergenleitstan
 - Every state transition, filter, sort, navigation action, and lifecycle edge case can be tested deterministically in fast unit tests by feeding `AppAction` values into `reduce` and rendering to Ratatui's `TestBackend`.
 - Background collection and analysis cannot freeze keyboard navigation or frame rendering.
 - Terminal state is reliably restored across normal exits, errors, and cancellations.
+
+## Status history
+
+- Runtime state shape note (user decision 2026-12-29, `netzzwergenwacht-our.6`): TUI state owns `Option<...>` payloads rather than `Arc`-shared payloads, the event loop ticks at a fixed `100 ms` interval (`src/tui/runtime.rs`) rather than a separate idle-to-input tick, and `SaveReport` writes synchronously via `save_current_report` in effect handling outside the render loop. Current runtime shape is retained intentionally and recorded here without editing the Accepted body.

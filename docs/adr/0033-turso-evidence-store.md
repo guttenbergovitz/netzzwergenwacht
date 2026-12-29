@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-27.
+Accepted
 
 Amends ADR 0032, which selected SQLite through `rusqlite`. ADR 0032's status
 changes to *Amended by ADR 0033*; its conceptual reasoning about durability,
@@ -145,3 +145,7 @@ documented rather than implemented.
   migrations, and refusal to open a database written by a newer schema.
 - The spike is an ignored test that must be re-run on every engine upgrade, and
   its assertions are correctness assertions, not performance ones.
+
+## Status history
+
+- Normalised `Accepted — 2026-11-27.` to canonical `Accepted` (accepted 2026-11-27). Turso (`turso = 0.9.0-pre.6`) is now a production dependency in `Cargo.toml` used by `src/evidence_store.rs` (`SCHEMA_VERSION` 11), not solely a dev dependency as an early draft consequence described.

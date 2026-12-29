@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (Amended by 0037)
 
 ## Context
 
@@ -25,3 +25,7 @@ Reimplementing a CSS layout engine, JS runtime, or full WCAG accessibility engin
 - **Easier**: Deterministic offline unit testing of all Level 2 analysers; zero mandatory Chromium/Node runtime for core `nzw check`.
 - **Harder**: Running Level 2 adapters in production requires `lighthouse` / `chromium` to be available on `PATH`.
 - **Trade-offs**: Subprocess invocation has higher per-target startup overhead than an in-process CDP pool, which can be revisited in a future ADR if batch browser throughput requires it.
+
+## Status history
+
+- Amended by ADR 0037 (`Accepted (Amended by 0037)`): `nzw scan` enables Level 2 auto-instruments by default unless `--no-auto-instruments` is passed, whereas `nzw check` instrument flags remain opt-in. Missing or unlaunchable instrument binaries report `CollectorOutcome::Unavailable` (mapped to a coverage gap, never an execution fault or domain `Pass`), while policy, operator and budget skips report `CollectorOutcome::Skipped` (2026-12-29 taxonomy alignment).

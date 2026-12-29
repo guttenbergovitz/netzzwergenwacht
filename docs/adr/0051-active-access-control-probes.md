@@ -151,3 +151,7 @@ Methods that write, import of HAR files, sign-in flows and token renewal, cookie
 - `ProbeAnswer` gains `redirect_is_auth`, `refusal_marker` and `throttle` fields in JSON and `InconclusiveReason` gains `rate_limited` and `challenge_observed` variants. Since `nzw probe` has not been released yet, no released report format breaks; exhaustive Rust matches on `InconclusiveReason` must handle the new variants.
 - A new `EvidenceSource` variant cannot be read by older versions of `nzw`.
 - When this ADR is accepted, `security-model.md` must name `nzw probe` where it now names `--active-scan`, and `vision-and-strategy.md` must list the new operating mode.
+
+## Status history
+
+- Status history (2026-12-29): first slice `nzw probe` is implemented. Held at `Proposed` pending the named `docs/architecture/security-model.md` update (tracked under `netzzwergenwacht-a7v.5.5` E4) and explicit decisions on remaining `Not decided` items (non-GET methods, HAR import, sign-in flows, store/TUI presentation). Later hardening recorded in rules 4 and 6: `value_env` names must start with `NZW_PROBE_` and plain `http` is loopback/private only, and declared `refusal.body_markers` must be absent on positive controls.

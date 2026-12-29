@@ -33,3 +33,7 @@ Zwergenleitstand must serve as a high-density technical investigation console ac
 
 - Zwergenleitstand remains legible and accessible in colour, high-contrast, monochrome (`NO_COLOR`), and ASCII-only terminals.
 - Operators never lose track of keyboard focus or trigger accidental global actions while typing a URL or filter query.
+
+## Status history
+
+- Keymap and layout tier alignment (user decision 2026-12-29, `netzzwergenwacht-our.6`): keep implemented keybindings and layout tiers and record them here rather than changing operator muscle memory. Implemented keys (`src/tui/keymap.rs`): `[`/`]` scroll detail, `t` cycles theme, `a` toggles ASCII, `Tab` switches view, `c` cancels an active run, `q` quits, and `Ctrl+C` maps to `UserAction::Quit` (cross-linked with signal/cancel handling in `netzzwergenwacht-a7v.4.3` D3). Monochrome focus indication uses cursor `>` / border style rather than a literal `[FOCUSED]` badge. Layout tiers (`src/tui/views.rs`): minimum terminal `80x24` (`MIN_TERMINAL_WIDTH`/`MIN_TERMINAL_HEIGHT`) and master-detail split at 100 columns. Help overlay matches code.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-27
+Accepted (Amended by 0033)
 
 ## Context
 
@@ -112,3 +112,7 @@ are opt-in and redacted.
   their prerequisites are compatible.
 - Tests must cover hit, miss, stale, conditional validation, changed representation, incompatible
   profile, collector version change, transaction failure, migration and retention cleanup.
+
+## Status history
+
+- Normalised date-suffixed status `Accepted — 2026-11-27` to `Accepted (Amended by 0033)` (accepted 2026-11-27). ADR 0032 and ADR 0033 moved the physical evidence store from `rusqlite` to Turso (`turso` in `Cargo.toml`), amending engine-specific assumptions while leaving the conceptual store/data-model rules of this ADR in force. ADR 0032 carries `Accepted (Amended by 0033)` for the same partial amendment.

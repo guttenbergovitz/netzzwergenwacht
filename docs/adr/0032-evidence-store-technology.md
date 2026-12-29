@@ -2,7 +2,7 @@
 
 ## Status
 
-Amended by ADR 0033 — 2026-11-27.
+Accepted (Amended by 0033)
 
 The storage choice below (SQLite via `rusqlite`) was accepted, then superseded by
 ADR 0033, which adopts Turso Database for concurrent writes. The reasoning about
@@ -121,3 +121,7 @@ The measurements support the choice for reasons that are not latency:
   observations, not page archives.
 - The spike harness stays in the repository as an ignored test so the decision can
   be re-measured rather than re-argued.
+
+## Status history
+
+- Normalised `Amended by ADR 0033 — 2026-11-27.` to canonical `Accepted (Amended by 0033)` (originally accepted 2026-11-27). ADR 0033 superseded only the storage engine choice (`rusqlite` to Turso); this ADR's durability, bounded-memory, forward-only migration and schema-too-new rules remain in force in the Turso store, so the status is a partial amendment (`Accepted (Amended by 0033)`) rather than full `Superseded by 0033`.
