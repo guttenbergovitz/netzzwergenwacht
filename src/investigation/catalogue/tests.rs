@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use rig_core::tool::{PortableTool, PortableToolEmbedding};
+use rig_core::tool::{Tool, ToolEmbedding};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::brigade::DwarfId;
@@ -412,7 +412,7 @@ async fn reconstructed_tool_context_never_injects_scope_or_budget() {
         "Context with extra forged fields must be rejected"
     );
 
-    let bad_version = <CatalogueTool as PortableToolEmbedding>::init(
+    let bad_version = CatalogueTool::init(
         Arc::clone(&state),
         ToolContextPayload {
             tool_id: "inspect_security_posture".to_owned(),
@@ -437,10 +437,14 @@ async fn reconstructed_tool_context_never_injects_scope_or_budget() {
     keys.sort_unstable();
     assert_eq!(keys, vec!["schema_version", "tool_id"]);
 
-    let out = reconstructed
-        .call(serde_json::json!({ "url": "https://other-origin.invalid/" }))
-        .await
-        .expect("call returns structured refusal");
+    let mut tool_ctx = rig_core::tool::ToolContext::default();
+    let out = Tool::call(
+        &reconstructed,
+        &mut tool_ctx,
+        serde_json::json!({ "url": "https://other-origin.invalid/" }),
+    )
+    .await
+    .expect("call returns structured refusal");
     assert_eq!(out.status, InvokeStatus::Refused);
     assert_eq!(backend.http_calls.load(Ordering::SeqCst), 0);
     assert_eq!(

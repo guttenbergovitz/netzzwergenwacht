@@ -1,8 +1,8 @@
-//! Rig `PortableTool` dispatchers and `PortableToolEmbedding` catalogue tool wrapper.
+//! Rig `Tool` dispatchers and `ToolEmbedding` catalogue tool wrapper.
 
 use std::sync::Arc;
 
-use rig_core::tool::{PortableTool, PortableToolEmbedding, ToolExecutionError};
+use rig_core::tool::{Tool, ToolContext, ToolEmbedding};
 use serde_json::Value;
 
 use super::ToolCatalogue;
@@ -14,12 +14,15 @@ use super::types::{
     ToolDescription,
 };
 
-/// Stable catalogue adapter implementing `PortableTool` + `PortableToolEmbedding`.
+/// Stable catalogue adapter implementing Rig `Tool` + `ToolEmbedding`.
 ///
-/// `PortableTool::Args` is `serde_json::Value` at the trait boundary so a heterogeneous
+/// `Tool::Args` is `serde_json::Value` at the trait boundary so a heterogeneous
 /// catalogue shares one type, but `call` immediately deserialises into the concrete
 /// per-tool `Args` struct with `deny_unknown_fields` inside `dispatch::preflight` before
-/// any side effect runs. Reconstruction always receives `Arc<ToolRunContext>` from Rust.
+/// any side effect runs. In Rig 0.47 `ToolEmbedding` no longer has `init`/`State`;
+/// reconstruction is performed by this crate's trusted factory (`CatalogueTool::init`
+/// / `ToolCatalogue::reconstruct_tool`), which always injects an orchestrator-built
+/// `Arc<ToolRunContext>` into the struct and never reads scope or budget from `context`.
 pub struct CatalogueTool {
     pub(crate) entry: ToolDefinitionEntry,
     pub(crate) context_payload: ToolContextPayload,
@@ -38,49 +41,17 @@ impl CatalogueTool {
             state,
         }
     }
-}
 
-impl PortableTool for CatalogueTool {
-    const NAME: &'static str = "catalogue_tool";
-    type Args = Value;
-    type Output = InvokeToolOutput;
-    type Error = ToolExecutionError;
-
-    fn description(&self) -> String {
-        format!("{}: {}", self.entry.name, self.entry.summary)
-    }
-
-    fn parameters(&self) -> Value {
-        self.entry.parameters_schema.clone()
-    }
-
-    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
-        error
-    }
-
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
-        let invoke_args = InvokeToolArgs {
-            tool_id: self.context_payload.tool_id.clone(),
-            arguments,
-        };
-        Ok(invoke_standalone(&self.state.catalogue, &invoke_args, &self.state).await)
-    }
-}
-
-impl PortableToolEmbedding for CatalogueTool {
-    type InitError = ToolCatalogueError;
-    type Context = ToolContextPayload;
-    type State = Arc<ToolRunContext>;
-
-    fn embedding_docs(&self) -> Vec<String> {
-        self.entry.embedding_docs.clone()
-    }
-
-    fn context(&self) -> Self::Context {
-        self.context_payload.clone()
-    }
-
-    fn init(state: Self::State, context: Self::Context) -> Result<Self, Self::InitError> {
+    /// Trusted reconstruction from non-sensitive metadata plus orchestrator `state`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `SchemaVersionMismatch` when `context.schema_version` differs from
+    /// [`CATALOGUE_SCHEMA_VERSION`] or `UnknownTool` when the tool is not in `state.catalogue`.
+    pub fn init(
+        state: Arc<ToolRunContext>,
+        context: ToolContextPayload,
+    ) -> Result<Self, ToolCatalogueError> {
         if context.schema_version != CATALOGUE_SCHEMA_VERSION {
             return Err(ToolCatalogueError::SchemaVersionMismatch(
                 context.schema_version,
@@ -97,6 +68,45 @@ impl PortableToolEmbedding for CatalogueTool {
     }
 }
 
+impl Tool for CatalogueTool {
+    const NAME: &'static str = "catalogue_tool";
+    type Args = Value;
+    type Output = InvokeToolOutput;
+    type Error = ToolCatalogueError;
+
+    fn description(&self) -> String {
+        format!("{}: {}", self.entry.name, self.entry.summary)
+    }
+
+    fn parameters(&self) -> Value {
+        self.entry.parameters_schema.clone()
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        let invoke_args = InvokeToolArgs {
+            tool_id: self.context_payload.tool_id.clone(),
+            arguments,
+        };
+        Ok(invoke_standalone(&self.state.catalogue, &invoke_args, &self.state).await)
+    }
+}
+
+impl ToolEmbedding for CatalogueTool {
+    type Context = ToolContextPayload;
+
+    fn embedding_docs(&self) -> Vec<String> {
+        self.entry.embedding_docs.clone()
+    }
+
+    fn context(&self) -> Self::Context {
+        self.context_payload.clone()
+    }
+}
+
 /// `SearchTools` Rig tool: natural-language retrieval over the catalogue.
 pub struct SearchToolsTool {
     /// Catalogue index queried by this tool.
@@ -105,11 +115,11 @@ pub struct SearchToolsTool {
     pub availability: super::types::AvailabilityContext,
 }
 
-impl PortableTool for SearchToolsTool {
+impl Tool for SearchToolsTool {
     const NAME: &'static str = "search_tools";
     type Args = SearchToolsArgs;
     type Output = SearchToolsOutput;
-    type Error = ToolExecutionError;
+    type Error = ToolCatalogueError;
 
     fn description(&self) -> String {
         "Search the full NZW diagnostic tool catalogue by symptom or purpose. Returns ranked tool cards with tool_id, summary, cost_class, safety_tier and availability. Use tool_id with invoke_tool.".to_owned()
@@ -119,11 +129,12 @@ impl PortableTool for SearchToolsTool {
         serde_json::to_value(schemars::schema_for!(SearchToolsArgs)).unwrap_or(Value::Null)
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
-        self.catalogue
-            .search(&arguments, &self.availability)
-            .await
-            .map_err(ToolExecutionError::from_error)
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        self.catalogue.search(&arguments, &self.availability).await
     }
 }
 
@@ -135,11 +146,11 @@ pub struct DescribeToolTool {
     pub availability: super::types::AvailabilityContext,
 }
 
-impl PortableTool for DescribeToolTool {
+impl Tool for DescribeToolTool {
     const NAME: &'static str = "describe_tool";
     type Args = DescribeToolArgs;
     type Output = ToolDescription;
-    type Error = ToolExecutionError;
+    type Error = ToolCatalogueError;
 
     fn description(&self) -> String {
         "Return the exact parameter JSON Schema, cost_class, safety_tier and availability for one catalogue tool_id before calling invoke_tool.".to_owned()
@@ -151,13 +162,10 @@ impl PortableTool for DescribeToolTool {
 
     fn call(
         &self,
+        _context: &mut ToolContext,
         arguments: Self::Args,
     ) -> impl std::future::Future<Output = Result<Self::Output, Self::Error>> + Send {
-        std::future::ready(
-            self.catalogue
-                .describe(&arguments, &self.availability)
-                .map_err(ToolExecutionError::from_error),
-        )
+        std::future::ready(self.catalogue.describe(&arguments, &self.availability))
     }
 }
 
@@ -169,11 +177,11 @@ pub struct InvokeToolTool {
     pub state: Arc<ToolRunContext>,
 }
 
-impl PortableTool for InvokeToolTool {
+impl Tool for InvokeToolTool {
     const NAME: &'static str = "invoke_tool";
     type Args = InvokeToolArgs;
     type Output = InvokeToolOutput;
-    type Error = ToolExecutionError;
+    type Error = ToolCatalogueError;
 
     fn description(&self) -> String {
         "Invoke a catalogue tool by exact tool_id and JSON arguments. NZW enforces scope, TargetPolicy, budgets and approvals in Rust before execution. Unknown tool_ids and schema mismatches are rejected.".to_owned()
@@ -183,7 +191,11 @@ impl PortableTool for InvokeToolTool {
         serde_json::to_value(schemars::schema_for!(InvokeToolArgs)).unwrap_or(Value::Null)
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         Ok(invoke_standalone(&self.catalogue, &arguments, &self.state).await)
     }
 }

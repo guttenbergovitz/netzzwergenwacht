@@ -53,10 +53,10 @@ impl std::fmt::Debug for SharedRunConfig {
     }
 }
 
-/// Trusted state injected into `PortableToolEmbedding::init(state, context)` by Rust code.
+/// Trusted state injected into reconstructed catalogue tools by Rust code.
 ///
-/// Vector-store `context` documents never construct or mutate this value; `init` only
-/// receives an `Arc<ToolRunContext>` created by the orchestrator.
+/// Vector-store `context` documents never construct or mutate this value; the trusted
+/// factory (`CatalogueTool::init`) only receives an `Arc<ToolRunContext>` from the orchestrator.
 pub struct ToolRunContext {
     pub(crate) shared: SharedRunConfig,
     pub(crate) catalogue: std::sync::Arc<super::ToolCatalogue>,

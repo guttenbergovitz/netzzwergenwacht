@@ -10,7 +10,7 @@ use crate::discovery::PageCrawlStatus;
 use crate::domain::{
     AnalyserResult, AuditTarget, CollectorOutcome, EvidenceRef, EvidenceSnapshot, TargetPolicy,
 };
-use rig_core::tool::PortableTool;
+use rig_core::tool::Tool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -211,7 +211,10 @@ pub(super) async fn run_query_browser_tool(
         return (succeeded, Vec::new());
     }
     let tool = QueryBrowserEvidenceTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(out) => {
             let succeeded = out.collection_status != "failed" && out.collection_status != "skipped";
             ctx.tool_trace.push(ToolInvocationRecord {
@@ -285,7 +288,10 @@ pub(super) async fn run_browser_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = InspectBrowserRuntimeTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(out) => {
             snapshot.browser = out.outcome.clone();
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
@@ -338,7 +344,10 @@ pub(super) async fn run_axe_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = InspectRenderedAccessibilityTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(out) => {
             snapshot.axe = out.outcome.clone();
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
@@ -387,7 +396,10 @@ pub(super) async fn run_performance_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = InspectPagePerformanceTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(out) => {
             snapshot.lighthouse = out.outcome.clone();
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
@@ -438,7 +450,10 @@ pub(super) async fn run_structure_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = InspectDocumentStructureTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(res) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_document_structure".to_owned(),
@@ -484,7 +499,10 @@ pub(super) async fn run_security_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = InspectSecurityPostureTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(res) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_security_posture".to_owned(),
@@ -530,7 +548,10 @@ pub(super) async fn run_crawl_tool(
     ctx: &mut InvestigationContext,
 ) -> (bool, Vec<AnalyserResult>) {
     let tool = CrawlAndClusterTool::new(target.clone(), policy, timeout, backend);
-    match tool.call(args).await {
+    match tool
+        .call(&mut rig_core::tool::ToolContext::default(), args)
+        .await
+    {
         Ok(summary) => {
             let investigated = summary
                 .pages

@@ -1,14 +1,14 @@
-//! Typed `rig-core` [`PortableTool`] implementations for `KommandantZwerg`.
+//! Typed `rig-core` [`Tool`] implementations for `KommandantZwerg`.
 //!
 //! Exposes bounded, explicitly authorised diagnostic tools (`BrowserZwerg`,
-//! `GestaltungsZwerg`, `ZugänglichkeitsZwerg`) using `rig_core::tool::PortableTool`
+//! `GestaltungsZwerg`, `ZugänglichkeitsZwerg`) using `rig_core::tool::Tool`
 //! so tool schemas, arguments, and outputs are type-checked and Rig-compatible.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use rig_core::completion::ToolDefinition;
-use rig_core::tool::{PortableTool, portable_tool_definition};
+use rig_core::tool::{Tool, tool_definition};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -47,7 +47,7 @@ pub struct BrowserToolOutput {
     pub visual_result: AnalyserResult,
 }
 
-/// `rig-core` [`PortableTool`] wrapping headless Chromium + `BrowserZwerg`/`GestaltungsZwerg`.
+/// `rig-core` [`Tool`] wrapping headless Chromium + `BrowserZwerg`/`GestaltungsZwerg`.
 pub struct InspectBrowserRuntimeTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -73,7 +73,7 @@ impl InspectBrowserRuntimeTool {
     }
 }
 
-impl PortableTool for InspectBrowserRuntimeTool {
+impl Tool for InspectBrowserRuntimeTool {
     const NAME: &'static str = "inspect_browser_runtime";
     type Args = TargetToolArgs;
     type Output = BrowserToolOutput;
@@ -95,7 +95,11 @@ failed subresource requests, horizontal overflow, and broken rendered images."
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -138,7 +142,7 @@ pub struct AxeToolOutput {
     pub axe_result: AnalyserResult,
 }
 
-/// `rig-core` [`PortableTool`] wrapping `axe-core` + `ZugänglichkeitsZwerg`.
+/// `rig-core` [`Tool`] wrapping `axe-core` + `ZugänglichkeitsZwerg`.
 pub struct InspectRenderedAccessibilityTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -164,7 +168,7 @@ impl InspectRenderedAccessibilityTool {
     }
 }
 
-impl PortableTool for InspectRenderedAccessibilityTool {
+impl Tool for InspectRenderedAccessibilityTool {
     const NAME: &'static str = "inspect_rendered_accessibility";
     type Args = TargetToolArgs;
     type Output = AxeToolOutput;
@@ -186,7 +190,11 @@ colour contrast and ARIA accessibility violations."
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -206,7 +214,7 @@ colour contrast and ARIA accessibility violations."
     }
 }
 
-/// `rig-core` [`PortableTool`] wrapping bounded same-origin crawling and
+/// `rig-core` [`Tool`] wrapping bounded same-origin crawling and
 /// systemic issue clustering.
 pub struct CrawlAndClusterTool {
     authorised_target: AuditTarget,
@@ -233,7 +241,7 @@ impl CrawlAndClusterTool {
     }
 }
 
-impl PortableTool for CrawlAndClusterTool {
+impl Tool for CrawlAndClusterTool {
     const NAME: &'static str = "crawl_and_cluster_site";
     type Args = TargetToolArgs;
     type Output = CrawlSummary;
@@ -255,7 +263,11 @@ authorised URL, classify page types, and cluster recurring systemic issues."
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -292,7 +304,7 @@ pub struct PerformanceToolOutput {
     pub performance_result: AnalyserResult,
 }
 
-/// `rig-core` [`PortableTool`] wrapping Lighthouse + `LeistungsZwerg` CWV diagnosis.
+/// `rig-core` [`Tool`] wrapping Lighthouse + `LeistungsZwerg` CWV diagnosis.
 pub struct InspectPagePerformanceTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -318,7 +330,7 @@ impl InspectPagePerformanceTool {
     }
 }
 
-impl PortableTool for InspectPagePerformanceTool {
+impl Tool for InspectPagePerformanceTool {
     const NAME: &'static str = "inspect_page_performance";
     type Args = TargetToolArgs;
     type Output = PerformanceToolOutput;
@@ -340,7 +352,11 @@ impl PortableTool for InspectPagePerformanceTool {
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -371,7 +387,7 @@ impl PortableTool for InspectPagePerformanceTool {
     }
 }
 
-/// `rig-core` [`PortableTool`] wrapping `StrukturZwerg` semantic HTML inspection.
+/// `rig-core` [`Tool`] wrapping `StrukturZwerg` semantic HTML inspection.
 pub struct InspectDocumentStructureTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -397,7 +413,7 @@ impl InspectDocumentStructureTool {
     }
 }
 
-impl PortableTool for InspectDocumentStructureTool {
+impl Tool for InspectDocumentStructureTool {
     const NAME: &'static str = "inspect_document_structure";
     type Args = TargetToolArgs;
     type Output = AnalyserResult;
@@ -419,7 +435,11 @@ element semantics for the authorised URL."
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -453,7 +473,7 @@ element semantics for the authorised URL."
     }
 }
 
-/// `rig-core` [`PortableTool`] wrapping `SicherheitsZwerg` security posture checks.
+/// `rig-core` [`Tool`] wrapping `SicherheitsZwerg` security posture checks.
 pub struct InspectSecurityPostureTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -479,7 +499,7 @@ impl InspectSecurityPostureTool {
     }
 }
 
-impl PortableTool for InspectSecurityPostureTool {
+impl Tool for InspectSecurityPostureTool {
     const NAME: &'static str = "inspect_security_posture";
     type Args = TargetToolArgs;
     type Output = AnalyserResult;
@@ -501,7 +521,11 @@ headers for the authorised URL."
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -544,7 +568,7 @@ pub struct PreviousFindingsOutput {
     pub finding_rules: Vec<String>,
 }
 
-/// `rig-core` [`PortableTool`] wrapping `DokumentationsZwerg` historical report lookup.
+/// `rig-core` [`Tool`] wrapping `DokumentationsZwerg` historical report lookup.
 pub struct InspectPreviousFindingsTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -561,7 +585,7 @@ impl InspectPreviousFindingsTool {
     }
 }
 
-impl PortableTool for InspectPreviousFindingsTool {
+impl Tool for InspectPreviousFindingsTool {
     const NAME: &'static str = "inspect_previous_findings";
     type Args = PreviousFindingsArgs;
     type Output = PreviousFindingsOutput;
@@ -584,6 +608,7 @@ impl PortableTool for InspectPreviousFindingsTool {
 
     fn call(
         &self,
+        _context: &mut rig_core::tool::ToolContext,
         arguments: Self::Args,
     ) -> impl std::future::Future<Output = Result<Self::Output, Self::Error>> + Send {
         let res = (|| {
@@ -644,7 +669,7 @@ pub struct VerifyFindingOutput {
     pub status: VerificationStatus,
 }
 
-/// `rig-core` [`PortableTool`] re-checking a specific `rule_id` against the authorised URL.
+/// `rig-core` [`Tool`] re-checking a specific `rule_id` against the authorised URL.
 pub struct VerifyFindingTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -670,7 +695,7 @@ impl VerifyFindingTool {
     }
 }
 
-impl PortableTool for VerifyFindingTool {
+impl Tool for VerifyFindingTool {
     const NAME: &'static str = "verify_finding";
     type Args = VerifyFindingArgs;
     type Output = VerifyFindingOutput;
@@ -692,7 +717,11 @@ impl PortableTool for VerifyFindingTool {
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
@@ -775,16 +804,16 @@ pub fn registered_tool_definitions(
     let query_browser = QueryBrowserEvidenceTool::new(target.clone(), policy, timeout, backend);
     let calc_dist = CalculateDistributionTool;
     vec![
-        portable_tool_definition(&browser),
-        portable_tool_definition(&axe),
-        portable_tool_definition(&crawl),
-        portable_tool_definition(&perf),
-        portable_tool_definition(&structure),
-        portable_tool_definition(&security),
-        portable_tool_definition(&prev),
-        portable_tool_definition(&verify),
-        portable_tool_definition(&query_browser),
-        portable_tool_definition(&calc_dist),
+        tool_definition(&browser),
+        tool_definition(&axe),
+        tool_definition(&crawl),
+        tool_definition(&perf),
+        tool_definition(&structure),
+        tool_definition(&security),
+        tool_definition(&prev),
+        tool_definition(&verify),
+        tool_definition(&query_browser),
+        tool_definition(&calc_dist),
     ]
 }
 
@@ -819,10 +848,10 @@ pub struct CalculateDistributionOutput {
     pub outliers: Vec<crate::analysis::stats::OutlierPoint>,
 }
 
-/// `rig-core` [`PortableTool`] computing descriptive statistics and Tukey IQR outliers.
+/// `rig-core` [`Tool`] computing descriptive statistics and Tukey IQR outliers.
 pub struct CalculateDistributionTool;
 
-impl PortableTool for CalculateDistributionTool {
+impl Tool for CalculateDistributionTool {
     const NAME: &'static str = "calculate_distribution";
     type Args = CalculateDistributionArgs;
     type Output = CalculateDistributionOutput;
@@ -857,6 +886,7 @@ and identify Tukey IQR upper-tail outliers over a list of labelled numeric obser
 
     fn call(
         &self,
+        _context: &mut rig_core::tool::ToolContext,
         arguments: Self::Args,
     ) -> impl std::future::Future<Output = Result<Self::Output, Self::Error>> + Send {
         let raw: Vec<Option<u64>> = arguments.samples.iter().map(|s| s.value).collect();
@@ -904,7 +934,7 @@ pub struct QueryBrowserEvidenceOutput {
     pub slowest_resources: Vec<crate::domain::ResourceTimingObs>,
 }
 
-/// `rig-core` [`PortableTool`] for selective querying of structured browser waterfall and error telemetry.
+/// `rig-core` [`Tool`] for selective querying of structured browser waterfall and error telemetry.
 pub struct QueryBrowserEvidenceTool {
     authorised_target: AuditTarget,
     policy: TargetPolicy,
@@ -930,7 +960,7 @@ impl QueryBrowserEvidenceTool {
     }
 }
 
-impl PortableTool for QueryBrowserEvidenceTool {
+impl Tool for QueryBrowserEvidenceTool {
     const NAME: &'static str = "query_browser_evidence";
     type Args = TargetToolArgs;
     type Output = QueryBrowserEvidenceOutput;
@@ -952,7 +982,11 @@ errors, and collection completeness flags without returning unbounded raw arrays
         })
     }
 
-    async fn call(&self, arguments: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut rig_core::tool::ToolContext,
+        arguments: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let parsed = AuditTarget::parse(&arguments.url, self.policy)
             .map_err(|e| DiagnosticToolError::UnauthorisedTarget(e.to_string()))?;
         let scope = InvestigationScope::for_target(&self.authorised_target, self.policy);
