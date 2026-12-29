@@ -25,6 +25,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Roadmap and product positioning re-scoped under ADR 0061: NZW remains a standalone tool with episodic local patrols, optionally invocable by an external orchestrator (such as Ravner) for deep periodic audits; multi-tenant web/auth/central-store and platform scheduling/alerting scopes move out of NZW core to the orchestrator.
 - Engineering standards tightened: `clippy::allow_attributes` is denied in favour of `#[expect(lint, reason = "...")]`, `cargo-deny` bans `openssl-sys` to keep the TLS stack on pure `rustls`, and `AGENTS.md` and `docs/conventions.md` record handoff verification, documentation-sync and chat-style rules.
 
 ### Fixed
