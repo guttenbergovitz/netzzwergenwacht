@@ -199,6 +199,10 @@ async fn collaborative_performance_diagnosis_chains_leistungs_browser_and_strukt
     let budget = InvestigationBudget {
         max_tool_calls: 5,
         max_llm_turns: 6,
+        followup_limits: Some(crate::investigation::acquisition::FollowUpBudgetLimits {
+            max_browser_renders: 2,
+            ..crate::investigation::acquisition::FollowUpBudgetLimits::default()
+        }),
         ..InvestigationBudget::default()
     };
     let report = run_investigation(

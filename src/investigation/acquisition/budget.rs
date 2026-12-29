@@ -185,10 +185,15 @@ impl DualBudget {
         self.followup.exhaustion_for(est)
     }
 
-    /// Remaining wall time for one execution after admission (bounded by deadline).
+    /// Remaining wall time for one execution after admission (bounded by both the
+    /// shared mission deadline and the remaining follow-up duration pool).
     #[must_use]
     pub fn remaining_followup_time(&self, now: Instant) -> Duration {
-        self.deadline.saturating_duration_since(now)
+        self.deadline.saturating_duration_since(now).min(
+            self.followup
+                .max_duration
+                .saturating_sub(self.followup.used_duration),
+        )
     }
 
     /// Records actual follow-up spend AFTER execution completes.
