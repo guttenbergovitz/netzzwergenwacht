@@ -751,11 +751,31 @@ impl<'a> PatrolRun<'a> {
         )
     }
 
+    fn has_failed_pages(&self) -> bool {
+        self.page_reports
+            .iter()
+            .any(|(_, report, _, _)| !matches!(report.http, CollectorOutcome::Captured { .. }))
+    }
+
     /// Updates institutional memory from this patrol and persists it.
     ///
+    /// Failed page acquisitions never increment a healthy streak or replace a previously retained
+    /// report, and an unsuccessful patrol never overwrites baseline, latest or graph memory.
+    ///
     /// Returns a message when saving failed, so the report can state it honestly.
-    fn update_memory(&mut self, current_graph_rules: BTreeSet<String>) -> Option<String> {
+    fn update_memory(
+        &mut self,
+        execution_succeeded: bool,
+        current_graph_rules: BTreeSet<String>,
+    ) -> Option<String> {
         for (sel, report, tpl, body_hash) in &self.page_reports {
+            if !matches!(report.http, CollectorOutcome::Captured { .. }) {
+                if let Some(prior) = self.mem.page_records.get_mut(sel.url.as_str()) {
+                    prior.healthy_streak = 0;
+                    prior.freshness = EvidenceFreshness::Unverified;
+                }
+                continue;
+            }
             let open_finding_count = report.summary.critical_findings
                 + report.summary.high_findings
                 + report.summary.medium_findings
@@ -809,13 +829,15 @@ impl<'a> PatrolRun<'a> {
         }
         self.mem.patrol_count = self.patrol_number;
         self.mem.last_patrolled_unix_secs = self.now;
-        self.mem.known_locales = self.locales_set.iter().cloned().collect();
-        self.mem.known_graph_rule_ids = current_graph_rules.into_iter().collect();
-        if self.mem.baseline_report.is_none() {
-            self.mem.baseline_report.clone_from(&self.seed_report);
-        }
-        if self.seed_report.is_some() {
-            self.mem.latest_report.clone_from(&self.seed_report);
+        if execution_succeeded {
+            self.mem.known_locales = self.locales_set.iter().cloned().collect();
+            self.mem.known_graph_rule_ids = current_graph_rules.into_iter().collect();
+            if self.mem.baseline_report.is_none() {
+                self.mem.baseline_report.clone_from(&self.seed_report);
+            }
+            if self.seed_report.is_some() {
+                self.mem.latest_report.clone_from(&self.seed_report);
+            }
         }
         self.memory_dir
             .and_then(|dir| save_memory(dir, &self.mem).err())
@@ -844,6 +866,26 @@ impl<'a> PatrolRun<'a> {
         }
     }
 
+    fn report_limitations(&self, execution_succeeded: bool) -> Vec<String> {
+        let mut limitations = self.limitations();
+        if !execution_succeeded || self.has_failed_pages() {
+            limitations.push(
+                "Page acquisition failed during this patrol; failed fetches were not counted as healthy and previously retained reports were kept.".to_owned(),
+            );
+        }
+        limitations
+    }
+
+    fn deep_inspected_count(&self) -> usize {
+        self.page_reports
+            .iter()
+            .filter(|(sel, _, _, _)| {
+                self.patrol_budget.enable_level2
+                    && sel.depth == sampling::DiagnosticDepth::Level2Deep
+            })
+            .count()
+    }
+
     /// States what this patrol did not cover, so the report never over-claims.
     fn limitations(&self) -> Vec<String> {
         let mut limitations = vec![
@@ -863,17 +905,20 @@ impl<'a> PatrolRun<'a> {
         limitations
     }
 
-    /// A patrol is quiet only when nothing new, unverified or budget-limited happened.
+    /// A patrol is quiet only when it ran and captured pages cleanly with no new or unverified signal.
     fn is_quiet(
         &self,
         anomalies: &[PatrolAnomaly],
         regression: Option<&RegressionReport>,
         subpage_regressions: &[RegressionReport],
+        execution_succeeded: bool,
     ) -> bool {
         let has_subpage_regressions = subpage_regressions
             .iter()
             .any(|r| r.summary.new_count > 0 || r.summary.reintroduced_count > 0);
-        anomalies.is_empty()
+        execution_succeeded
+            && !self.has_failed_pages()
+            && anomalies.is_empty()
             && !has_subpage_regressions
             && self.unverified_reused_count == 0
             && !self.budget_exhausted
@@ -927,22 +972,20 @@ impl<'a> PatrolRun<'a> {
             specialist_tool_calls,
             investigation,
         } = delegation;
-        let memory_save_error = self.update_memory(current_graph_rules);
-
         let execution_succeeded = self
             .seed_report
             .as_ref()
-            .is_some_and(|r| !matches!(r.http, CollectorOutcome::Failed { .. }));
+            .is_some_and(|r| matches!(r.http, CollectorOutcome::Captured { .. }));
+        let memory_save_error = self.update_memory(execution_succeeded, current_graph_rules);
+
         let reused_page_count = self.verified_reused_count;
-        let is_quiet_patrol = self.is_quiet(&anomalies, regression.as_ref(), &subpage_regressions);
-        let deep_inspected_urls = self
-            .page_reports
-            .iter()
-            .filter(|(sel, _, _, _)| {
-                self.patrol_budget.enable_level2
-                    && sel.depth == sampling::DiagnosticDepth::Level2Deep
-            })
-            .count();
+        let is_quiet_patrol = self.is_quiet(
+            &anomalies,
+            regression.as_ref(),
+            &subpage_regressions,
+            execution_succeeded,
+        );
+        let deep_inspected_urls = self.deep_inspected_count();
         let resource_ledger = self.resource_ledger(
             deep_inspected_urls,
             specialist_llm_calls,
@@ -950,7 +993,7 @@ impl<'a> PatrolRun<'a> {
             investigation.as_ref(),
         );
 
-        let limitations = self.limitations();
+        let limitations = self.report_limitations(execution_succeeded);
         let application_map = ApplicationMap {
             origin: self.origin.canonical_string(),
             discovered_urls: self.page_types.keys().cloned().collect(),
