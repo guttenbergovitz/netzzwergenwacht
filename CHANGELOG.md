@@ -14,6 +14,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Breaking Changes
 
+- Custom model endpoints (`NZW_LLM_BASE_URL` override or `base_url` in model config) must use `https` or loopback-only `http` and never receive provider default keys (`NZW_LLM_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` fallback chain) unless an explicit `api_key_env` or endpoint-scoped session credential is configured. Setting `NZW_LLM_BASE_URL` together only with a default env API key now fails with a configuration-scope error instead of forwarding the key.
 - `nzw probe` probe files must now name credential environment variables starting with `NZW_PROBE_` in `value_env` (so a probe file cannot read unrelated secrets like `AWS_SECRET_ACCESS_KEY`), and plain `http` probe origins are allowed only to loopback or private addresses even with `--allow-private` (public addresses always need `https`).
 - Serialised `AuditReport` and `EvidenceSnapshot` JSON no longer include `http.body_text` (raw page bodies are not retained by default per ADR 0021 and ADR 0028; bodies stay in memory for analysis, and reloaded snapshots report body-dependent offline checks as `Unavailable` rather than empty passes). `Set-Cookie` header values are redacted to `name=<redacted>` when collected and in every `HttpHeader` JSON serialisation (attributes and cookie names are preserved). Sensitive query parameter values are redacted and URL fragments removed in serialised target, redirect and final URLs and evidence excerpt locations. Older reports containing `body_text` or raw cookies still deserialise.
 
@@ -26,12 +27,14 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- `CachedProviderRouter::from_routing` no longer attaches an ambient `from_env()` model fallback to dwarfs whose configured route failed to resolve (ADR 0024 no silent substitution; explicit `set_fallback` remains for deliberate callers). Cloud-parity AI interpretation findings now carry fixed `Low` severity and `Low` confidence, computed non-empty fingerprints, advisory evidence details rather than measurement-like locators, and prompts with redacted URLs and escaped closing delimiters.
 - Patrol LLM escalation (`KommandantZwerg` and specialists) is now explicit opt-in: `PatrolBudget.allow_ai_escalation` defaults to `false` and `nzw patrol` gains `--ai`; ambient `NZW_LLM_API_KEY` alone no longer sends page evidence to a language model.
 - Roadmap and product positioning re-scoped under ADR 0061: NZW remains a standalone tool with episodic local patrols, optionally invocable by an external orchestrator (such as Ravner) for deep periodic audits; multi-tenant web/auth/central-store and platform scheduling/alerting scopes move out of NZW core to the orchestrator.
 - Engineering standards tightened: `clippy::allow_attributes` is denied in favour of `#[expect(lint, reason = "...")]`, `cargo-deny` bans `openssl-sys` to keep the TLS stack on pure `rustls`, and `AGENTS.md` and `docs/conventions.md` record handoff verification, documentation-sync and chat-style rules.
 
 ### Fixed
 
+- Model providers store API keys in zeroizing buffers and redact reflected API key strings from provider error messages; connection tests and model discovery apply `NZW_LLM_BASE_URL` before credential resolution so session credentials never follow an environment endpoint override.
 - A patrol whose seed fetch failed or whose page fetches failed is never marked `is_quiet_patrol` and never extends `healthy_streak`, and failed runs no longer overwrite the retained healthy baseline, latest report or per-page `latest_report` in patrol memory.
 - `nzw diff` no longer exits with `0` when it compared nothing: reports of different targets, an audit that failed to collect the target and a cancelled current audit now exit with `2` and say why.
 - The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.

@@ -755,9 +755,12 @@ fn spawn_connection_test(
 ) -> mpsc::Receiver<ConnectionOutcome> {
     let (tx, rx) = mpsc::channel(1);
     tokio::spawn(async move {
-        let resolved = resolve_probe_credential(&spec, credential);
+        let (effective_spec, resolved) =
+            crate::intelligence::resolve_scoped_credential_for_call(&spec, credential);
         let outcome = match resolved {
-            Some(resolved) => crate::intelligence::probe_connection(&spec, &resolved).await,
+            Some(resolved) => {
+                crate::intelligence::probe_connection(&effective_spec, &resolved).await
+            }
             None => crate::intelligence::ConnectionOutcome::AuthenticationRejected,
         };
         // The receiver is dropped when the launcher closes; the result is then moot.
@@ -773,8 +776,10 @@ fn spawn_model_discovery(
 ) -> mpsc::Receiver<Result<Vec<String>, String>> {
     let (tx, rx) = mpsc::channel(1);
     tokio::spawn(async move {
-        let result = match resolve_probe_credential(&spec, credential) {
-            Some(resolved) => crate::intelligence::discover_models(&spec, &resolved)
+        let (effective_spec, resolved) =
+            crate::intelligence::resolve_scoped_credential_for_call(&spec, credential);
+        let result = match resolved {
+            Some(resolved) => crate::intelligence::discover_models(&effective_spec, &resolved)
                 .await
                 .map_err(|err| err.to_string()),
             None => Err("no credential is available for model discovery".to_owned()),
@@ -843,20 +848,6 @@ pub async fn read_saved_run(
         read.findings,
         read.truncated,
     ))))
-}
-
-/// A credential typed into the launcher wins over one stored for the session.
-fn resolve_probe_credential(
-    spec: &crate::config::ModelSpec,
-    credential: Option<crate::credentials::SessionSecret>,
-) -> Option<crate::credentials::ResolvedCredential> {
-    match credential {
-        Some(secret) => Some(crate::credentials::ResolvedCredential {
-            secret,
-            source: crate::credentials::CredentialSource::Session,
-        }),
-        None => crate::credentials::SessionCredentialStore::new().resolve(spec),
-    }
 }
 
 fn spawn_background_run(
