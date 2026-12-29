@@ -1192,6 +1192,14 @@ async fn investigation_report_deserialises_legacy_json_without_catalogue_fields(
         .as_object_mut()
         .expect("object")
         .remove("catalogue_diagnostics");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("approval_requests");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("operator_decisions");
     if let Some(trace) = value["tool_trace"].as_array_mut() {
         for rec in trace {
             if let Some(obj) = rec.as_object_mut() {

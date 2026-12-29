@@ -58,6 +58,8 @@ pub async fn run_specialist_tool_on_snapshot(
         catalogue_diagnostics: super::model::CatalogueDiagnostics::default(),
         acquisition_intents: Vec::new(),
         followup_budget: None,
+        approval_requests: Vec::new(),
+        operator_decisions: Vec::new(),
     };
     execute_rig_tool(
         tool_id, target, policy, timeout, backend, snapshot, &mut ctx,

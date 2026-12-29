@@ -30,12 +30,6 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Returns a stable 16-character lowercase hex fingerprint of `text`.
-#[must_use]
-pub fn fnv1a_hex(text: &str) -> String {
-    format!("{:016x}", fnv1a64(text.as_bytes()))
-}
-
 fn tokens(text: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     lower

@@ -10,6 +10,7 @@ use super::acquisition::{
     IntentObservation, IntentOrigin, IntentState, ValidationContext,
 };
 use super::catalogue;
+use super::escalation::{LoopGuardOutcome, LoopGuardStop, ToolOutcomeInput};
 use super::events::InvestigationEvent;
 use super::hypothesis::{FollowUpEvidence, evaluate_hypothesis};
 use super::loop_catalogue::LoopCatalogueState;
@@ -132,6 +133,20 @@ impl LoopAcquisition {
     pub fn sync_ctx(&self, ctx: &mut InvestigationContext) {
         ctx.acquisition_intents = self.scheduler.intents().to_vec();
         ctx.followup_budget = Some(self.scheduler.budget_snapshot(Instant::now()));
+        ctx.approval_requests = self.scheduler.approvals().requests().to_vec();
+        ctx.operator_decisions = self.scheduler.approvals().decisions().to_vec();
+    }
+
+    pub fn check_loop_guards(
+        &self,
+        tool_id: &str,
+        args: &serde_json::Value,
+    ) -> Option<LoopGuardStop> {
+        self.scheduler.loop_guards().check_tool(tool_id, args)
+    }
+
+    pub fn record_loop_guards(&mut self, input: &ToolOutcomeInput<'_>) -> LoopGuardOutcome {
+        self.scheduler.loop_guards_mut().record_tool_outcome(input)
     }
 
     /// Handles one `requested_tool == "acquire"` model decision end-to-end.
@@ -229,12 +244,21 @@ impl LoopAcquisition {
             tool_id: "acquire".to_owned(),
             succeeded: false,
         });
+        let approval = self.scheduler.pending_approval_for(&p.intent_id).map(|r| {
+            json!({
+                "approval_id": r.approval_id,
+                "spec_sha256": r.spec_sha256,
+                "scope_diff": r.scope_diff,
+                "spec": r.spec,
+            })
+        });
         env.loop_cat.push_observation(
             &json!({
                 "intent_id": p.intent_id,
                 "state": p.validation_state,
                 "rejection_code": reason_code,
                 "detail": detail,
+                "approval_request": approval,
             })
             .to_string(),
         );
@@ -254,6 +278,7 @@ impl LoopAcquisition {
                 current_report: env.ctx.initial_report.as_ref(),
                 baseline_report: None,
                 cancel: CancellationSignal::never(),
+                branch_key: Some(format!("rule:{}", p.originating_rule)),
             };
             self.scheduler
                 .run_intent(&p.intent_id, &self.vctx, &mut exec_ctx)

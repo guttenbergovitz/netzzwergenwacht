@@ -10,6 +10,7 @@ pub mod acquisition;
 mod backend;
 pub mod browser_timeline;
 pub mod catalogue;
+pub mod escalation;
 pub mod events;
 pub mod evidence_query;
 mod followups;
@@ -44,6 +45,7 @@ pub use self::browser_timeline::{
     query_browser_timeline_filtered, query_failed_dependencies, query_request_chains,
 };
 pub use self::catalogue::{CostClass, SafetyTier, ToolId};
+pub use self::escalation::{ApprovalRequest, DecisionOutcome, OperatorDecision};
 pub use self::events::InvestigationEvent;
 pub use self::evidence_query::{
     AccessibilityNodeFilter, AccessibilityNodesQueryPage, ApplicationStateQueryPage,
@@ -231,6 +233,8 @@ pub async fn run_investigation_with_events_and_router(
         catalogue_diagnostics: model::CatalogueDiagnostics::default(),
         acquisition_intents: Vec::new(),
         followup_budget: None,
+        approval_requests: Vec::new(),
+        operator_decisions: Vec::new(),
     };
 
     ctx.state = InvestigationState::Planned;
@@ -446,6 +450,7 @@ pub async fn run_investigation_with_events_and_router(
         );
         ctx.events.push(prop_ev);
 
+        let guard_branch = decision.originating_rule.clone();
         let mut hypothesis = DiagnosticHypothesis {
             id: hyp_id.clone(),
             originating_rule: RuleId::new(decision.originating_rule),
@@ -461,6 +466,41 @@ pub async fn run_investigation_with_events_and_router(
             missing_evidence: Vec::new(),
         };
 
+        let guard_tool_id = parsed_invoke.as_ref().map_or_else(
+            || decision.requested_tool.clone(),
+            |inv| inv.tool_id.clone(),
+        );
+        let guard_args = parsed_invoke.as_ref().map_or_else(
+            || {
+                decision
+                    .tool_arguments
+                    .clone()
+                    .unwrap_or_else(|| serde_json::json!({}))
+            },
+            |inv| inv.arguments.clone(),
+        );
+        if let Some(stop) = loop_acq.check_loop_guards(&guard_tool_id, &guard_args) {
+            ctx.events.push(InvestigationEvent::ToolRejected {
+                tool_id: guard_tool_id,
+                reason: stop.reason.clone(),
+            });
+            ctx.tool_trace.push(ToolInvocationRecord {
+                tool_id: decision.requested_tool.clone(),
+                acquisition_intent_id: None,
+                dwarf_id: DwarfId::Kommandant,
+                authorised: false,
+                succeeded: false,
+                summary: stop.reason.clone(),
+                via_search: false,
+                retrieved_rank: None,
+            });
+            hypothesis.status = HypothesisStatus::Inconclusive;
+            hypothesis.evaluation_summary = Some(stop.reason);
+            ctx.hypotheses.push(hypothesis);
+            ctx.state = InvestigationState::Investigating;
+            loop_acq.sync_ctx(&mut ctx);
+            continue;
+        }
         let req_ev = InvestigationEvent::ToolRequested {
             tool_id: decision.requested_tool.clone(),
         };
@@ -597,6 +637,43 @@ pub async fn run_investigation_with_events_and_router(
         // Regular tool execution via execute_rig_tool already adds to ctx.follow_up_results internally.
         if is_consultation {
             ctx.follow_up_results.extend(new_results.clone());
+        }
+        let semantic_obs = invoke_extra_observation
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+        let guard_outcome = loop_acq.record_loop_guards(&escalation::ToolOutcomeInput {
+            tool_id: &guard_tool_id,
+            args: &guard_args,
+            error_class: if tool_succeeded {
+                None
+            } else {
+                Some("tool_failed")
+            },
+            semantic: semantic_obs.as_ref(),
+            branch_key: guard_branch.as_str(),
+            had_sleep_before: false,
+            is_pollable_read: false,
+        });
+        match guard_outcome {
+            escalation::LoopGuardOutcome::Continue => {}
+            escalation::LoopGuardOutcome::WarnStagnation { tier, count } => {
+                loop_cat.push_observation(
+                    &serde_json::json!({
+                        "stagnation_warning": { "tier": tier, "count": count }
+                    })
+                    .to_string(),
+                );
+            }
+            escalation::LoopGuardOutcome::StopLoop(stop) => {
+                evaluate_tool_result = false;
+                invoke_extra_observation = Some(
+                    serde_json::json!({
+                        "loop_guard_stop": stop.kind,
+                        "reason": stop.reason,
+                    })
+                    .to_string(),
+                );
+            }
         }
         ctx.snapshot = Some(snapshot.clone());
         let done_ev = InvestigationEvent::ToolCompleted {
@@ -1012,6 +1089,8 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         catalogue_diagnostics: ctx.catalogue_diagnostics,
         acquisition_intents: ctx.acquisition_intents,
         followup_budget: ctx.followup_budget,
+        approval_requests: ctx.approval_requests,
+        operator_decisions: ctx.operator_decisions,
         executive_brief,
         release_readiness,
         remediation_tasks,

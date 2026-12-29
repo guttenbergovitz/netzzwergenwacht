@@ -83,6 +83,10 @@ pub fn validate_request(
                 ))
             }
         }
+        AcquisitionRequest::RequestL3Approval { spec, .. } => spec
+            .canonicalised()
+            .map(|_| ())
+            .map_err(|e| ValidationRejection::new(RejectionReason::InvalidRequest, e.to_string())),
         AcquisitionRequest::CompareWithRetainedRun {
             baseline_run_id,
             max_pages,

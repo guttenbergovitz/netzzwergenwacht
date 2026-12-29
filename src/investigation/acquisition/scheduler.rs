@@ -1,7 +1,9 @@
 //! Orchestrator-only intent scheduler, execution, quiet wake fingerprint and steering.
 
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -9,10 +11,15 @@ use crate::cancellation::CancellationSignal;
 use crate::domain::{
     AuditTarget, EvidenceRef, EvidenceSnapshot, EvidenceSource, TargetPolicy, redacted_url,
 };
-use crate::investigation::{DiagnosticBackend, InvestigationBudget};
+use crate::investigation::{DiagnosticBackend, InvestigationBudget, SafetyTier};
 
 use super::super::analysis;
-use super::budget::{DualBudget, FollowUpBudgetLimits, FollowUpBudgetSnapshot};
+use super::super::escalation::{
+    ApprovalActionType, ApprovalError, ApprovalRegistry, ApprovalRequest, BudgetClass,
+    DecisionOutcome, DeepBudget, LoopGuardKind, LoopGuardOutcome, LoopGuards, OperatorDecision,
+    ToolOutcomeInput, verify_approved_target, verify_decision_for_request,
+};
+use super::budget::{DualBudget, ExhaustionReason, FollowUpBudgetLimits, FollowUpBudgetSnapshot};
 use super::types::{
     AcquisitionIntent, AcquisitionRequest, EvidenceQuerySpec, IntentObservation, IntentOrigin,
     IntentState, RejectionReason, SteeringAction, TransitionError,
@@ -35,6 +42,8 @@ pub struct ExecutionContext<'a> {
     pub baseline_report: Option<&'a crate::analysis::AuditReport>,
     /// Cooperative cancellation signal honoured by network/browser executions.
     pub cancel: CancellationSignal,
+    /// Hypothesis/branch grouping key for semantic stagnation (defaults to call label).
+    pub branch_key: Option<String>,
 }
 
 /// Outcome of executing one `AcquisitionRequest` without scheduler bookkeeping.
@@ -74,6 +83,9 @@ pub struct AcquisitionScheduler {
     retained_snapshots: Vec<EvidenceSnapshot>,
     last_wake_fingerprint: Option<u64>,
     steering_revision: u64,
+    approvals: ApprovalRegistry,
+    deep_budget: DeepBudget,
+    loop_guards: LoopGuards,
 }
 
 impl AcquisitionScheduler {
@@ -89,7 +101,47 @@ impl AcquisitionScheduler {
             retained_snapshots: Vec::new(),
             last_wake_fingerprint: None,
             steering_revision: 0,
+            approvals: ApprovalRegistry::new(),
+            deep_budget: DeepBudget::default_for(budget.max_duration, budget.max_tool_calls),
+            loop_guards: LoopGuards::default(),
         }
+    }
+
+    /// Approval request and operator decision registry (read-only).
+    #[must_use]
+    pub const fn approvals(&self) -> &ApprovalRegistry {
+        &self.approvals
+    }
+
+    /// Deep-budget pool usage for Level 2 and approved Level 3 work.
+    #[must_use]
+    pub const fn deep_budget(&self) -> &DeepBudget {
+        &self.deep_budget
+    }
+
+    /// Deterministic loop guards engine (read-only).
+    #[must_use]
+    pub const fn loop_guards(&self) -> &LoopGuards {
+        &self.loop_guards
+    }
+
+    /// Deterministic loop guards engine (orchestrator-only mutation).
+    pub fn loop_guards_mut(&mut self) -> &mut LoopGuards {
+        &mut self.loop_guards
+    }
+
+    /// Pending (undecided and uncancelled) approval request for `intent_id`.
+    #[must_use]
+    pub fn pending_approval_for(&self, intent_id: &str) -> Option<&ApprovalRequest> {
+        self.approvals
+            .requests()
+            .iter()
+            .find(|r| r.intent_id == intent_id && self.pending_request(&r.approval_id))
+    }
+
+    fn pending_request(&self, approval_id: &str) -> bool {
+        !self.approvals.is_cancelled(approval_id)
+            && self.approvals.latest_decision(approval_id).is_none()
     }
 
     /// All tracked intents in proposal order (read-only).
@@ -168,6 +220,9 @@ impl AcquisitionScheduler {
         if self.intents[pos].state() != IntentState::Proposed {
             return Ok(self.intents[pos].state());
         }
+        if self.intents[pos].rung == SafetyTier::L3 {
+            return self.admit_l3_approval(pos, vctx);
+        }
         let req = self.intents[pos].request.clone();
         if let Err(rej) = validate_request(&req, vctx) {
             self.intents[pos].transition(
@@ -177,12 +232,303 @@ impl AcquisitionScheduler {
             )?;
             return Ok(IntentState::Rejected);
         }
-        if self.budgets.check_followup(now, &req.estimate()).is_some() {
-            self.expire_open_intents();
+        if let Some(label) = self.admission_exhaustion(pos, now) {
+            self.intents[pos].transition(IntentState::Exhausted, None, None)?;
+            self.intents[pos].set_exhaustion_reason(label);
+            if self.intents[pos].budget_class == BudgetClass::FollowUp {
+                self.expire_open_intents();
+            }
             return Ok(IntentState::Exhausted);
         }
         self.intents[pos].transition(IntentState::Authorised, None, None)?;
         Ok(IntentState::Authorised)
+    }
+
+    fn admission_exhaustion(&self, pos: usize, now: Instant) -> Option<&'static str> {
+        match self.intents[pos].budget_class {
+            BudgetClass::Offline => (now >= self.budgets.deadline()).then_some("shared_deadline"),
+            BudgetClass::Deep => {
+                let est = self.intents[pos].request.estimate();
+                (!self.deep_budget.can_spend(
+                    now,
+                    self.budgets.deadline(),
+                    est.wall_time,
+                    est.browser_renders,
+                ))
+                .then_some("deep_budget")
+            }
+            BudgetClass::FollowUp => self
+                .budgets
+                .check_followup(now, &self.intents[pos].request.estimate())
+                .map(exhaustion_label),
+        }
+    }
+
+    fn admit_l3_approval(
+        &mut self,
+        pos: usize,
+        vctx: &ValidationContext,
+    ) -> Result<IntentState, TransitionError> {
+        let intent_id = self.intents[pos].intent_id.clone();
+        let AcquisitionRequest::RequestL3Approval { spec, context_note } =
+            &self.intents[pos].request
+        else {
+            return Ok(IntentState::Blocked);
+        };
+        let (Ok(canon), now_unix) = (spec.canonicalised(), now_unix_secs()) else {
+            self.intents[pos].transition(
+                IntentState::Rejected,
+                Some("invalid Level 3 approval specification".to_owned()),
+                Some(RejectionReason::InvalidRequest),
+            )?;
+            return Ok(IntentState::Rejected);
+        };
+        let current_origin = vctx.scope.primary_origin.canonical_string();
+        let approval = ApprovalRequest::new(
+            &intent_id,
+            None,
+            &canon,
+            &current_origin,
+            context_note.as_deref(),
+            now_unix,
+        );
+        let Ok(approval) = approval else {
+            self.intents[pos].transition(
+                IntentState::Rejected,
+                Some("Level 3 approval specification rejected".to_owned()),
+                Some(RejectionReason::InvalidRequest),
+            )?;
+            return Ok(IntentState::Rejected);
+        };
+        if self.approvals.register(approval).is_err() {
+            self.intents[pos].transition(
+                IntentState::Rejected,
+                Some("approval registry capacity exhausted".to_owned()),
+                Some(RejectionReason::InvalidRequest),
+            )?;
+            return Ok(IntentState::Rejected);
+        }
+        self.intents[pos].transition(
+            IntentState::Blocked,
+            Some("level_3_requires_approval".to_owned()),
+            None,
+        )?;
+        Ok(IntentState::Blocked)
+    }
+
+    /// Records an attributed operator decision and unblocks/rejects its L3 intent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ApprovalError` on unknown/cancelled approval, invalid principal,
+    /// non-approved target policy, or intent not in `Blocked` awaiting approval.
+    pub fn submit_operator_decision(
+        &mut self,
+        approval_id: &str,
+        principal: &str,
+        outcome: DecisionOutcome,
+        note: Option<String>,
+        now_unix: i64,
+        policy: TargetPolicy,
+    ) -> Result<OperatorDecision, ApprovalError> {
+        let decision =
+            self.approvals
+                .record_decision(approval_id, principal, outcome, note, now_unix)?;
+        let req = self
+            .approvals
+            .get(approval_id)
+            .cloned()
+            .ok_or_else(|| ApprovalError::UnknownApproval(approval_id.to_owned()))?;
+        match outcome {
+            DecisionOutcome::Approved => {
+                verify_decision_for_request(&req, &decision)?;
+                AuditTarget::parse(&req.spec.origin, policy)
+                    .map_err(|e| ApprovalError::PolicyRefused(e.to_string()))?;
+                let intent = self
+                    .intents
+                    .iter_mut()
+                    .find(|i| i.intent_id == req.intent_id && i.state() == IntentState::Blocked)
+                    .ok_or(ApprovalError::IntentNotAuthorised)?;
+                intent
+                    .transition(IntentState::Authorised, None, None)
+                    .map_err(|_| ApprovalError::IntentNotAuthorised)?;
+            }
+            DecisionOutcome::Rejected => {
+                if let Some(intent) = self
+                    .intents
+                    .iter_mut()
+                    .find(|i| i.intent_id == req.intent_id && i.state() == IntentState::Blocked)
+                {
+                    intent
+                        .transition(
+                            IntentState::Rejected,
+                            Some("operator rejected Level 3 approval".to_owned()),
+                            Some(RejectionReason::OperatorRejected),
+                        )
+                        .map_err(|_| ApprovalError::IntentNotAuthorised)?;
+                }
+            }
+        }
+        self.steering_revision = self.steering_revision.saturating_add(1);
+        Ok(decision)
+    }
+
+    /// Cancels all pending approvals and their `Blocked` intents (mission pause/cancel).
+    pub fn cancel_pending_approvals(&mut self) -> usize {
+        let count = self.approvals.cancel_pending();
+        let cancelled_intent_ids: BTreeSet<&str> = self
+            .approvals
+            .requests()
+            .iter()
+            .filter(|r| self.approvals.is_cancelled(&r.approval_id))
+            .map(|r| r.intent_id.as_str())
+            .collect();
+        for intent in &mut self.intents {
+            if intent.state() == IntentState::Blocked
+                && cancelled_intent_ids.contains(intent.intent_id.as_str())
+            {
+                let _ = intent.transition(IntentState::Cancelled, None, None);
+            }
+        }
+        count
+    }
+
+    /// Executes an exact, operator-approved Level 3 specification with send-time checks.
+    ///
+    /// First slice executes bounded read-only `GET` verification (one GET per approved
+    /// path prefix, capped by `estimated_requests` and 5 URLs). `MutatingJourney` and
+    /// non-`GET` methods return `DedicatedEngineRequired` without executing or marking
+    /// `Satisfied`. Every target is checked against `TargetPolicy` and the exact
+    /// approved origin/prefixes before any packet is sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ApprovalError` on intent/decision mismatch, tampered spec hash,
+    /// `TargetPolicy` refusal, scope mismatch, budget exhaustion or unwired engine.
+    pub async fn execute_approved_l3(
+        &mut self,
+        intent_id: &str,
+        decision: &OperatorDecision,
+        inputs: &mut ExecutionContext<'_>,
+    ) -> Result<IntentObservation, ApprovalError> {
+        let pos = self
+            .intents
+            .iter()
+            .position(|i| i.intent_id == intent_id)
+            .ok_or(ApprovalError::IntentNotAuthorised)?;
+        if self.intents[pos].state() != IntentState::Authorised {
+            return Err(ApprovalError::IntentNotAuthorised);
+        }
+        let req = self
+            .approvals
+            .get(&decision.approval_id)
+            .filter(|r| r.intent_id == intent_id)
+            .cloned()
+            .ok_or_else(|| ApprovalError::UnknownApproval(decision.approval_id.clone()))?;
+        verify_decision_for_request(&req, decision)?;
+        if req.spec.action_type == ApprovalActionType::MutatingJourney || req.spec.method != "GET" {
+            return Err(ApprovalError::DedicatedEngineRequired(
+                "mutating or non-GET journeys require the dedicated journey engine",
+            ));
+        }
+        let targets = Self::prepare_approved_targets(&req, decision, inputs.policy)?;
+        let wall_cap = Duration::from_secs(req.spec.max_duration_secs);
+        let now = Instant::now();
+        if !self.deep_budget.can_spend(
+            now,
+            self.budgets.deadline(),
+            wall_cap.min(Duration::from_secs(30)),
+            0,
+        ) {
+            return Err(ApprovalError::BudgetExceeded(
+                "deep budget or shared deadline exhausted".to_owned(),
+            ));
+        }
+
+        self.intents[pos]
+            .transition(IntentState::Running, None, None)
+            .map_err(|_| ApprovalError::IntentNotAuthorised)?;
+        let started = Instant::now();
+        let mut statuses = Vec::with_capacity(targets.len());
+        let mut evidence_refs = Vec::new();
+        let mut all_ok = true;
+        let mut cancelled = false;
+        for t in &targets {
+            let remaining = wall_cap.min(
+                self.budgets
+                    .deadline()
+                    .saturating_duration_since(Instant::now()),
+            );
+            let raw = exec_http(t.as_str(), inputs, remaining).await;
+            all_ok &= raw.ok;
+            cancelled |= raw.cancelled;
+            statuses.push(raw.http_status);
+            evidence_refs.extend(raw.evidence_refs);
+            if cancelled {
+                break;
+            }
+        }
+        self.deep_budget.spend(started.elapsed(), 0);
+        let (state, rej) = if cancelled {
+            (IntentState::Cancelled, None)
+        } else if all_ok {
+            (IntentState::Satisfied, None)
+        } else {
+            (
+                IntentState::Rejected,
+                Some((
+                    "approved Level 3 GET verification failed".to_owned(),
+                    RejectionReason::ExecutionFailed,
+                )),
+            )
+        };
+        let _ = self.intents[pos].transition(
+            state,
+            rej.as_ref().map(|(r, _)| r.clone()),
+            rej.map(|(_, c)| c),
+        );
+        let summary = format!(
+            "approved Level 3 GET verification on {} URL(s): statuses={statuses:?}",
+            targets.len()
+        );
+        let obs = self.build_observation(
+            pos,
+            state,
+            RawExecution {
+                summary,
+                detail_json: json!({
+                    "approval_id": req.approval_id,
+                    "spec_sha256": req.spec_sha256,
+                    "statuses": statuses,
+                })
+                .to_string(),
+                evidence_refs,
+                http_status: statuses.iter().flatten().next().copied(),
+                ..failure_raw("approved execution")
+            },
+            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        );
+        self.observations.push(obs.clone());
+        Ok(obs)
+    }
+
+    fn prepare_approved_targets(
+        req: &ApprovalRequest,
+        decision: &OperatorDecision,
+        policy: TargetPolicy,
+    ) -> Result<Vec<AuditTarget>, ApprovalError> {
+        let max_urls = usize::try_from(req.spec.estimated_requests)
+            .unwrap_or(1)
+            .min(5);
+        let mut targets = Vec::with_capacity(max_urls);
+        for prefix in req.spec.path_prefixes.iter().take(max_urls) {
+            let url = format!("{}{}", req.spec.origin, prefix);
+            let parsed = AuditTarget::parse(&url, policy)
+                .map_err(|e| ApprovalError::PolicyRefused(e.to_string()))?;
+            verify_approved_target(req, decision, policy, &parsed)?;
+            targets.push(parsed);
+        }
+        Ok(targets)
     }
 
     /// Places a proposed/authorised intent into `Blocked` (for ADR 0056 approval waits).
@@ -236,6 +582,9 @@ impl AcquisitionScheduler {
                     .transition(IntentState::Cancelled, None, None)?;
             }
             SteeringAction::Unblock { .. } => {
+                if self.find_mut(id)?.rung == SafetyTier::L3 {
+                    return Err(TransitionError::L3ApprovalRequired);
+                }
                 self.find_mut(id)?
                     .transition(IntentState::Authorised, None, None)?;
             }
@@ -331,20 +680,35 @@ impl AcquisitionScheduler {
         inputs: &mut ExecutionContext<'_>,
     ) -> Option<IntentObservation> {
         let pos = self.intents.iter().position(|i| i.intent_id == intent_id)?;
-        if self.intents[pos].state() != IntentState::Authorised {
+        if self.intents[pos].state() != IntentState::Authorised
+            || matches!(
+                self.intents[pos].request,
+                AcquisitionRequest::RequestL3Approval { .. }
+            )
+        {
             return None;
         }
         let now = Instant::now();
-        let est = self.intents[pos].request.estimate();
-        if self.budgets.check_followup(now, &est).is_some() {
+        if let Some(label) = self.admission_exhaustion(pos, now) {
+            let budget_class = self.intents[pos].budget_class;
             let _ = self.intents[pos].transition(IntentState::Exhausted, None, None);
-            self.expire_open_intents();
-            let obs = self.build_observation(
-                pos,
-                IntentState::Exhausted,
-                failure_raw("follow-up budget or shared deadline exhausted before execution"),
-                0,
-            );
+            self.intents[pos].set_exhaustion_reason(label);
+            if budget_class == BudgetClass::FollowUp {
+                self.expire_open_intents();
+            }
+            let obs = self.build_observation(pos, IntentState::Exhausted, failure_raw(label), 0);
+            self.observations.push(obs.clone());
+            return Some(obs);
+        }
+
+        let req = self.intents[pos].request.clone();
+        let call_label = request_call_label(&req);
+        let args_value = serde_json::to_value(&req).unwrap_or_else(|_| json!({}));
+        if let Some(stop) = self.loop_guards.check_tool(&call_label, &args_value) {
+            let _ =
+                self.intents[pos].transition(IntentState::Blocked, Some(stop.reason.clone()), None);
+            let obs =
+                self.build_observation(pos, IntentState::Blocked, failure_raw(&stop.reason), 0);
             self.observations.push(obs.clone());
             return Some(obs);
         }
@@ -363,29 +727,36 @@ impl AcquisitionScheduler {
         }
 
         let started = Instant::now();
-        let req = self.intents[pos].request.clone();
-        let remaining = self.budgets.remaining_followup_time(started);
+        let budget_class = self.intents[pos].budget_class;
+        let remaining = self
+            .budgets
+            .deadline()
+            .saturating_duration_since(started)
+            .min(if budget_class == BudgetClass::FollowUp {
+                self.budgets.remaining_followup_time(started)
+            } else {
+                Duration::from_secs(60)
+            });
         let mut raw = execute_request(&req, inputs, remaining).await;
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let elapsed = started.elapsed();
+        let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        self.record_spend(budget_class, elapsed, &raw);
 
-        let state = if raw.cancelled {
-            IntentState::Cancelled
-        } else if raw.ok {
-            IntentState::Satisfied
-        } else {
-            IntentState::Rejected
-        };
-        let (reason, rej_code) = if state == IntentState::Rejected {
-            (
-                Some(raw.summary.clone()),
-                Some(RejectionReason::ExecutionFailed),
-            )
-        } else {
-            (None, None)
-        };
-        let _ = self.intents[pos].transition(state, reason, rej_code);
-        self.budgets
-            .record_followup_spend(started.elapsed(), raw.pages_done, raw.renders_done);
+        let semantic_value: Option<Value> = serde_json::from_str(&raw.detail_json).ok();
+        let guard_outcome = self.loop_guards.record_tool_outcome(&ToolOutcomeInput {
+            tool_id: &call_label,
+            args: &args_value,
+            error_class: if raw.ok {
+                None
+            } else {
+                Some("execution_failed")
+            },
+            semantic: semantic_value.as_ref(),
+            branch_key: inputs.branch_key.as_deref().unwrap_or(call_label.as_str()),
+            had_sleep_before: false,
+            is_pollable_read: matches!(req, AcquisitionRequest::FetchHttpObservation { .. }),
+        });
+        let state = self.apply_execution_guards(pos, &mut raw, guard_outcome);
         if let Some(snap) = raw.captured_snapshot.take() {
             self.retained_snapshots.push(snap);
             if self.retained_snapshots.len() > 16 {
@@ -395,6 +766,54 @@ impl AcquisitionScheduler {
         let obs = self.build_observation(pos, state, raw, elapsed_ms);
         self.observations.push(obs.clone());
         Some(obs)
+    }
+
+    fn record_spend(&mut self, budget_class: BudgetClass, elapsed: Duration, raw: &RawExecution) {
+        match budget_class {
+            BudgetClass::Offline => {}
+            BudgetClass::Deep => self.deep_budget.spend(elapsed, raw.renders_done),
+            BudgetClass::FollowUp => {
+                self.budgets
+                    .record_followup_spend(elapsed, raw.pages_done, raw.renders_done);
+            }
+        }
+    }
+
+    fn apply_execution_guards(
+        &mut self,
+        pos: usize,
+        raw: &mut RawExecution,
+        guard: LoopGuardOutcome,
+    ) -> IntentState {
+        match guard {
+            LoopGuardOutcome::Continue => {
+                let state = default_terminal(raw);
+                let reason = (state == IntentState::Rejected).then(|| raw.summary.clone());
+                let rej =
+                    (state == IntentState::Rejected).then_some(RejectionReason::ExecutionFailed);
+                let _ = self.intents[pos].transition(state, reason, rej);
+                state
+            }
+            LoopGuardOutcome::WarnStagnation { tier, count } => {
+                let _ = write!(
+                    raw.summary,
+                    " [stagnation warning tier {tier} count {count}]"
+                );
+                self.apply_execution_guards(pos, raw, LoopGuardOutcome::Continue)
+            }
+            LoopGuardOutcome::StopLoop(stop) if stop.kind == LoopGuardKind::Stagnant => {
+                raw.summary = stop.reason;
+                let _ = self.intents[pos].transition(IntentState::Exhausted, None, None);
+                self.intents[pos].set_exhaustion_reason("stagnant");
+                IntentState::Exhausted
+            }
+            LoopGuardOutcome::StopLoop(stop) => {
+                let reason = stop.reason.clone();
+                raw.summary = stop.reason;
+                let _ = self.intents[pos].transition(IntentState::Blocked, Some(reason), None);
+                IntentState::Blocked
+            }
+        }
     }
 
     fn find_mut(&mut self, id: &str) -> Result<&mut AcquisitionIntent, TransitionError> {
@@ -427,6 +846,39 @@ impl AcquisitionScheduler {
     }
 }
 
+fn default_terminal(raw: &RawExecution) -> IntentState {
+    if raw.cancelled {
+        IntentState::Cancelled
+    } else if raw.ok {
+        IntentState::Satisfied
+    } else {
+        IntentState::Rejected
+    }
+}
+
+fn exhaustion_label(reason: ExhaustionReason) -> &'static str {
+    match reason {
+        ExhaustionReason::SharedDeadline => "shared_deadline",
+        _ => "followup_budget",
+    }
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn request_call_label(req: &AcquisitionRequest) -> String {
+    match req {
+        AcquisitionRequest::FetchHttpObservation { .. } => "fetch_http_observation".to_owned(),
+        AcquisitionRequest::RenderPageWithBrowser { .. } => "render_page_with_browser".to_owned(),
+        AcquisitionRequest::RunDiagnosticQuery { query } => query.tool_id().to_owned(),
+        AcquisitionRequest::CompareWithRetainedRun { .. } => "compare_with_retained_run".to_owned(),
+        AcquisitionRequest::RequestL3Approval { .. } => "request_l3_approval".to_owned(),
+    }
+}
+
 fn fingerprint_hash(text: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in text.as_bytes() {
@@ -455,6 +907,9 @@ async fn execute_request(
             baseline_run_id,
             max_pages,
         } => exec_compare(baseline_run_id, *max_pages, inputs),
+        AcquisitionRequest::RequestL3Approval { .. } => {
+            failure_raw("level 3 approval request cannot execute via unapproved path")
+        }
     }
 }
 

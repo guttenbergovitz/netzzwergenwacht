@@ -1,6 +1,6 @@
 # NetzZwergenWacht Roadmap
 
-Current state on `develop`: **298 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **23 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`, plus a 40-tool dynamic catalogue with Rig-backed RAG (`search_tools`, `describe_tool`, `invoke_tool`, ADR 0060) for agentic tool selection.
+Current state on `develop`: **298 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **23 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`, plus a 40-tool dynamic catalogue with Rig-backed RAG (`search_tools`, `describe_tool`, `invoke_tool`, ADR 0060) for agentic tool selection, and typed L0–L3 acquisition intents with dual/deep budgets, loop guards and Level 3 operator approvals (`OperatorDecision`, ADR 0055/0056; bounded GET execution for approved L3, interactive approval UI still to come).
 
 No capability in this repository has been empirically validated against real applications yet. Empirical evaluation, comparative benchmarking, and product effectiveness studies belong to a separate operation and are explicitly out of scope here.
 

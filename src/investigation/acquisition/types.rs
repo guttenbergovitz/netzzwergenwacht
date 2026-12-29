@@ -4,10 +4,14 @@ use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::super::escalation::ApprovalSpec;
 use crate::brigade::DwarfId;
 use crate::domain::{EvidenceRef, RuleId};
 
 use super::super::CostClass;
+use super::super::SafetyTier;
+use super::super::escalation::BudgetClass;
+use super::super::escalation::{budget_class_for_rung, rung_for_request};
 
 /// Maximum characters accepted in an `HttpUrl` string.
 pub const MAX_HTTP_URL_CHARS: usize = 2048;
@@ -273,6 +277,16 @@ pub enum AcquisitionRequest {
         #[serde(default)]
         max_pages: Option<u32>,
     },
+    /// Request for human authorisation of a Level 3 action (ADR 0056).
+    ///
+    /// Never executed directly: moves intent to `Blocked` with an `ApprovalRequest`.
+    RequestL3Approval {
+        /// Concrete, bounded specification for operator review.
+        spec: ApprovalSpec,
+        /// Optional model context appeal (never hashed into approved spec hash).
+        #[serde(default)]
+        context_note: Option<String>,
+    },
 }
 
 /// Estimated resource demand used to admit an intent against follow-up budgets.
@@ -292,7 +306,7 @@ impl AcquisitionRequest {
     pub const fn cost_class(&self) -> CostClass {
         match self {
             Self::FetchHttpObservation { .. } => CostClass::Medium,
-            Self::RenderPageWithBrowser { .. } => CostClass::High,
+            Self::RenderPageWithBrowser { .. } | Self::RequestL3Approval { .. } => CostClass::High,
             Self::RunDiagnosticQuery { .. } | Self::CompareWithRetainedRun { .. } => CostClass::Low,
         }
     }
@@ -318,6 +332,11 @@ impl AcquisitionRequest {
                 pages: 0,
                 browser_renders: 0,
             },
+            Self::RequestL3Approval { .. } => CostEstimate {
+                wall_time: std::time::Duration::ZERO,
+                pages: 0,
+                browser_renders: 0,
+            },
         }
     }
 
@@ -329,6 +348,7 @@ impl AcquisitionRequest {
             Self::RenderPageWithBrowser { .. } => DwarfId::Browser,
             Self::RunDiagnosticQuery { .. } => DwarfId::Kommandant,
             Self::CompareWithRetainedRun { .. } => DwarfId::Dokumentations,
+            Self::RequestL3Approval { .. } => DwarfId::Sicherheits,
         }
     }
 }
@@ -423,6 +443,8 @@ pub enum RejectionReason {
     InvalidRequest,
     /// Execution was attempted and failed (distinct from pre-execution gate rejection).
     ExecutionFailed,
+    /// Operator rejected the L3 approval request for this intent.
+    OperatorRejected,
 }
 
 /// Error from an illegal lifecycle transition or version conflict.
@@ -442,6 +464,11 @@ pub enum TransitionError {
     /// Attempted to mutate a currently running intent without cancellation token.
     #[error("intent is currently running; cancel via run cancellation token")]
     AlreadyRunning,
+    /// Level 3 intents may only be unblocked by a verified `OperatorDecision`.
+    #[error(
+        "level 3 intent requires an OperatorDecision with matching spec hash; steering unblock refused"
+    )]
+    L3ApprovalRequired,
     /// Optimistic-concurrency mismatch: content changed since caller last read it.
     #[error("content version conflict: expected {expected}, actual {actual}")]
     VersionConflict {
@@ -469,6 +496,15 @@ pub struct AcquisitionIntent {
     pub priority: u32,
     /// Shared cost band.
     pub cost_class: CostClass,
+    /// Escalation rung L0–L3 (ADR 0056 rule 2).
+    #[serde(default)]
+    pub rung: SafetyTier,
+    /// Budget pool class this intent spends from.
+    #[serde(default)]
+    pub budget_class: BudgetClass,
+    /// Reason when `state` is `Exhausted` (for example `stagnant` or `followup_budget`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exhaustion_reason: Option<String>,
     /// Short human/model rationale (not authority to bypass gates).
     pub reason: String,
     /// Evidence references motivating the request.
@@ -499,12 +535,17 @@ impl AcquisitionIntent {
         originating_evidence: Vec<EvidenceRef>,
     ) -> Self {
         let cost_class = request.cost_class();
+        let rung = rung_for_request(&request);
+        let budget_class = budget_class_for_rung(rung);
         Self {
             intent_id,
             request,
             origin,
             priority,
             cost_class,
+            rung,
+            budget_class,
+            exhaustion_reason: None,
             reason: reason.chars().take(500).collect(),
             originating_evidence,
             blocked_reason: None,
@@ -519,6 +560,12 @@ impl AcquisitionIntent {
     #[must_use]
     pub const fn state(&self) -> IntentState {
         self.state
+    }
+
+    pub(crate) fn set_exhaustion_reason(&mut self, reason: &str) {
+        if self.state == IntentState::Exhausted {
+            self.exhaustion_reason = Some(reason.chars().take(160).collect());
+        }
     }
 
     /// Current monotonic content revision.
@@ -559,6 +606,9 @@ impl AcquisitionIntent {
         } else {
             None
         };
+        if next != IntentState::Exhausted {
+            self.exhaustion_reason = None;
+        }
         Ok(())
     }
 
