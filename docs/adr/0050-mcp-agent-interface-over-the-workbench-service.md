@@ -52,3 +52,7 @@ Whether the detailed browser evidence is stored so that an agent can ask about i
 - The server has to implement `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and `prompts/get`, and negotiate the protocol version.
 - A stable identifier built from rule and page treats two findings of one rule on one page as one problem. The comparison of the Workbench already does the same.
 - `nzw_recheck` costs network time and is bounded by a budget, so a large site is rechecked page by page and not as a whole.
+
+## Status history
+
+- Implementation status note (2026-12-29): the MCP agent interface described here is implemented in code, but the ADR status is deliberately held at `Proposed` until legacy `db_path` store access in MCP tools is aligned with C3 fixed-evidence-directory, read-only store confinement (`netzzwergenwacht-a7v.3.3`). Promote to `Accepted` once that reconciliation is closed.

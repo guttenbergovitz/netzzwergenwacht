@@ -40,3 +40,7 @@ NetzZwergenWacht serves both interactive single-target troubleshooting and multi
 - Operators follow a consistent progressive-disclosure workflow: Overview -> Brigade/Targets -> Findings -> Evidence -> History/Topology.
 - Narrow terminals remain functional and safe without layout panics.
 - Views bind directly to existing domain and query structures without duplicating analytical logic.
+
+## Status history
+
+- Navigation and TUI detail alignment (user decision 2026-12-29, `netzzwergenwacht-our.6`): current implemented view keys `1`–`9`, `0` and help overlay are authoritative over draft key tables; Findings deep-linking lands on Evidence category and resets offset, and Targets `Enter` opens Findings without target filtering. Recorded here to preserve operator muscle memory; specific-item filtering remains follow-up work.

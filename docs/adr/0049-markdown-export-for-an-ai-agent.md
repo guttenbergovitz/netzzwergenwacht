@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -29,3 +29,7 @@ A German version, a file split into several files for runs too large for one, an
 - A run with more findings than fit has the index of all of them and the details of the worst, and says so.
 - Every field added to a finding view has to be added to this format on purpose, as for the others.
 - The file has not been tried with agents of different models. Whether the guide changes what an agent does is not measured.
+
+## Status history
+
+- Promoted from `Proposed` to `Accepted` on 2026-12-29: agent Markdown export is implemented and is referenced as established input format by ADR 0052 and ADR 0059.

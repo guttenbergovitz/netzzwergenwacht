@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -19,3 +19,7 @@ HTTP `304 Not Modified` responses prove only that the server's representation va
 - Warm scans preserve the discovery surface, resource dependency graph, and diagnostic findings of cold scans while avoiding redundant full-body downloads.
 - Rule upgrades cleanly invalidate prior cached reports instead of silently re-emitting outdated verdicts.
 - Supporting `adaptive` and `rendered` frontier strategies adds bounded headless-browser cost during discovery, governed by `ExecutionBudget`.
+
+## Status history
+
+- Promoted from `Proposed` to `Accepted` on 2026-12-29: all three incremental revalidation points are implemented. `SCHEMA_VERSION` is `11` in `src/evidence_store.rs` (cited as 7 in this ADR's text), and forward-only migrations from earlier schema versions run through `MIGRATIONS` in `src/evidence_store/schema.rs`.

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-27
+Accepted
 
 ## Context
 

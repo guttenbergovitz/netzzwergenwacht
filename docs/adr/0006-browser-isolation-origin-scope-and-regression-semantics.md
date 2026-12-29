@@ -1,7 +1,10 @@
 # ADR 0006: Browser Isolation, Origin Scope, and Regression Semantics
 
-- **Status**: Accepted
 - **Date**: 2026-11-24
+
+## Status
+
+Accepted
 
 ## Context
 

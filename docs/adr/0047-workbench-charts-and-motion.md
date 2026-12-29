@@ -33,3 +33,7 @@ This decision amends ADR 0044 decision 9, and ADR 0044 should say so when both a
 - Charts are the second place after the tables where an interface could overstate a result, so each chart type has a test that an unknown value is drawn as unknown.
 - Drawing SVG by hand is more code than a library and carries no new licence or supply-chain risk.
 - Motion adds a rule the stylesheet test must enforce, and `prefers-reduced-motion` must be checked in each native webview.
+
+## Status history
+
+- Recorded reciprocal note: ADR 0047 decision 6 amends ADR 0044 decision 9 (state-change motion at most 200 ms, non-looping, disabled under `prefers-reduced-motion`). ADR 0044 now carries `Accepted (Amended by 0047)`.

@@ -1,10 +1,13 @@
 # ADR 0001: Rewrite NetzZwergenWacht in Rust
 
-- **Status**: Accepted
 - **Decision Date**: 2026-11-24
 - **Branch**: `rewrite/rust` (preserving Python reference on `main`)
 
 ---
+
+## Status
+
+Accepted (Amended by 0008, 0024, 0041)
 
 ## 1. Context
 
@@ -130,3 +133,7 @@ This decision will be considered successful when:
 3. All deterministic analysers pass against controlled offline HTTP/DOM test fixtures.
 4. Audit runs can be persisted and diffed by stable finding fingerprints to detect regressions.
 5. Optional AI analysis adds value (correlation, remediation, executive/technical synthesis) behind strict token budgets and untrusted-data boundaries without altering deterministic findings.
+
+## Status history
+
+- Normalised the legacy `- **Status**:` bullet to a canonical `## Status` section. Amended in part by ADR 0008 and ADR 0024: `rig-core` is now an unconditional crate dependency (`Cargo.toml`), while model calls and AI synthesis remain optional and opt-in at runtime, so the zero-mandatory-AI-call guarantee is preserved rather than dependency-free compilation. Amended in part by ADR 0041: Dioxus desktop (`crates/nzw-desktop`, workspace member) is an additional local host beside CLI, Ratatui and MCP. Provider HTTP calls use Rig, and the CDP browser harness runs on external `node`; `legacy/` Python remains a frozen reference only.

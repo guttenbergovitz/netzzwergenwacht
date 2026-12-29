@@ -30,3 +30,7 @@ Prompts are guidance, not security boundaries. Every tool invocation and scope c
 
 - Model outputs cannot expand target scope, bypass `TargetPolicy`, or fabricate passing measurements.
 - `DiagnosticBackend` and `LlmProvider` remain testable with deterministic mock providers while `rig-core` `PortableTool` schemas stay identical to production tool definitions.
+
+## Status history
+
+- Recorded responsibility split in current code: Rig provides provider transport, `PortableTool` schemas and embedding traits, while the NZW orchestrator owns multi-turn investigation, hypothesis reasoning and tool execution loops in `src/investigation/` over `DiagnosticBackend` (Rig `AgentBuilder` loop is not the investigation orchestrator). Dynamic tool retrieval via Rig embedding traits is specified in ADR 0060 (`Proposed`, not yet implemented).
