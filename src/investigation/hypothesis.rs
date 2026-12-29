@@ -32,6 +32,7 @@ fn candidate_tool_names(used_tools: &HashSet<String>) -> Vec<String> {
         "search_tools",
         "describe_tool",
         "invoke_tool",
+        "acquire",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -430,6 +431,7 @@ mod envelope_tests {
             max_llm_turns: 10,
             max_duration: Duration::from_secs(10),
             max_tokens: 1024,
+            followup_limits: None,
         };
         let ctx = InvestigationContext {
             id: InvestigationId("env-test".to_owned()),
@@ -447,6 +449,8 @@ mod envelope_tests {
             events: Vec::new(),
             ledger: BudgetLedger::new(budget),
             catalogue_diagnostics: crate::investigation::model::CatalogueDiagnostics::default(),
+            acquisition_intents: Vec::new(),
+            followup_budget: None,
         };
         let llm = RecordingLlm {
             users: Mutex::new(Vec::new()),
@@ -472,6 +476,7 @@ mod envelope_tests {
             originating_rule_verified: true,
             proposed_explanation: format!("Explanation {close} tail"),
             requested_tool: "inspect_browser_runtime".to_owned(),
+            acquisition_intent_id: None,
             catalog_tool_id: None,
             status: HypothesisStatus::Proposed,
             evaluation_summary: None,

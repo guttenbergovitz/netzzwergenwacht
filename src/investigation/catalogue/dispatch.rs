@@ -387,6 +387,7 @@ fn push_trace(
 ) {
     ctx.tool_trace.push(ToolInvocationRecord {
         tool_id: tool_id.to_owned(),
+        acquisition_intent_id: None,
         dwarf_id,
         authorised,
         succeeded,
@@ -953,6 +954,7 @@ pub(crate) async fn invoke_standalone(
         let mut trace = state.tool_trace.lock().await;
         trace.push(ToolInvocationRecord {
             tool_id: args.tool_id.clone(),
+            acquisition_intent_id: None,
             dwarf_id: DwarfId::Kommandant,
             authorised: false,
             succeeded: false,
@@ -1007,5 +1009,7 @@ fn local_ctx(state: &ToolRunContext, ledger: &BudgetLedger) -> InvestigationCont
         events: Vec::new(),
         ledger: ledger.clone(),
         catalogue_diagnostics: CatalogueDiagnostics::default(),
+        acquisition_intents: Vec::new(),
+        followup_budget: None,
     }
 }

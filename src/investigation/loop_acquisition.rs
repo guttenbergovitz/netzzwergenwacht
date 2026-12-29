@@ -1,0 +1,355 @@
+//! Bridges `KommandantZwerg` loop turns to the ADR 0055 `AcquisitionScheduler`.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde_json::json;
+
+use super::acquisition::{
+    AcquisitionRequest, AcquisitionScheduler, ExecutionContext, FollowUpBudgetLimits,
+    IntentObservation, IntentOrigin, IntentState, ValidationContext,
+};
+use super::catalogue;
+use super::events::InvestigationEvent;
+use super::hypothesis::{FollowUpEvidence, evaluate_hypothesis};
+use super::loop_catalogue::LoopCatalogueState;
+use super::model::RawHypothesisDecision;
+use super::{
+    DiagnosticBackend, DiagnosticHypothesis, HypothesisStatus, InvestigationBudget,
+    InvestigationContext, InvestigationState, ToolInvocationRecord,
+};
+use crate::brigade::DwarfId;
+use crate::cancellation::CancellationSignal;
+use crate::domain::{AuditTarget, EvidenceSnapshot, RuleId, TargetPolicy};
+use crate::events::DiagnosticEventSink;
+use crate::intelligence::LlmProvider;
+
+/// Flow instruction returned from an `acquire` turn back to the main loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AcquireFlow {
+    /// Continue to the next loop turn.
+    Continue,
+    /// Investigation budget exhausted; terminate with budget-exhausted report.
+    BudgetExhausted,
+}
+
+/// Inputs threaded through one `acquire` turn.
+pub(super) struct AcquireTurnEnv<'a> {
+    /// Run start instant for `BudgetLedger` accounting.
+    pub started: Instant,
+    /// Coordinator model used for hypothesis evaluation of satisfied intents.
+    pub kommandant: &'a dyn LlmProvider,
+    /// Diagnostic backend executing network/browser acquisition.
+    pub backend: Arc<dyn DiagnosticBackend>,
+    /// Mutable retained evidence snapshot view passed to evaluation.
+    pub snapshot: &'a mut EvidenceSnapshot,
+    /// Mutable investigation context.
+    pub ctx: &'a mut InvestigationContext,
+    /// Shared RAG observation buffer so the model sees acquisition outcomes next turn.
+    pub loop_cat: &'a mut LoopCatalogueState,
+    /// Event sink for TUI/diagnostics streaming.
+    pub sink: &'a DiagnosticEventSink,
+    /// Mission target.
+    pub target: &'a AuditTarget,
+    /// Configured investigation budget.
+    pub budget: InvestigationBudget,
+}
+
+impl AcquireTurnEnv<'_> {
+    fn emit(&mut self, ev: InvestigationEvent) {
+        self.sink
+            .emit_investigation_event(self.target.as_str(), &ev);
+        self.ctx.events.push(ev);
+    }
+
+    fn push_trace(
+        &mut self,
+        intent_id: Option<String>,
+        dwarf: DwarfId,
+        authorised: bool,
+        succeeded: bool,
+        summary: &str,
+    ) {
+        self.ctx.tool_trace.push(ToolInvocationRecord {
+            tool_id: "acquire".to_owned(),
+            acquisition_intent_id: intent_id,
+            dwarf_id: dwarf,
+            authorised,
+            succeeded,
+            summary: summary.to_owned(),
+            via_search: false,
+            retrieved_rank: None,
+        });
+    }
+}
+
+struct ProposedTurn {
+    intent_id: String,
+    request: AcquisitionRequest,
+    rationale: String,
+    originating_rule: String,
+    validation_state: IntentState,
+}
+
+/// Holds one `AcquisitionScheduler` and its validation context for a loop run.
+pub(super) struct LoopAcquisition {
+    scheduler: AcquisitionScheduler,
+    vctx: ValidationContext,
+    policy: TargetPolicy,
+}
+
+impl LoopAcquisition {
+    /// Builds loop acquisition state with explicit or default follow-up budget caps.
+    pub fn new(
+        target: &AuditTarget,
+        policy: TargetPolicy,
+        budget: &InvestigationBudget,
+        started: Instant,
+    ) -> Self {
+        let limits = budget
+            .followup_limits
+            .unwrap_or_else(|| FollowUpBudgetLimits::for_investigation(budget));
+        Self {
+            scheduler: AcquisitionScheduler::new(budget, limits, started),
+            vctx: ValidationContext {
+                policy,
+                scope: crate::domain::InvestigationScope::for_target(target, policy),
+                allowed_path_prefixes: vec!["/".to_owned()],
+                available_instruments: catalogue::detect_instruments(),
+                snapshot_present: true,
+                baseline_report_present: false,
+            },
+            policy,
+        }
+    }
+
+    /// Records deterministic baseline spend in the baseline pool only.
+    pub fn record_baseline(&mut self, duration: std::time::Duration, pages: usize) {
+        self.scheduler.record_baseline_spend(duration, pages);
+    }
+
+    /// Mirrors scheduler state onto `InvestigationContext` for `build_report`.
+    pub fn sync_ctx(&self, ctx: &mut InvestigationContext) {
+        ctx.acquisition_intents = self.scheduler.intents().to_vec();
+        ctx.followup_budget = Some(self.scheduler.budget_snapshot(Instant::now()));
+    }
+
+    /// Handles one `requested_tool == "acquire"` model decision end-to-end.
+    pub async fn handle_turn(
+        &mut self,
+        decision: &RawHypothesisDecision,
+        env: &mut AcquireTurnEnv<'_>,
+    ) -> AcquireFlow {
+        if env.ctx.ledger.try_consume_tool(env.started).is_err() {
+            self.sync_ctx(env.ctx);
+            return AcquireFlow::BudgetExhausted;
+        }
+        env.emit(InvestigationEvent::ToolRequested {
+            tool_id: "acquire".to_owned(),
+        });
+
+        let raw_args = decision.tool_arguments.clone().unwrap_or_else(|| json!({}));
+        let req: AcquisitionRequest = match serde_json::from_value(raw_args) {
+            Ok(r) => r,
+            Err(err) => {
+                let msg = format!("invalid AcquisitionRequest schema: {err}");
+                env.push_trace(None, DwarfId::Kommandant, false, false, &msg);
+                env.emit(InvestigationEvent::ToolRejected {
+                    tool_id: "acquire".to_owned(),
+                    reason: msg.clone(),
+                });
+                env.loop_cat.push_observation(
+                    &json!({"error": "invalid_acquisition_request", "detail": msg}).to_string(),
+                );
+                self.sync_ctx(env.ctx);
+                return AcquireFlow::Continue;
+            }
+        };
+
+        let proposed = self.propose_and_validate(
+            req,
+            &decision.proposed_explanation,
+            &decision.originating_rule,
+        );
+        if proposed.validation_state != IntentState::Authorised {
+            self.finish_unexecuted(&proposed, env);
+            return AcquireFlow::Continue;
+        }
+        self.run_authorised_intent(&proposed, env).await
+    }
+
+    fn propose_and_validate(
+        &mut self,
+        req: AcquisitionRequest,
+        rationale: &str,
+        originating_rule: &str,
+    ) -> ProposedTurn {
+        let intent_id = self.scheduler.propose(
+            IntentOrigin::Kommandant,
+            req.clone(),
+            rationale,
+            100,
+            Vec::new(),
+        );
+        self.vctx.snapshot_present = true;
+        let validation_state = self
+            .scheduler
+            .validate_and_authorise(&intent_id, &self.vctx, Instant::now())
+            .unwrap_or(IntentState::Rejected);
+        ProposedTurn {
+            intent_id,
+            request: req,
+            rationale: rationale.to_owned(),
+            originating_rule: originating_rule.to_owned(),
+            validation_state,
+        }
+    }
+
+    fn finish_unexecuted(&mut self, p: &ProposedTurn, env: &mut AcquireTurnEnv<'_>) {
+        let (reason_code, detail) = self
+            .scheduler
+            .intent(&p.intent_id)
+            .map_or((None, None), |i| {
+                (i.rejection_reason, i.rejection_detail.clone())
+            });
+        let summary = format!(
+            "acquisition intent {} {}: {}",
+            p.intent_id,
+            p.validation_state,
+            detail.as_deref().unwrap_or("budget or policy gate")
+        );
+        env.push_trace(
+            Some(p.intent_id.clone()),
+            p.request.dwarf_id(),
+            false,
+            false,
+            &summary,
+        );
+        env.emit(InvestigationEvent::ToolCompleted {
+            tool_id: "acquire".to_owned(),
+            succeeded: false,
+        });
+        env.loop_cat.push_observation(
+            &json!({
+                "intent_id": p.intent_id,
+                "state": p.validation_state,
+                "rejection_code": reason_code,
+                "detail": detail,
+            })
+            .to_string(),
+        );
+        self.sync_ctx(env.ctx);
+    }
+
+    async fn run_authorised_intent(
+        &mut self,
+        p: &ProposedTurn,
+        env: &mut AcquireTurnEnv<'_>,
+    ) -> AcquireFlow {
+        let obs_opt = {
+            let mut exec_ctx = ExecutionContext {
+                backend: Arc::clone(&env.backend),
+                policy: self.policy,
+                snapshot: env.snapshot,
+                current_report: env.ctx.initial_report.as_ref(),
+                baseline_report: None,
+                cancel: CancellationSignal::never(),
+            };
+            self.scheduler
+                .run_intent(&p.intent_id, &self.vctx, &mut exec_ctx)
+                .await
+        };
+        if let Some(o) = &obs_opt {
+            env.push_trace(
+                Some(p.intent_id.clone()),
+                p.request.dwarf_id(),
+                true,
+                o.state == IntentState::Satisfied,
+                &format!("{}: {}", p.intent_id, o.summary),
+            );
+        }
+        let Some(obs) = obs_opt else {
+            env.emit(InvestigationEvent::ToolCompleted {
+                tool_id: "acquire".to_owned(),
+                succeeded: false,
+            });
+            self.sync_ctx(env.ctx);
+            return AcquireFlow::Continue;
+        };
+
+        let satisfied = obs.state == IntentState::Satisfied;
+        env.emit(InvestigationEvent::ToolCompleted {
+            tool_id: "acquire".to_owned(),
+            succeeded: satisfied,
+        });
+        self.finish_hypothesis(p, &obs, satisfied, env).await
+    }
+
+    async fn finish_hypothesis(
+        &mut self,
+        p: &ProposedTurn,
+        obs: &IntentObservation,
+        satisfied: bool,
+        env: &mut AcquireTurnEnv<'_>,
+    ) -> AcquireFlow {
+        let rule = if p.originating_rule.is_empty() {
+            "acquisition.followup".to_owned()
+        } else {
+            p.originating_rule.clone()
+        };
+        let mut hyp = DiagnosticHypothesis {
+            id: format!("hyp-{}", env.ctx.hypotheses.len() + 1),
+            originating_rule: RuleId::new(rule),
+            originating_rule_verified: false,
+            proposed_explanation: p.rationale.clone(),
+            requested_tool: "acquire".to_owned(),
+            acquisition_intent_id: Some(p.intent_id.clone()),
+            catalog_tool_id: None,
+            status: HypothesisStatus::Proposed,
+            evaluation_summary: None,
+            supporting_evidence: Vec::new(),
+            contradictory_evidence: Vec::new(),
+            missing_evidence: Vec::new(),
+        };
+        if !satisfied {
+            hyp.status = HypothesisStatus::Inconclusive;
+            hyp.evaluation_summary = Some(obs.summary.clone());
+            env.ctx.hypotheses.push(hyp);
+            self.sync_ctx(env.ctx);
+            env.ctx.state = InvestigationState::Investigating;
+            return AcquireFlow::Continue;
+        }
+
+        let Ok(eval_rem) = env.ctx.ledger.try_consume_llm(env.started) else {
+            hyp.status = HypothesisStatus::Inconclusive;
+            env.ctx.hypotheses.push(hyp);
+            self.sync_ctx(env.ctx);
+            return AcquireFlow::BudgetExhausted;
+        };
+        let payload = json!({
+            "intent_id": p.intent_id,
+            "state": obs.state,
+            "summary": obs.summary,
+            "http_status": obs.http_status,
+            "observation": obs.detail_json,
+        })
+        .to_string();
+        let _ = evaluate_hypothesis(
+            FollowUpEvidence {
+                new_results: &[],
+                tool_succeeded: true,
+                snapshot: &*env.snapshot,
+                extra_observation: Some(&payload),
+            },
+            &mut hyp,
+            env.kommandant,
+            env.budget,
+            eval_rem,
+        )
+        .await;
+        env.ctx.hypotheses.push(hyp);
+        env.ctx.state = InvestigationState::Investigating;
+        self.sync_ctx(env.ctx);
+        AcquireFlow::Continue
+    }
+}

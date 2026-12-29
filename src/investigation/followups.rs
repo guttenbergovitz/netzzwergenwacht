@@ -56,6 +56,8 @@ pub async fn run_specialist_tool_on_snapshot(
         events: Vec::new(),
         ledger: BudgetLedger::new(InvestigationBudget::default()),
         catalogue_diagnostics: super::model::CatalogueDiagnostics::default(),
+        acquisition_intents: Vec::new(),
+        followup_budget: None,
     };
     execute_rig_tool(
         tool_id, target, policy, timeout, backend, snapshot, &mut ctx,
@@ -113,6 +115,7 @@ pub(super) fn run_snapshot_page_query(
     };
     ctx.tool_trace.push(ToolInvocationRecord {
         tool_id: tool_id.to_owned(),
+        acquisition_intent_id: None,
         dwarf_id: if tool_id == "query_rendered_content" {
             DwarfId::Inhalts
         } else {
@@ -170,6 +173,7 @@ pub(super) async fn execute_rig_tool(
         _ => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: tool_id.to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Kommandant,
                 authorised: false,
                 succeeded: false,
@@ -195,6 +199,7 @@ pub(super) async fn run_query_browser_tool(
         let succeeded = out.collection_status != "failed" && out.collection_status != "skipped";
         ctx.tool_trace.push(ToolInvocationRecord {
             tool_id: "query_browser_evidence".to_owned(),
+            acquisition_intent_id: None,
             dwarf_id: DwarfId::Browser,
             authorised: true,
             succeeded,
@@ -219,6 +224,7 @@ pub(super) async fn run_query_browser_tool(
             let succeeded = out.collection_status != "failed" && out.collection_status != "skipped";
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "query_browser_evidence".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Browser,
                 authorised: true,
                 succeeded,
@@ -237,6 +243,7 @@ pub(super) async fn run_query_browser_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "query_browser_evidence".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Browser,
                 authorised: false,
                 succeeded: false,
@@ -297,6 +304,7 @@ pub(super) async fn run_browser_tool(
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_browser_runtime".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Browser,
                 authorised: true,
                 succeeded,
@@ -322,6 +330,7 @@ pub(super) async fn run_browser_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_browser_runtime".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Browser,
                 authorised: false,
                 succeeded: false,
@@ -353,6 +362,7 @@ pub(super) async fn run_axe_tool(
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_rendered_accessibility".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Zugaenglichkeits,
                 authorised: true,
                 succeeded,
@@ -374,6 +384,7 @@ pub(super) async fn run_axe_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_rendered_accessibility".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Zugaenglichkeits,
                 authorised: false,
                 succeeded: false,
@@ -405,6 +416,7 @@ pub(super) async fn run_performance_tool(
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_page_performance".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Leistungs,
                 authorised: true,
                 succeeded,
@@ -429,6 +441,7 @@ pub(super) async fn run_performance_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_page_performance".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Leistungs,
                 authorised: false,
                 succeeded: false,
@@ -457,6 +470,7 @@ pub(super) async fn run_structure_tool(
         Ok(res) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_document_structure".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Struktur,
                 authorised: true,
                 succeeded: true,
@@ -478,6 +492,7 @@ pub(super) async fn run_structure_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_document_structure".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Struktur,
                 authorised: false,
                 succeeded: false,
@@ -506,6 +521,7 @@ pub(super) async fn run_security_tool(
         Ok(res) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_security_posture".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Sicherheits,
                 authorised: true,
                 succeeded: true,
@@ -527,6 +543,7 @@ pub(super) async fn run_security_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_security_posture".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Sicherheits,
                 authorised: false,
                 succeeded: false,
@@ -561,6 +578,7 @@ pub(super) async fn run_crawl_tool(
             let succeeded = investigated > 0;
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "crawl_and_cluster_site".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Netz,
                 authorised: true,
                 succeeded,
@@ -581,6 +599,7 @@ pub(super) async fn run_crawl_tool(
         Err(err) => {
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "crawl_and_cluster_site".to_owned(),
+                acquisition_intent_id: None,
                 dwarf_id: DwarfId::Netz,
                 authorised: false,
                 succeeded: false,
@@ -625,6 +644,7 @@ pub(super) fn run_offline_evidence_query_tool(
     };
     ctx.tool_trace.push(ToolInvocationRecord {
         tool_id: tool_id.to_owned(),
+        acquisition_intent_id: None,
         dwarf_id,
         authorised: true,
         succeeded,
@@ -635,7 +655,7 @@ pub(super) fn run_offline_evidence_query_tool(
     (succeeded, Vec::new())
 }
 
-pub(super) fn build_offline_query_context(
+pub(crate) fn build_offline_query_context(
     requested_tool: &str,
     snapshot: &EvidenceSnapshot,
 ) -> String {
