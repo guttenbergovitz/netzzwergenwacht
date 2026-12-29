@@ -63,6 +63,20 @@ pub enum UserAction {
     ToggleHelp,
     /// Toggle the Mission Review overlay.
     ToggleReview,
+    /// Toggle the Level 3 approvals and per-intent steering modal.
+    ToggleApprovalModal,
+    /// Approve the selected pending Level 3 `ApprovalRequest`.
+    ApproveSelectedRequest,
+    /// Reject the selected pending Level 3 `ApprovalRequest`.
+    RejectSelectedRequest,
+    /// Toggle pause/resume on the selected queued acquisition intent.
+    SteerIntentTogglePause,
+    /// Cancel the selected non-terminal acquisition intent.
+    SteerIntentCancel,
+    /// Raise priority of the selected acquisition intent.
+    SteerIntentPrioritise,
+    /// Lower priority of the selected acquisition intent.
+    SteerIntentDeprioritise,
     /// Request cancellation of the active diagnostic run.
     CancelRun,
     /// Request application exit.

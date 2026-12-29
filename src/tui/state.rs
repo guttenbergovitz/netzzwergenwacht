@@ -5,6 +5,7 @@
 //! transient view state (selections, filters, scroll positions, and active
 //! dialogs) so rendering remains pure, fast, and deterministic.
 
+mod approvals;
 mod rows;
 mod runs;
 mod types;
@@ -24,6 +25,7 @@ use crate::tui::theme::{GlyphSet, OperationalStatus, Theme, ThemeMode};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
+pub use self::approvals::{ApprovalQueueState, IntentControlRow, IntentSteeringOp};
 pub use self::rows::format_rendered_diff_summary;
 use self::rows::{
     append_graph_finding_rows, build_systemic_finding_rows, evidence_category_for, finding_to_row,
@@ -171,6 +173,8 @@ pub struct AppState {
     pub tool_trace: Vec<ToolActivityRow>,
     /// Final investigation conclusion, if available.
     pub investigation_conclusion: Option<String>,
+    /// Interactive Level 3 operator approvals, audit log and intent steering state (ADR 0056).
+    pub approvals: ApprovalQueueState,
 
     /// Topology relationship rows in `7:Topology`.
     pub topology_rows: Vec<TopologyNodeRow>,
@@ -282,6 +286,7 @@ impl AppState {
             specialist_notes: Vec::new(),
             tool_trace: Vec::new(),
             investigation_conclusion: None,
+            approvals: ApprovalQueueState::default(),
             topology_rows: Vec::new(),
             selected_topology_index: 0,
             history_rows: Vec::new(),
@@ -615,6 +620,7 @@ impl AppState {
                 })
                 .collect();
             self.investigation_conclusion = Some(sanitize_multiline(&inv.conclusion, 360));
+            self.approvals.sync_from_report(inv);
             self.system_metrics.llm_turns_used = inv.ledger.llm_turns_used;
             self.system_metrics.max_llm_turns = inv.ledger.budget.max_llm_turns;
             self.system_metrics.tool_calls_used = inv.ledger.tool_calls_used;
