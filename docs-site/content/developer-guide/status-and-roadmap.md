@@ -16,7 +16,7 @@ NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic audi
 | `Zwergenleitstand` terminal workbench (`nzw tui`) | Implemented | Live streaming, offline `--report`/`--history` exploration, 19 Evidence categories, source excerpts and HTML export |
 | MCP server (`nzw mcp`) | Implemented | `nzw_run_context`, `nzw_issues`, `nzw_finding`, `nzw_recheck`, `nzw_compare`, resources and prompts over `LocalWorkbench` (ADR 0050) |
 | Active access-control probes (`nzw probe`) | Implemented | Explicit TOML scope, `GET`-only, no redirects, `NZW_PROBE_*` credentials, rate-limit/WAF abort as `Inconclusive` (ADR 0051) |
-| Agentic core (ADRs 0055, 0056, 0060) | Implemented (core API) | 40-tool Rig `0.47.2` RAG catalogue, closed `AcquisitionRequest` intents, dual/deep budgets, quiet-mode wake fingerprint, loop guards and SHA-256 Level 3 approval API |
+| Agentic core (ADRs 0052, 0055, 0056, 0060) | Implemented (core API) | 128-bit per-run nonce framing (`NonceEnvelope`), 40-tool Rig `0.47.2` RAG catalogue, closed `AcquisitionRequest` intents, dual/deep budgets, quiet-mode wake fingerprint, loop guards and SHA-256 Level 3 approval API |
 | Desktop workbench (`nzw-desktop`) | Early alpha | Milestone 1 demonstration on macOS; English-only summary, cannot launch `investigate`/`patrol`, unverified on Linux and Windows |
 | Interactive Level 3 approval UI & per-intent steering | Not yet built | API exists under ADR 0056; `Zwergenleitstand` UI is planned |
 | Cooperative cancellation for `investigate` and `patrol` | Not yet built | Currently reaches `check` and `scan`; stopping investigations/patrols aborts the task |
@@ -29,7 +29,7 @@ NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic audi
 Planned work keeps NetzZwergenWacht focused as a **standalone, evidence-first diagnostic tool** with optional one-way orchestrator integration ([ADR 0061](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0061-standalone-tool-with-external-orchestrator-support.md)). Items marked `Proposed` below are **not yet implemented**.
 
 1. **Epistemic trust boundaries**
-   - [ADR 0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md) (`Proposed`): per-run cryptographic nonce framing for all untrusted model input, spoof-attempt counters and explicit byte-budget truncation flags.
+   - [ADR 0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md) (`Accepted`, implemented): per-run 128-bit nonce framing, `boundary_spoof_attempts`, explicit byte-budget truncation flags and static specialist system prompts.
    - [ADR 0053](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0053-deterministic-hypothesis-evidence-gate.md) (`Proposed`): pure `EvidenceRequirement` gate (`ObservationPresence`, `BaselineContrast`, `NegativeControl`) covering both offline and non-offline tools before any hypothesis persists as `Supported` or `Rejected`.
    - Documentation truthfulness sweep aligning version literals, rule counts and capability tables.
 2. **Operator control and cancellation**
