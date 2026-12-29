@@ -247,7 +247,9 @@ fn check_core_web_vitals(
 ) {
     let metrics = match lighthouse {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => {
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => {
             checks.push(cwv_unavailable_check());
             return;
         }

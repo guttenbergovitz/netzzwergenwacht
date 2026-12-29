@@ -135,7 +135,9 @@ pub fn evaluate_journey(
 
     let browser = match &snapshot.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
+        CollectorOutcome::Skipped { reason }
+        | CollectorOutcome::Failed { error: reason }
+        | CollectorOutcome::Unavailable { reason } => {
             return JourneyEvaluation {
                 spec_id: spec.id.clone(),
                 spec_name: spec.name.clone(),
@@ -287,7 +289,9 @@ pub fn analyse_functional_behaviour(snapshot: &EvidenceSnapshot) -> AnalyserResu
 
     let browser = match &snapshot.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
+        CollectorOutcome::Skipped { reason }
+        | CollectorOutcome::Failed { error: reason }
+        | CollectorOutcome::Unavailable { reason } => {
             for rule in [RULE_TRACE_COVERAGE, RULE_RUNTIME_ERROR, RULE_UNRESPONSIVE] {
                 checks.push(CheckStatus::skipped(
                     rule,

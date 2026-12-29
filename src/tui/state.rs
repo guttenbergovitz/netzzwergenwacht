@@ -351,6 +351,7 @@ impl AppState {
             crate::domain::CollectorOutcome::Captured { data }
             | crate::domain::CollectorOutcome::Partial { data, .. } => data.performance_score,
             crate::domain::CollectorOutcome::Failed { .. }
+            | crate::domain::CollectorOutcome::Unavailable { .. }
             | crate::domain::CollectorOutcome::Skipped { .. } => None,
         }
     }
@@ -771,6 +772,7 @@ impl AppState {
                     (Some(data.status_code), TargetInspectionState::Partial)
                 }
                 CollectorOutcome::Failed { .. } => (None, TargetInspectionState::Failed),
+                CollectorOutcome::Unavailable { .. } => (None, TargetInspectionState::Unavailable),
                 CollectorOutcome::Skipped { .. } => (None, TargetInspectionState::Partial),
             };
             let has_rendered = report.rendered_history.is_some();
@@ -1157,6 +1159,7 @@ impl AppState {
                         format!("HTTP {}", value.status_code)
                     }
                     CollectorOutcome::Failed { .. } => String::from("FAILED"),
+                    CollectorOutcome::Unavailable { .. } => String::from("UNAVAILABLE"),
                     CollectorOutcome::Skipped { .. } => String::from("SKIPPED"),
                 };
                 HistoryEntryRow {

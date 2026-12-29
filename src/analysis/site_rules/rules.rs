@@ -537,6 +537,10 @@ impl SiteRule for SiteLlmsTxtRule {
                 push_unavailable(checks, format!("llms.txt probe failed: {error}"));
                 return;
             }
+            CollectorOutcome::Unavailable { reason } => {
+                push_unavailable(checks, format!("llms.txt probe unavailable: {reason}"));
+                return;
+            }
             CollectorOutcome::Skipped { reason } => {
                 push_unavailable(checks, format!("llms.txt probe skipped: {reason}"));
                 return;

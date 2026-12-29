@@ -29,7 +29,7 @@ pub fn build_lighthouse_chrome_flags(policy: TargetPolicy, allow_unsafe_sandbox:
 
 /// Runs `lighthouse` against `target` within `timeout` using [`TargetPolicy::PublicOnly`].
 ///
-/// If the `lighthouse` binary is not installed, returns [`CollectorOutcome::Failed`]
+/// If the `lighthouse` binary is not installed, returns [`CollectorOutcome::Unavailable`]
 /// with a clear diagnostic rather than aborting the entire audit.
 pub async fn run_lighthouse(
     target: &AuditTarget,
@@ -44,10 +44,19 @@ pub async fn run_lighthouse_with_policy(
     timeout: Duration,
     policy: TargetPolicy,
 ) -> CollectorOutcome<LighthouseMetrics> {
+    run_lighthouse_with_bin("lighthouse", target, timeout, policy).await
+}
+
+async fn run_lighthouse_with_bin(
+    bin: &str,
+    target: &AuditTarget,
+    timeout: Duration,
+    policy: TargetPolicy,
+) -> CollectorOutcome<LighthouseMetrics> {
     let allow_unsafe = std::env::var("NZW_ALLOW_UNSAFE_BROWSER_SANDBOX").as_deref() == Ok("1");
     let chrome_flags = build_lighthouse_chrome_flags(policy, allow_unsafe);
 
-    let mut cmd = Command::new("lighthouse");
+    let mut cmd = Command::new(bin);
     cmd.arg(target.as_str())
         .arg("--output=json")
         .arg("--output-path=stdout")
@@ -56,6 +65,11 @@ pub async fn run_lighthouse_with_policy(
 
     let stdout = match run_bounded_command("lighthouse", &mut cmd, timeout).await {
         Ok(out) => out,
+        Err(error) if error.is_instrument_unavailable() => {
+            return CollectorOutcome::Unavailable {
+                reason: error.to_string(),
+            };
+        }
         Err(error) => {
             return CollectorOutcome::Failed {
                 error: error.to_string(),
@@ -250,5 +264,27 @@ mod tests {
 
         let local_flags = build_lighthouse_chrome_flags(TargetPolicy::AllowPrivate, false);
         assert!(!local_flags.contains("NOTFOUND"));
+    }
+}
+
+#[cfg(test)]
+mod unavailable_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_lighthouse_binary_is_unavailable_not_failed() {
+        let target = AuditTarget::parse(
+            "https://example.com/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .expect("valid target");
+        let outcome = run_lighthouse_with_bin(
+            "/nonexistent/nzw-missing-lighthouse-bin",
+            &target,
+            Duration::from_secs(2),
+            TargetPolicy::PublicOnly,
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
     }
 }

@@ -180,3 +180,21 @@ fn vnu_outcome_maps_skipped_failed_passed_and_errors() {
     assert_eq!(findings[0].rule_id.as_str(), RULE_VNU_CONFORMANCE);
     assert!(matches!(checks[0], CheckStatus::Failed { .. }));
 }
+
+#[test]
+fn vnu_unavailable_collector_maps_to_unavailable_check_not_skipped() {
+    let mut findings = Vec::new();
+    let mut checks = Vec::new();
+    analyse_vnu_outcome(
+        &CollectorOutcome::Unavailable {
+            reason: "Nu HTML Checker binary not installed".to_owned(),
+        },
+        &mut findings,
+        &mut checks,
+    );
+    assert_eq!(findings.len(), 0);
+    assert!(matches!(
+        checks.as_slice(),
+        [CheckStatus::Unavailable { .. }]
+    ));
+}

@@ -168,7 +168,7 @@ pub enum EvidenceQueryStatus {
         /// Reason the collector was skipped.
         reason: String,
     },
-    /// Enclosing collector ran, but the specific sub-artefact was not recorded.
+    /// Enclosing collector or required capability was unavailable, or a sub-artefact was not recorded.
     Unavailable {
         /// Explanation of why the sub-artefact is absent.
         reason: String,

@@ -117,7 +117,9 @@ pub(super) async fn lookup_dns_caa_records(
 pub fn hydrate_browser_tls_and_caa(snapshot: &mut EvidenceSnapshot) {
     let tls = match &snapshot.tls {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => return,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => return,
     };
     // Certificate metadata comes from the completed TLS handshake; negotiated protocol,
     // cipher suite and browser security state are not observed by this collector and stay

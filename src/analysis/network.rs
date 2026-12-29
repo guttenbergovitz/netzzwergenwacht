@@ -1233,6 +1233,14 @@ fn check_external_link_reachability(
             ));
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
+                rule_id,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+            return;
+        }
     };
 
     let failing: Vec<&crate::domain::ExternalLinkCheck> = data

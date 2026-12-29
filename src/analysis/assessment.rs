@@ -208,7 +208,14 @@ struct DomainAccumulator {
     medium: usize,
     low_info: usize,
     passed_checks: usize,
-    skipped_or_unavailable: usize,
+    skipped_checks: usize,
+    unavailable_checks: usize,
+}
+
+impl DomainAccumulator {
+    fn skipped_or_unavailable(&self) -> usize {
+        self.skipped_checks.saturating_add(self.unavailable_checks)
+    }
 }
 
 /// Computes a multi-dimensional [`QualityAssessment`] from an [`AuditReport`].
@@ -281,9 +288,10 @@ pub fn assess_crawl_summary(summary: &crate::discovery::CrawlSummary) -> Quality
         let domain = domain_for_rule(total.dwarf_id, "");
         if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
             acc.passed_checks = acc.passed_checks.saturating_add(total.checks_passed);
-            acc.skipped_or_unavailable = acc
-                .skipped_or_unavailable
-                .saturating_add(total.checks_skipped + total.checks_unavailable);
+            acc.skipped_checks = acc.skipped_checks.saturating_add(total.checks_skipped);
+            acc.unavailable_checks = acc
+                .unavailable_checks
+                .saturating_add(total.checks_unavailable);
         }
     }
     for page in &summary.page_diagnostics {
@@ -689,19 +697,25 @@ fn accumulate_domains(analysers: &[AnalyserResult]) -> [(QualityDomain, DomainAc
 
     for analyser in analysers {
         for check in &analyser.checks {
-            let (rule_id, is_passed, is_unavailable) = match check {
-                CheckStatus::Passed { rule_id, .. } => (rule_id, true, false),
-                CheckStatus::Failed { rule_id, .. } => (rule_id, false, false),
-                CheckStatus::Skipped { rule_id, .. } | CheckStatus::Unavailable { rule_id, .. } => {
-                    (rule_id, false, true)
-                }
+            let rule_id = match check {
+                CheckStatus::Passed { rule_id, .. }
+                | CheckStatus::Failed { rule_id, .. }
+                | CheckStatus::Skipped { rule_id, .. }
+                | CheckStatus::Unavailable { rule_id, .. } => rule_id,
             };
             let domain = domain_for_rule(analyser.dwarf_id, rule_id.as_str());
             if let Some((_, acc)) = accs.iter_mut().find(|(d, _)| *d == domain) {
-                if is_passed {
-                    acc.passed_checks = acc.passed_checks.saturating_add(1);
-                } else if is_unavailable {
-                    acc.skipped_or_unavailable = acc.skipped_or_unavailable.saturating_add(1);
+                match check {
+                    CheckStatus::Passed { .. } => {
+                        acc.passed_checks = acc.passed_checks.saturating_add(1);
+                    }
+                    CheckStatus::Skipped { .. } => {
+                        acc.skipped_checks = acc.skipped_checks.saturating_add(1);
+                    }
+                    CheckStatus::Unavailable { .. } => {
+                        acc.unavailable_checks = acc.unavailable_checks.saturating_add(1);
+                    }
+                    CheckStatus::Failed { .. } => {}
                 }
             }
         }
@@ -733,6 +747,7 @@ fn build_domain_assessment(
     failed: FailedCollectors,
 ) -> DomainAssessment {
     let established = acc.passed_checks > 0 || acc.medium > 0 || acc.low_info > 0;
+    let skipped_or_unavailable = acc.skipped_or_unavailable();
     let failed_sources = failed.affecting(domain);
     let verdict = if acc.critical_high > 0 {
         DomainVerdict::Fail
@@ -741,7 +756,7 @@ fn build_domain_assessment(
     } else if domain == QualityDomain::EvidenceCoverage && !http_complete {
         DomainVerdict::InsufficientEvidence
     } else if !established {
-        if acc.skipped_or_unavailable > 0
+        if skipped_or_unavailable > 0
             || !http_complete
             || domain == QualityDomain::FunctionalIntegrity
         {
@@ -749,7 +764,10 @@ fn build_domain_assessment(
         } else {
             DomainVerdict::NotApplicable
         }
-    } else if acc.skipped_or_unavailable > 0 && acc.passed_checks == 0 {
+    } else if acc.unavailable_checks > 0
+        || !failed_sources.is_empty()
+        || (acc.skipped_checks > 0 && acc.passed_checks == 0)
+    {
         DomainVerdict::InsufficientEvidence
     } else {
         DomainVerdict::Pass
@@ -761,10 +779,14 @@ fn build_domain_assessment(
             acc.critical_high, acc.medium
         ),
         DomainVerdict::InsufficientEvidence => {
-            if acc.skipped_or_unavailable > 0 {
+            if skipped_or_unavailable > 0 {
                 format!(
-                    "{} check(s) skipped or unavailable; cannot assert pass.",
-                    acc.skipped_or_unavailable
+                    "{skipped_or_unavailable} check(s) skipped or unavailable; cannot assert pass."
+                )
+            } else if !failed_sources.is_empty() {
+                format!(
+                    "Evidence acquisition failed for: {}; cannot assert pass.",
+                    failed_sources.join(", ")
                 )
             } else {
                 "No executed checks with complete evidence in this domain.".to_owned()
@@ -772,10 +794,9 @@ fn build_domain_assessment(
         }
         DomainVerdict::NotApplicable => "No rules applicable in this run.".to_owned(),
         DomainVerdict::NotEvaluated => {
-            if acc.skipped_or_unavailable > 0 {
+            if skipped_or_unavailable > 0 {
                 format!(
-                    "None of this domain's checks was evaluated ({} skipped or unavailable).",
-                    acc.skipped_or_unavailable
+                    "None of this domain's checks was evaluated ({skipped_or_unavailable} skipped or unavailable)."
                 )
             } else {
                 "No check in this domain ran.".to_owned()
@@ -807,7 +828,7 @@ fn build_domain_assessment(
         critical_high_count: acc.critical_high,
         medium_count: acc.medium,
         low_info_count: acc.low_info,
-        checks_unavailable: acc.skipped_or_unavailable,
+        checks_unavailable: skipped_or_unavailable,
         rationale,
     }
 }
@@ -816,6 +837,7 @@ fn collector_state_label<T>(outcome: &CollectorOutcome<T>) -> &'static str {
     match outcome {
         CollectorOutcome::Captured { .. } => "captured",
         CollectorOutcome::Partial { .. } => "partial",
+        CollectorOutcome::Unavailable { .. } => "unavailable",
         CollectorOutcome::Skipped { .. } => "skipped",
         CollectorOutcome::Failed { .. } => "failed",
     }

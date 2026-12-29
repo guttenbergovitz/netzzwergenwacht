@@ -111,6 +111,12 @@ pub(super) fn build_http_evidence_lines(
                 sanitize_line(error, 100)
             ))]
         }
+        CollectorOutcome::Unavailable { reason } => {
+            vec![Line::from(format!(
+                " Status: Unavailable — {}",
+                sanitize_line(reason, 100)
+            ))]
+        }
         CollectorOutcome::Skipped { reason } => {
             vec![Line::from(format!(
                 " Status: Skipped — {}",
@@ -177,6 +183,12 @@ pub(super) fn build_tls_evidence_lines(
             vec![Line::from(format!(
                 " Status: Failed — {}",
                 sanitize_line(error, 100)
+            ))]
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            vec![Line::from(format!(
+                " Status: Unavailable — {}",
+                sanitize_line(reason, 100)
             ))]
         }
         CollectorOutcome::Skipped { reason } => {
@@ -753,7 +765,9 @@ pub(super) fn build_performance_evidence_lines(
 ) -> Vec<Line<'static>> {
     let browser = match &snapshot.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => {
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => {
             return vec![Line::from(
                 " Status: Skipped / Unavailable — Level 2 browser performance evidence was not collected.",
             )];
@@ -849,7 +863,9 @@ pub(super) fn build_accessibility_evidence_lines(
 ) -> Vec<Line<'static>> {
     let browser = match &snapshot.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => {
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => {
             return vec![Line::from(
                 " Status: Skipped / Unavailable — Level 2 browser accessibility tree was not collected.",
             )];
@@ -897,6 +913,12 @@ pub(super) fn build_lighthouse_evidence_lines(
                 sanitize_line(error, 100)
             ))]
         }
+        CollectorOutcome::Unavailable { reason } => {
+            vec![Line::from(format!(
+                " Status: Unavailable — {}",
+                sanitize_line(reason, 100)
+            ))]
+        }
         CollectorOutcome::Skipped { reason } => {
             vec![Line::from(format!(
                 " Status: Skipped — {}",
@@ -933,6 +955,12 @@ pub(super) fn build_axe_evidence_lines(
             vec![Line::from(format!(
                 " Status: Failed — {}",
                 sanitize_line(error, 100)
+            ))]
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            vec![Line::from(format!(
+                " Status: Unavailable — {}",
+                sanitize_line(reason, 100)
             ))]
         }
         CollectorOutcome::Skipped { reason } => {

@@ -152,19 +152,26 @@ pub struct TlsAndCaaQueryPage<'a> {
 pub fn query_tls_and_caa(snapshot: &EvidenceSnapshot) -> TlsAndCaaQueryPage<'_> {
     let handshake_tls = match &snapshot.tls {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => Some(data),
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
     };
     let browser_diag = match &snapshot.browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.tls_and_caa.as_ref()
         }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
     };
 
     if handshake_tls.is_none() && browser_diag.is_none() {
         let status = match &snapshot.tls {
             CollectorOutcome::Failed { error } => EvidenceQueryStatus::Failed {
                 error: error.clone(),
+            },
+            CollectorOutcome::Unavailable { reason } => EvidenceQueryStatus::Unavailable {
+                reason: reason.clone(),
             },
             CollectorOutcome::Skipped { reason } => EvidenceQueryStatus::Skipped {
                 reason: reason.clone(),

@@ -14,15 +14,28 @@ use crate::domain::{AuditTarget, AxeEvidence, AxeViolation, CollectorOutcome};
 /// Runs `axe` against `target` within `timeout`, returning a typed outcome.
 ///
 /// Respects `NZW_AXE_BIN` if set, otherwise invokes `axe`. If the binary is
-/// not installed, returns [`CollectorOutcome::Failed`] without aborting the
+/// not installed, returns [`CollectorOutcome::Unavailable`] without aborting the
 /// remaining audit stages.
 pub async fn run_axe(target: &AuditTarget, timeout: Duration) -> CollectorOutcome<AxeEvidence> {
     let bin = std::env::var("NZW_AXE_BIN").unwrap_or_else(|_| "axe".to_owned());
+    run_axe_with_bin(&bin, target, timeout).await
+}
+
+async fn run_axe_with_bin(
+    bin: &str,
+    target: &AuditTarget,
+    timeout: Duration,
+) -> CollectorOutcome<AxeEvidence> {
     let mut cmd = Command::new(bin);
     cmd.arg(target.as_str()).arg("--stdout");
 
     let stdout = match run_bounded_command("axe", &mut cmd, timeout).await {
         Ok(out) => out,
+        Err(error) if error.is_instrument_unavailable() => {
+            return CollectorOutcome::Unavailable {
+                reason: error.to_string(),
+            };
+        }
         Err(error) => {
             return CollectorOutcome::Failed {
                 error: error.to_string(),
@@ -176,5 +189,33 @@ mod tests {
     fn rejects_missing_violations_array() {
         let raw = r#"{ "testEngine": { "version": "4.10.2" } }"#;
         assert!(parse_axe_json(raw).is_err());
+    }
+}
+
+#[cfg(test)]
+mod unavailable_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_axe_binary_is_unavailable_and_serialises_tag() {
+        let target = AuditTarget::parse(
+            "https://example.com/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .expect("valid target");
+        let outcome = run_axe_with_bin(
+            "/nonexistent/nzw-missing-axe-bin",
+            &target,
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
+        assert_eq!(
+            outcome.status_summary().0,
+            crate::domain::CollectorState::Unavailable
+        );
+        assert_eq!(outcome.status_summary().0.as_str(), "unavailable");
+        let value = serde_json::to_value(&outcome).expect("serialise outcome");
+        assert_eq!(value["outcome"], "unavailable");
     }
 }

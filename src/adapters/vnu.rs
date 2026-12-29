@@ -2,7 +2,7 @@
 //!
 //! Validates captured HTML documents via `vnu --format json --stdout
 //! --exit-zero-always -` over `stdin` so the subprocess never performs
-//! network I/O. Returns [`CollectorOutcome::Skipped`] when `vnu` is absent.
+//! network I/O. Returns [`CollectorOutcome::Unavailable`] when `vnu` is absent.
 
 use std::time::Duration;
 
@@ -65,29 +65,38 @@ struct RawVnuMessage {
 
 /// Runs `vnu` over `html` within `timeout` using a restricted environment.
 ///
-/// Returns [`CollectorOutcome::Skipped`] when no `vnu` binary is configured or
-/// present on `PATH`.
+/// Returns [`CollectorOutcome::Unavailable`] when no `vnu` binary can be launched.
 pub async fn run_vnu_on_html(html: &str, timeout: Duration) -> CollectorOutcome<VnuEvidence> {
     let bin = std::env::var("NZW_VNU_BIN").unwrap_or_else(|_| "vnu".to_owned());
-    let mut probe = Command::new(&bin);
+    run_vnu_with_bin(&bin, html, timeout).await
+}
+
+async fn run_vnu_with_bin(
+    bin: &str,
+    html: &str,
+    timeout: Duration,
+) -> CollectorOutcome<VnuEvidence> {
+    let mut probe = Command::new(bin);
     probe.arg("--version");
     apply_restricted_environment(&mut probe);
-    if super::run_bounded_command("vnu --version", &mut probe, Duration::from_secs(3))
-        .await
-        .is_err()
+    if let Err(error) =
+        super::run_bounded_command("vnu --version", &mut probe, Duration::from_secs(3)).await
     {
-        return CollectorOutcome::Skipped {
-            reason: format!("Nu HTML Checker (`{bin}`) not available on PATH or NZW_VNU_BIN"),
-        };
+        return error.into_collector_outcome();
     }
 
-    let mut cmd = Command::new(&bin);
+    let mut cmd = Command::new(bin);
     cmd.args(["--format", "json", "--stdout", "--exit-zero-always", "-"]);
     apply_restricted_environment(&mut cmd);
 
     let raw = match run_bounded_command_with_stdin("vnu", &mut cmd, timeout, html.as_bytes()).await
     {
         Ok(stdout) => stdout,
+        Err(error) if error.is_instrument_unavailable() => {
+            return CollectorOutcome::Unavailable {
+                reason: error.to_string(),
+            };
+        }
         Err(error) => {
             return CollectorOutcome::Failed {
                 error: error.to_string(),
@@ -192,14 +201,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_vnu_binary_returns_skipped() {
-        // Use a non-existent binary name via PATH lookup failure.
-        let mut cmd = Command::new("nzw-nonexistent-vnu-bin");
-        apply_restricted_environment(&mut cmd);
-        assert!(
-            crate::adapters::run_bounded_command("vnu", &mut cmd, Duration::from_secs(1))
-                .await
-                .is_err()
-        );
+    async fn missing_vnu_binary_returns_unavailable() {
+        let outcome = run_vnu_with_bin(
+            "/nonexistent/nzw-missing-vnu-bin",
+            "<p>test</p>",
+            Duration::from_secs(2),
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
     }
 }

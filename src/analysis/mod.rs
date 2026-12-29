@@ -473,6 +473,12 @@ pub enum SourceUnavailable {
         /// Collector failure detail.
         error: String,
     },
+    /// HTTP collector capability was unavailable.
+    #[error("HTTP collector unavailable: {reason}")]
+    HttpUnavailable {
+        /// Why the HTTP collector was unavailable.
+        reason: String,
+    },
     /// HTTP collection was skipped.
     #[error("HTTP collection skipped: {reason}")]
     HttpSkipped {
@@ -527,6 +533,9 @@ pub(crate) fn require_http(
         CollectorOutcome::Failed { error } => Err(SourceUnavailable::HttpFailed {
             error: error.clone(),
         }),
+        CollectorOutcome::Unavailable { reason } => Err(SourceUnavailable::HttpUnavailable {
+            reason: reason.clone(),
+        }),
         CollectorOutcome::Skipped { reason } => Err(SourceUnavailable::HttpSkipped {
             reason: reason.clone(),
         }),
@@ -534,6 +543,22 @@ pub(crate) fn require_http(
 }
 
 /// Builds an [`AnalyserResult`] where all `rule_ids` are marked skipped.
+pub(crate) fn unavailable_all(
+    dwarf_id: DwarfId,
+    rule_ids: &[&str],
+    evidence_level: EvidenceLevel,
+    reason: &str,
+) -> AnalyserResult {
+    AnalyserResult {
+        dwarf_id,
+        findings: Vec::new(),
+        checks: rule_ids
+            .iter()
+            .map(|id| CheckStatus::unavailable((*id).to_owned(), evidence_level, reason.to_owned()))
+            .collect(),
+    }
+}
+
 pub(crate) fn skip_all(
     dwarf_id: DwarfId,
     rule_ids: &[&str],

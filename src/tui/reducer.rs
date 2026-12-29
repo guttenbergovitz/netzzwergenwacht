@@ -1044,6 +1044,7 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
         | DiagnosticEventPayload::CollectionProgress { .. }
         | DiagnosticEventPayload::CollectionCompleted { .. }
         | DiagnosticEventPayload::CollectionFailed { .. }
+        | DiagnosticEventPayload::CollectionUnavailable { .. }
         | DiagnosticEventPayload::CollectionSkipped { .. }) => {
             reduce_collection_event(state, payload);
         }
@@ -1188,6 +1189,9 @@ fn reduce_collection_event(state: &mut AppState, payload: DiagnosticEventPayload
         DiagnosticEventPayload::CollectionFailed { collector, error } => {
             set_collector_status(state, collector, OperationalStatus::Failed, &error);
             state.push_activity(&format!("Collector {} failed: {error}", collector.label()));
+        }
+        DiagnosticEventPayload::CollectionUnavailable { collector, reason } => {
+            set_collector_status(state, collector, OperationalStatus::Unavailable, &reason);
         }
         DiagnosticEventPayload::CollectionSkipped { collector, reason } => {
             set_collector_status(state, collector, OperationalStatus::Skipped, &reason);
