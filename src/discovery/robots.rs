@@ -599,7 +599,9 @@ pub async fn fetch_robots_with_evidence(
                 ),
             }
         }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => unavailable(),
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => unavailable(),
     }
 }
 

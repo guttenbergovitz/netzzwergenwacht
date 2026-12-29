@@ -252,7 +252,9 @@ pub fn query_browser_timeline(
     let (data, browser_partial) = match &snapshot.browser {
         CollectorOutcome::Captured { data } => (data, false),
         CollectorOutcome::Partial { data, .. } => (data, true),
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => return None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => return None,
     };
     let timeline = data.timeline.as_ref()?;
     let start = offset.min(timeline.events.len());
@@ -493,6 +495,11 @@ fn extract_timeline_with_status(
         CollectorOutcome::Failed { error } => {
             return Err(EvidenceQueryStatus::Failed {
                 error: error.clone(),
+            });
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            return Err(EvidenceQueryStatus::Unavailable {
+                reason: reason.clone(),
             });
         }
         CollectorOutcome::Skipped { reason } => {

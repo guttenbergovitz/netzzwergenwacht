@@ -83,6 +83,8 @@ pub enum OperationalStatus {
     Skipped,
     /// Execution failed.
     Failed,
+    /// Required instrument or runtime capability was unavailable.
+    Unavailable,
     /// Blocked by target or security policy.
     Blocked,
     /// Cancelled by operator.
@@ -103,6 +105,7 @@ impl OperationalStatus {
             Self::Partial => "PARTIAL",
             Self::Skipped => "SKIPPED",
             Self::Failed => "FAILED",
+            Self::Unavailable => "UNAVAILABLE",
             Self::Blocked => "BLOCKED",
             Self::Cancelled => "CANCELLED",
             Self::Unknown => "UNKNOWN",
@@ -392,9 +395,9 @@ impl Theme {
                 OperationalStatus::Running | OperationalStatus::Failed => {
                     Style::default().add_modifier(Modifier::BOLD)
                 }
-                OperationalStatus::Skipped | OperationalStatus::Unknown => {
-                    Style::default().add_modifier(Modifier::DIM)
-                }
+                OperationalStatus::Skipped
+                | OperationalStatus::Unavailable
+                | OperationalStatus::Unknown => Style::default().add_modifier(Modifier::DIM),
                 _ => Style::default(),
             },
             ThemeMode::StandardDark | ThemeMode::HighContrast => match status {
@@ -406,9 +409,9 @@ impl Theme {
                     Style::default().fg(Color::Blue)
                 }
                 OperationalStatus::Partial => Style::default().fg(Color::Yellow),
-                OperationalStatus::Skipped | OperationalStatus::Unknown => {
-                    Style::default().fg(Color::DarkGray)
-                }
+                OperationalStatus::Skipped
+                | OperationalStatus::Unavailable
+                | OperationalStatus::Unknown => Style::default().fg(Color::DarkGray),
                 OperationalStatus::Failed | OperationalStatus::Blocked => {
                     Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
                 }

@@ -413,6 +413,17 @@ pub(super) fn extract_rendered_resources(
     out
 }
 
+fn outcome_status_code(outcome: &CollectorOutcome<crate::domain::HttpEvidence>) -> Option<u16> {
+    match outcome {
+        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
+            Some(data.status_code)
+        }
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
+    }
+}
+
 pub(super) fn outcome_from_snapshot(
     target: AuditTarget,
     depth: usize,
@@ -421,12 +432,7 @@ pub(super) fn outcome_from_snapshot(
     policy: TargetPolicy,
     snapshot: &crate::domain::EvidenceSnapshot,
 ) -> PageOutcome {
-    let http_status = match &snapshot.http {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
-            Some(data.status_code)
-        }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
-    };
+    let http_status = outcome_status_code(&snapshot.http);
 
     let (
         status,
@@ -495,7 +501,9 @@ pub(super) fn outcome_from_snapshot(
                 Vec::new(),
             )
         }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => (
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => (
             PageCrawlStatus::Unreachable,
             None,
             PageType::Unknown,

@@ -173,11 +173,11 @@ pub fn aggregate_verdict(
 #[serde(rename_all = "snake_case")]
 pub enum AcceptanceOutcome {
     /// All acceptance requirements and coverage gates satisfied.
-    #[default]
     Pass,
     /// Confirmed policy violations (unwaived findings or failed required gates).
     Fail,
     /// Required discovery, collector, or rule coverage was not established.
+    #[default]
     InsufficientEvidence,
     /// Execution, transport, or persistence failure prevented an authoritative audit.
     Error,

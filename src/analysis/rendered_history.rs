@@ -35,7 +35,9 @@ impl RenderedHistoryEvidence {
     pub(super) fn from_outcome(outcome: &CollectorOutcome<BrowserEvidence>) -> Option<Self> {
         let data = match outcome {
             CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-            CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => return None,
+            CollectorOutcome::Failed { .. }
+            | CollectorOutcome::Unavailable { .. }
+            | CollectorOutcome::Skipped { .. } => return None,
         };
         let content = data.rendered_content.as_ref()?;
         Some(Self {

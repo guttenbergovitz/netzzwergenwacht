@@ -343,10 +343,9 @@ pub struct WaivedFinding {
 
 /// Result of evaluating an [`AuditReport`] or [`crate::discovery::CrawlSummary`]
 /// against a [`PolicyConfig`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct PolicyEvaluation {
     /// Canonical acceptance outcome (`pass`, `fail`, `insufficient_evidence`, `error`).
-    #[serde(default)]
     pub outcome: AcceptanceOutcome,
     /// Whether the audit satisfied all configured policy gates (`outcome == Pass`).
     pub passed: bool,
@@ -365,6 +364,45 @@ pub struct PolicyEvaluation {
     /// Identifiers of configured waivers that were expired at evaluation time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expired_waivers: Vec<String>,
+}
+
+impl<'de> Deserialize<'de> for PolicyEvaluation {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            #[serde(default)]
+            outcome: Option<AcceptanceOutcome>,
+            passed: bool,
+            violations: Vec<String>,
+            #[serde(default)]
+            quality_assessment: Option<crate::analysis::assessment::QualityAssessment>,
+            #[serde(default)]
+            waived_findings: usize,
+            #[serde(default)]
+            waived: Vec<WaivedFinding>,
+            #[serde(default)]
+            expired_waivers: Vec<String>,
+        }
+
+        let wire = Wire::deserialize(deserializer)?;
+        let outcome = wire.outcome.unwrap_or(if wire.passed {
+            AcceptanceOutcome::Pass
+        } else {
+            AcceptanceOutcome::Fail
+        });
+        Ok(Self {
+            outcome,
+            passed: wire.passed,
+            violations: wire.violations,
+            quality_assessment: wire.quality_assessment,
+            waived_findings: wire.waived_findings,
+            waived: wire.waived,
+            expired_waivers: wire.expired_waivers,
+        })
+    }
 }
 
 /// Evaluates `report` against `policy`.
@@ -412,6 +450,9 @@ pub fn evaluate_policy_at(
     } else if matches!(report.http, CollectorOutcome::Skipped { .. }) {
         coverage_insufficient = true;
         violations.push("HTTP collection was skipped".to_owned());
+    } else if let CollectorOutcome::Unavailable { reason } = &report.http {
+        coverage_insufficient = true;
+        violations.push(format!("HTTP collection was unavailable: {reason}"));
     } else if matches!(report.http, CollectorOutcome::Partial { .. }) {
         coverage_insufficient = true;
         violations.push("HTTP collection was partial (response truncated)".to_owned());

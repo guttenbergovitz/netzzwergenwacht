@@ -60,7 +60,7 @@ Rule-count expansion remains frozen at **235 rules** while sensory depth, elemen
 
 ### Measurement honesty rules applied to these observations
 
-- Missing evidence is `None`, `CollectorOutcome::Skipped`/`Failed`, or `EvidenceQueryStatus::Unavailable`; it is never rendered as `0`, `false`, or an empty inventory.
+- Missing evidence is `None`, `CollectorOutcome::Skipped`/`Unavailable`/`Failed`, or `EvidenceQueryStatus::Unavailable`; it is never rendered as `0`, `false`, or an empty inventory. `Unavailable` marks missing/unsupported instrument capability, `Skipped` marks policy/budget opt-out, and `DomainVerdict::Pass` is withheld whenever a domain check is `Unavailable`.
 - CLS is the largest observed session window; LCP timing comes only from a measured `largest-contentful-paint` entry, and a DOM-geometry candidate is labelled `dom_geometry_heuristic` without inheriting measured timing.
 - Render-blocking attribution separates confirmed, potential, and unknown resources; it never sums every script and stylesheet.
 - Interaction steps record bounded observation windows and state changes; they describe requests and errors observed during the window, never causal effects.

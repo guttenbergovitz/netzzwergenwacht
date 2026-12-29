@@ -30,6 +30,14 @@ pub(super) fn check_site_integrity_ua_divergence(
             ));
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
+                rule_id,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+            return;
+        }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::unavailable(
                 rule_id,

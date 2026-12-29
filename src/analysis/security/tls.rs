@@ -24,6 +24,14 @@ pub(super) fn check_tls_expiry(
             ));
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
+                RULE_TLS_EXPIRY,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+            return;
+        }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::unavailable(
                 RULE_TLS_EXPIRY,
@@ -150,6 +158,13 @@ pub(super) fn check_tls_verification(
         }
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::skipped(
+                RULE_TLS_VERIFICATION,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
                 RULE_TLS_VERIFICATION,
                 EvidenceLevel::Source,
                 reason.clone(),

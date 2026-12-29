@@ -227,6 +227,8 @@ pub enum TargetInspectionState {
     Partial,
     /// Collection failed or target was unreachable.
     Failed,
+    /// Required collector capability was unavailable.
+    Unavailable,
     /// Skipped due to crawl or execution budget.
     SkippedBudget,
     /// Reused from prior healthy patrol observation via conditional HTTP.
@@ -824,6 +826,7 @@ impl TargetInspectionState {
             Self::Completed | Self::ReusedUnchanged => OperationalStatus::Done,
             Self::Partial => OperationalStatus::Partial,
             Self::Failed => OperationalStatus::Failed,
+            Self::Unavailable => OperationalStatus::Unavailable,
             Self::SkippedBudget => OperationalStatus::Skipped,
         }
     }
@@ -837,6 +840,7 @@ impl TargetInspectionState {
             Self::Completed => "DONE",
             Self::Partial => "PARTIAL",
             Self::Failed => "FAIL",
+            Self::Unavailable => "UNAVAIL",
             Self::SkippedBudget => "BUDGET",
             Self::ReusedUnchanged => "REUSED",
         }

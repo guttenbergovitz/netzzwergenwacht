@@ -5,7 +5,7 @@
 //! unavailable, checks are explicitly marked as skipped rather than passed.
 
 use crate::analysis::document::DocumentObservations;
-use crate::analysis::skip_all;
+use crate::analysis::{skip_all, unavailable_all};
 use crate::brigade::DwarfId;
 use crate::domain::{
     AnalyserResult, CheckStatus, CollectorOutcome, Confidence, EvidenceLevel, EvidenceRef,
@@ -79,6 +79,9 @@ pub fn analyse_with_document(
         }
         CollectorOutcome::Failed { error } => {
             return skip_all(DwarfId::Browser, ALL_RULES, EvidenceLevel::Rendered, error);
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            return unavailable_all(DwarfId::Browser, ALL_RULES, EvidenceLevel::Rendered, reason);
         }
     };
 

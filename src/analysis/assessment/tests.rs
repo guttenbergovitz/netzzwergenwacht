@@ -292,3 +292,139 @@ fn new_verdicts_serialise_in_snake_case() {
         "\"execution_error\""
     );
 }
+
+#[test]
+fn one_passed_check_with_many_unavailable_checks_never_yields_domain_pass() {
+    let mut checks = vec![CheckStatus::passed(
+        "sec.headers.csp",
+        EvidenceLevel::Source,
+    )];
+    for index in 0..20 {
+        checks.push(CheckStatus::unavailable(
+            format!("sec.test.unavailable.{index}"),
+            EvidenceLevel::Source,
+            "required instrument binary missing".to_owned(),
+        ));
+    }
+    let analysers = vec![AnalyserResult {
+        dwarf_id: DwarfId::Sicherheits,
+        checks,
+        findings: vec![],
+    }];
+
+    let assessment = assess_from_analysers(&analysers, true, vec![]);
+    assert_eq!(
+        domain_verdict(&assessment, QualityDomain::SurfaceSecurity),
+        DomainVerdict::InsufficientEvidence
+    );
+    assert_eq!(
+        assessment.overall_verdict,
+        DomainVerdict::InsufficientEvidence
+    );
+}
+
+#[test]
+fn policy_skipped_checks_do_not_block_domain_pass_when_checks_ran() {
+    let analysers = vec![AnalyserResult {
+        dwarf_id: DwarfId::Sicherheits,
+        checks: vec![
+            CheckStatus::passed("sec.headers.csp", EvidenceLevel::Source),
+            CheckStatus::skipped(
+                "sec.optional.external",
+                EvidenceLevel::Source,
+                "disabled by policy".to_owned(),
+            ),
+        ],
+        findings: vec![],
+    }];
+
+    let assessment = assess_from_analysers(&analysers, true, vec![]);
+    let sec = assessment
+        .domains
+        .iter()
+        .find(|d| d.domain == QualityDomain::SurfaceSecurity)
+        .expect("security domain assessed");
+    assert_eq!(sec.verdict, DomainVerdict::Pass);
+    assert_eq!(sec.checks_unavailable, 1);
+}
+
+#[test]
+fn unavailable_browser_is_coverage_gap_never_execution_error_or_overall_pass() {
+    use crate::domain::{HttpEvidence, Measurement, MeasurementUnit};
+    let http = CollectorOutcome::Captured {
+        data: HttpEvidence {
+            final_url: "https://example.org/".to_owned(),
+            status_code: 200,
+            redirect_chain: Vec::new(),
+            headers: Vec::new(),
+            elapsed_ms: Measurement::Measured {
+                value: 10,
+                unit: MeasurementUnit::Milliseconds,
+            },
+            body_bytes: 0,
+            body_truncated: false,
+            body_text: String::new(),
+        },
+    };
+    let snapshot = snapshot_with_http_and_browser(
+        http,
+        CollectorOutcome::Unavailable {
+            reason: "Chromium binary not installed".to_owned(),
+        },
+    );
+    let report = crate::analysis::run_all(&snapshot);
+    let assessment = assess_audit_report(&report);
+
+    assert_ne!(assessment.overall_verdict, DomainVerdict::Pass);
+    assert!(
+        assessment
+            .domains
+            .iter()
+            .all(|d| d.verdict != DomainVerdict::ExecutionError),
+        "an unavailable binary is a capability gap, not an execution fault: {assessment:?}"
+    );
+    assert_eq!(
+        assessment.overall_verdict,
+        DomainVerdict::InsufficientEvidence
+    );
+}
+
+#[test]
+fn failed_browser_never_leaves_browser_dependent_domain_at_pass() {
+    use crate::domain::{HttpEvidence, Measurement, MeasurementUnit};
+    let http = CollectorOutcome::Captured {
+        data: HttpEvidence {
+            final_url: "https://example.org/".to_owned(),
+            status_code: 200,
+            redirect_chain: Vec::new(),
+            headers: Vec::new(),
+            elapsed_ms: Measurement::Measured {
+                value: 10,
+                unit: MeasurementUnit::Milliseconds,
+            },
+            body_bytes: 0,
+            body_truncated: false,
+            body_text: String::new(),
+        },
+    };
+    let snapshot = snapshot_with_http_and_browser(
+        http,
+        CollectorOutcome::Failed {
+            error: "browser crashed".to_owned(),
+        },
+    );
+    let report = crate::analysis::run_all(&snapshot);
+    let assessment = assess_audit_report(&report);
+
+    for domain in [
+        QualityDomain::RuntimeStability,
+        QualityDomain::VisualQuality,
+        QualityDomain::Performance,
+    ] {
+        assert_ne!(
+            domain_verdict(&assessment, domain),
+            DomainVerdict::Pass,
+            "domain {domain:?} depends on a failed browser and must not pass"
+        );
+    }
+}

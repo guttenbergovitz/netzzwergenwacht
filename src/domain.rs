@@ -1215,12 +1215,17 @@ pub enum CollectorOutcome<T> {
         /// Warnings explaining what was truncated or degraded.
         warnings: Vec<String>,
     },
-    /// Collection failed; downstream analysers must treat evidence as absent.
+    /// Collection failed after the instrument started; downstream analysers must treat evidence as absent.
     Failed {
         /// Failure reason.
         error: String,
     },
-    /// Collection was skipped by configuration or policy.
+    /// Required instrument, binary, or runtime capability is unavailable, so acquisition could not run.
+    Unavailable {
+        /// Why the required capability is unavailable.
+        reason: String,
+    },
+    /// Collection was skipped by configuration, policy, or execution budget.
     Skipped {
         /// Reason collection was skipped.
         reason: String,
@@ -1243,9 +1248,11 @@ pub enum CollectorState {
     Captured,
     /// Evidence was captured with warnings.
     Partial,
-    /// Collection failed.
+    /// Collection failed after execution started.
     Failed,
-    /// Collection was skipped.
+    /// Required instrument or capability was unavailable.
+    Unavailable,
+    /// Collection was skipped by policy, operator choice, or budget.
     Skipped,
 }
 
@@ -1257,6 +1264,7 @@ impl CollectorState {
             Self::Captured => "captured",
             Self::Partial => "partial",
             Self::Failed => "failed",
+            Self::Unavailable => "unavailable",
             Self::Skipped => "skipped",
         }
     }
@@ -1276,6 +1284,7 @@ impl<T> CollectorOutcome<T> {
             Self::Captured { .. } => (CollectorState::Captured, None),
             Self::Partial { warnings, .. } => (CollectorState::Partial, Some(warnings.join("; "))),
             Self::Failed { error } => (CollectorState::Failed, Some(error.clone())),
+            Self::Unavailable { reason } => (CollectorState::Unavailable, Some(reason.clone())),
             Self::Skipped { reason } => (CollectorState::Skipped, Some(reason.clone())),
         }
     }

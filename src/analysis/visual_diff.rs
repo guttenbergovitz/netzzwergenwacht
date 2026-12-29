@@ -73,7 +73,9 @@ pub fn compare_browser_visuals(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.visual_artefacts.as_ref()
         }
-        CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
+        CollectorOutcome::Skipped { reason }
+        | CollectorOutcome::Failed { error: reason }
+        | CollectorOutcome::Unavailable { reason } => {
             return non_comparable(format!("baseline browser unavailable: {reason}"));
         }
     };
@@ -81,7 +83,9 @@ pub fn compare_browser_visuals(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.visual_artefacts.as_ref()
         }
-        CollectorOutcome::Skipped { reason } | CollectorOutcome::Failed { error: reason } => {
+        CollectorOutcome::Skipped { reason }
+        | CollectorOutcome::Failed { error: reason }
+        | CollectorOutcome::Unavailable { reason } => {
             return non_comparable(format!("current browser unavailable: {reason}"));
         }
     };

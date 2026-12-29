@@ -315,6 +315,7 @@ fn audit_report_to_summary(
             1,
             0,
         ),
+        CollectorOutcome::Unavailable { .. } => (PageCrawlStatus::Unreachable, None, 0, 0),
         CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => {
             (PageCrawlStatus::Unreachable, None, 0, 1)
         }

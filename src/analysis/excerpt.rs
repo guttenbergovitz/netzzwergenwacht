@@ -58,7 +58,9 @@ pub fn enrich_evidence_excerpts(snapshot: &EvidenceSnapshot, analysers: &mut [An
         CollectorOutcome::Captured { data: h } | CollectorOutcome::Partial { data: h, .. } => {
             Some(h)
         }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
     };
     let location = http
         .map(|h| h.final_url.as_str())
@@ -353,6 +355,7 @@ fn excerpt_from_tls(
             }
         }
         CollectorOutcome::Failed { error } => format!("TLS failed: {error}"),
+        CollectorOutcome::Unavailable { reason } => format!("TLS unavailable: {reason}"),
         CollectorOutcome::Skipped { reason } => {
             let text = if detail.trim().is_empty() {
                 reason.as_str()
@@ -402,6 +405,7 @@ fn excerpt_from_lighthouse(
             )
         }
         CollectorOutcome::Failed { error } => format!("Lighthouse failed: {error}"),
+        CollectorOutcome::Unavailable { reason } => format!("Lighthouse unavailable: {reason}"),
         CollectorOutcome::Skipped { reason } => {
             let text = if detail.trim().is_empty() {
                 reason.as_str()
@@ -765,7 +769,9 @@ fn excerpt_from_axe(
                 .and_then(|v| v.target_selectors.first())
                 .map(String::as_str)
         }
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
     };
 
     let target = selector.unwrap_or(detail).trim();

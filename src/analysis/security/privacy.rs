@@ -124,6 +124,14 @@ pub(super) fn check_analytics_consent_wiring(
     }
 }
 
+const BROWSER_PRIVACY_RULES: [&str; 5] = [
+    RULE_PRIVACY_STORAGE,
+    RULE_PRIVACY_THIRD_PARTY_FLOW,
+    RULE_CONSENT_ASYMMETRY,
+    RULE_TRACKING_NO_BANNER,
+    RULE_REJECT_INEFFECTIVE,
+];
+
 pub(super) fn check_privacy_browser_signals(
     browser: &CollectorOutcome<crate::domain::BrowserEvidence>,
     findings: &mut Vec<Finding>,
@@ -132,13 +140,7 @@ pub(super) fn check_privacy_browser_signals(
     let data = match browser {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
-            for rule in [
-                RULE_PRIVACY_STORAGE,
-                RULE_PRIVACY_THIRD_PARTY_FLOW,
-                RULE_CONSENT_ASYMMETRY,
-                RULE_TRACKING_NO_BANNER,
-                RULE_REJECT_INEFFECTIVE,
-            ] {
+            for rule in BROWSER_PRIVACY_RULES {
                 checks.push(CheckStatus::skipped(
                     (*rule).to_owned(),
                     EvidenceLevel::Rendered,
@@ -147,14 +149,18 @@ pub(super) fn check_privacy_browser_signals(
             }
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            for rule in BROWSER_PRIVACY_RULES {
+                checks.push(CheckStatus::unavailable(
+                    (*rule).to_owned(),
+                    EvidenceLevel::Rendered,
+                    reason.clone(),
+                ));
+            }
+            return;
+        }
         CollectorOutcome::Failed { error } => {
-            for rule in [
-                RULE_PRIVACY_STORAGE,
-                RULE_PRIVACY_THIRD_PARTY_FLOW,
-                RULE_CONSENT_ASYMMETRY,
-                RULE_TRACKING_NO_BANNER,
-                RULE_REJECT_INEFFECTIVE,
-            ] {
+            for rule in BROWSER_PRIVACY_RULES {
                 checks.push(CheckStatus::skipped(
                     (*rule).to_owned(),
                     EvidenceLevel::Rendered,
