@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (Amended by 0047)
 
 ## Context
 
@@ -84,3 +84,7 @@ The application therefore uses *derived roles* (`secondary`, `error`, `warning`,
 - Light-variant status colours may need new derived tokens. This is tracked as a contrast audit with an upstream proposal to the theme repository.
 - Square corners and flat surfaces simplify the CSS and remove an entire class of inconsistency, at the cost of looking less "friendly" than rounded designs. This is an accepted trade-off.
 - The TUI keeps its ANSI-based theme. Aligning it with the palette is not in scope.
+
+## Status history
+
+- Recorded amendment header `Accepted (Amended by 0047)`. ADR 0047 decision 6 amends ADR 0044 decision 9 by permitting state-change motion of at most 200 ms, never looping and disabled under `prefers-reduced-motion`; decision 9's body already cross-notes this amendment.

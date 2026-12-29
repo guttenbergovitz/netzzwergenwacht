@@ -885,3 +885,21 @@ fn persisted_report_and_snapshot_never_serialise_cookie_body_or_url_secrets() {
         "expected a set-cookie excerpt to be produced"
     );
 }
+
+#[test]
+fn testssl_unavailable_collector_maps_to_unavailable_check_not_skipped() {
+    let mut findings = Vec::new();
+    let mut checks = Vec::new();
+    analyse_testssl_outcome(
+        &CollectorOutcome::Unavailable {
+            reason: "testssl.sh binary not installed".to_owned(),
+        },
+        &mut findings,
+        &mut checks,
+    );
+    assert_eq!(findings.len(), 0);
+    assert!(matches!(
+        checks.as_slice(),
+        [CheckStatus::Unavailable { .. }]
+    ));
+}

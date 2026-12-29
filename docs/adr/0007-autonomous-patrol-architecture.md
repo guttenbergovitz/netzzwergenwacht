@@ -27,3 +27,7 @@ Introduce a modular `patrol` subsystem (`src/patrol/`) alongside extended `disco
 - Subsequent patrols of the same application avoid redundant deep work on unchanged healthy pages while maintaining rotating exploration and immediate re-checks on previously defective or changed pages.
 - Deterministic checks remain the zero-LLM foundation; LLM tokens are spent only when anomalies warrant specialist reasoning.
 - Local JSON memory files are human-inspectable and zero-dependency, at the trade-off of whole-file read/write per patrol until SQLite is introduced.
+
+## Status history
+
+- AI escalation to `KommandantZwerg` and specialists is now explicit opt-in: `PatrolBudget.allow_ai_escalation` defaults to `false` and `nzw patrol` requires `--ai` (commit a8602c3). Ambient `NZW_LLM_API_KEY` alone no longer escalates patrol anomalies to a model; deterministic patrol checks remain zero-LLM.

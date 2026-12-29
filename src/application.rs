@@ -879,6 +879,9 @@ fn map_diagnostic(payload: &DiagnosticEventPayload, completed: &mut usize) -> Op
         DiagnosticEventPayload::CollectionSkipped { collector, reason } => {
             progress(format!("{} skipped: {reason}", collector.label()))
         }
+        DiagnosticEventPayload::CollectionUnavailable { collector, reason } => {
+            progress(format!("{} unavailable: {reason}", collector.label()))
+        }
         DiagnosticEventPayload::CollectionFailed { collector, error } => Some(RunEvent::Warning {
             message: format!("{} failed: {error}", collector.label()),
         }),

@@ -78,6 +78,11 @@ pub fn query_rendered_content<'a>(
                 error: error.clone(),
             });
         }
+        CollectorOutcome::Unavailable { reason } => {
+            return empty_rendered_page(EvidenceQueryStatus::Unavailable {
+                reason: reason.clone(),
+            });
+        }
         CollectorOutcome::Skipped { reason } => {
             return empty_rendered_page(EvidenceQueryStatus::Skipped {
                 reason: reason.clone(),

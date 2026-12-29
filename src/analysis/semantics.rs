@@ -105,6 +105,14 @@ pub fn analyse_vnu_outcome(
             ));
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
+                RULE_VNU_CONFORMANCE,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+            return;
+        }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::unavailable(
                 RULE_VNU_CONFORMANCE,

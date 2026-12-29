@@ -41,3 +41,7 @@ Zwergenleitstand requires real-time visibility into collector lifecycles, specia
 - All diagnostic subsystems can run headlessly with `DiagnosticEventSink::noop()` at near-zero cost or stream structured events to Zwergenleitstand and `--events` CLI consumers.
 - Memory consumption is strictly bounded regardless of crawl duration or event frequency.
 - Operators see accurate distinction between scheduled, running, completed, partial, skipped, policy-blocked, failed, and cancelled operations.
+
+## Status history
+
+- Implementation note (2026-12-29, `netzzwergenwacht-our.6`): terminal deep-links and navigation currently land on the relevant Evidence category and reset scroll offset rather than jumping to a specific `EvidenceRef` index, and `Enter` in Targets opens Findings without filtering to that target. Core bounded event transport and unidirectional reducer architecture remain in force; specific-item deep-linking remains open follow-up work.

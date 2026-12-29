@@ -317,7 +317,9 @@ pub(super) fn check_runtime_perf_metrics(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.performance.as_ref()
         }
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => None,
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => None,
     };
     let Some(perf) = perf else {
         return;

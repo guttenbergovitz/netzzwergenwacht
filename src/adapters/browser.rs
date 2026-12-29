@@ -37,12 +37,21 @@ pub async fn run_browser_with_policy(
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
 ) -> CollectorOutcome<BrowserEvidence> {
+    run_browser_with_program("node", target, timeout, policy).await
+}
+
+async fn run_browser_with_program(
+    program: &str,
+    target: &AuditTarget,
+    timeout: Duration,
+    policy: crate::domain::TargetPolicy,
+) -> CollectorOutcome<BrowserEvidence> {
     let policy_env = match policy {
         crate::domain::TargetPolicy::PublicOnly => "public_only",
         crate::domain::TargetPolicy::AllowPrivate => "allow_private",
     };
     let load_timeout_ms = (timeout.as_millis() / 2).clamp(1000, 12000);
-    let mut cmd = Command::new("node");
+    let mut cmd = Command::new(program);
     cmd.arg("-")
         .arg(target.as_str())
         .arg(load_timeout_ms.to_string())
@@ -57,14 +66,27 @@ pub async fn run_browser_with_policy(
     .await
     {
         Ok(out) => out,
-        Err(error) => {
-            return CollectorOutcome::Failed {
-                error: error.to_string(),
-            };
-        }
+        Err(error) => return browser_command_error(&error),
     };
 
     parse_browser_outcome(&stdout)
+}
+
+fn browser_command_error(error: &AdapterError) -> CollectorOutcome<BrowserEvidence> {
+    if error.is_instrument_unavailable()
+        || matches!(
+            error,
+            AdapterError::ExitedUnsuccessfully { stderr, .. } if stderr.contains("ENOENT")
+        )
+    {
+        CollectorOutcome::Unavailable {
+            reason: error.to_string(),
+        }
+    } else {
+        CollectorOutcome::Failed {
+            error: error.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -193,3 +215,51 @@ pub fn parse_browser_json(raw: &str) -> Result<BrowserEvidence, AdapterError> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod unavailable_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_node_program_is_unavailable() {
+        let target = AuditTarget::parse(
+            "https://example.com/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .expect("valid target");
+        let outcome = run_browser_with_program(
+            "/nonexistent/nzw-missing-node-bin",
+            &target,
+            Duration::from_secs(2),
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_chromium_enoent_is_unavailable_but_crash_is_failed() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let status = std::process::ExitStatus::from_raw(1 << 8);
+        let enoent = AdapterError::ExitedUnsuccessfully {
+            label: "browser".to_owned(),
+            status,
+            stderr: "Error: spawn chromium ENOENT".to_owned(),
+        };
+        assert!(matches!(
+            browser_command_error(&enoent),
+            CollectorOutcome::Unavailable { .. }
+        ));
+
+        let crashed = AdapterError::ExitedUnsuccessfully {
+            label: "browser".to_owned(),
+            status,
+            stderr: "Chromium exited early (1): crash".to_owned(),
+        };
+        assert!(matches!(
+            browser_command_error(&crashed),
+            CollectorOutcome::Failed { .. }
+        ));
+    }
+}

@@ -47,6 +47,17 @@ pub fn query_network_resources<'a>(
                 next_offset: None,
             };
         }
+        CollectorOutcome::Unavailable { reason } => {
+            return NetworkResourcesQueryPage {
+                status: EvidenceQueryStatus::Unavailable {
+                    reason: reason.clone(),
+                },
+                resources_truncated: false,
+                total_matching: 0,
+                resources: Vec::new(),
+                next_offset: None,
+            };
+        }
         CollectorOutcome::Skipped { reason } => {
             return NetworkResourcesQueryPage {
                 status: EvidenceQueryStatus::Skipped {
@@ -133,6 +144,18 @@ pub fn query_runtime_errors<'a>(
                 next_offset: None,
             };
         }
+        CollectorOutcome::Unavailable { reason } => {
+            return RuntimeErrorsQueryPage {
+                status: EvidenceQueryStatus::Unavailable {
+                    reason: reason.clone(),
+                },
+                total_matching: 0,
+                console_errors: Vec::new(),
+                failed_requests_count: 0,
+                hydration_errors_count: 0,
+                next_offset: None,
+            };
+        }
         CollectorOutcome::Skipped { reason } => {
             return RuntimeErrorsQueryPage {
                 status: EvidenceQueryStatus::Skipped {
@@ -185,7 +208,9 @@ pub fn summarise_browser_outcome(
 
     let Some(data) = (match outcome {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => Some(data),
-        CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => None,
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => None,
     }) else {
         return QueryBrowserEvidenceOutput {
             collection_status: status.as_str().to_owned(),
@@ -275,6 +300,9 @@ pub(super) fn extract_browser_with_status(
         )),
         CollectorOutcome::Failed { error } => Err(EvidenceQueryStatus::Failed {
             error: error.clone(),
+        }),
+        CollectorOutcome::Unavailable { reason } => Err(EvidenceQueryStatus::Unavailable {
+            reason: reason.clone(),
         }),
         CollectorOutcome::Skipped { reason } => Err(EvidenceQueryStatus::Skipped {
             reason: reason.clone(),

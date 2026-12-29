@@ -217,6 +217,14 @@ pub fn analyse_testssl_outcome(
             ));
             return;
         }
+        CollectorOutcome::Unavailable { reason } => {
+            checks.push(CheckStatus::unavailable(
+                RULE_TESTSSL_TLS_HYGIENE,
+                EvidenceLevel::Source,
+                reason.clone(),
+            ));
+            return;
+        }
         CollectorOutcome::Failed { error } => {
             checks.push(CheckStatus::unavailable(
                 RULE_TESTSSL_TLS_HYGIENE,

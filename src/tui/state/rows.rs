@@ -14,6 +14,7 @@ pub(super) fn outcome_status<T>(outcome: &CollectorOutcome<T>) -> OperationalSta
         CollectorOutcome::Captured { .. } => OperationalStatus::Done,
         CollectorOutcome::Partial { .. } => OperationalStatus::Partial,
         CollectorOutcome::Failed { .. } => OperationalStatus::Failed,
+        CollectorOutcome::Unavailable { .. } => OperationalStatus::Unavailable,
         CollectorOutcome::Skipped { .. } => OperationalStatus::Skipped,
     }
 }
@@ -25,6 +26,9 @@ pub(super) fn outcome_summary<T>(outcome: &CollectorOutcome<T>) -> String {
             format!("Partial ({} warning(s))", warnings.len())
         }
         CollectorOutcome::Failed { error } => sanitize_line(error, 72),
+        CollectorOutcome::Unavailable { reason } => {
+            sanitize_line(&format!("Unavailable: {reason}"), 72)
+        }
         CollectorOutcome::Skipped { reason } => sanitize_line(reason, 72),
     }
 }

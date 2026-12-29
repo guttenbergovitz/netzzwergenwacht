@@ -614,6 +614,7 @@ fn render_collectors_section(out: &mut String, report: &AuditReport) {
             format!("partial ({})", warnings.join("; "))
         }
         CollectorOutcome::Failed { error } => format!("failed ({error})"),
+        CollectorOutcome::Unavailable { reason } => format!("unavailable ({reason})"),
         CollectorOutcome::Skipped { reason } => format!("skipped ({reason})"),
     };
     let _ = writeln!(

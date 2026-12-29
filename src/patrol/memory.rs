@@ -395,6 +395,7 @@ fn upsert_memory_into_catalog(catalog: &mut PatrolIndexCatalog, memory: &Applica
                 crate::domain::CollectorOutcome::Captured { data } => data.body_truncated,
                 crate::domain::CollectorOutcome::Partial { .. } => true,
                 crate::domain::CollectorOutcome::Failed { .. }
+                | crate::domain::CollectorOutcome::Unavailable { .. }
                 | crate::domain::CollectorOutcome::Skipped { .. } => false,
             };
             for col in &r.level2_collectors {

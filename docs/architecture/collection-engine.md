@@ -21,8 +21,10 @@ The **Collection Engine** is solely responsible for acquiring external evidence 
 
 ## 2. Failure & Isolation Semantics
 
-- Each collector returns `CollectorOutcome<T>`: `Captured(T)` | `Partial { data: T, warnings: Vec<String> }` | `Failed(CollectionError)` | `Skipped(String)`.
-- Collector failures do not crash the orchestrator; they are recorded in the `EvidenceSnapshot` so downstream analysers know which evidence is absent.
+- Each collector returns `CollectorOutcome<T>`: `Captured { data }` | `Partial { data, warnings }` | `Failed { error }` | `Unavailable { reason }` | `Skipped { reason }` (`CollectorState` summarises these as `captured`, `partial`, `failed`, `unavailable`, `skipped`).
+- `Unavailable` marks a missing or unsupported instrument binary or runtime capability (for example `axe`, `lighthouse`, `node`/Chromium, `vnu` or `testssl.sh` not installed, or a non-HTTPS target for `testssl.sh`); `Skipped` is reserved for policy, operator opt-out or execution-budget skips; `Failed` is reserved for collection attempts that started and failed.
+- In domain assessment an unavailable collector or `CheckStatus::Unavailable` is a coverage gap (`InsufficientEvidence` or `NotEvaluated`), never an `ExecutionError` and never compatible with `DomainVerdict::Pass`. Domain `Pass` additionally requires at least one passed check, no unavailable checks in the domain and no failed collector source for that domain; policy-skipped checks remain visible in `checks_unavailable` and report limitations.
+- Collector failures do not crash the orchestrator; they are recorded in the `EvidenceSnapshot` so downstream analysers know which evidence is absent. A policy evaluation deserialised from legacy JSON without `outcome` derives it from `passed` (never defaulting to `pass`).
 
 ## 2a. Application crawl scheduling
 

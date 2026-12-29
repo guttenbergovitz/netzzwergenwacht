@@ -251,6 +251,13 @@ pub enum DiagnosticEventPayload {
         /// Error explanation.
         error: String,
     },
+    /// A collector's required binary or capability was unavailable before acquisition ran.
+    CollectionUnavailable {
+        /// Collector identifier.
+        collector: CollectorId,
+        /// Explanation of why the capability was unavailable.
+        reason: String,
+    },
     /// A collector was intentionally skipped.
     CollectionSkipped {
         /// Collector identifier.
@@ -424,6 +431,9 @@ impl DiagnosticEventPayload {
             }
             Self::CollectionFailed { collector, error } => {
                 format!("{} failed: {error}", collector.label())
+            }
+            Self::CollectionUnavailable { collector, reason } => {
+                format!("{} unavailable: {reason}", collector.label())
             }
             Self::CollectionSkipped { collector, reason } => {
                 format!("{} skipped: {reason}", collector.label())
@@ -644,6 +654,12 @@ impl DiagnosticEventSink {
                 collector,
                 error: error.clone(),
             },
+            CollectorOutcome::Unavailable { reason } => {
+                DiagnosticEventPayload::CollectionUnavailable {
+                    collector,
+                    reason: reason.clone(),
+                }
+            }
             CollectorOutcome::Skipped { reason } => DiagnosticEventPayload::CollectionSkipped {
                 collector,
                 reason: reason.clone(),

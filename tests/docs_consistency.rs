@@ -80,3 +80,103 @@ fn roadmap_states_the_real_number_of_evidence_categories() {
         "docs/roadmap.md must state `{claim}`"
     );
 }
+
+fn four_digit_number(text: &str) -> bool {
+    text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Extracts referenced ADR numbers when `status` matches a canonical reference form.
+fn amended_or_superseded_refs(status: &str) -> Option<Vec<String>> {
+    if let Some(target) = status.strip_prefix("Superseded by ") {
+        return four_digit_number(target).then(|| vec![target.to_owned()]);
+    }
+    let inner = status
+        .strip_prefix("Accepted (Amended by ")?
+        .strip_suffix(')')?;
+    let parts: Vec<&str> = inner.split(", ").collect();
+    if parts.is_empty() || !parts.iter().all(|p| four_digit_number(p)) {
+        return None;
+    }
+    if parts.join(", ") != inner || !parts.windows(2).all(|w| w[0] < w[1]) {
+        return None;
+    }
+    Some(parts.into_iter().map(str::to_owned).collect())
+}
+
+fn is_canonical_status(status: &str) -> bool {
+    if status == "Proposed" || status == "Accepted" {
+        return true;
+    }
+    if let Some(target) = status.strip_prefix("Superseded by ") {
+        return four_digit_number(target);
+    }
+    amended_or_superseded_refs(status).is_some_and(|refs| !refs.is_empty())
+}
+
+#[test]
+fn every_adr_uses_canonical_status_vocabulary_and_valid_references() {
+    let adr_dir = root().join("docs/adr");
+    let mut by_number = BTreeMap::new();
+    for entry in fs::read_dir(&adr_dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let Some((number, _)) = name.split_once('-') else {
+            continue;
+        };
+        if four_digit_number(number) && path.extension().is_some_and(|ext| ext == "md") {
+            by_number.insert(number.to_owned(), path);
+        }
+    }
+    assert!(!by_number.is_empty());
+
+    for (number, path) in &by_number {
+        let source = fs::read_to_string(path).unwrap();
+        let lines: Vec<&str> = source.lines().collect();
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.trim_start().starts_with("- **Status**:")),
+            "{} still uses a legacy `- **Status**:` bullet",
+            path.display()
+        );
+        let headings: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| (line.trim() == "## Status").then_some(i))
+            .collect();
+        assert_eq!(
+            headings.len(),
+            1,
+            "{} must have exactly one `## Status` section",
+            path.display()
+        );
+        let status_idx = (headings[0] + 1..lines.len())
+            .find(|&i| !lines[i].trim().is_empty())
+            .expect("status value present after ## Status");
+        let status = lines[status_idx].trim();
+        assert_eq!(
+            lines[status_idx + 1].trim(),
+            "",
+            "{} status value must stand alone on one line",
+            path.display()
+        );
+        assert!(
+            is_canonical_status(status),
+            "{} has non-canonical status `{status}` (allowed: Proposed, Accepted, Accepted (Amended by NNNN...), Superseded by NNNN)",
+            path.display()
+        );
+        for reference in amended_or_superseded_refs(status).unwrap_or_default() {
+            assert_ne!(
+                &reference,
+                number,
+                "{} status references its own ADR number",
+                path.display()
+            );
+            assert!(
+                by_number.contains_key(&reference),
+                "{} status references missing ADR {reference}",
+                path.display()
+            );
+        }
+    }
+}

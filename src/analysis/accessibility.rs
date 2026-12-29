@@ -131,7 +131,9 @@ fn check_ax_tree(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.ax_tree.as_ref()
         }
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => None,
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => None,
     };
 
     let Some(tree) = ax else {
@@ -235,7 +237,9 @@ fn check_native_contrast(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.low_contrast_elements.as_ref()
         }
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => None,
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => None,
     };
 
     let Some(items) = low_contrast else {
@@ -286,6 +290,26 @@ fn check_native_contrast(
     }
 }
 
+fn push_behavioural_a11y_unavailable(checks: &mut Vec<CheckStatus>) {
+    for rule in [
+        RULE_BEHAVIOURAL,
+        RULE_BEHAVIOURAL_FOCUS_TRAP,
+        RULE_BEHAVIOURAL_FOCUS_INDICATOR,
+        RULE_BEHAVIOURAL_UNREACHED_CONTROLS,
+        RULE_BEHAVIOURAL_MODAL_CONTAINMENT,
+        RULE_BEHAVIOURAL_OBSCURED_FOCUS,
+        RULE_BEHAVIOURAL_FOCUS_RESTORATION,
+        RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE,
+        RULE_BEHAVIOURAL_KEYBOARD_ACTIVATION,
+    ] {
+        checks.push(CheckStatus::unavailable(
+            rule,
+            EvidenceLevel::Behavioural,
+            "Level 3 behavioural keyboard/focus probe unavailable".to_owned(),
+        ));
+    }
+}
+
 fn check_behavioural_a11y(
     browser: &CollectorOutcome<BrowserEvidence>,
     findings: &mut Vec<Finding>,
@@ -295,27 +319,13 @@ fn check_behavioural_a11y(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
             data.behavioural_a11y.as_ref()
         }
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => None,
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => None,
     };
 
     let Some(obs) = beh else {
-        for rule in [
-            RULE_BEHAVIOURAL,
-            RULE_BEHAVIOURAL_FOCUS_TRAP,
-            RULE_BEHAVIOURAL_FOCUS_INDICATOR,
-            RULE_BEHAVIOURAL_UNREACHED_CONTROLS,
-            RULE_BEHAVIOURAL_MODAL_CONTAINMENT,
-            RULE_BEHAVIOURAL_OBSCURED_FOCUS,
-            RULE_BEHAVIOURAL_FOCUS_RESTORATION,
-            RULE_BEHAVIOURAL_SKIP_LINK_EFFECTIVE,
-            RULE_BEHAVIOURAL_KEYBOARD_ACTIVATION,
-        ] {
-            checks.push(CheckStatus::unavailable(
-                rule,
-                EvidenceLevel::Behavioural,
-                "Level 3 behavioural keyboard/focus probe unavailable".to_owned(),
-            ));
-        }
+        push_behavioural_a11y_unavailable(checks);
         return;
     };
 
@@ -598,7 +608,9 @@ fn check_axe_violations(
 ) {
     let data = match axe {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
-        CollectorOutcome::Skipped { .. } | CollectorOutcome::Failed { .. } => {
+        CollectorOutcome::Skipped { .. }
+        | CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. } => {
             checks.push(CheckStatus::Unavailable {
                 rule_id: RuleId::new(RULE_RENDERED_AXE),
                 evidence_level: EvidenceLevel::Rendered,

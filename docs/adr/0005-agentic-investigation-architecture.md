@@ -1,7 +1,10 @@
 # ADR 0005: Agentic Investigation Architecture & Rig Evaluation
 
-- **Status**: Accepted (Amends [ADR 0004](0004-optional-intelligence-kommandant.md))
 - **Date**: 2026-11-24
+
+## Status
+
+Accepted
 
 ## 1. Context
 
@@ -32,3 +35,7 @@ We evaluated the current `rig-core` (v0.46.0) / `rig` architecture against our r
 
 - The existing `OpenAiCompatibleProvider` in `src/intelligence/mod.rs` remains useful for simple single-shot `--ai` synthesis, while `src/investigation/` provides the typed agentic investigation domain and orchestrator loop.
 - Rig (`rig-core`) adoption as an optional backend crate is deferred to a dedicated online dependency-addition step after the domain loop is proven with mock providers.
+
+## Status history
+
+- Normalised `Accepted (Amends ADR 0004)` to canonical `Accepted`; the relation that this ADR amends ADR 0004 is recorded in the `Amended by` header of ADR 0004 (`Accepted (Amended by 0005, 0008, 0024)`). Rig `0.46.0` in the text was the evaluation-time version; the adopted dependency is `rig-core` `0.42.0` (`Cargo.toml`, ADR 0008). Planned `KommandantOrchestrator` and `DiagnosticTool` names materialised as investigation modules over `DiagnosticBackend` / `LiveDiagnosticBackend` and Rig `PortableTool` wrappers. A deterministic hypothesis evidence gate is proposed in ADR 0053 (`Proposed`) and not yet enforced. Original state names not transitioned by the current runtime are design inventory, not active runtime states.

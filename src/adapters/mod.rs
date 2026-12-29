@@ -143,6 +143,23 @@ pub enum AdapterError {
     },
 }
 
+impl AdapterError {
+    /// Whether the instrument binary itself could not be launched (as opposed to running and failing).
+    pub(crate) fn is_instrument_unavailable(&self) -> bool {
+        matches!(self, Self::Launch { .. })
+    }
+
+    /// Maps an unlaunchable binary to `Unavailable` and an attempted execution error to `Failed`.
+    pub(crate) fn into_collector_outcome<T>(self) -> crate::domain::CollectorOutcome<T> {
+        let text = self.to_string();
+        if self.is_instrument_unavailable() {
+            crate::domain::CollectorOutcome::Unavailable { reason: text }
+        } else {
+            crate::domain::CollectorOutcome::Failed { error: text }
+        }
+    }
+}
+
 /// Executes an external command within `timeout`, returning stdout on success.
 ///
 /// Ensures stdin is closed, stdout/stderr are piped and capped at

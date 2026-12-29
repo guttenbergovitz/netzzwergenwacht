@@ -41,3 +41,7 @@ Both ADR 0051 and this ADR are `Proposed`. Before ADR 0051 moves to `Accepted`, 
 - Probes report `Enforced` on real applications that refuse via login redirects or denial pages instead of leaving operators with mostly `Inconclusive` outcomes, while rate limits stop producing false confidence in either direction.
 - Probe files gain two optional fields; existing probe files parse unchanged, and an undeclared login redirect outside the narrow configured prefixes still gives `Inconclusive` (honest limitation, documented in report notes).
 - `InconclusiveReason` gains variants, so exhaustive matches on that enum (reports, exit-code mapping if pattern-matched, tests) must handle `RateLimited` and `ChallengeObserved` explicitly; `Unverified` older consumers will reject the new serialised variant, which is acceptable while the format is pre-`1.0` and noted in release notes.
+
+## Status history
+
+- Reconciliation completed (commit e48a9ef): refusal and throttling rules were folded into ADR 0051 and this ADR is `Superseded by 0051`. Body lines saying both ADRs are `Proposed` describe drafting state only (`0051` is the sole authoritative probe ADR and remains `Proposed` on its own decision trail). Refusal-marker non-distinctiveness on positive controls is enforced in `src/probe/evaluate.rs` via `InconclusiveReason::MarkerNotDistinctive`.

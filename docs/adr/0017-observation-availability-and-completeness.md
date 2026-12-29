@@ -53,3 +53,7 @@ found empty from one that was never acquired.
 - Some previously non-optional fields become `Option<T>`, which is a breaking change for
   external consumers of the JSON schema but acceptable while the schema is pre-1.0.
 - Existing `*_truncated` flags are retained rather than replaced by a second hierarchy.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-our.2`): `CollectorOutcome<T>` and `CollectorState` gained the `Unavailable` variant named in rule 2. Mapping settled with the project owner: missing or unlaunchable instrument binaries (`axe`, `lighthouse`, `node`/Chromium `ENOENT`, `vnu`, `testssl.sh`), non-installed observer capabilities and target schemes unsupported by the instrument (`testssl.sh` on non-HTTPS) map to `Unavailable`; `Skipped` is reserved for policy, operator opt-out and budget skips (including unselected optional instruments); `Failed` is reserved for acquisition attempts that started and failed. In domain assessment `Unavailable` maps to a coverage gap (`InsufficientEvidence` or `NotEvaluated`), never to `ExecutionError` or `Pass`, refining rule 4's draft mention of `Failed`/`Skipped` for unavailable acquisition.

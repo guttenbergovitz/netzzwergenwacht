@@ -2,7 +2,7 @@
 //!
 //! Invokes `testssl.sh` strictly against the single audited HTTPS origin (`host:port`,
 //! ADR 0006 origin scope) within an explicit timeout and restricted environment.
-//! Returns [`CollectorOutcome::Skipped`] when `testssl.sh` is absent or the target
+//! Returns [`CollectorOutcome::Unavailable`] when `testssl.sh` is absent or the target
 //! scheme is not HTTPS.
 
 use std::time::Duration;
@@ -69,8 +69,8 @@ struct RawTestsslEntry {
 ///
 /// Enforces ADR 0006 origin scope by restricting execution to `https` URLs and
 /// passing only `<host>:<port>` (no crawling or arbitrary network escalation).
-/// Returns [`CollectorOutcome::Skipped`] when no `testssl.sh` binary is configured
-/// or present on `PATH`, or when `target_url` is not HTTPS.
+/// Returns [`CollectorOutcome::Unavailable`] when no `testssl.sh` binary can be
+/// launched, or when `target_url` uses a scheme TLS diagnostics do not support.
 pub async fn run_testssl_on_target(
     target_url: &Url,
     timeout: Duration,
@@ -85,9 +85,9 @@ async fn run_testssl_with_bin(
     timeout: Duration,
 ) -> CollectorOutcome<TestsslEvidence> {
     if target_url.scheme() != "https" {
-        return CollectorOutcome::Skipped {
+        return CollectorOutcome::Unavailable {
             reason: format!(
-                "Target scheme `{}` is not HTTPS; testssl.sh skipped",
+                "Target scheme `{}` is unsupported by testssl.sh (HTTPS required)",
                 target_url.scheme()
             ),
         };
@@ -105,13 +105,10 @@ async fn run_testssl_with_bin(
     let mut probe = Command::new(bin);
     probe.arg("--version");
     apply_restricted_environment(&mut probe);
-    if run_bounded_command("testssl.sh --version", &mut probe, Duration::from_secs(3))
-        .await
-        .is_err()
+    if let Err(error) =
+        run_bounded_command("testssl.sh --version", &mut probe, Duration::from_secs(3)).await
     {
-        return CollectorOutcome::Skipped {
-            reason: format!("testssl.sh (`{bin}`) not available on PATH or NZW_TESTSSL_BIN"),
-        };
+        return error.into_collector_outcome();
     }
 
     let mut cmd = Command::new(bin);
@@ -231,14 +228,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn non_https_target_returns_skipped() {
+    async fn non_https_target_returns_unavailable() {
         let url = Url::parse("http://example.com/").expect("valid URL");
         let outcome = run_testssl_on_target(&url, Duration::from_secs(2)).await;
-        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
     }
 
     #[tokio::test]
-    async fn missing_testssl_binary_returns_skipped() {
+    async fn missing_testssl_binary_returns_unavailable() {
         let url = Url::parse("https://definitely-not-invoked.example/").expect("valid URL");
         let outcome = run_testssl_with_bin(
             "/nonexistent/nzw-missing-testssl-bin",
@@ -246,6 +243,6 @@ mod tests {
             Duration::from_secs(2),
         )
         .await;
-        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+        assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
     }
 }

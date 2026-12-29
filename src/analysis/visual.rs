@@ -4,7 +4,7 @@
 //! observations for horizontal overflow and broken images (`naturalWidth == 0`).
 
 use crate::analysis::document::DocumentObservations;
-use crate::analysis::skip_all;
+use crate::analysis::{skip_all, unavailable_all};
 use crate::brigade::DwarfId;
 use crate::domain::{
     AnalyserResult, CheckStatus, CollectorOutcome, Confidence, EvidenceLevel, EvidenceRef,
@@ -101,6 +101,21 @@ pub fn analyse_with_document(
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
         CollectorOutcome::Skipped { reason } => {
             let mut res = skip_all(
+                DwarfId::Gestaltungs,
+                ALL_RULES,
+                EvidenceLevel::Rendered,
+                reason,
+            );
+            findings.extend(res.findings);
+            checks.append(&mut res.checks);
+            return AnalyserResult {
+                dwarf_id: DwarfId::Gestaltungs,
+                findings,
+                checks,
+            };
+        }
+        CollectorOutcome::Unavailable { reason } => {
+            let mut res = unavailable_all(
                 DwarfId::Gestaltungs,
                 ALL_RULES,
                 EvidenceLevel::Rendered,

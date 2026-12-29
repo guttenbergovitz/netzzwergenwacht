@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (Amended by 0041, 0042)
 
 ## Context
 
@@ -36,3 +36,7 @@ Options considered:
 - Operators gain an immediate, single-binary investigation console over live runs and saved reports without a browser or server daemon.
 - Headless CI/CD pipelines continue to use `nzw check`, `nzw diff`, `nzw verify`, and `nzw patrol` with zero TUI overhead.
 - All presentation state lives in `src/tui/`, keeping `domain`, `collection`, `analysis`, `investigation`, `patrol`, and `persistence` free of terminal dependencies.
+
+## Status history
+
+- Amended in part by ADR 0041 and ADR 0042: a Dioxus desktop client (`crates/nzw-desktop`) now shares the `LocalWorkbench` diagnostic authority alongside Ratatui. This partially revises the original rejection of an external desktop GUI while keeping local-first, no-daemon operation; Ratatui remains the engineering workbench. `rust-version` is now `1.100` in `Cargo.toml` (cited as 1.88 in the text). A `--targets` CLI option is not implemented, and three headless subcommands expose `--tui` (`src/cli/args.rs`); flag cleanup is tracked in `netzzwergenwacht-a7v.4.4` (D4).

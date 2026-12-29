@@ -30,3 +30,7 @@ Accepted
 
 - Portfolio patrols can run concurrently across distinct `ApplicationId`s today without introducing C toolchain dependencies.
 - Cross-portfolio SQL queries remain unindexed until the SQLite backend is implemented.
+
+## Status history
+
+- Turso was adopted for the evidence store via ADR 0032/ADR 0033, not for `patrol.db`: patrol persistence intentionally remains per-application `<app_id>.json` files plus a cross-application `catalog.index.json` index (`src/patrol/memory.rs`) that can be rebuilt from the per-app JSON files. No SQLite/Turso `CREATE TRIGGER` objects are used by patrol; the cross-app index update in code replaces the trigger option evaluated here.

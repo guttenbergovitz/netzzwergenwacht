@@ -177,7 +177,9 @@ pub(super) async fn collect_child_sitemaps(
                 );
                 data
             }
-            CollectorOutcome::Failed { .. } | CollectorOutcome::Skipped { .. } => continue,
+            CollectorOutcome::Failed { .. }
+            | CollectorOutcome::Unavailable { .. }
+            | CollectorOutcome::Skipped { .. } => continue,
         };
         if !(200..=299).contains(&data.status_code) {
             continue;
