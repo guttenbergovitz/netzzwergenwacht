@@ -953,6 +953,7 @@ fn generous_budget() -> InvestigationBudget {
         max_llm_turns: 12,
         max_duration: Duration::from_secs(60),
         max_tokens: 1024,
+        followup_limits: None,
     }
 }
 
@@ -1195,6 +1196,7 @@ async fn investigation_report_deserialises_legacy_json_without_catalogue_fields(
         for rec in trace {
             if let Some(obj) = rec.as_object_mut() {
                 obj.remove("via_search");
+                obj.remove("acquisition_intent_id");
                 obj.remove("retrieved_rank");
             }
         }
@@ -1203,6 +1205,7 @@ async fn investigation_report_deserialises_legacy_json_without_catalogue_fields(
         for h in hyps {
             if let Some(obj) = h.as_object_mut() {
                 obj.remove("catalog_tool_id");
+                obj.remove("acquisition_intent_id");
             }
         }
     }
@@ -1266,4 +1269,239 @@ async fn loop_describe_tool_delivers_schema_without_evaluation_turn_or_prompt_ca
         systems[0], systems[1],
         "byte-identical system prompt across DescribeTool turns"
     );
+}
+
+struct TrackingHttpBackend {
+    requested_urls: std::sync::Mutex<Vec<String>>,
+}
+
+impl DiagnosticBackend for TrackingHttpBackend {
+    fn collect_http<'a>(
+        &'a self,
+        target: &'a AuditTarget,
+        _budget: ExecutionBudget,
+        _policy: TargetPolicy,
+    ) -> CollectFuture<'a, EvidenceSnapshot> {
+        self.requested_urls
+            .lock()
+            .expect("lock")
+            .push(target.as_str().to_owned());
+        let target = target.clone();
+        Box::pin(async move {
+            EvidenceSnapshot {
+                target: target.clone(),
+                captured_at_unix_secs: 1_700_000_000,
+                http: CollectorOutcome::Captured {
+                    data: HttpEvidence {
+                        final_url: target.as_str().to_owned(),
+                        status_code: 200,
+                        redirect_chain: Vec::new(),
+                        headers: Vec::new(),
+                        elapsed_ms: Measurement::Measured {
+                            value: 5,
+                            unit: MeasurementUnit::Milliseconds,
+                        },
+                        body_bytes: 48,
+                        body_truncated: false,
+                        body_text: "<html><title>ok</title></html>".to_owned(),
+                    },
+                },
+                tls: CollectorOutcome::default(),
+                browser: CollectorOutcome::default(),
+                lighthouse: CollectorOutcome::default(),
+                axe: CollectorOutcome::default(),
+                external_links: CollectorOutcome::default(),
+                user_agent_comparisons: CollectorOutcome::default(),
+            }
+        })
+    }
+
+    fn collect_browser<'a>(
+        &'a self,
+        _target: &'a AuditTarget,
+        _timeout: Duration,
+    ) -> CollectFuture<'a, CollectorOutcome<BrowserEvidence>> {
+        Box::pin(async move {
+            CollectorOutcome::Skipped {
+                reason: "not used".to_owned(),
+            }
+        })
+    }
+
+    fn collect_axe<'a>(
+        &'a self,
+        _target: &'a AuditTarget,
+        _timeout: Duration,
+    ) -> CollectFuture<'a, CollectorOutcome<AxeEvidence>> {
+        Box::pin(async move {
+            CollectorOutcome::Skipped {
+                reason: "not used".to_owned(),
+            }
+        })
+    }
+
+    fn collect_lighthouse<'a>(
+        &'a self,
+        _target: &'a AuditTarget,
+        _timeout: Duration,
+    ) -> CollectFuture<'a, CollectorOutcome<LighthouseMetrics>> {
+        Box::pin(async move {
+            CollectorOutcome::Skipped {
+                reason: "not used".to_owned(),
+            }
+        })
+    }
+
+    fn collect_crawl<'a>(
+        &'a self,
+        target: &'a AuditTarget,
+        _crawl_budget: CrawlBudget,
+        _exec_budget: ExecutionBudget,
+        _policy: TargetPolicy,
+    ) -> CollectFuture<'a, CrawlSummary> {
+        let seed = target.clone();
+        Box::pin(async move {
+            CrawlSummary {
+                seed,
+                pages: Vec::new(),
+                systemic_issues: Vec::new(),
+                budget_exhausted: false,
+                graph_results: Vec::new(),
+                coverage: crate::discovery::CrawlCoverage::default(),
+                resources: Vec::new(),
+                page_resources: Vec::new(),
+                analysis_totals: Vec::new(),
+                page_diagnostics: Vec::new(),
+                page_validators: Vec::new(),
+                recovery_errors: Vec::new(),
+            }
+        })
+    }
+}
+
+fn mission_responses() -> std::collections::VecDeque<String> {
+    let acquire_msg = |url: &str| {
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "net.http.status",
+            "proposed_explanation": format!("Fetch {url}"),
+            "requested_tool": "acquire",
+            "tool_arguments": { "type": "fetch_http_observation", "url": url }
+        })
+        .to_string()
+    };
+    let eval_msg =
+        r#"{"status":"inconclusive","evaluation_summary":"observed http","conclusion":"ok"}"#
+            .to_owned();
+    let conclude = serde_json::json!({
+        "ready_to_conclude": true, "originating_rule": "", "proposed_explanation": "",
+        "requested_tool": "", "conclusion": "Done"
+    })
+    .to_string();
+    std::collections::VecDeque::from([
+        acquire_msg("http://example.org/p1"),
+        eval_msg.clone(),
+        acquire_msg("http://example.org/p2"),
+        eval_msg,
+        acquire_msg("http://example.org/p3"),
+        acquire_msg("http://127.0.0.1:9/secret"),
+        conclude,
+    ])
+}
+
+fn mission_budget() -> InvestigationBudget {
+    InvestigationBudget {
+        max_tool_calls: 20,
+        max_llm_turns: 20,
+        max_duration: Duration::from_secs(60),
+        max_tokens: 512,
+        followup_limits: Some(crate::investigation::acquisition::FollowUpBudgetLimits {
+            max_followup_duration_secs: 60,
+            max_acquisitions: 2,
+            max_pages: 2,
+            max_browser_renders: 2,
+            max_llm_tokens: 2000,
+        }),
+    }
+}
+
+#[tokio::test]
+async fn mock_provider_mission_dual_budget_and_rejection_first_slice() {
+    use crate::investigation::acquisition::{IntentState, RejectionReason};
+
+    let target =
+        AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let backend = Arc::new(TrackingHttpBackend {
+        requested_urls: std::sync::Mutex::new(Vec::new()),
+    });
+
+    let llm = SequenceLlm {
+        responses: std::sync::Mutex::new(mission_responses()),
+    };
+    let budget = mission_budget();
+
+    let report = run_investigation(
+        target,
+        "Mission with dual budgets".to_owned(),
+        TargetPolicy::PublicOnly,
+        budget,
+        Arc::clone(&backend) as Arc<dyn DiagnosticBackend>,
+        &llm,
+    )
+    .await;
+
+    assert!(
+        report.initial_report.is_some(),
+        "deterministic baseline completed"
+    );
+    let states: Vec<IntentState> = report
+        .acquisition_intents
+        .iter()
+        .map(super::acquisition::AcquisitionIntent::state)
+        .collect();
+    assert_eq!(
+        states,
+        vec![
+            IntentState::Satisfied,
+            IntentState::Satisfied,
+            IntentState::Exhausted,
+            IntentState::Rejected,
+        ],
+        "expected 2 satisfied, 1 exhausted, 1 rejected: {states:?}"
+    );
+    assert_eq!(
+        report.acquisition_intents[3].rejection_reason,
+        Some(RejectionReason::TargetPolicy)
+    );
+
+    let acq_records: Vec<_> = report
+        .tool_trace
+        .iter()
+        .filter(|r| r.tool_id == "acquire")
+        .collect();
+    assert_eq!(acq_records.len(), 4);
+    assert!(
+        acq_records
+            .iter()
+            .all(|r| r.acquisition_intent_id.is_some())
+    );
+
+    let requested = backend.requested_urls.lock().expect("lock");
+    assert_eq!(
+        requested.len(),
+        3,
+        "1 baseline fetch + 2 follow-up fetches only; exhausted & rejected sent zero packets: {requested:?}"
+    );
+    assert!(
+        requested
+            .iter()
+            .all(|u| u.starts_with("http://example.org/"))
+    );
+
+    let fb = report
+        .followup_budget
+        .as_ref()
+        .expect("follow-up budget snapshot present");
+    assert_eq!(fb.used_acquisitions, 2);
+    assert_eq!(fb.baseline_pages_processed, 1);
 }

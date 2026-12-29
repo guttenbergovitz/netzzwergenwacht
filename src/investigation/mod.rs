@@ -6,6 +6,7 @@
 //! emits [`InvestigationEvent`]s, and builds stakeholder-ready
 //! [`InvestigationReport`]s.
 
+pub mod acquisition;
 mod backend;
 pub mod browser_timeline;
 pub mod catalogue;
@@ -13,6 +14,7 @@ pub mod events;
 pub mod evidence_query;
 mod followups;
 mod hypothesis;
+mod loop_acquisition;
 mod loop_catalogue;
 mod model;
 pub mod prompts;
@@ -29,6 +31,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use self::acquisition::AcquisitionRequest;
 pub use self::backend::CollectFuture;
 pub use self::backend::DiagnosticBackend;
 pub use self::backend::LiveDiagnosticBackend;
@@ -226,6 +229,8 @@ pub async fn run_investigation_with_events_and_router(
         events: initial_events,
         ledger: BudgetLedger::new(budget),
         catalogue_diagnostics: model::CatalogueDiagnostics::default(),
+        acquisition_intents: Vec::new(),
+        followup_budget: None,
     };
 
     ctx.state = InvestigationState::Planned;
@@ -250,6 +255,7 @@ pub async fn run_investigation_with_events_and_router(
             collector: crate::events::CollectorId::Http,
         },
     );
+    let initial_fetch_started = Instant::now();
     let mut snapshot = backend.collect_http(&target, exec_budget, policy).await;
     let http_ok = !matches!(snapshot.http, CollectorOutcome::Failed { .. });
     if http_ok {
@@ -284,6 +290,7 @@ pub async fn run_investigation_with_events_and_router(
     let http_ok = !matches!(snapshot.http, CollectorOutcome::Failed { .. });
     ctx.tool_trace.push(ToolInvocationRecord {
         tool_id: "inspect_http_and_source".to_owned(),
+        acquisition_intent_id: None,
         dwarf_id: DwarfId::Netz,
         authorised: true,
         succeeded: http_ok,
@@ -304,6 +311,8 @@ pub async fn run_investigation_with_events_and_router(
     let mut used_tools = HashSet::new();
     let mut loop_cat =
         loop_catalogue::LoopCatalogueState::new(&target, policy, Arc::clone(&backend));
+    let mut loop_acq = loop_acquisition::LoopAcquisition::new(&target, policy, &budget, started);
+    loop_acq.record_baseline(initial_fetch_started.elapsed(), 1);
     let mut final_conclusion = String::new();
 
     while ctx.ledger.llm_turns_used < budget.max_llm_turns
@@ -374,6 +383,34 @@ pub async fn run_investigation_with_events_and_router(
                 }
             }
         }
+        if decision.requested_tool == "acquire" {
+            let flow = {
+                let mut acq_env = loop_acquisition::AcquireTurnEnv {
+                    started,
+                    kommandant,
+                    backend: Arc::clone(&backend),
+                    snapshot: &mut snapshot,
+                    ctx: &mut ctx,
+                    loop_cat: &mut loop_cat,
+                    sink,
+                    target: &target,
+                    budget,
+                };
+                loop_acq.handle_turn(&decision, &mut acq_env).await
+            };
+            match flow {
+                loop_acquisition::AcquireFlow::Continue => {
+                    ctx.state = InvestigationState::Investigating;
+                    continue;
+                }
+                loop_acquisition::AcquireFlow::BudgetExhausted => {
+                    return finish_budget_exhausted(
+                        ctx,
+                        "follow-up acquisition budget exhausted".to_owned(),
+                    );
+                }
+            }
+        }
         let parsed_invoke = parse_invoke_decision(&decision, &mut loop_cat);
         if decision.requested_tool == "invoke_tool" && parsed_invoke.is_none() {
             if loop_cat.duplicate_refusals >= loop_catalogue::MAX_DUPLICATE_REFUSALS {
@@ -415,6 +452,7 @@ pub async fn run_investigation_with_events_and_router(
             originating_rule_verified: rule_verified,
             proposed_explanation: decision.proposed_explanation,
             requested_tool: decision.requested_tool.clone(),
+            acquisition_intent_id: None,
             catalog_tool_id: parsed_invoke.as_ref().map(|inv| inv.tool_id.clone()),
             status: HypothesisStatus::Proposed,
             evaluation_summary: None,
@@ -479,6 +517,7 @@ pub async fn run_investigation_with_events_and_router(
                     } else {
                         ctx.tool_trace.push(ToolInvocationRecord {
                             tool_id: decision.requested_tool.clone(),
+                            acquisition_intent_id: None,
                             dwarf_id,
                             authorised: false,
                             succeeded: false,
@@ -494,6 +533,7 @@ pub async fn run_investigation_with_events_and_router(
                 } else {
                     ctx.tool_trace.push(ToolInvocationRecord {
                         tool_id: decision.requested_tool.clone(),
+                        acquisition_intent_id: None,
                         dwarf_id: DwarfId::Kommandant,
                         authorised: false,
                         succeeded: false,
@@ -774,6 +814,7 @@ async fn consult_specialist_during_investigation(
                     tool_results = tool_outputs;
                     ctx.tool_trace.push(ToolInvocationRecord {
                         tool_id: tool_id.clone(),
+                        acquisition_intent_id: None,
                         dwarf_id,
                         authorised: true,
                         succeeded: true,
@@ -878,6 +919,7 @@ async fn run_discovery_turn(
     }
     ctx.tool_trace.push(ToolInvocationRecord {
         tool_id: decision.requested_tool.clone(),
+        acquisition_intent_id: None,
         dwarf_id: DwarfId::Kommandant,
         authorised: outcome.authorised,
         succeeded: outcome.ok,
@@ -968,6 +1010,8 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         events: ctx.events,
         ledger: ctx.ledger,
         catalogue_diagnostics: ctx.catalogue_diagnostics,
+        acquisition_intents: ctx.acquisition_intents,
+        followup_budget: ctx.followup_budget,
         executive_brief,
         release_readiness,
         remediation_tasks,
