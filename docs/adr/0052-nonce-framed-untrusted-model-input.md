@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -18,7 +18,8 @@ ADR 0016 (`Measurement` honesty) and ADR 0005 (strict separation of authority) a
 2. **Applied at the model-message boundary, not on the wire contract.** The wrapping is applied where messages are serialised into an LLM request inside `intelligence` and `investigation`. The MCP JSON contract (`untrusted` fields, resources and prompts defined by ADR 0036 and ADR 0050) keeps its existing shape so external clients are unaffected.
 3. **Spoofed boundaries are neutralised and recorded.** Before wrapping, any occurrence of the run's boundary token or its tag fragments inside untrusted text is escaped (for example by zero-width separation or character reference encoding in text fields) and counted. The model sees the untrusted payload intact enough to reason about, but cannot emit a byte sequence equal to the closing tag. Reports or run diagnostics record `boundary_spoof_attempts` per run without copying the hostile payload.
 4. **Bounded excerpts, explicit truncation.** Tool results entering a model turn are capped by a per-tool byte budget and an aggregate per-turn byte budget inside the existing LLM token budget. Truncated payloads carry an explicit `truncated: true` flag and the original byte length inside the data envelope; truncation is never silent.
-5. **Framing is not proof against manipulation.** Prompts still instruct the model to treat framed content strictly as observations. This ADR prevents structural escape from the data block; it does not claim to eliminate social-engineering content that stays inside the block. Sensitive actions remain gated by code (target policy, `ExecutionBudget`, ADR 0053's evidence gate and ADR 0056's operator approvals).
+5. **Framing is not proof against manipulation.** Prompts still instruct the model to treat framed content strictly as observations. This ADR prevents structural escape from the data block; it does not claim to eliminate social-engineering content that stays inside the block. Sensitive actions remain gated by code (`TargetPolicy`, `ExecutionBudget` and ADR 0056's operator approvals, plus ADR 0053's evidence gate once accepted).
+6. **Untrusted text stays out of system prompts.** Specialist prompts place only static operational instructions in the system role; page-derived anomaly summaries, finding titles and model-proposed hypothesis questions are placed inside the run's nonce-framed user envelope.
 
 ## First slice
 
@@ -32,3 +33,7 @@ ADR 0016 (`Measurement` honesty) and ADR 0005 (strict separation of authority) a
 - Each provider request carries a small fixed overhead per envelope (the tag length), and token prefixes inside user messages do not benefit from cross-run prompt-cache reuse.
 - Persisted snapshots and MCP responses do not store per-run tags, so offline replay (`--report`) is unaffected.
 - Operators and developers must still read boundary counts honestly: zero spoof attempts proves only that no payload matched this run's token, not that no page contained prompt-injection text.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.1`): promoted to `Accepted` and implemented in `src/intelligence/framing.rs` (`NonceEnvelope`, 128-bit CSPRNG via `getrandom` 0.4, already present in `Cargo.lock`). Applied across `intelligence::build_sanitised_prompt_with_envelope`, `intelligence::synthesise`, `intelligence::build_cloud_parity_prompt_with_envelope`, `investigation::hypothesis::{propose_hypothesis, evaluate_hypothesis}`, `investigation::consult_specialist_during_investigation` and `patrol::run`. Rule 6 closed the specialist system-prompt seam by moving model-proposed questions into the nonce-framed user envelope. `InvestigationContext` and `InvestigationReport` record `boundary_spoof_attempts` (`#[serde(default)]`) without persisting the nonce token itself. Per-field (8 KiB) and per-turn (32 KiB) UTF-8 byte budgets emit explicit `{"truncated":true,"original_bytes":N}` metadata inside the envelope. MCP response shapes and persisted `EvidenceSnapshot` JSON remain unchanged.

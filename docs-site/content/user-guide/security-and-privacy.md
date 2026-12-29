@@ -81,11 +81,12 @@ Page content is treated as hostile:
 - URLs shown in the interface have credentials and sensitive query parameters redacted.
 - `Set-Cookie` header values are redacted to `name=<redacted>` on collection and in JSON
   serialisation; cookie values are never retained.
-- Investigation prompts currently wrap untrusted fields inside static delimiter tags after stripping
-  closing-tag guesses and control characters. Per-run cryptographic nonce delimiters and explicit
-  byte-budget truncation flags are **proposed** in
-  [ADR 0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md)
-  and not yet implemented.
+- Investigation, synthesis and patrol specialist prompts wrap untrusted fields in per-run 128-bit
+  cryptographic nonce delimiters (`<evidence-{token}>...</evidence-{token}>`,
+  [ADR 0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md)),
+  neutralise spoofed tags and control/`BiDi` characters, count `boundary_spoof_attempts`, enforce
+  `8 KiB`/`32 KiB` byte budgets with explicit truncation metadata, and keep hypothesis/anomaly text
+  out of specialist system prompts. Nonce tokens are never persisted in reports or snapshots.
 - MCP responses place target-derived text under an `untrusted` object. That labels it as data; it
   does not prevent a language model from following instructions inside that text.
 

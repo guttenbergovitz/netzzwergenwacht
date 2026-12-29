@@ -493,11 +493,10 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 
 NetzZwergenWacht stays a **standalone-first**, evidence-driven tool that external orchestrators
 (such as Ravner) may invoke one way for deep, episodic audits ([ADR 0061](docs/adr/0061-standalone-tool-with-external-orchestrator-support.md)).
-Core agentic mechanics (`ADR 0055`, `0056`, `0060`) are implemented on `develop`; the next planned
+Core agentic mechanics (`ADR 0052`, `0055`, `0056`, `0060`) are implemented on `develop`; the next planned
 safeguards remain **`Proposed` and not yet implemented**:
 
-- **Epistemic trust boundaries:** per-run nonce framing ([ADR 0052](docs/adr/0052-nonce-framed-untrusted-model-input.md))
-  and deterministic hypothesis evidence gating ([ADR 0053](docs/adr/0053-deterministic-hypothesis-evidence-gate.md)).
+- **Epistemic trust boundaries:** deterministic hypothesis evidence gating ([ADR 0053](docs/adr/0053-deterministic-hypothesis-evidence-gate.md)).
 - **Operator control:** interactive Level 3 approval UI and per-intent steering in `Zwergenleitstand`,
   plus cooperative cancellation for `investigate` and `patrol`.
 - **Empirical validation:** labelled corpus benchmarking over `Zwergenprüfstand` with black-box

@@ -60,6 +60,7 @@ pub async fn run_specialist_tool_on_snapshot(
         followup_budget: None,
         approval_requests: Vec::new(),
         operator_decisions: Vec::new(),
+        boundary_spoof_attempts: 0,
     };
     execute_rig_tool(
         tool_id, target, policy, timeout, backend, snapshot, &mut ctx,

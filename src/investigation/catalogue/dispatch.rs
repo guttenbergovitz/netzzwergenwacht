@@ -1081,5 +1081,6 @@ fn local_ctx(state: &ToolRunContext, ledger: &BudgetLedger) -> InvestigationCont
         followup_budget: None,
         approval_requests: Vec::new(),
         operator_decisions: Vec::new(),
+        boundary_spoof_attempts: 0,
     }
 }

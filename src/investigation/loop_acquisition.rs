@@ -23,7 +23,7 @@ use crate::brigade::DwarfId;
 use crate::cancellation::CancellationSignal;
 use crate::domain::{AuditTarget, EvidenceSnapshot, RuleId, TargetPolicy};
 use crate::events::DiagnosticEventSink;
-use crate::intelligence::LlmProvider;
+use crate::intelligence::{LlmProvider, NonceEnvelope};
 
 /// Flow instruction returned from an `acquire` turn back to the main loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +54,8 @@ pub(super) struct AcquireTurnEnv<'a> {
     pub target: &'a AuditTarget,
     /// Configured investigation budget.
     pub budget: InvestigationBudget,
+    /// Per-run nonce envelope for framing untrusted model input.
+    pub envelope: &'a NonceEnvelope,
 }
 
 impl AcquireTurnEnv<'_> {
@@ -370,8 +372,10 @@ impl LoopAcquisition {
             env.kommandant,
             env.budget,
             eval_rem,
+            env.envelope,
         )
         .await;
+        env.ctx.boundary_spoof_attempts = env.envelope.spoof_attempts();
         env.ctx.hypotheses.push(hyp);
         env.ctx.state = InvestigationState::Investigating;
         self.sync_ctx(env.ctx);

@@ -53,7 +53,7 @@ Architectural decisions live in [`docs/adr/`](https://github.com/guttenbergovitz
 | ADR | Status | Decision |
 | --- | --- | --- |
 | [0051](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0051-active-access-control-probes.md) | `Accepted` | Active cross-identity access-control probes (`nzw probe`) |
-| [0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md) | `Proposed` | Nonce-framed untrusted model input |
+| [0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md) | `Accepted` | Nonce-framed untrusted model input |
 | [0053](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0053-deterministic-hypothesis-evidence-gate.md) | `Proposed` | Deterministic hypothesis evidence gate |
 | [0054](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0054-evidence-version-bound-reports.md) | `Proposed` | Evidence-version-bound reports |
 | [0055](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0055-typed-acquisition-intents-and-dual-budgets.md) | `Accepted` | Typed acquisition intents and dual budgets |
