@@ -604,17 +604,25 @@ impl<'a> PatrolRun<'a> {
                     .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.as_str(), f.title))
                     .collect()
             });
-        let contract = prompts::specialist_prompt(a.suggested_competency, &a.summary);
+        // Keep page-derived anomaly text out of system instructions and inside a cleaned data envelope.
+        let contract = prompts::specialist_prompt(
+            a.suggested_competency,
+            "Investigate the reported anomaly from the supplied evidence and state what is confirmed versus uncertain",
+        );
+        let source_evidence = analysis::segmentation::content_evidence_context(
+            self.page_snapshots.get(&a.affected_url),
+        );
+        let clean = crate::investigation::clean_untrusted_for_envelope;
         let user_msg = format!(
-            "Anomaly `{}` on `{}` ({:?}): {}\nObserved deterministic findings on page: {}\nSource content evidence: {}",
-            a.id,
-            a.affected_url,
+            "{}\nAnomaly `{}` on `{}` ({:?}): {}\nObserved deterministic findings on page: {}\nSource content evidence: {}\n{}",
+            crate::investigation::OPEN_TAG,
+            clean(&a.id),
+            clean(&crate::domain::redacted_url(&a.affected_url)),
             a.severity,
-            a.summary,
-            page_findings.join(" | "),
-            analysis::segmentation::content_evidence_context(
-                self.page_snapshots.get(&a.affected_url)
-            )
+            clean(&a.summary),
+            clean(&page_findings.join(" | ")),
+            clean(&source_evidence),
+            crate::investigation::CLOSE_TAG,
         );
         let llm_budget = LlmBudget {
             max_tokens: 512,

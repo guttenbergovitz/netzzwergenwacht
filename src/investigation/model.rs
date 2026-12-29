@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{ExecutiveBrief, InvestigationEvent, ReleaseReadinessAssessment, RemediationTask};
 
-pub(super) const CLOSE_TAG: &str = "</untrusted_audit_evidence>";
+pub(crate) const CLOSE_TAG: &str = "</untrusted_audit_evidence>";
 
 pub(super) static INV_COUNTER: AtomicU64 = AtomicU64::new(1);
 

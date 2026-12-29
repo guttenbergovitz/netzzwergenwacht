@@ -34,6 +34,9 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Fixed
 
+- Hypothesis proposal and evaluation prompts strip closing envelope tags from every untrusted context field (previously four fields such as browser timeline and rendered content were interpolated raw) and redact URLs. Patrol specialist consultations no longer put page-derived anomaly summaries into the system prompt and wrap user evidence fields in an escaped envelope. Nonce-based framing remains proposed in ADR 0052.
+- Active probe evaluation (`nzw probe`) now requires declared `refusal.body_markers` to be absent on both positive controls; a refusal string that also appears on ordinary owner or peer pages is treated as non-distinctive (`Inconclusive` with `InconclusiveReason::MarkerNotDistinctive`) instead of being reported as `Enforced`.
+- Finding theme ordering breaks ties with equal worst severity and finding count alphabetically by theme label, matching the documented ordering policy.
 - Model providers store API keys in zeroizing buffers and redact reflected API key strings from provider error messages; connection tests and model discovery apply `NZW_LLM_BASE_URL` before credential resolution so session credentials never follow an environment endpoint override.
 - A patrol whose seed fetch failed or whose page fetches failed is never marked `is_quiet_patrol` and never extends `healthy_streak`, and failed runs no longer overwrite the retained healthy baseline, latest report or per-page `latest_report` in patrol memory.
 - `nzw diff` no longer exits with `0` when it compared nothing: reports of different targets, an audit that failed to collect the target and a cancelled current audit now exit with `2` and say why.
