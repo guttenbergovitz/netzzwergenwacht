@@ -2,7 +2,10 @@
 
 use std::net::IpAddr;
 
-use rig_core::embeddings::{Embedding, EmbeddingError, EmbeddingModel};
+use rig_core::driver::{Exchange, Local, Model, Opened, Opening, Step, Transport};
+use rig_core::embeddings::{Embedding, EmbeddingResponse};
+use rig_core::error::ProviderError;
+use rig_core::operation::Embedding as EmbeddingOp;
 use serde::Deserialize;
 
 /// Dimensionality of the deterministic feature-hash vector space.
@@ -146,31 +149,17 @@ impl FeatureHashEmbedder {
     }
 }
 
-impl EmbeddingModel for FeatureHashEmbedder {
-    const MAX_DOCUMENTS: usize = 256;
-    type Client = ();
-
-    fn make(_client: &Self::Client, _model: impl Into<String>, _dims: Option<usize>) -> Self {
-        Self::default()
-    }
-
-    fn ndims(&self) -> usize {
-        FEATURE_HASH_DIMS
-    }
-
-    fn embed_texts(
-        &self,
-        texts: impl IntoIterator<Item = String> + rig_core::wasm_compat::WasmCompatSend,
-    ) -> impl std::future::Future<Output = Result<Vec<Embedding>, EmbeddingError>>
-    + rig_core::wasm_compat::WasmCompatSend {
-        let out: Vec<Embedding> = texts
-            .into_iter()
+impl FeatureHashEmbedder {
+    /// Embeds a batch of texts synchronously into IDF-weighted vectors.
+    #[must_use]
+    pub fn embed_batch_sync(&self, texts: &[String]) -> Vec<Embedding> {
+        texts
+            .iter()
             .map(|text| Embedding {
-                vec: self.embed_one(&text),
-                document: text,
+                vec: self.embed_one(text),
+                document: text.clone(),
             })
-            .collect();
-        std::future::ready(Ok(out))
+            .collect()
     }
 }
 
@@ -327,50 +316,56 @@ fn is_loopback_host(url: &url::Url) -> bool {
     host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Embedder used by the catalogue's primary Rig vector index (feature-hash or loopback HTTP).
+/// In-process `Local<Embedding>` transport wrapping our feature-hash or loopback HTTP embedder.
+///
+/// Exposes NZW's pure-Rust/HTTP embedders to Rig's `InMemoryVectorIndex` via a
+/// `Model<Local<Embedding>, _>` (`DynModel<EmbeddingOp>`), using Rig's official
+/// pass-through `Local` wire for in-process embedding runtimes.
 #[derive(Clone)]
-pub enum CatalogueEmbedder {
-    /// Deterministic pure-Rust feature-hash embedder.
+pub(crate) enum CatalogueLocalTransport {
+    /// Deterministic feature-hash embedder.
     FeatureHash(FeatureHashEmbedder),
     /// Loopback HTTP neural embedder.
     Http(HttpEmbeddingClient),
 }
 
-impl EmbeddingModel for CatalogueEmbedder {
-    const MAX_DOCUMENTS: usize = 64;
-    type Client = ();
-
-    fn make(_client: &Self::Client, _model: impl Into<String>, _dims: Option<usize>) -> Self {
-        Self::FeatureHash(FeatureHashEmbedder::default())
+impl CatalogueLocalTransport {
+    /// Builds the erased Rig embedding model handle for `InMemoryVectorIndex`.
+    pub fn erased_model(self) -> rig_core::DynModel<EmbeddingOp> {
+        Model::new(Local::<EmbeddingOp>::new("nzw-local-embedder"), self).erase()
     }
 
-    fn ndims(&self) -> usize {
-        match self {
-            Self::FeatureHash(e) => e.ndims(),
-            Self::Http(c) => {
-                let dims = c.expected_dims.load(std::sync::atomic::Ordering::Relaxed);
-                if dims == 0 { 1024 } else { dims }
-            }
-        }
-    }
-
-    async fn embed_texts(
-        &self,
-        texts: impl IntoIterator<Item = String> + rig_core::wasm_compat::WasmCompatSend,
-    ) -> Result<Vec<Embedding>, EmbeddingError> {
-        match self {
-            Self::FeatureHash(e) => e.embed_texts(texts).await,
-            Self::Http(c) => {
-                let list: Vec<String> = texts.into_iter().collect();
-                let vecs = c.embed_batch(&list).await.map_err(|msg| {
-                    EmbeddingError::DocumentError(Box::new(std::io::Error::other(msg)))
-                })?;
-                Ok(list
+    #[expect(
+        clippy::result_large_err,
+        reason = "Rig ProviderError is large, but Rig's local driver expects it"
+    )]
+    async fn embed_response(&self, texts: Vec<String>) -> Result<EmbeddingResponse, ProviderError> {
+        let embeddings = match self {
+            Self::FeatureHash(fh) => fh.embed_batch_sync(&texts),
+            Self::Http(client) => {
+                let vecs = client
+                    .embed_batch(&texts)
+                    .await
+                    .map_err(ProviderError::request)?;
+                texts
                     .into_iter()
                     .zip(vecs)
                     .map(|(document, vec)| Embedding { document, vec })
-                    .collect())
+                    .collect()
             }
-        }
+        };
+        Ok(EmbeddingResponse::new(embeddings))
+    }
+}
+
+impl Transport<Local<EmbeddingOp>> for CatalogueLocalTransport {
+    fn send(&self, texts: Vec<String>, _exchange: Exchange) -> Opening<Step<EmbeddingOp>> {
+        let this = self.clone();
+        Opening::new(async move {
+            let response = this.embed_response(texts).await?;
+            Ok(Opened::new(futures::stream::iter(vec![Ok(Step::End(
+                response,
+            ))])))
+        })
     }
 }

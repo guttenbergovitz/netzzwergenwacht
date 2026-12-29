@@ -375,3 +375,178 @@ mod credential_scope_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod http_roundtrip_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use crate::config::{ModelSpec, ProviderKind};
+    use crate::credentials::{CredentialSource, ResolvedCredential, SessionSecret};
+    use crate::intelligence::{LlmBudget, LlmProvider, RigCompletionProvider};
+
+    async fn spawn_mock_server(mode: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&requests);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let log = Arc::clone(&log);
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 2048];
+                    loop {
+                        let n = match socket.read(&mut tmp).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&tmp[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let headers = String::from_utf8_lossy(&buf[..pos]).into_owned();
+                            let clen = headers
+                                .lines()
+                                .filter_map(|l| l.split_once(':'))
+                                .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                                .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if buf.len() >= pos + 4 + clen {
+                                break;
+                            }
+                        }
+                        if buf.len() > 65_536 {
+                            break;
+                        }
+                    }
+                    let raw = String::from_utf8_lossy(&buf).into_owned();
+                    log.lock().unwrap().push(raw.clone());
+
+                    let (status, body) = if mode == "reflect_key" {
+                        (
+                            "401 Unauthorized",
+                            "{\"error\":{\"message\":\"bad key sk-test-REFLECTED-999 here\"}}"
+                                .to_owned(),
+                        )
+                    } else if buf.windows(12).any(|w| w == b"/api/chat")
+                        || raw.contains("POST /api/chat")
+                    {
+                        (
+                            "200 OK",
+                            "{\"model\":\"mock\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ollama-ok\"},\"done\":true,\"done_reason\":\"stop\"}".to_owned(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"mock\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"chat-ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}".to_owned(),
+                        )
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), requests)
+    }
+
+    fn budget() -> LlmBudget {
+        LlmBudget {
+            max_tokens: 32,
+            max_requests: 1,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
+    #[tokio::test]
+    async fn openai_provider_uses_chat_completions_on_custom_base_url() {
+        let (base, requests) = spawn_mock_server("ok").await;
+        let secret = "sk-test-OPENAI-KEY-12345".to_owned();
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new(secret.clone()).unwrap(),
+            source: CredentialSource::Session,
+        };
+        let spec = ModelSpec {
+            provider: ProviderKind::OpenAi,
+            model: "mock-model".to_owned(),
+            base_url: Some(format!("{base}/v1")),
+            api_key_env: None,
+        };
+        let provider = RigCompletionProvider::from_resolved_spec(&spec, &resolved).unwrap();
+        let text = provider
+            .complete("sys", "user prompt", budget())
+            .await
+            .unwrap();
+        assert_eq!(text, "chat-ok");
+
+        let reqs = requests.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        let raw = &reqs[0];
+        assert!(
+            raw.starts_with("POST /v1/chat/completions "),
+            "expected Chat Completions path, got: {raw}"
+        );
+        assert!(
+            raw.to_ascii_lowercase()
+                .contains("authorization: bearer sk-test-openai-key-12345")
+        );
+        assert!(
+            raw.contains("\"model\":\"mock-model\"") || raw.contains("\"model\": \"mock-model\"")
+        );
+    }
+
+    #[tokio::test]
+    async fn reflected_api_key_in_provider_error_body_is_redacted() {
+        let (base, _requests) = spawn_mock_server("reflect_key").await;
+        let secret = "sk-test-REFLECTED-999".to_owned();
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new(secret.clone()).unwrap(),
+            source: CredentialSource::Session,
+        };
+        let spec = ModelSpec {
+            provider: ProviderKind::OpenAi,
+            model: "mock-model".to_owned(),
+            base_url: Some(format!("{base}/v1")),
+            api_key_env: None,
+        };
+        let provider = RigCompletionProvider::from_resolved_spec(&spec, &resolved).unwrap();
+        let err = provider.complete("sys", "hi", budget()).await.unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            !msg.contains(&secret),
+            "API key leaked in error display: {msg}"
+        );
+        assert!(
+            msg.contains("[REDACTED]"),
+            "expected redaction marker in: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ollama_provider_uses_native_chat_endpoint() {
+        let (base, requests) = spawn_mock_server("ok").await;
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new("unused-local-key").unwrap(),
+            source: CredentialSource::NotRequired,
+        };
+        let spec = ModelSpec {
+            provider: ProviderKind::Ollama,
+            model: "llama-test".to_owned(),
+            base_url: Some(base),
+            api_key_env: None,
+        };
+        let provider = RigCompletionProvider::from_resolved_spec(&spec, &resolved).unwrap();
+        let text = provider.complete("sys", "hi", budget()).await.unwrap();
+        assert_eq!(text, "ollama-ok");
+        let reqs = requests.lock().unwrap();
+        assert!(
+            reqs[0].starts_with("POST /api/chat "),
+            "expected native Ollama path, got: {}",
+            reqs[0]
+        );
+    }
+}
