@@ -127,6 +127,9 @@ pub struct DiagnosticHypothesis {
     pub proposed_explanation: String,
     /// Typed diagnostic tool selected to test this hypothesis.
     pub requested_tool: String,
+    /// Concrete catalogue `ToolId` executed through `invoke_tool`, when applicable.
+    #[serde(default)]
+    pub catalog_tool_id: Option<String>,
     /// Current evaluation status.
     pub status: HypothesisStatus,
     /// Evidence-backed evaluation summary.
@@ -153,6 +156,36 @@ pub struct ToolInvocationRecord {
     pub succeeded: bool,
     /// Concise execution summary.
     pub summary: String,
+    /// Whether the tool was selected after an explicit or automatic RAG result.
+    #[serde(default)]
+    pub via_search: bool,
+    /// 1-based rank returned by `SearchTools` when selected from retrieval results.
+    #[serde(default)]
+    pub retrieved_rank: Option<u16>,
+}
+
+/// Per-investigation diagnostics measuring dynamic tool catalogue and RAG use.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CatalogueDiagnostics {
+    /// Number of `SearchTools` calls executed.
+    pub search_calls: u64,
+    /// Number of `DescribeTool` calls executed.
+    pub describe_calls: u64,
+    /// Number of `InvokeTool` requests reaching dispatch.
+    pub invoke_calls: u64,
+    /// `InvokeTool` calls whose `tool_id` appeared in an earlier `SearchTools` result.
+    pub invoke_from_search_count: u64,
+    /// `InvokeTool` calls whose `tool_id` appeared in the automatic RAG shortlist.
+    pub invoke_from_shortlist_count: u64,
+    /// `InvokeTool` requests naming an unknown `tool_id`.
+    pub unknown_tool_attempts: u64,
+    /// `InvokeTool` requests refused by policy, budget, scope or path gates.
+    pub policy_refusals: u64,
+    /// `SearchTools` queries served by the deterministic fallback ranker.
+    pub embedder_fallbacks: u64,
+    /// Level 3 proposals generated without execution.
+    pub l3_proposal_count: u64,
 }
 
 /// Domain-specific contribution recorded by an activated specialist dwarf.
@@ -199,6 +232,8 @@ pub struct InvestigationContext {
     pub events: Vec<InvestigationEvent>,
     /// Budget consumption ledger.
     pub ledger: BudgetLedger,
+    /// Dynamic tool catalogue and retrieval metrics collected during the run.
+    pub catalogue_diagnostics: CatalogueDiagnostics,
 }
 
 /// Final structured output of an agentic investigation.
@@ -238,6 +273,9 @@ pub struct InvestigationReport {
     pub events: Vec<InvestigationEvent>,
     /// Budget consumption summary.
     pub ledger: BudgetLedger,
+    /// Dynamic tool catalogue and RAG retrieval metrics.
+    #[serde(default)]
+    pub catalogue_diagnostics: CatalogueDiagnostics,
     /// Stakeholder-facing executive brief.
     pub executive_brief: ExecutiveBrief,
     /// Defensible release readiness assessment.
@@ -263,6 +301,8 @@ pub(super) struct RawHypothesisDecision {
     pub(super) proposed_explanation: String,
     #[serde(default)]
     pub(super) requested_tool: String,
+    #[serde(default)]
+    pub(super) tool_arguments: Option<serde_json::Value>,
     #[serde(default)]
     pub(super) conclusion: Option<String>,
 }
