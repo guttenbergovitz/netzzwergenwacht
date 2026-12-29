@@ -548,3 +548,61 @@ async fn cli_refuses_value_env_outside_probe_namespace() {
     assert!(printed.contains("NZW_PROBE_"), "{printed}");
     assert!(!printed.contains("ambient-secret-must-not-be-sent"));
 }
+
+#[tokio::test]
+async fn refusal_marker_repeated_on_positive_pages_is_never_enforced() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 2048];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.split_whitespace().nth(1).unwrap_or("/");
+                let is_alice = req.contains(ALICE_TOKEN);
+                let is_bob = req.contains(BOB_TOKEN);
+                let (status, body) = match path {
+                    "/invoices/1001" if is_alice => {
+                        ("200 OK", format!("Portal notice {ALICE_MARKER}"))
+                    }
+                    "/invoices/1001" => ("200 OK", "Portal notice denied".to_owned()),
+                    "/invoices/2001" if is_bob => ("200 OK", format!("Portal notice {BOB_MARKER}")),
+                    _ => ("404 Not Found", "missing".to_owned()),
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+
+    let policy = TargetPolicy::AllowPrivate;
+    let raw = format!(
+        "{}\n[refusal]\nbody_markers = [\"Portal notice\"]\n",
+        file(addr)
+    );
+    let plan = ProbePlan::parse(&raw, policy).unwrap();
+    let credentials = plan
+        .resolve_credentials(|name| {
+            Some(if name.contains("ALICE") {
+                ALICE_TOKEN.to_owned()
+            } else {
+                BOB_TOKEN.to_owned()
+            })
+        })
+        .unwrap();
+    let report = probe::run(&plan, &credentials, &default_budget(), policy)
+        .await
+        .unwrap();
+    assert_eq!(
+        report.probes[0].outcome,
+        ProbeOutcome::Inconclusive {
+            reason: InconclusiveReason::MarkerNotDistinctive
+        }
+    );
+    assert_eq!(report.probes[0].passes[0].len(), 3);
+    assert_eq!(report.analyser.findings.len(), 0);
+}

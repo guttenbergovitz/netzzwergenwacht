@@ -142,7 +142,7 @@ pub struct ThemeTally {
 }
 
 /// The themes that hold findings, in the printed order: worst severity first, then most findings,
-/// then by theme. A theme without findings is not listed, and the counts add up to the number of
+/// then by theme name. A theme without findings is not listed, and the counts add up to the number of
 /// findings given.
 #[must_use]
 pub fn theme_tallies<'a>(findings: impl IntoIterator<Item = &'a FindingView>) -> Vec<ThemeTally> {
@@ -164,7 +164,7 @@ pub fn theme_tallies<'a>(findings: impl IntoIterator<Item = &'a FindingView>) ->
             worst,
         })
         .collect();
-    tallies.sort_by_key(|t| (Reverse(t.worst), Reverse(t.findings), t.theme));
+    tallies.sort_by_key(|t| (Reverse(t.worst), Reverse(t.findings), t.theme.label()));
     tallies
 }
 
@@ -225,6 +225,19 @@ mod tests {
             (headers.findings, headers.pages, headers.worst),
             (3, 2, Severity::High)
         );
+    }
+
+    #[test]
+    fn equal_severity_and_count_ties_follow_theme_label_alphabetically() {
+        // Enum order puts SecurityHeaders before Cookies, label order puts Cookies first.
+        let all = vec![
+            finding(Theme::SecurityHeaders, "a", Severity::Medium),
+            finding(Theme::Cookies, "a", Severity::Medium),
+        ];
+        let tallies = theme_tallies(&all);
+        assert_eq!(tallies.len(), 2);
+        assert_eq!(tallies[0].theme, Theme::Cookies);
+        assert_eq!(tallies[1].theme, Theme::SecurityHeaders);
     }
 
     #[test]

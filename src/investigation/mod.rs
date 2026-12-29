@@ -84,7 +84,13 @@ pub use self::reporting::{
     RolePerspective, render_markdown_report, render_role_perspective_markdown,
 };
 
-const OPEN_TAG: &str = "<untrusted_audit_evidence>";
+pub(crate) const OPEN_TAG: &str = "<untrusted_audit_evidence>";
+pub(crate) use model::CLOSE_TAG;
+
+/// Strips closing envelope markers from untrusted text before placing it inside an envelope.
+pub(crate) fn clean_untrusted_for_envelope(text: &str) -> String {
+    text.replace(CLOSE_TAG, "")
+}
 
 fn is_offline_evidence_query_tool(tool: &str) -> bool {
     OFFLINE_QUERY_TOOLS.contains(&tool)
