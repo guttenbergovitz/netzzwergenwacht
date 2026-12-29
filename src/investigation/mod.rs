@@ -10,6 +10,7 @@ pub mod acquisition;
 mod backend;
 pub mod browser_timeline;
 pub mod catalogue;
+pub mod clean_room;
 pub mod escalation;
 pub mod events;
 pub mod evidence_gate;
