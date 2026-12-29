@@ -320,6 +320,8 @@ const fn is_forbidden_ipv6(v6: Ipv6Addr) -> bool {
             && segs[3] == 0
             && segs[4] == 0
             && segs[5] == 0)
+        // Local-use NAT64 prefix 64:ff9b:1::/48 (RFC 8215)
+        || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 1)
         // 6to4 2002::/16
         || segs[0] == 0x2002
 }

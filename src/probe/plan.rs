@@ -126,6 +126,16 @@ pub enum PlanError {
     /// Two identities are the same account, so a read by the other would prove nothing.
     #[error("identities `{0}` and `{1}` have the same credential")]
     SharedCredential(IdentityName, IdentityName),
+    /// A declared authentication path prefix is malformed or matches every path.
+    #[error(
+        "refusal.auth_path_prefixes entries must start with `/`, name a non-root prefix and hold no query or fragment"
+    )]
+    RefusalPaths,
+    /// A declared refusal marker is blank or overlaps a resource marker.
+    #[error(
+        "refusal.body_markers entries must be non-blank and must not overlap any resource marker"
+    )]
+    RefusalMarkers,
 }
 
 #[derive(Deserialize)]
@@ -134,7 +144,18 @@ struct RawPlan {
     scope: RawScope,
     identities: BTreeMap<String, RawIdentity>,
     #[serde(default)]
+    refusal: RawRefusal,
+    #[serde(default)]
     probes: Vec<RawProbe>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawRefusal {
+    #[serde(default)]
+    auth_path_prefixes: Vec<String>,
+    #[serde(default)]
+    body_markers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +195,8 @@ struct RawResource {
 pub struct ProbePlan {
     origin: AuditTarget,
     identities: BTreeMap<IdentityName, IdentitySource>,
+    refusal_paths: Vec<String>,
+    refusal_markers: Vec<String>,
     probes: Vec<Probe>,
 }
 
@@ -279,9 +302,12 @@ impl ProbePlan {
             }
             probes.push(probe);
         }
+        let (refusal_paths, refusal_markers) = parse_refusal(file.refusal, &probes)?;
         Ok(Self {
             origin,
             identities,
+            refusal_paths,
+            refusal_markers,
             probes,
         })
     }
@@ -323,6 +349,46 @@ impl ProbePlan {
     pub(crate) fn probes(&self) -> &[Probe] {
         &self.probes
     }
+
+    pub(crate) fn refusal_paths(&self) -> &[String] {
+        &self.refusal_paths
+    }
+
+    pub(crate) fn refusal_markers(&self) -> &[String] {
+        &self.refusal_markers
+    }
+}
+
+fn parse_refusal(
+    raw: RawRefusal,
+    probes: &[Probe],
+) -> Result<(Vec<String>, Vec<String>), PlanError> {
+    let mut paths = Vec::with_capacity(raw.auth_path_prefixes.len());
+    for prefix in raw.auth_path_prefixes {
+        let lower = prefix.to_ascii_lowercase();
+        if !prefix.starts_with('/')
+            || prefix.trim_end_matches('/').is_empty()
+            || prefix.contains('?')
+            || prefix.contains('#')
+            || lower.contains("%2f")
+            || lower.contains("%5c")
+        {
+            return Err(PlanError::RefusalPaths);
+        }
+        paths.push(prefix.trim_end_matches('/').to_owned());
+    }
+    for marker in &raw.body_markers {
+        let overlaps = probes.iter().any(|probe| {
+            let markers = [&probe.resource.marker, &probe.other_resource.marker];
+            markers
+                .iter()
+                .any(|m| marker.contains(m.as_str()) || m.contains(marker.as_str()))
+        });
+        if marker.trim().is_empty() || overlaps {
+            return Err(PlanError::RefusalMarkers);
+        }
+    }
+    Ok((paths, raw.body_markers))
 }
 
 /// Describes a parser error without quoting the file, whose text may be a misplaced credential.
@@ -558,6 +624,42 @@ missing_path = "/api/invoices/99999999"
             refused("\"Authorization\"", "\"Host\""),
             PlanError::Header(_)
         ));
+    }
+
+    #[test]
+    fn refusal_contract_is_optional_and_validated() {
+        let with_refusal = format!(
+            "{VALID}\n[refusal]\nauth_path_prefixes = [\"/login\", \"/auth/\"]\nbody_markers = [\"Permission denied by policy\"]\n"
+        );
+        let plan = parse(&with_refusal).unwrap();
+        assert_eq!(
+            plan.refusal_paths(),
+            &["/login".to_owned(), "/auth".to_owned()]
+        );
+        assert_eq!(
+            plan.refusal_markers(),
+            &["Permission denied by policy".to_owned()]
+        );
+        assert_eq!(parse(VALID).unwrap().refusal_paths(), &[] as &[String]);
+
+        for bad_prefix in ["/", "/", "login", "/login?next=1", "/login#x", "/log%2fin"] {
+            let raw = format!("{VALID}\n[refusal]\nauth_path_prefixes = [\"{bad_prefix}\"]\n");
+            assert_eq!(
+                parse(&raw).unwrap_err(),
+                PlanError::RefusalPaths,
+                "{bad_prefix}"
+            );
+        }
+        for bad_marker in ["", "   ", "Alice Test Ltd", "Alice", "Bob Test Ltd"] {
+            let raw = format!("{VALID}\n[refusal]\nbody_markers = [\"{bad_marker}\"]\n");
+            assert_eq!(
+                parse(&raw).unwrap_err(),
+                PlanError::RefusalMarkers,
+                "{bad_marker}"
+            );
+        }
+        let unknown = format!("{VALID}\n[refusal]\nsecret_marker = \"value\"\n");
+        assert!(matches!(parse(&unknown), Err(PlanError::Syntax { .. })));
     }
 
     #[test]
