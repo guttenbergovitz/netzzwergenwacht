@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed
+Superseded by 0051
+
+ADR 0058 was folded into ADR 0051 during implementation of the probe refusal and throttling hardening (`feature/probe-hardening`). ADR 0051 is the authoritative text. Two details settled during implementation: auth redirects are recognised from `Location` without following them, and `200` refusal pages use declared `body_markers` strings rather than a token-overlap similarity score.
 
 ## Context
 

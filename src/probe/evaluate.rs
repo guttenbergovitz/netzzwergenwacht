@@ -88,6 +88,18 @@ impl ProbeStep {
     }
 }
 
+/// Throttling or challenge observed on an answer. Neither state is a resource refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThrottleObservation {
+    /// No throttling or challenge observed.
+    None,
+    /// Rate limit from the origin.
+    RateLimited,
+    /// WAF or browser challenge from an intermediary.
+    Challenged,
+}
+
 /// What came back for a request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -103,6 +115,12 @@ pub enum ProbeAnswer {
         owner_marker: MarkerObservation,
         /// Whether the marker of the other identity's own resource was in the body.
         other_marker: MarkerObservation,
+        /// Whether a redirect target is on the same origin under a declared auth path prefix.
+        redirect_is_auth: bool,
+        /// Whether a declared refusal marker was found in the body.
+        refusal_marker: MarkerObservation,
+        /// Whether throttling or a WAF challenge was observed instead of application content.
+        throttle: ThrottleObservation,
     },
     /// No usable answer arrived.
     Failed {
@@ -138,17 +156,35 @@ impl ProbeExchange {
         )
     }
 
-    /// The application refused, and the whole answer is free of the marker.
+    /// The application refused, and the whole answer is free of the resource marker.
+    ///
+    /// A refusal is `401`, `403` or `404`, a same-origin redirect to a declared auth path
+    /// prefix, or a `200` carrying a declared refusal marker. A rate limit or challenge never is.
     #[must_use]
-    pub const fn refused(&self) -> bool {
-        matches!(
-            self.answer,
-            ProbeAnswer::Received {
-                status: 401 | 403 | 404,
-                owner_marker: MarkerObservation::Absent,
-                ..
-            }
-        )
+    pub fn refused(&self) -> bool {
+        let ProbeAnswer::Received {
+            status,
+            owner_marker: MarkerObservation::Absent,
+            refusal_marker,
+            redirect_is_auth,
+            throttle: ThrottleObservation::None,
+            ..
+        } = &self.answer
+        else {
+            return false;
+        };
+        matches!(status, 401 | 403 | 404)
+            || (*redirect_is_auth && (300..=399).contains(status))
+            || (*status == 200 && *refusal_marker == MarkerObservation::Present)
+    }
+
+    /// Throttling or challenge observed on this answer, if any.
+    #[must_use]
+    pub const fn throttle(&self) -> ThrottleObservation {
+        match &self.answer {
+            ProbeAnswer::Received { throttle, .. } => *throttle,
+            ProbeAnswer::Failed { .. } => ThrottleObservation::None,
+        }
     }
 }
 
@@ -160,6 +196,7 @@ impl fmt::Display for ProbeExchange {
                 status,
                 body_bytes,
                 owner_marker,
+                throttle,
                 ..
             } => {
                 let marker = match owner_marker {
@@ -167,7 +204,12 @@ impl fmt::Display for ProbeExchange {
                     MarkerObservation::Absent => "absent",
                     MarkerObservation::Unknown => "unknown, body truncated",
                 };
-                write!(f, "{status}, {body_bytes} bytes, marker {marker}")
+                let suffix = match throttle {
+                    ThrottleObservation::None => "",
+                    ThrottleObservation::RateLimited => " (rate-limited)",
+                    ThrottleObservation::Challenged => " (WAF/browser challenge)",
+                };
+                write!(f, "{status}, {body_bytes} bytes, marker {marker}{suffix}")
             }
             ProbeAnswer::Failed { error } => write!(f, "failed: {error}"),
         }
@@ -186,6 +228,10 @@ pub enum InconclusiveReason {
     MarkerNotDistinctive,
     /// An attempt was neither a clear read nor a clear refusal.
     AnswerNotClear,
+    /// The pass hit rate limiting from the origin.
+    RateLimited,
+    /// The pass hit a WAF or browser challenge.
+    ChallengeObserved,
     /// The second pass did not repeat the violation of the first.
     NotReproduced,
 }
@@ -204,7 +250,16 @@ impl fmt::Display for InconclusiveReason {
                 "the marker could not be ruled out in an answer that is not the resource"
             }
             Self::AnswerNotClear => {
-                "an answer was neither the resource nor a refusal with 401, 403 or 404"
+                "an answer was neither the resource nor a recognised refusal (401, 403, 404, a \
+                 declared auth redirect or a declared refusal marker)"
+            }
+            Self::RateLimited => {
+                "the origin rate-limited the probe before the pass completed; the attempt says \
+                 nothing about access control"
+            }
+            Self::ChallengeObserved => {
+                "an intermediary WAF or browser challenge interrupted the pass before the \
+                 application answered"
             }
             Self::NotReproduced => "a second pass did not give the same result",
         })
@@ -267,6 +322,21 @@ pub fn controls_hold(exchanges: &[ProbeExchange]) -> Result<(), InconclusiveReas
 /// Draws the conclusion of one pass.
 #[must_use]
 pub fn evaluate(exchanges: &[ProbeExchange]) -> ProbeOutcome {
+    for exchange in exchanges {
+        match exchange.throttle() {
+            ThrottleObservation::RateLimited => {
+                return ProbeOutcome::Inconclusive {
+                    reason: InconclusiveReason::RateLimited,
+                };
+            }
+            ThrottleObservation::Challenged => {
+                return ProbeOutcome::Inconclusive {
+                    reason: InconclusiveReason::ChallengeObserved,
+                };
+            }
+            ThrottleObservation::None => {}
+        }
+    }
     if let Err(reason) = controls_hold(exchanges) {
         return ProbeOutcome::Inconclusive { reason };
     }
@@ -306,7 +376,21 @@ mod tests {
             body_bytes: 10,
             owner_marker,
             other_marker,
+            redirect_is_auth: false,
+            refusal_marker: Absent,
+            throttle: ThrottleObservation::None,
         }
+    }
+
+    fn edit_pass(step: ProbeStep, edit: impl FnOnce(&mut ProbeAnswer)) -> Vec<ProbeExchange> {
+        let mut pass = enforced_pass();
+        let exchange = pass.iter_mut().find(|e| e.step == step).unwrap();
+        edit(&mut exchange.answer);
+        pass
+    }
+
+    fn with_received(step: ProbeStep, edit: impl FnOnce(&mut ProbeAnswer)) -> ProbeOutcome {
+        evaluate(&edit_pass(step, edit))
     }
 
     /// A pass in which access control works. Tests replace the one answer they are about.
@@ -434,6 +518,91 @@ mod tests {
                 with(ProbeStep::OtherReadsResource, answer),
                 inconclusive(InconclusiveReason::AnswerNotClear)
             );
+        }
+    }
+
+    #[test]
+    fn declared_auth_redirects_and_refusal_pages_are_refusals() {
+        for step in ProbeStep::ATTEMPTS {
+            let auth_redirect = edit_pass(step, |answer| {
+                if let ProbeAnswer::Received {
+                    status,
+                    redirect_is_auth,
+                    ..
+                } = answer
+                {
+                    *status = 302;
+                    *redirect_is_auth = true;
+                }
+            });
+            assert_eq!(evaluate(&auth_redirect), ProbeOutcome::Enforced);
+
+            let refusal_page = edit_pass(step, |answer| {
+                if let ProbeAnswer::Received {
+                    status,
+                    refusal_marker,
+                    ..
+                } = answer
+                {
+                    *status = 200;
+                    *refusal_marker = Present;
+                }
+            });
+            assert_eq!(evaluate(&refusal_page), ProbeOutcome::Enforced);
+        }
+
+        assert_eq!(
+            with_received(ProbeStep::OtherReadsResource, |answer| {
+                if let ProbeAnswer::Received {
+                    owner_marker,
+                    redirect_is_auth,
+                    status,
+                    ..
+                } = answer
+                {
+                    *status = 302;
+                    *redirect_is_auth = true;
+                    *owner_marker = Unknown;
+                }
+            }),
+            inconclusive(InconclusiveReason::AnswerNotClear)
+        );
+        assert_eq!(
+            with_received(ProbeStep::OtherReadsResource, |answer| {
+                if let ProbeAnswer::Received {
+                    status,
+                    refusal_marker,
+                    ..
+                } = answer
+                {
+                    *status = 200;
+                    *refusal_marker = Unknown;
+                }
+            }),
+            inconclusive(InconclusiveReason::AnswerNotClear)
+        );
+    }
+
+    #[test]
+    fn throttling_and_challenges_are_never_enforced_or_violated() {
+        for (throttle, reason) in [
+            (
+                ThrottleObservation::RateLimited,
+                InconclusiveReason::RateLimited,
+            ),
+            (
+                ThrottleObservation::Challenged,
+                InconclusiveReason::ChallengeObserved,
+            ),
+        ] {
+            for step in ProbeStep::ALL {
+                let outcome = with_received(step, |answer| {
+                    if let ProbeAnswer::Received { throttle: t, .. } = answer {
+                        *t = throttle;
+                    }
+                });
+                assert_eq!(outcome, inconclusive(reason));
+            }
         }
     }
 

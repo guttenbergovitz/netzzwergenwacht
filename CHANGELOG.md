@@ -14,7 +14,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Added
 
-- `nzw probe <file>` tests whether one identity can read a resource of another (ADR 0051). It is active, reads its scope from the file, sends only `GET` requests and takes credentials only from environment variables. The rules `sec.access.cross_identity_read` and `sec.access.anonymous_read` and the evidence source `probe_exchange` are new. Older versions cannot read a report that contains this source.
+- `nzw probe <file>` tests whether one identity can read a resource of another (ADR 0051). It is active, reads its scope from the file, sends only `GET` requests and takes credentials only from environment variables. The rules `sec.access.cross_identity_read` and `sec.access.anonymous_read` and the evidence source `probe_exchange` are new. Older versions cannot read a report that contains this source. An optional `[refusal]` table in the probe file declares `auth_path_prefixes` (same-origin sign-in redirect targets, inspected from `Location` without following them) and `body_markers` (exact refusal strings on `200` pages); rate limits and WAF/browser challenges abort the pass as `Inconclusive` with `rate_limited` or `challenge_observed` reasons (supersedes ADR 0058).
 - A handbook at https://guttenbergovitz.github.io/netzzwergenwacht/, built with Zola from `docs-site/`. `CONFIG.md` and the guides in `docs/user-guide/` moved there. The command and rule reference pages are generated from the code and checked by tests.
 - The Evidence Explorer says which pages refer to each subresource, at most 20 per resource, with credentials and sensitive query values redacted. `ResourceView` gains `referring_pages` and `referring_pages_truncated`.
 - Non-gating `task lint:ratchet` task for counting candidate Clippy lints before enforcing them.
@@ -27,6 +27,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 - `nzw diff` no longer exits with `0` when it compared nothing: reports of different targets, an audit that failed to collect the target and a cancelled current audit now exit with `2` and say why.
 - The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.
+- `TargetPolicy::PublicOnly` now also blocks the RFC 8215 local-use NAT64 prefix `64:ff9b:1::/48` in `is_forbidden_ip`.
 
 ## [0.4.0-alpha.1] - 2026-12-04
 
