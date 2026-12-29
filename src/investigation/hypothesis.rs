@@ -1,14 +1,11 @@
 //! LLM-assisted hypothesis proposal and evaluation.
 
-use super::tools::registered_tool_definitions;
 use crate::analysis::AuditReport;
-use crate::domain::{AnalyserResult, EvidenceRef, EvidenceSnapshot, TargetPolicy};
+use crate::domain::{AnalyserResult, EvidenceRef, EvidenceSnapshot};
 use crate::intelligence::{LlmBudget, LlmProvider};
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::time::Duration;
 
-use super::backend::LiveDiagnosticBackend;
 use super::followups::build_offline_query_context;
 use super::followups::collect_offline_query_citations;
 use super::model::CLOSE_TAG;
@@ -16,48 +13,30 @@ use super::model::DiagnosticHypothesis;
 use super::model::HypothesisStatus;
 use super::model::InvestigationBudget;
 use super::model::InvestigationContext;
-use super::model::OFFLINE_QUERY_TOOLS;
 use super::model::RawEvaluationDecision;
 use super::model::RawHypothesisDecision;
 use super::model::StepError;
 use super::{OPEN_TAG, clean_untrusted_for_envelope, is_offline_evidence_query_tool};
 use super::{browser_timeline, evidence_query, prompts};
 
-pub(super) async fn propose_hypothesis(
-    ctx: &InvestigationContext,
-    report: &AuditReport,
-    used_tools: &HashSet<String>,
-    llm: &dyn LlmProvider,
-    budget: InvestigationBudget,
-    timeout: Duration,
-) -> Result<RawHypothesisDecision, StepError> {
-    let tool_defs = registered_tool_definitions(
-        &ctx.target,
-        TargetPolicy::AllowPrivate,
-        timeout,
-        Arc::new(LiveDiagnosticBackend),
-    );
-    let mut available: Vec<String> = tool_defs
-        .iter()
-        .map(|d| d.name.clone())
-        .filter(|name| {
-            !used_tools.contains(name)
-                && name != "inspect_previous_findings"
-                && name != "verify_finding"
-        })
-        .collect();
+pub(super) struct CataloguePromptInput<'a> {
+    pub(super) shortlist: &'a [super::catalogue::ToolCard],
+    pub(super) observations: &'a [String],
+}
 
-    if !used_tools.contains("query_browser_timeline") {
-        available.push("query_browser_timeline".to_owned());
-    }
-    for &tool_name in OFFLINE_QUERY_TOOLS {
-        if !used_tools.contains(tool_name) && !available.iter().any(|t| t == tool_name) {
-            available.push(tool_name.to_owned());
-        }
-    }
-
-    // Add specialist consultation tools.
-    for dwarf in &[
+fn candidate_tool_names(used_tools: &HashSet<String>) -> Vec<String> {
+    let mut names: Vec<String> = [
+        "query_browser_timeline",
+        "query_request_chains",
+        "query_rendered_content",
+        "search_tools",
+        "describe_tool",
+        "invoke_tool",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    for dwarf in [
         "Netz",
         "Sicherheits",
         "Leistungs",
@@ -68,15 +47,37 @@ pub(super) async fn propose_hypothesis(
         "Gestaltungs",
         "Browser",
     ] {
-        let tool_name = format!("consult_specialist:{dwarf}");
-        if !used_tools.contains(&tool_name) {
-            available.push(tool_name);
-        }
+        names.push(format!("consult_specialist:{dwarf}"));
     }
-    let available_refs: Vec<&str> = available.iter().map(String::as_str).collect();
+    names.retain(|name| {
+        !used_tools.contains(name)
+            || name == "invoke_tool"
+            || name == "search_tools"
+            || name == "describe_tool"
+    });
+    names
+}
 
-    let contract = prompts::kommandant_hypothesis_prompt(&available_refs);
+pub(super) async fn propose_hypothesis(
+    ctx: &InvestigationContext,
+    report: &AuditReport,
+    used_tools: &HashSet<String>,
+    llm: &dyn LlmProvider,
+    budget: InvestigationBudget,
+    timeout: Duration,
+    catalogue_input: &CataloguePromptInput<'_>,
+) -> Result<RawHypothesisDecision, StepError> {
+    let available = candidate_tool_names(used_tools);
+    let contract = prompts::kommandant_hypothesis_prompt();
     let sys = contract.system_prompt;
+    let shortlist_json = clean_untrusted_for_envelope(
+        &serde_json::to_string(catalogue_input.shortlist).unwrap_or_else(|_| "[]".to_owned()),
+    );
+    let observations_clean: Vec<String> = catalogue_input
+        .observations
+        .iter()
+        .map(|o| clean_untrusted_for_envelope(o))
+        .collect();
 
     let summary: Vec<_> = report
         .analysers
@@ -105,7 +106,9 @@ pub(super) async fn propose_hypothesis(
         .collect();
 
     let user = format!(
-        "{OPEN_TAG}\nobjective: {}\ntarget: {}\nprior_hypotheses: {}\nspecialist_contributions: {}\nfindings: {}\nsource_content_evidence: {}\nbrowser_timeline: {}\nrendered_content_evidence: {}\n{CLOSE_TAG}",
+        "candidate_tools: {}\ncatalogue_shortlist: {shortlist_json}\n{OPEN_TAG}\ntool_observations: {}\nobjective: {}\ntarget: {}\nprior_hypotheses: {}\nspecialist_contributions: {}\nfindings: {}\nsource_content_evidence: {}\nbrowser_timeline: {}\nrendered_content_evidence: {}\n{CLOSE_TAG}",
+        available.join(", "),
+        clean_untrusted_for_envelope(&observations_clean.join("\n---\n")),
         clean_untrusted_for_envelope(&ctx.objective),
         clean_untrusted_for_envelope(&crate::domain::redacted_url(ctx.target.as_str())),
         clean_untrusted_for_envelope(&prior_hyps.join(", ")),
@@ -196,20 +199,34 @@ fn cited_refs(
     refs
 }
 
+pub(super) struct FollowUpEvidence<'a> {
+    pub(super) new_results: &'a [AnalyserResult],
+    pub(super) tool_succeeded: bool,
+    pub(super) snapshot: &'a EvidenceSnapshot,
+    pub(super) extra_observation: Option<&'a str>,
+}
+
 pub(super) async fn evaluate_hypothesis(
-    new_results: &[AnalyserResult],
-    tool_succeeded: bool,
-    snapshot: &EvidenceSnapshot,
+    evidence: FollowUpEvidence<'_>,
     hypothesis: &mut DiagnosticHypothesis,
     llm: &dyn LlmProvider,
     budget: InvestigationBudget,
     timeout: Duration,
 ) -> Result<String, StepError> {
+    let FollowUpEvidence {
+        new_results,
+        tool_succeeded,
+        snapshot,
+        extra_observation,
+    } = evidence;
+    let effective_tool = hypothesis
+        .catalog_tool_id
+        .as_deref()
+        .unwrap_or(&hypothesis.requested_tool);
     if !tool_succeeded {
         hypothesis.status = HypothesisStatus::Inconclusive;
         let msg = format!(
-            "Follow-up tool `{}` failed or produced no usable evidence; hypothesis cannot be confirmed.",
-            hypothesis.requested_tool
+            "Follow-up tool `{effective_tool}` failed or produced no usable evidence; hypothesis cannot be confirmed."
         );
         hypothesis.evaluation_summary = Some(msg.clone());
         return Ok(msg);
@@ -228,7 +245,7 @@ pub(super) async fn evaluate_hypothesis(
         timeline_requested,
         chains_requested,
         rendered_content_requested,
-    } = ToolContexts::for_tool(&hypothesis.requested_tool);
+    } = ToolContexts::for_tool(effective_tool);
     let timeline = if chains_requested {
         browser_timeline::request_chains_context(Some(snapshot))
     } else if timeline_requested {
@@ -241,12 +258,17 @@ pub(super) async fn evaluate_hypothesis(
     } else {
         "not requested".to_owned()
     };
-    let offline_query_context = build_offline_query_context(&hypothesis.requested_tool, snapshot);
+    let offline_query_context = build_offline_query_context(effective_tool, snapshot);
     let timeline = clean_untrusted_for_envelope(&timeline);
     let rendered_content = clean_untrusted_for_envelope(&rendered_content);
     let offline_query_context = clean_untrusted_for_envelope(&offline_query_context);
+    let raw_extra = extra_observation.map_or_else(
+        || "not requested".to_owned(),
+        |obs| obs.chars().take(8192).collect::<String>(),
+    );
+    let extra_clean = clean_untrusted_for_envelope(&raw_extra);
     let user = format!(
-        "{OPEN_TAG}\nhypothesis: {}\nfollow_up_findings: {}\nbrowser_timeline: {timeline}\nrendered_content_evidence: {rendered_content}\nevidence_query_result: {offline_query_context}\n{CLOSE_TAG}",
+        "{OPEN_TAG}\nhypothesis: {}\nfollow_up_findings: {}\nbrowser_timeline: {timeline}\nrendered_content_evidence: {rendered_content}\nevidence_query_result: {offline_query_context}\ncatalogue_tool_result: {extra_clean}\n{CLOSE_TAG}",
         clean_untrusted_for_envelope(&hypothesis.proposed_explanation),
         clean_untrusted_for_envelope(&follow_up.join(" | "))
     );
@@ -268,9 +290,9 @@ pub(super) async fn evaluate_hypothesis(
             source,
         })?;
 
-    let refs = cited_refs(new_results, &hypothesis.requested_tool, snapshot, &eval);
+    let refs = cited_refs(new_results, effective_tool, snapshot, &eval);
     if let Some(missing_citation) =
-        uncited_query_reason(&hypothesis.requested_tool, eval.status, refs.is_empty())
+        uncited_query_reason(effective_tool, eval.status, refs.is_empty())
     {
         hypothesis.status = HypothesisStatus::Inconclusive;
         hypothesis.evaluation_summary = Some(missing_citation.clone());
@@ -424,6 +446,7 @@ mod envelope_tests {
             tool_trace: Vec::new(),
             events: Vec::new(),
             ledger: BudgetLedger::new(budget),
+            catalogue_diagnostics: crate::investigation::model::CatalogueDiagnostics::default(),
         };
         let llm = RecordingLlm {
             users: Mutex::new(Vec::new()),
@@ -435,6 +458,10 @@ mod envelope_tests {
             &llm,
             budget,
             Duration::from_secs(5),
+            &CataloguePromptInput {
+                shortlist: &[],
+                observations: &[],
+            },
         )
         .await
         .expect("proposal prompt completes with mock JSON");
@@ -445,6 +472,7 @@ mod envelope_tests {
             originating_rule_verified: true,
             proposed_explanation: format!("Explanation {close} tail"),
             requested_tool: "inspect_browser_runtime".to_owned(),
+            catalog_tool_id: None,
             status: HypothesisStatus::Proposed,
             evaluation_summary: None,
             supporting_evidence: Vec::new(),
@@ -452,9 +480,12 @@ mod envelope_tests {
             missing_evidence: Vec::new(),
         };
         evaluate_hypothesis(
-            &[],
-            true,
-            &snapshot,
+            FollowUpEvidence {
+                new_results: &[],
+                tool_succeeded: true,
+                snapshot: &snapshot,
+                extra_observation: None,
+            },
             &mut hypothesis,
             &llm,
             budget,
@@ -477,6 +508,5 @@ mod envelope_tests {
                 "URL query token leaked: {user}"
             );
         }
-        assert!(Arc::strong_count(&Arc::new(())) >= 1);
     }
 }

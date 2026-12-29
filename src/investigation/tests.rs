@@ -861,3 +861,409 @@ async fn query_request_chains_without_cited_sequence_forces_inconclusive() {
     assert_eq!(report.hypotheses[1].status, HypothesisStatus::Inconclusive);
     assert_eq!(report.hypotheses[1].supporting_evidence.len(), 0);
 }
+
+struct RecordingSequenceLlm {
+    responses: Mutex<VecDeque<String>>,
+    calls: Mutex<Vec<(String, String)>>,
+}
+
+impl RecordingSequenceLlm {
+    fn new(responses: Vec<String>) -> Self {
+        Self {
+            responses: Mutex::new(responses.into()),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn hypothesis_users(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|(sys, _)| sys.contains("coordinator of an autonomous web quality patrol"))
+            .map(|(_, user)| user.clone())
+            .collect()
+    }
+
+    fn hypothesis_systems(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|(sys, _)| sys.contains("coordinator of an autonomous web quality patrol"))
+            .map(|(sys, _)| sys.clone())
+            .collect()
+    }
+
+    fn evaluation_users(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .iter()
+            .filter(|(sys, _)| sys.contains("evaluating a diagnostic hypothesis"))
+            .map(|(_, user)| user.clone())
+            .collect()
+    }
+}
+
+impl LlmProvider for RecordingSequenceLlm {
+    fn model_name(&self) -> &'static str {
+        "recording-mock-kommandant"
+    }
+
+    fn complete<'a>(
+        &'a self,
+        system_prompt: &'a str,
+        user_prompt: &'a str,
+        _budget: LlmBudget,
+    ) -> LlmFuture<'a> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .push((system_prompt.to_owned(), user_prompt.to_owned()));
+        let next = self
+            .responses
+            .lock()
+            .expect("lock")
+            .pop_front()
+            .unwrap_or_else(|| {
+                r#"{"ready_to_conclude":true,"conclusion":"fallback conclude"}"#.to_owned()
+            });
+        Box::pin(async move { Ok(next) })
+    }
+}
+
+fn simple_test_backend() -> Arc<dyn DiagnosticBackend> {
+    Arc::new(MockBackend {
+        browser: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        axe: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        lighthouse: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+    })
+}
+
+fn generous_budget() -> InvestigationBudget {
+    InvestigationBudget {
+        max_tool_calls: 20,
+        max_llm_turns: 12,
+        max_duration: Duration::from_secs(60),
+        max_tokens: 1024,
+    }
+}
+
+#[tokio::test]
+async fn tool_rag_loop_search_then_invoke_preserves_system_prompt_prefix() {
+    let target =
+        AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let llm = RecordingSequenceLlm::new(vec![
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "sec.headers.csp",
+            "proposed_explanation": "Find collector availability tooling",
+            "requested_tool": "search_tools",
+            "tool_arguments": {
+                "query": "collector availability states browser skipped evidence source",
+                "top_k": 5,
+                "include_schemas": true
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "sec.headers.csp",
+            "proposed_explanation": "Inspect collector availability via catalogue",
+            "requested_tool": "invoke_tool",
+            "tool_arguments": {
+                "tool_id": "inspect_collector_availability",
+                "arguments": {}
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "status": "inconclusive",
+            "evaluation_summary": "collector states reviewed",
+            "conclusion": "observation noted"
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": true,
+            "originating_rule": "",
+            "proposed_explanation": "",
+            "requested_tool": "",
+            "conclusion": "Done after RAG selection"
+        })
+        .to_string(),
+    ]);
+
+    let report = run_investigation(
+        target,
+        "Inspect evidence collectors".to_owned(),
+        TargetPolicy::PublicOnly,
+        generous_budget(),
+        simple_test_backend(),
+        &llm,
+    )
+    .await;
+
+    assert_eq!(report.catalogue_diagnostics.search_calls, 1);
+    assert_eq!(report.catalogue_diagnostics.invoke_calls, 1);
+    assert_eq!(report.catalogue_diagnostics.invoke_from_search_count, 1);
+    assert_eq!(report.catalogue_diagnostics.unknown_tool_attempts, 0);
+
+    let query_rec = report
+        .tool_trace
+        .iter()
+        .find(|r| r.tool_id == "inspect_collector_availability")
+        .expect("catalogue read tool invoked");
+    assert!(query_rec.authorised);
+    assert!(
+        query_rec.via_search,
+        "invoke after SearchTools marks via_search"
+    );
+    assert!(
+        query_rec.retrieved_rank.is_some(),
+        "rank recorded from search"
+    );
+
+    let hyps = llm.hypothesis_users();
+    assert_eq!(
+        hyps.len(),
+        3,
+        "search_tools must not trigger an extra hypothesis prompt"
+    );
+    assert!(hyps[1].contains("tool_observations"));
+    assert!(hyps[1].contains("search_tools"));
+    let evals = llm.evaluation_users();
+    assert_eq!(evals.len(), 1);
+    assert!(evals[0].contains("catalogue_tool_result"));
+    assert!(
+        evals[0].contains("collectors"),
+        "tool JSON result visible in evaluation prompt"
+    );
+
+    let systems = llm.hypothesis_systems();
+    assert!(systems.len() >= 2);
+    assert!(
+        systems.windows(2).all(|w| w[0] == w[1]),
+        "system prompt must stay byte-for-byte identical across turns for prompt-cache reuse"
+    );
+}
+
+#[tokio::test]
+async fn tool_rag_loop_delivers_tool_json_l3_receipt_and_handles_unknown_tool() {
+    let target =
+        AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let llm = RecordingSequenceLlm::new(vec![
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "test.rule",
+            "proposed_explanation": "Check remaining budget",
+            "requested_tool": "invoke_tool",
+            "tool_arguments": {"tool_id": "inspect_budget_status", "arguments": {}}
+        })
+        .to_string(),
+        serde_json::json!({
+            "status": "inconclusive",
+            "evaluation_summary": "budget seen",
+            "conclusion": "budget seen"
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "test.rule",
+            "proposed_explanation": "Propose L3 probe",
+            "requested_tool": "invoke_tool",
+            "tool_arguments": {
+                "tool_id": "propose_active_access_probe",
+                "arguments": {
+                    "origin": "http://example.org/",
+                    "path_prefixes": ["/api/"],
+                    "purpose": "Authorisation check proposal"
+                }
+            }
+        })
+        .to_string(),
+        serde_json::json!({
+            "status": "inconclusive",
+            "evaluation_summary": "awaiting operator approval",
+            "conclusion": "operator approval needed"
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "test.rule",
+            "proposed_explanation": "Try unknown tool",
+            "requested_tool": "invoke_tool",
+            "tool_arguments": {"tool_id": "not_a_registered_tool_xyz", "arguments": {}}
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": true,
+            "originating_rule": "",
+            "proposed_explanation": "",
+            "requested_tool": "",
+            "conclusion": "done"
+        })
+        .to_string(),
+    ]);
+
+    let report = run_investigation(
+        target,
+        "Budget and proposal flow".to_owned(),
+        TargetPolicy::PublicOnly,
+        generous_budget(),
+        simple_test_backend(),
+        &llm,
+    )
+    .await;
+
+    assert_eq!(report.catalogue_diagnostics.invoke_calls, 3);
+    assert_eq!(report.catalogue_diagnostics.l3_proposal_count, 1);
+    assert_eq!(report.catalogue_diagnostics.unknown_tool_attempts, 1);
+
+    let evals = llm.evaluation_users();
+    assert_eq!(
+        evals.len(),
+        2,
+        "unknown tool refusal must skip LLM evaluation turn"
+    );
+    assert!(
+        evals[0].contains("tool_calls_used"),
+        "budget JSON result reached evaluation prompt"
+    );
+    assert!(
+        evals[1].contains("awaiting_operator_decision"),
+        "L3 proposal receipt reached evaluation prompt"
+    );
+    assert!(
+        report
+            .tool_trace
+            .iter()
+            .any(|r| { r.tool_id == "not_a_registered_tool_xyz" && !r.authorised && !r.succeeded }),
+        "unknown tool trace recorded as unauthorised"
+    );
+}
+
+#[tokio::test]
+async fn investigation_report_deserialises_legacy_json_without_catalogue_fields() {
+    let target =
+        AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let llm = RecordingSequenceLlm::new(vec![
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "sec.headers.csp",
+            "proposed_explanation": "Read timeline",
+            "requested_tool": "query_browser_timeline"
+        })
+        .to_string(),
+        serde_json::json!({
+            "status": "inconclusive",
+            "evaluation_summary": "no events",
+            "conclusion": "no timeline events"
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": true,
+            "originating_rule": "",
+            "proposed_explanation": "",
+            "requested_tool": "",
+            "conclusion": "end"
+        })
+        .to_string(),
+    ]);
+    let report = run_investigation(
+        target,
+        "Legacy compatibility".to_owned(),
+        TargetPolicy::PublicOnly,
+        generous_budget(),
+        simple_test_backend(),
+        &llm,
+    )
+    .await;
+
+    let mut value = serde_json::to_value(&report).expect("serialise report");
+    value
+        .as_object_mut()
+        .expect("object")
+        .remove("catalogue_diagnostics");
+    if let Some(trace) = value["tool_trace"].as_array_mut() {
+        for rec in trace {
+            if let Some(obj) = rec.as_object_mut() {
+                obj.remove("via_search");
+                obj.remove("retrieved_rank");
+            }
+        }
+    }
+    if let Some(hyps) = value["hypotheses"].as_array_mut() {
+        for h in hyps {
+            if let Some(obj) = h.as_object_mut() {
+                obj.remove("catalog_tool_id");
+            }
+        }
+    }
+    let decoded: InvestigationReport =
+        serde_json::from_value(value).expect("legacy report without new fields deserialises");
+    assert_eq!(
+        decoded.catalogue_diagnostics,
+        CatalogueDiagnostics::default()
+    );
+}
+
+#[tokio::test]
+async fn loop_describe_tool_delivers_schema_without_evaluation_turn_or_prompt_cache_break() {
+    let target =
+        AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let llm = RecordingSequenceLlm::new(vec![
+        serde_json::json!({
+            "ready_to_conclude": false,
+            "originating_rule": "perf.lcp",
+            "proposed_explanation": "Inspect distribution tool schema",
+            "requested_tool": "describe_tool",
+            "tool_arguments": {"tool_id": "calculate_distribution"}
+        })
+        .to_string(),
+        serde_json::json!({
+            "ready_to_conclude": true,
+            "originating_rule": "",
+            "proposed_explanation": "",
+            "requested_tool": "",
+            "conclusion": "Schema inspected"
+        })
+        .to_string(),
+    ]);
+    let report = run_investigation(
+        target,
+        "Describe tool contract".to_owned(),
+        TargetPolicy::PublicOnly,
+        generous_budget(),
+        simple_test_backend(),
+        &llm,
+    )
+    .await;
+
+    assert_eq!(report.catalogue_diagnostics.describe_calls, 1);
+    assert_eq!(report.catalogue_diagnostics.invoke_calls, 0);
+    assert!(
+        report.hypotheses.is_empty(),
+        "describe_tool must not create a hypothesis"
+    );
+    assert!(
+        llm.evaluation_users().is_empty(),
+        "describe_tool must not consume an evaluation turn"
+    );
+    let hyps = llm.hypothesis_users();
+    assert_eq!(hyps.len(), 2);
+    assert!(hyps[1].contains("calculate_distribution"));
+    assert!(hyps[1].contains("samples"));
+    let systems = llm.hypothesis_systems();
+    assert_eq!(systems.len(), 2);
+    assert_eq!(
+        systems[0], systems[1],
+        "byte-identical system prompt across DescribeTool turns"
+    );
+}

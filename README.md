@@ -287,7 +287,7 @@ nzw investigate https://example.org --objective "Assess release readiness"
 nzw investigate https://example.org --format markdown --audience po
 ```
 
-`KommandantZwerg` proposes hypotheses, calls the offline evidence query tools, and must cite the
+`KommandantZwerg` proposes hypotheses, calls the offline evidence query tools and can discover and invoke tools from a dynamic 40-tool RAG catalogue via `search_tools`, `describe_tool` and `invoke_tool` (ADR 0060), and must cite the
 observation it relied on. A hypothesis that requests evidence without citing any is recorded as
 `inconclusive` rather than accepted. If no model is configured for the coordinator, the run stops
 with an explicit message instead of substituting another provider.

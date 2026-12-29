@@ -8,10 +8,12 @@
 
 mod backend;
 pub mod browser_timeline;
+pub mod catalogue;
 pub mod events;
 pub mod evidence_query;
 mod followups;
 mod hypothesis;
+mod loop_catalogue;
 mod model;
 pub mod prompts;
 pub mod reporting;
@@ -38,6 +40,7 @@ pub use self::browser_timeline::{
     RequestChainSummary, RequestChainsQueryPage, query_browser_timeline,
     query_browser_timeline_filtered, query_failed_dependencies, query_request_chains,
 };
+pub use self::catalogue::{CostClass, SafetyTier, ToolId};
 pub use self::events::InvestigationEvent;
 pub use self::evidence_query::{
     AccessibilityNodeFilter, AccessibilityNodesQueryPage, ApplicationStateQueryPage,
@@ -69,6 +72,7 @@ use self::followups::execute_rig_tool;
 pub use self::followups::run_specialist_tool_on_snapshot;
 use self::hypothesis::{evaluate_hypothesis, propose_hypothesis};
 pub use self::model::BudgetLedger;
+pub use self::model::CatalogueDiagnostics;
 pub use self::model::DiagnosticHypothesis;
 pub use self::model::HypothesisStatus;
 pub use self::model::InvestigationBudget;
@@ -221,6 +225,7 @@ pub async fn run_investigation_with_events_and_router(
         tool_trace: Vec::new(),
         events: initial_events,
         ledger: BudgetLedger::new(budget),
+        catalogue_diagnostics: model::CatalogueDiagnostics::default(),
     };
 
     ctx.state = InvestigationState::Planned;
@@ -286,6 +291,8 @@ pub async fn run_investigation_with_events_and_router(
             "collected HTTP/TLS snapshot and ran {} analysers",
             initial_report.analysers.len()
         ),
+        via_search: false,
+        retrieved_rank: None,
     });
     ctx.events.push(InvestigationEvent::ToolCompleted {
         tool_id: "inspect_http_and_source".to_owned(),
@@ -295,6 +302,8 @@ pub async fn run_investigation_with_events_and_router(
     ctx.snapshot = Some(snapshot.clone());
 
     let mut used_tools = HashSet::new();
+    let mut loop_cat =
+        loop_catalogue::LoopCatalogueState::new(&target, policy, Arc::clone(&backend));
     let mut final_conclusion = String::new();
 
     while ctx.ledger.llm_turns_used < budget.max_llm_turns
@@ -317,6 +326,9 @@ pub async fn run_investigation_with_events_and_router(
         let Ok(llm_rem) = ctx.ledger.try_consume_llm(started) else {
             return finish_budget_exhausted(ctx, "LLM turn budget exhausted".to_owned());
         };
+        loop_cat
+            .refresh_shortlist(&ctx.objective, &ctx.hypotheses)
+            .await;
         let decision = match propose_hypothesis(
             &ctx,
             &initial_report,
@@ -324,6 +336,7 @@ pub async fn run_investigation_with_events_and_router(
             kommandant,
             budget,
             llm_rem,
+            &loop_cat.prompt_input(),
         )
         .await
         {
@@ -351,10 +364,31 @@ pub async fn run_investigation_with_events_and_router(
             break;
         }
 
-        if used_tools.contains(&decision.requested_tool) {
+        if decision.requested_tool == "search_tools" || decision.requested_tool == "describe_tool" {
+            match run_discovery_turn(&decision, started, &target, &mut ctx, &mut loop_cat, sink)
+                .await
+            {
+                DiscoveryStep::Continue => continue,
+                DiscoveryStep::BudgetExhausted => {
+                    return finish_budget_exhausted(ctx, "tool call budget exhausted".to_owned());
+                }
+            }
+        }
+        let parsed_invoke = parse_invoke_decision(&decision, &mut loop_cat);
+        if decision.requested_tool == "invoke_tool" && parsed_invoke.is_none() {
+            if loop_cat.duplicate_refusals >= loop_catalogue::MAX_DUPLICATE_REFUSALS {
+                break;
+            }
+            continue;
+        }
+        if decision.requested_tool != "invoke_tool" && used_tools.contains(&decision.requested_tool)
+        {
             break;
         }
         used_tools.insert(decision.requested_tool.clone());
+        if let Some(inv) = &parsed_invoke {
+            used_tools.insert(inv.tool_id.clone());
+        }
 
         let rule_verified = known_rules.contains(&decision.originating_rule);
         let hyp_id = format!("hyp-{}", ctx.hypotheses.len() + 1);
@@ -381,6 +415,7 @@ pub async fn run_investigation_with_events_and_router(
             originating_rule_verified: rule_verified,
             proposed_explanation: decision.proposed_explanation,
             requested_tool: decision.requested_tool.clone(),
+            catalog_tool_id: parsed_invoke.as_ref().map(|inv| inv.tool_id.clone()),
             status: HypothesisStatus::Proposed,
             evaluation_summary: None,
             supporting_evidence: Vec::new(),
@@ -410,6 +445,8 @@ pub async fn run_investigation_with_events_and_router(
         ctx.events.push(auth_ev);
 
         // Check for specialist consultation requests.
+        let mut invoke_extra_observation: Option<String> = None;
+        let mut evaluate_tool_result = true;
         let (tool_succeeded, new_results, is_consultation) =
             if let Some(dwarf_str) = decision.requested_tool.strip_prefix("consult_specialist:") {
                 let dwarf_id = match dwarf_str {
@@ -449,6 +486,8 @@ pub async fn run_investigation_with_events_and_router(
                                 "no model is configured for {}; consultation not attempted",
                                 dwarf_id.display_name()
                             ),
+                            via_search: false,
+                            retrieved_rank: None,
                         });
                         (false, Vec::new(), false)
                     }
@@ -459,9 +498,48 @@ pub async fn run_investigation_with_events_and_router(
                         authorised: false,
                         succeeded: false,
                         summary: format!("invalid dwarf_id in consult request: {dwarf_str}"),
+                        via_search: false,
+                        retrieved_rank: None,
                     });
                     (false, Vec::new(), false)
                 }
+            } else if let Some(inv) = &parsed_invoke {
+                let in_search = loop_cat.search_ids.contains(&inv.tool_id);
+                let in_shortlist = loop_cat.shortlist_ids.contains(&inv.tool_id);
+                if in_search {
+                    ctx.catalogue_diagnostics.invoke_from_search_count = ctx
+                        .catalogue_diagnostics
+                        .invoke_from_search_count
+                        .saturating_add(1);
+                }
+                if in_shortlist {
+                    ctx.catalogue_diagnostics.invoke_from_shortlist_count = ctx
+                        .catalogue_diagnostics
+                        .invoke_from_shortlist_count
+                        .saturating_add(1);
+                }
+                let rank = loop_cat.search_ranks.get(&inv.tool_id).copied();
+                let res = {
+                    let mut dispatch_env = catalogue::DispatchContext {
+                        catalogue: &loop_cat.catalogue,
+                        policy,
+                        shared: &loop_cat.shared,
+                        remaining: tool_rem,
+                        snapshot: &mut snapshot,
+                        ctx: &mut ctx,
+                        retrieval: catalogue::RetrievalTag {
+                            via_search: in_search || in_shortlist,
+                            retrieved_rank: rank,
+                        },
+                    };
+                    catalogue::invoke_with_context(inv, &mut dispatch_env).await
+                };
+                evaluate_tool_result = res.evaluate;
+                invoke_extra_observation = res
+                    .extra_observation
+                    .clone()
+                    .or_else(|| Some(res.output.summary.clone()));
+                (res.output.succeeded, res.new_results, false)
             } else {
                 let (ok, results) = execute_rig_tool(
                     &decision.requested_tool,
@@ -488,6 +566,17 @@ pub async fn run_investigation_with_events_and_router(
         sink.emit_investigation_event(target.as_str(), &done_ev);
         ctx.events.push(done_ev);
 
+        if let Some(obs) = invoke_extra_observation.as_deref() {
+            loop_cat.push_observation(obs);
+        }
+        if !evaluate_tool_result {
+            hypothesis.status = HypothesisStatus::Inconclusive;
+            hypothesis.evaluation_summary = invoke_extra_observation.clone();
+            ctx.hypotheses.push(hypothesis);
+            ctx.state = InvestigationState::Investigating;
+            continue;
+        }
+
         ctx.state = InvestigationState::Evaluating;
         let Ok(eval_rem) = ctx.ledger.try_consume_llm(started) else {
             hypothesis.status = HypothesisStatus::Inconclusive;
@@ -496,9 +585,12 @@ pub async fn run_investigation_with_events_and_router(
         };
 
         match evaluate_hypothesis(
-            &new_results,
-            tool_succeeded,
-            &snapshot,
+            hypothesis::FollowUpEvidence {
+                new_results: &new_results,
+                tool_succeeded,
+                snapshot: &snapshot,
+                extra_observation: invoke_extra_observation.as_deref(),
+            },
             &mut hypothesis,
             kommandant,
             budget,
@@ -689,6 +781,8 @@ async fn consult_specialist_during_investigation(
                             "specialist tool execution via consultation: {} findings",
                             tool_results.iter().map(|r| r.findings.len()).sum::<usize>()
                         ),
+                        via_search: false,
+                        retrieved_rank: None,
                     });
                 }
             }
@@ -712,6 +806,137 @@ async fn consult_specialist_during_investigation(
             (false, Vec::new())
         }
     }
+}
+
+fn emit_loop_event(
+    ctx: &mut InvestigationContext,
+    target: &AuditTarget,
+    sink: &crate::events::DiagnosticEventSink,
+    ev: InvestigationEvent,
+) {
+    sink.emit_investigation_event(target.as_str(), &ev);
+    ctx.events.push(ev);
+}
+
+enum DiscoveryStep {
+    Continue,
+    BudgetExhausted,
+}
+
+async fn run_discovery_turn(
+    decision: &model::RawHypothesisDecision,
+    started: Instant,
+    target: &AuditTarget,
+    ctx: &mut InvestigationContext,
+    loop_cat: &mut loop_catalogue::LoopCatalogueState,
+    sink: &crate::events::DiagnosticEventSink,
+) -> DiscoveryStep {
+    let tool_name = decision.requested_tool.clone();
+    emit_loop_event(
+        ctx,
+        target,
+        sink,
+        InvestigationEvent::ToolRequested {
+            tool_id: tool_name.clone(),
+        },
+    );
+    if ctx.ledger.try_consume_tool(started).is_err() {
+        emit_loop_event(
+            ctx,
+            target,
+            sink,
+            InvestigationEvent::ToolRejected {
+                tool_id: tool_name,
+                reason: "tool call budget exhausted on discovery".to_owned(),
+            },
+        );
+        return DiscoveryStep::BudgetExhausted;
+    }
+    let args_val = decision
+        .tool_arguments
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let outcome = loop_cat
+        .run_discovery(&decision.requested_tool, args_val)
+        .await;
+    match outcome.kind {
+        loop_catalogue::DiscoveryKind::Search { fallback } => {
+            ctx.catalogue_diagnostics.search_calls =
+                ctx.catalogue_diagnostics.search_calls.saturating_add(1);
+            if fallback {
+                ctx.catalogue_diagnostics.embedder_fallbacks = ctx
+                    .catalogue_diagnostics
+                    .embedder_fallbacks
+                    .saturating_add(1);
+            }
+        }
+        loop_catalogue::DiscoveryKind::Describe => {
+            ctx.catalogue_diagnostics.describe_calls =
+                ctx.catalogue_diagnostics.describe_calls.saturating_add(1);
+        }
+        loop_catalogue::DiscoveryKind::Refused => {}
+    }
+    ctx.tool_trace.push(ToolInvocationRecord {
+        tool_id: decision.requested_tool.clone(),
+        dwarf_id: DwarfId::Kommandant,
+        authorised: outcome.authorised,
+        succeeded: outcome.ok,
+        summary: outcome.summary,
+        via_search: false,
+        retrieved_rank: None,
+    });
+    emit_loop_event(
+        ctx,
+        target,
+        sink,
+        InvestigationEvent::ToolCompleted {
+            tool_id: decision.requested_tool.clone(),
+            succeeded: outcome.ok,
+        },
+    );
+    loop_cat.push_observation(&outcome.observation_json);
+    DiscoveryStep::Continue
+}
+
+fn parse_invoke_decision(
+    decision: &model::RawHypothesisDecision,
+    loop_cat: &mut loop_catalogue::LoopCatalogueState,
+) -> Option<catalogue::InvokeToolArgs> {
+    if decision.requested_tool != "invoke_tool" {
+        return None;
+    }
+    let raw = decision
+        .tool_arguments
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Ok(inv) = serde_json::from_value::<catalogue::InvokeToolArgs>(raw) else {
+        loop_cat.push_observation(
+            &serde_json::json!({
+                "error": "invalid_invoke_arguments",
+                "expected": "object with tool_id and optional arguments",
+            })
+            .to_string(),
+        );
+        return None;
+    };
+    let key = format!(
+        "{}\u{1f}{}",
+        inv.tool_id,
+        catalogue::canonical_json(&inv.arguments)
+    );
+    if loop_cat.invoked_keys.contains(&key) {
+        loop_cat.duplicate_refusals = loop_cat.duplicate_refusals.saturating_add(1);
+        loop_cat.push_observation(
+            &serde_json::json!({
+                "error": "duplicate_invoke_refused",
+                "tool_id": inv.tool_id,
+            })
+            .to_string(),
+        );
+        return None;
+    }
+    loop_cat.invoked_keys.insert(key);
+    Some(inv)
 }
 
 fn finish_budget_exhausted(mut ctx: InvestigationContext, reason: String) -> InvestigationReport {
@@ -742,6 +967,7 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         tool_trace: ctx.tool_trace,
         events: ctx.events,
         ledger: ctx.ledger,
+        catalogue_diagnostics: ctx.catalogue_diagnostics,
         executive_brief,
         release_readiness,
         remediation_tasks,

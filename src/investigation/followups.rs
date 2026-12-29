@@ -55,11 +55,76 @@ pub async fn run_specialist_tool_on_snapshot(
         tool_trace: Vec::new(),
         events: Vec::new(),
         ledger: BudgetLedger::new(InvestigationBudget::default()),
+        catalogue_diagnostics: super::model::CatalogueDiagnostics::default(),
     };
     execute_rig_tool(
         tool_id, target, policy, timeout, backend, snapshot, &mut ctx,
     )
     .await
+}
+
+pub(super) fn run_snapshot_page_query(
+    tool_id: &str,
+    snapshot: &EvidenceSnapshot,
+    offset: usize,
+    ctx: &mut InvestigationContext,
+) -> (bool, Vec<AnalyserResult>) {
+    let (succeeded, summary) = match tool_id {
+        "query_browser_timeline" => {
+            let page = browser_timeline::query_browser_timeline(snapshot, offset);
+            (
+                page.as_ref().is_some_and(|p| !p.events.is_empty()),
+                page.map_or_else(
+                    || "browser timeline unavailable in snapshot".to_owned(),
+                    |p| format!("snapshot timeline page contains {} events", p.events.len()),
+                ),
+            )
+        }
+        "query_request_chains" => {
+            let page = browser_timeline::query_request_chains(
+                snapshot,
+                &RequestChainFilter::default(),
+                offset,
+            );
+            (
+                !page.chains.is_empty(),
+                format!(
+                    "snapshot request chains page contains {} chain(s) (total matching: {})",
+                    page.chains.len(),
+                    page.total_matching
+                ),
+            )
+        }
+        _ => {
+            let page = evidence_query::query_rendered_content(
+                snapshot,
+                &RenderedBlockFilter::default(),
+                offset,
+            );
+            (
+                !page.blocks.is_empty(),
+                format!(
+                    "snapshot rendered content page contains {} block(s) (total matching: {})",
+                    page.blocks.len(),
+                    page.total_matching
+                ),
+            )
+        }
+    };
+    ctx.tool_trace.push(ToolInvocationRecord {
+        tool_id: tool_id.to_owned(),
+        dwarf_id: if tool_id == "query_rendered_content" {
+            DwarfId::Inhalts
+        } else {
+            DwarfId::Browser
+        },
+        authorised: true,
+        succeeded,
+        summary,
+        via_search: false,
+        retrieved_rank: None,
+    });
+    (succeeded, Vec::new())
 }
 
 pub(super) async fn execute_rig_tool(
@@ -96,61 +161,8 @@ pub(super) async fn execute_rig_tool(
         "query_browser_evidence" => {
             run_query_browser_tool(target, policy, timeout, backend, args, snapshot, ctx).await
         }
-        "query_browser_timeline" => {
-            let page = browser_timeline::query_browser_timeline(snapshot, 0);
-            ctx.tool_trace.push(ToolInvocationRecord {
-                tool_id: tool_id.to_owned(),
-                dwarf_id: DwarfId::Browser,
-                authorised: true,
-                succeeded: page.as_ref().is_some_and(|page| !page.events.is_empty()),
-                summary: page.as_ref().map_or_else(
-                    || "browser timeline unavailable in snapshot".to_owned(),
-                    |page| {
-                        format!(
-                            "snapshot timeline page contains {} events",
-                            page.events.len()
-                        )
-                    },
-                ),
-            });
-            (page.is_some_and(|page| !page.events.is_empty()), Vec::new())
-        }
-        "query_request_chains" => {
-            let page =
-                browser_timeline::query_request_chains(snapshot, &RequestChainFilter::default(), 0);
-            let succeeded = !page.chains.is_empty();
-            ctx.tool_trace.push(ToolInvocationRecord {
-                tool_id: tool_id.to_owned(),
-                dwarf_id: DwarfId::Browser,
-                authorised: true,
-                succeeded,
-                summary: format!(
-                    "snapshot request chains page contains {} chain(s) (total matching: {})",
-                    page.chains.len(),
-                    page.total_matching
-                ),
-            });
-            (succeeded, Vec::new())
-        }
-        "query_rendered_content" => {
-            let page = evidence_query::query_rendered_content(
-                snapshot,
-                &RenderedBlockFilter::default(),
-                0,
-            );
-            let succeeded = !page.blocks.is_empty();
-            ctx.tool_trace.push(ToolInvocationRecord {
-                tool_id: tool_id.to_owned(),
-                dwarf_id: DwarfId::Inhalts,
-                authorised: true,
-                succeeded,
-                summary: format!(
-                    "snapshot rendered content page contains {} block(s) (total matching: {})",
-                    page.blocks.len(),
-                    page.total_matching
-                ),
-            });
-            (succeeded, Vec::new())
+        "query_browser_timeline" | "query_request_chains" | "query_rendered_content" => {
+            run_snapshot_page_query(tool_id, snapshot, 0, ctx)
         }
         tool if is_offline_evidence_query_tool(tool) => {
             run_offline_evidence_query_tool(tool, snapshot, ctx)
@@ -162,6 +174,8 @@ pub(super) async fn execute_rig_tool(
                 authorised: false,
                 succeeded: false,
                 summary: "rejected unrecognised or unauthorised tool request".to_owned(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -191,6 +205,8 @@ pub(super) async fn run_query_browser_tool(
                 out.third_party_hosts.len(),
                 out.runtime_error_counts.len()
             ),
+            via_search: false,
+            retrieved_rank: None,
         });
         return (succeeded, Vec::new());
     }
@@ -210,6 +226,8 @@ pub(super) async fn run_query_browser_tool(
                     out.third_party_hosts.len(),
                     out.runtime_error_counts.len()
                 ),
+                via_search: false,
+                retrieved_rank: None,
             });
             (succeeded, Vec::new())
         }
@@ -220,6 +238,8 @@ pub(super) async fn run_query_browser_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -279,6 +299,8 @@ pub(super) async fn run_browser_tool(
                     out.browser_result.findings.len(),
                     out.visual_result.findings.len()
                 ),
+                via_search: false,
+                retrieved_rank: None,
             });
             let results = vec![out.browser_result, out.visual_result];
             record_specialist(
@@ -298,6 +320,8 @@ pub(super) async fn run_browser_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -324,6 +348,8 @@ pub(super) async fn run_axe_tool(
                 authorised: true,
                 succeeded,
                 summary: format!("rendered a11y findings: {}", out.axe_result.findings.len()),
+                via_search: false,
+                retrieved_rank: None,
             });
             let results = vec![out.axe_result];
             record_specialist(
@@ -343,6 +369,8 @@ pub(super) async fn run_axe_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -372,6 +400,8 @@ pub(super) async fn run_performance_tool(
                     "Lighthouse CWV findings: {}",
                     out.performance_result.findings.len()
                 ),
+                via_search: false,
+                retrieved_rank: None,
             });
             let results = vec![out.performance_result];
             record_specialist(
@@ -391,6 +421,8 @@ pub(super) async fn run_performance_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -414,6 +446,8 @@ pub(super) async fn run_structure_tool(
                 authorised: true,
                 succeeded: true,
                 summary: format!("structural findings: {}", res.findings.len()),
+                via_search: false,
+                retrieved_rank: None,
             });
             let results = vec![res];
             record_specialist(
@@ -433,6 +467,8 @@ pub(super) async fn run_structure_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -456,6 +492,8 @@ pub(super) async fn run_security_tool(
                 authorised: true,
                 succeeded: true,
                 summary: format!("security findings: {}", res.findings.len()),
+                via_search: false,
+                retrieved_rank: None,
             });
             let results = vec![res];
             record_specialist(
@@ -475,6 +513,8 @@ pub(super) async fn run_security_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -509,6 +549,8 @@ pub(super) async fn run_crawl_tool(
                     summary.pages.len(),
                     summary.systemic_issues.len()
                 ),
+                via_search: false,
+                retrieved_rank: None,
             });
             ctx.discovered_pages = summary.pages;
             ctx.systemic_issues = summary.systemic_issues;
@@ -522,6 +564,8 @@ pub(super) async fn run_crawl_tool(
                 authorised: false,
                 succeeded: false,
                 summary: err.to_string(),
+                via_search: false,
+                retrieved_rank: None,
             });
             (false, Vec::new())
         }
@@ -564,6 +608,8 @@ pub(super) fn run_offline_evidence_query_tool(
         authorised: true,
         succeeded,
         summary: format!("offline snapshot query `{tool_id}` executed"),
+        via_search: false,
+        retrieved_rank: None,
     });
     (succeeded, Vec::new())
 }

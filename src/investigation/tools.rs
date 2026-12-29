@@ -21,7 +21,8 @@ use crate::domain::{
 use crate::investigation::DiagnosticBackend;
 
 /// Typed arguments for [`InspectBrowserRuntimeTool`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TargetToolArgs {
     /// Target URL to inspect (must match the authorised investigation target).
     pub url: String,
@@ -525,7 +526,8 @@ headers for the authorised URL."
 }
 
 /// Arguments for [`InspectPreviousFindingsTool`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PreviousFindingsArgs {
     /// Path to a local JSON/JSONL audit report file.
     pub report_path: String,
@@ -612,7 +614,8 @@ impl PortableTool for InspectPreviousFindingsTool {
 }
 
 /// Arguments for [`VerifyFindingTool`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct VerifyFindingArgs {
     /// Target URL to re-check.
     pub url: String,
@@ -786,7 +789,8 @@ pub fn registered_tool_definitions(
 }
 
 /// Typed arguments for [`CalculateDistributionTool`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CalculateDistributionArgs {
     /// Metric name (for example `"ttfb_ms"`, `"transfer_bytes"`).
     pub metric: String,
@@ -795,7 +799,8 @@ pub struct CalculateDistributionArgs {
 }
 
 /// A single labelled numeric sample for [`CalculateDistributionTool`].
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NamedSample {
     /// Sample label (for example page URL or resource URL).
     pub label: String,
