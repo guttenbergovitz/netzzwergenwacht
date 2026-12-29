@@ -522,3 +522,59 @@ fn a_cancelled_report_never_passes_acceptance() {
         eval.violations
     );
 }
+
+#[test]
+fn legacy_policy_evaluation_without_outcome_never_defaults_to_pass_when_failed() {
+    let failed: crate::config::PolicyEvaluation =
+        serde_json::from_str(r#"{"passed": false, "violations": ["policy gate failed"]}"#)
+            .expect("legacy failed policy evaluation deserialises");
+    assert_eq!(failed.outcome, crate::config::AcceptanceOutcome::Fail);
+    assert!(!failed.passed);
+
+    let passed: crate::config::PolicyEvaluation =
+        serde_json::from_str(r#"{"passed": true, "violations": []}"#)
+            .expect("legacy passing policy evaluation deserialises");
+    assert_eq!(passed.outcome, crate::config::AcceptanceOutcome::Pass);
+    assert!(passed.passed);
+
+    let explicit: crate::config::PolicyEvaluation = serde_json::from_str(
+        r#"{"outcome": "insufficient_evidence", "passed": false, "violations": []}"#,
+    )
+    .expect("explicit outcome preserved");
+    assert_eq!(
+        explicit.outcome,
+        crate::config::AcceptanceOutcome::InsufficientEvidence
+    );
+    assert_ne!(
+        crate::config::AcceptanceOutcome::default(),
+        crate::config::AcceptanceOutcome::Pass
+    );
+}
+
+#[test]
+fn unavailable_http_collection_fails_policy_gate_by_default() {
+    use crate::domain::{AuditTarget, CollectorOutcome, EvidenceSnapshot, TargetPolicy};
+    let target =
+        AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).expect("valid target");
+    let snapshot = EvidenceSnapshot {
+        target,
+        captured_at_unix_secs: 1,
+        http: CollectorOutcome::Unavailable {
+            reason: "HTTP transport capability unavailable".to_owned(),
+        },
+        tls: CollectorOutcome::default(),
+        browser: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
+    };
+    let report = crate::analysis::run_all(&snapshot);
+    let eval = crate::config::evaluate_policy(&report, &crate::config::PolicyConfig::default());
+    assert_eq!(
+        eval.outcome,
+        crate::config::AcceptanceOutcome::InsufficientEvidence
+    );
+    assert!(!eval.passed);
+    assert!(eval.violations.iter().any(|v| v.contains("unavailable")));
+}
