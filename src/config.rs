@@ -293,7 +293,9 @@ pub struct PolicyConfig {
     /// Optional upper bound on `skipped_checks + unavailable_checks` for coverage-aware gates.
     #[serde(default)]
     pub max_skipped_checks: Option<usize>,
-    /// When `true`, fail the release gate if `overall_verdict` is `InsufficientEvidence`.
+    /// When `true`, fail the release gate if `overall_verdict` lacks evidence (`InsufficientEvidence` or `NotEvaluated`).
+    /// Defaults to `false` for ad-hoc interactive CLI runs; CI profiles and non-interactive orchestrator
+    /// invocations (ADR 0061 Milestone 4) should set it to `true` for the commissioned scope.
     #[serde(default)]
     pub require_complete_coverage: bool,
     /// Explicit finding waivers with mandatory expiry timestamps.
