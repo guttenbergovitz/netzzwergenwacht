@@ -28,6 +28,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 - `nzw diff` no longer exits with `0` when it compared nothing: reports of different targets, an audit that failed to collect the target and a cancelled current audit now exit with `2` and say why.
 - The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.
 - `TargetPolicy::PublicOnly` now also blocks the RFC 8215 local-use NAT64 prefix `64:ff9b:1::/48` in `is_forbidden_ip`.
+- The headless browser `public_only` `Fetch` guard (`cdp_harness.js`) now blocks hex-form IPv4-mapped IPv6 hosts (such as `[::ffff:7f00:1]`) and `64:ff9b:1::/48`, matches `is_forbidden_ip` segment for segment, blocks requests when its DNS lookup fails instead of letting Chromium resolve unchecked, and no longer caches "allowed" DNS verdicts across requests. A test in `src/adapters/browser/tests.rs` checks Rust/JS parity and the CDP path on live Chromium.
 
 ## [0.4.0-alpha.1] - 2026-12-04
 
