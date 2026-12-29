@@ -303,57 +303,118 @@ function removeProfile(dir) {
     });
 
     const dns = require('dns');
-    const net = require('net');
-    const dnsCache = new Map();
-    const isForbiddenIpLiteral = (ip) => {
-      const lower = String(ip || '').toLowerCase().replace(/^\[|\]$/g, '');
-      if (!lower) return true;
-      if (lower.startsWith('::ffff:')) {
-        return isForbiddenIpLiteral(lower.slice(7));
+    // BEGIN SUBRESOURCE IP GUARD
+    // Mirrors crate::domain::is_forbidden_ip numerically; parity is tested from Rust.
+    const parseIpv4Octets = (value) => {
+      const parts = String(value).split('.');
+      if (parts.length !== 4) return null;
+      const octets = [];
+      for (const part of parts) {
+        if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return null;
+        const n = Number(part);
+        if (n > 255) return null;
+        octets.push(n);
       }
-      const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
-      if (v4) {
-        const o = v4.slice(1).map(Number);
-        if (o.some((n) => n > 255)) return true;
-        return o[0] === 0
-          || o[0] === 127
-          || o[0] === 10
-          || (o[0] === 192 && o[1] === 168)
-          || (o[0] === 169 && o[1] === 254)
-          || (o[0] === 172 && o[1] >= 16 && o[1] <= 31)
-          || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
-          || (o[0] === 198 && (o[1] === 18 || o[1] === 19))
-          || o[0] >= 224;
-      }
-      if (lower === '::' || lower === '::1') return true;
-      if (/^f[cd][0-9a-f]{2}:/.test(lower)) return true;
-      if (/^fe[89ab][0-9a-f]:/.test(lower)) return true;
-      if (/^fe[c-f][0-9a-f]:/.test(lower)) return true;
-      if (lower.startsWith('64:ff9b::') || lower.startsWith('2002:') || /^ff[0-9a-f]{2}:/.test(lower)) return true;
-      return false;
+      return octets;
     };
-    const isForbiddenSubresourceUrl = async (raw) => {
-      if (sessionPolicy !== 'public_only') return false;
-      try {
-        const u = new URL(raw);
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false; // allow data:/blob:
-        const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-        if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
-        if (net.isIP(h)) return isForbiddenIpLiteral(h);
-        if (dnsCache.has(h)) return dnsCache.get(h);
-        let blocked = false;
-        try {
-          const addrs = await dns.promises.lookup(h, { all: true });
-          blocked = addrs.some((a) => isForbiddenIpLiteral(a.address));
-        } catch {
-          blocked = false;
+    const parseIpv6Segments = (value) => {
+      const raw = String(value).trim().toLowerCase().replace(/^\[|\]$/g, '');
+      if (!raw.includes(':')) return null;
+      let text = raw;
+      if (text.includes('.')) {
+        const lastColon = text.lastIndexOf(':');
+        if (lastColon < 0) return null;
+        const v4 = parseIpv4Octets(text.slice(lastColon + 1));
+        if (!v4) return null;
+        const h1 = ((v4[0] << 8) | v4[1]).toString(16);
+        const h2 = ((v4[2] << 8) | v4[3]).toString(16);
+        text = `${text.slice(0, lastColon + 1)}${h1}:${h2}`;
+      }
+      const halves = text.split('::');
+      if (halves.length > 2) return null;
+      const parseHalf = (part) => {
+        if (part === '') return [];
+        const tokens = part.split(':');
+        const out = [];
+        for (const token of tokens) {
+          if (!/^[0-9a-f]{1,4}$/.test(token)) return null;
+          out.push(parseInt(token, 16));
         }
-        dnsCache.set(h, blocked);
-        return blocked;
-      } catch {
-        return true;
-      }
+        return out;
+      };
+      const head = parseHalf(halves[0]);
+      if (!head) return null;
+      if (halves.length === 1) return head.length === 8 ? head : null;
+      const tail = parseHalf(halves[1]);
+      if (!tail) return null;
+      const zeros = 8 - head.length - tail.length;
+      if (zeros < 1) return null;
+      return [...head, ...Array(zeros).fill(0), ...tail];
     };
+    const isForbiddenIpv4Octets = (o) => o[0] === 0
+      || o[0] === 127
+      || o[0] === 10
+      || (o[0] === 172 && o[1] >= 16 && o[1] <= 31)
+      || (o[0] === 192 && o[1] === 168)
+      || (o[0] === 169 && o[1] === 254)
+      || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
+      || (o[0] === 198 && (o[1] === 18 || o[1] === 19))
+      || o[0] >= 224;
+    const isForbiddenIpLiteral = (ip) => {
+      const lower = String(ip ?? '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+      if (lower.includes(':')) {
+        const s = parseIpv6Segments(lower);
+        if (!s) return true;
+        const allZeroHead = s.slice(0, 7).every((v) => v === 0);
+        if (allZeroHead) return true; // :: (unspecified) and ::1 (loopback)
+        if (s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 0 && s[4] === 0 && s[5] === 0xffff) {
+          return isForbiddenIpv4Octets([s[6] >> 8, s[6] & 255, s[7] >> 8, s[7] & 255]);
+        }
+        if ((s[0] & 0xff00) === 0xff00) return true; // multicast
+        if ((s[0] & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
+        if ((s[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+        if ((s[0] & 0xffc0) === 0xfec0) return true; // site-local fec0::/10
+        if (s[0] === 0x0064 && s[1] === 0xff9b && s[2] === 0 && s[3] === 0 && s[4] === 0 && s[5] === 0) return true;
+        if (s[0] === 0x0064 && s[1] === 0xff9b && s[2] === 1) return true; // local-use NAT64 /48
+        if (s[0] === 0x2002) return true; // 6to4
+        return false;
+      }
+      const octets = parseIpv4Octets(lower);
+      return octets ? isForbiddenIpv4Octets(octets) : true;
+    };
+    const createSubresourceGuard = ({ sessionPolicy: policy, lookup }) => {
+      const isForbiddenSubresourceUrl = async (raw) => {
+        if (policy !== 'public_only') return false;
+        try {
+          const u = new URL(raw);
+          if (u.protocol !== 'http:' && u.protocol !== 'https:') return false; // allow data:/blob:
+          const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+          if (!h) return true;
+          if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+          if (h.includes(':') || parseIpv4Octets(h)) return isForbiddenIpLiteral(h);
+          let addrs;
+          try {
+            addrs = await lookup(h);
+          } catch {
+            // Fail closed: letting Chromium resolve after a failed lookup opens a rebinding path.
+            return true;
+          }
+          if (!Array.isArray(addrs) || addrs.length === 0) return true;
+          // Never cache "allowed" decisions across requests so each navigation is re-checked.
+          // Chromium still resolves again on Fetch.continueRequest; this guard narrows, but does not
+          // by itself eliminate, the cross-process DNS-to-connect window.
+          return addrs.some((addr) => isForbiddenIpLiteral(addr));
+        } catch {
+          return true;
+        }
+      };
+      return { isForbiddenSubresourceUrl };
+    };
+    // END SUBRESOURCE IP GUARD
+    const { isForbiddenSubresourceUrl } = createSubresourceGuard({
+      sessionPolicy,
+      lookup: async (hostname) => (await dns.promises.lookup(hostname, { all: true })).map((entry) => entry.address),
+    });
 
     await call('Page.enable');
     await call('Runtime.enable');
