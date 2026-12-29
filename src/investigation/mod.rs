@@ -15,6 +15,7 @@ pub mod escalation;
 pub mod events;
 pub mod evidence_gate;
 pub mod evidence_query;
+pub mod evidence_version;
 mod followups;
 mod hypothesis;
 mod loop_acquisition;
@@ -1227,6 +1228,23 @@ fn finish_budget_exhausted(mut ctx: InvestigationContext, reason: String) -> Inv
 fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationReport {
     let (executive_brief, release_readiness, remediation_tasks) =
         reporting::build_stakeholder_outputs(&ctx);
+    let cited_refs: Vec<crate::domain::EvidenceRef> = ctx
+        .hypotheses
+        .iter()
+        .flat_map(|h| {
+            h.supporting_evidence
+                .iter()
+                .chain(h.contradictory_evidence.iter())
+                .cloned()
+        })
+        .collect();
+    let hyp_revs: Vec<(&str, HypothesisStatus)> = ctx
+        .hypotheses
+        .iter()
+        .map(|h| (h.id.as_str(), h.status))
+        .collect();
+    let evidence_digest = evidence_version::compute_evidence_digest(&cited_refs, &hyp_revs, &[]);
+    let evidence_partial = ctx.snapshot.is_none();
     InvestigationReport {
         id: ctx.id,
         target: ctx.target,
@@ -1248,6 +1266,9 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         approval_requests: ctx.approval_requests,
         operator_decisions: ctx.operator_decisions,
         boundary_spoof_attempts: ctx.boundary_spoof_attempts,
+        evidence_version: 1,
+        evidence_digest,
+        evidence_partial,
         executive_brief,
         release_readiness,
         remediation_tasks,
