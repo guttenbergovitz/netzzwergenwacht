@@ -93,10 +93,9 @@ pub use self::reporting::{
     RolePerspective, render_markdown_report, render_role_perspective_markdown,
 };
 
-pub(crate) const OPEN_TAG: &str = "<untrusted_audit_evidence>";
 pub(crate) use model::CLOSE_TAG;
 
-/// Strips closing envelope markers from untrusted text before placing it inside an envelope.
+/// Strips legacy closing envelope markers from untrusted text before placing it inside an envelope.
 pub(crate) fn clean_untrusted_for_envelope(text: &str) -> String {
     text.replace(CLOSE_TAG, "")
 }
@@ -235,6 +234,21 @@ pub async fn run_investigation_with_events_and_router(
         followup_budget: None,
         approval_requests: Vec::new(),
         operator_decisions: Vec::new(),
+        boundary_spoof_attempts: 0,
+    };
+
+    let envelope = match crate::intelligence::NonceEnvelope::generate() {
+        Ok(env) => env,
+        Err(err) => {
+            ctx.state = InvestigationState::PartiallyCompleted;
+            let reason = err.to_string();
+            ctx.events
+                .push(InvestigationEvent::InvestigationPartiallyCompleted {
+                    investigation_id: ctx.id.0.clone(),
+                    reason: reason.clone(),
+                });
+            return build_report(ctx, reason);
+        }
     };
 
     ctx.state = InvestigationState::Planned;
@@ -346,15 +360,22 @@ pub async fn run_investigation_with_events_and_router(
             &ctx,
             &initial_report,
             &used_tools,
-            kommandant,
-            budget,
-            llm_rem,
             &loop_cat.prompt_input(),
+            hypothesis::TurnCall {
+                llm: kommandant,
+                budget,
+                timeout: llm_rem,
+                envelope: &envelope,
+            },
         )
         .await
         {
-            Ok(d) => d,
+            Ok(d) => {
+                ctx.boundary_spoof_attempts = envelope.spoof_attempts();
+                d
+            }
             Err(err) => {
+                ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 ctx.state = InvestigationState::PartiallyCompleted;
                 ctx.events
                     .push(InvestigationEvent::InvestigationPartiallyCompleted {
@@ -399,6 +420,7 @@ pub async fn run_investigation_with_events_and_router(
                     sink,
                     target: &target,
                     budget,
+                    envelope: &envelope,
                 };
                 loop_acq.handle_turn(&decision, &mut acq_env).await
             };
@@ -551,6 +573,7 @@ pub async fn run_investigation_with_events_and_router(
                             tool_rem,
                             Arc::clone(&backend),
                             policy,
+                            &envelope,
                         )
                         .await;
                         (ok, results, true)
@@ -712,10 +735,12 @@ pub async fn run_investigation_with_events_and_router(
             kommandant,
             budget,
             eval_rem,
+            &envelope,
         )
         .await
         {
             Ok(c) => {
+                ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 if hypothesis.status != HypothesisStatus::Inconclusive
                     || final_conclusion.is_empty()
                 {
@@ -723,6 +748,7 @@ pub async fn run_investigation_with_events_and_router(
                 }
             }
             Err(err) => {
+                ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 hypothesis.status = HypothesisStatus::Inconclusive;
                 hypothesis.evaluation_summary = Some(err.to_string());
                 ctx.state = InvestigationState::PartiallyCompleted;
@@ -787,6 +813,7 @@ async fn consult_specialist_during_investigation(
     timeout: Duration,
     backend: Arc<dyn DiagnosticBackend>,
     policy: TargetPolicy,
+    envelope: &crate::intelligence::NonceEnvelope,
 ) -> (bool, Vec<AnalyserResult>) {
     // Build evidence summary from investigation context.
     let finding_summary: Vec<String> = initial_report
@@ -821,26 +848,35 @@ async fn consult_specialist_during_investigation(
         })
         .collect();
 
-    let contract = prompts::specialist_prompt(dwarf_id, question);
-    let evidence_context = format!(
-        "Investigation objective: {}\nTarget: {}\n\
-         Initial findings: {}\n\
-         Follow-up findings: {}\n\
-         Prior hypotheses: {}\n\
-         Prior specialist contributions: {}\n\
-         Source content evidence: {}\n\
-         Browser timeline: {}\n\
-         Question: {}",
-        ctx.objective,
-        ctx.target.as_str(),
-        finding_summary.join(" | "),
-        follow_up_summary.join(" | "),
-        prior_hyp_summary.join(" | "),
-        prior_specialist_summary.join(" | "),
-        crate::analysis::segmentation::content_evidence_context(ctx.snapshot.as_ref()),
-        browser_timeline::timeline_context(ctx.snapshot.as_ref()),
-        question
+    // Keep hypothesis/page-derived text out of system instructions and inside the per-run nonce envelope.
+    let contract = prompts::specialist_prompt(
+        dwarf_id,
+        "Analyse the proposed question from the supplied evidence and distinguish confirmed observations from uncertainty",
     );
+    let finding_text = finding_summary.join(" | ");
+    let follow_up_text = follow_up_summary.join(" | ");
+    let prior_hyp_text = prior_hyp_summary.join(" | ");
+    let prior_spec_text = prior_specialist_summary.join(" | ");
+    let redacted_target = crate::domain::redacted_url(ctx.target.as_str());
+    let source_evidence =
+        crate::analysis::segmentation::content_evidence_context(ctx.snapshot.as_ref());
+    let timeline = browser_timeline::timeline_context(ctx.snapshot.as_ref());
+    let evidence_context = envelope.frame_fields(
+        &[
+            ("objective", &ctx.objective),
+            ("target", &redacted_target),
+            ("initial_findings", &finding_text),
+            ("follow_up_findings", &follow_up_text),
+            ("prior_hypotheses", &prior_hyp_text),
+            ("prior_specialist_contributions", &prior_spec_text),
+            ("source_content_evidence", &source_evidence),
+            ("browser_timeline", &timeline),
+            ("question", question),
+        ],
+        crate::intelligence::DEFAULT_FIELD_BYTE_CAP,
+        crate::intelligence::DEFAULT_TURN_BYTE_CAP,
+    );
+    ctx.boundary_spoof_attempts = envelope.spoof_attempts();
 
     let llm_budget = LlmBudget {
         max_tokens: 512,
@@ -1091,6 +1127,7 @@ fn build_report(ctx: InvestigationContext, conclusion: String) -> InvestigationR
         followup_budget: ctx.followup_budget,
         approval_requests: ctx.approval_requests,
         operator_decisions: ctx.operator_decisions,
+        boundary_spoof_attempts: ctx.boundary_spoof_attempts,
         executive_brief,
         release_readiness,
         remediation_tasks,
