@@ -105,6 +105,9 @@ pub struct ApplicationMemory {
     /// Graph rule IDs observed on the most recent patrol (prevents repeat `NewDefect` escalation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub known_graph_rule_ids: Vec<String>,
+    /// Evidence-gated operational lessons scoped to this application (ADR 0062).
+    #[serde(default)]
+    pub lessons: super::lessons::LessonStore,
     /// Unix timestamp of the most recent patrol.
     pub last_patrolled_unix_secs: u64,
 }
@@ -124,6 +127,7 @@ impl ApplicationMemory {
             page_records: BTreeMap::new(),
             known_locales: Vec::new(),
             known_graph_rule_ids: Vec::new(),
+            lessons: super::lessons::LessonStore::default(),
             last_patrolled_unix_secs: now_unix_secs,
         }
     }
