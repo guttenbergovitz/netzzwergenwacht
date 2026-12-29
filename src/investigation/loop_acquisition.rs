@@ -337,6 +337,8 @@ impl LoopAcquisition {
             supporting_evidence: Vec::new(),
             contradictory_evidence: Vec::new(),
             missing_evidence: Vec::new(),
+            evidence_requirement: super::evidence_gate::EvidenceRequirement::default(),
+            gate_reason: None,
         };
         if !satisfied {
             hyp.status = HypothesisStatus::Inconclusive;

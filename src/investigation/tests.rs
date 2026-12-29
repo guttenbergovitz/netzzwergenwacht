@@ -476,7 +476,13 @@ async fn cross_domain_csp_and_runtime_failure_scenario_correlates_browser_and_se
 
     assert_eq!(report.state, InvestigationState::Completed);
     assert_ne!(report.hypotheses.len(), 0);
-    assert_eq!(report.hypotheses[0].status, HypothesisStatus::Supported);
+    // ADR 0053: `query_browser_evidence` emits no citable EvidenceRef, so an uncited
+    // model `supported` verdict must be downgraded to `inconclusive`.
+    assert_eq!(report.hypotheses[0].status, HypothesisStatus::Inconclusive);
+    assert_eq!(
+        report.hypotheses[0].gate_reason,
+        Some(crate::investigation::evidence_gate::GateReason::NoEvidenceCited)
+    );
 }
 
 struct CountingBrowserBackend {
@@ -667,7 +673,12 @@ async fn query_rendered_content_and_query_browser_evidence_reuse_snapshot_withou
             .iter()
             .any(|r| r.detail == "rendered-block-node=7:kind=main:visibility=visible")
     );
-    assert_eq!(report.hypotheses[2].status, HypothesisStatus::Supported);
+    // ADR 0053: uncited `query_browser_evidence` cannot confirm `Supported`.
+    assert_eq!(report.hypotheses[2].status, HypothesisStatus::Inconclusive);
+    assert_eq!(
+        report.hypotheses[2].gate_reason,
+        Some(crate::investigation::evidence_gate::GateReason::NoEvidenceCited)
+    );
 }
 
 #[tokio::test]

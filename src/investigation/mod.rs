@@ -12,6 +12,7 @@ pub mod browser_timeline;
 pub mod catalogue;
 pub mod escalation;
 pub mod events;
+pub mod evidence_gate;
 pub mod evidence_query;
 mod followups;
 mod hypothesis;
@@ -486,6 +487,8 @@ pub async fn run_investigation_with_events_and_router(
             supporting_evidence: Vec::new(),
             contradictory_evidence: Vec::new(),
             missing_evidence: Vec::new(),
+            evidence_requirement: evidence_gate::EvidenceRequirement::default(),
+            gate_reason: None,
         };
 
         let guard_tool_id = parsed_invoke.as_ref().map_or_else(

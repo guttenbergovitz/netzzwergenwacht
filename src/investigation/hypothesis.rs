@@ -320,27 +320,68 @@ pub(super) async fn evaluate_hypothesis(
         })?;
 
     let refs = cited_refs(new_results, effective_tool, snapshot, &eval);
-    if let Some(missing_citation) =
-        uncited_query_reason(effective_tool, eval.status, refs.is_empty())
-    {
-        hypothesis.status = HypothesisStatus::Inconclusive;
-        hypothesis.evaluation_summary = Some(missing_citation.clone());
-        return Ok(missing_citation);
+    Ok(apply_evidence_gate(
+        hypothesis,
+        snapshot,
+        tool_succeeded,
+        eval,
+        refs,
+    ))
+}
+
+fn apply_evidence_gate(
+    hypothesis: &mut DiagnosticHypothesis,
+    snapshot: &EvidenceSnapshot,
+    tool_succeeded: bool,
+    eval: RawEvaluationDecision,
+    refs: Vec<EvidenceRef>,
+) -> String {
+    let collector_ok = {
+        let tool = hypothesis
+            .catalog_tool_id
+            .as_deref()
+            .unwrap_or(&hypothesis.requested_tool);
+        super::evidence_gate::required_collector_captured(snapshot, tool)
+    };
+    let lookup = super::evidence_gate::EvidenceRoleLookup::for_observation(
+        tool_succeeded,
+        collector_ok,
+        refs.len(),
+    );
+    let gate = super::evidence_gate::evaluate_evidence_gate(
+        eval.status,
+        hypothesis.evidence_requirement,
+        &lookup,
+    );
+    hypothesis.gate_reason = Some(gate.reason);
+    if gate.status != eval.status {
+        let tool = hypothesis
+            .catalog_tool_id
+            .as_deref()
+            .unwrap_or(&hypothesis.requested_tool);
+        let summary = gate
+            .factual_summary
+            .or_else(|| uncited_query_reason(tool, eval.status, refs.is_empty()))
+            .unwrap_or_else(|| {
+                "Evidence gate downgraded proposed verdict to inconclusive.".to_owned()
+            });
+        hypothesis.status = gate.status;
+        for role in gate.missing_roles {
+            if !hypothesis.missing_evidence.contains(&role) {
+                hypothesis.missing_evidence.push(role);
+            }
+        }
+        hypothesis.evaluation_summary = Some(summary.clone());
+        return summary;
     }
-    hypothesis.status = eval.status;
+    hypothesis.status = gate.status;
     hypothesis.evaluation_summary = Some(eval.evaluation_summary);
-    if refs.is_empty() && eval.status == HypothesisStatus::Supported {
-        hypothesis.missing_evidence.push(
-            "Follow-up tool emitted no supporting findings; treat conclusion with caution."
-                .to_owned(),
-        );
-    }
-    match eval.status {
+    match gate.status {
         HypothesisStatus::Supported => hypothesis.supporting_evidence = refs,
         HypothesisStatus::Rejected => hypothesis.contradictory_evidence = refs,
         HypothesisStatus::Proposed | HypothesisStatus::Inconclusive => {}
     }
-    Ok(eval.conclusion)
+    eval.conclusion
 }
 
 pub(super) fn uncited_query_reason(
@@ -533,6 +574,9 @@ mod envelope_tests {
             supporting_evidence: Vec::new(),
             contradictory_evidence: Vec::new(),
             missing_evidence: Vec::new(),
+            evidence_requirement: crate::investigation::evidence_gate::EvidenceRequirement::default(
+            ),
+            gate_reason: None,
         };
         evaluate_hypothesis(
             FollowUpEvidence {

@@ -147,6 +147,12 @@ pub struct DiagnosticHypothesis {
     /// Evidence gaps recorded when observations were absent or insufficient.
     #[serde(default)]
     pub missing_evidence: Vec<String>,
+    /// Declared evidence role requirement evaluated by the ADR 0053 gate.
+    #[serde(default)]
+    pub evidence_requirement: super::evidence_gate::EvidenceRequirement,
+    /// Machine-readable reason code from the ADR 0053 gate, when evaluated.
+    #[serde(default)]
+    pub gate_reason: Option<super::evidence_gate::GateReason>,
 }
 
 /// Audit trail entry for a single typed diagnostic tool invocation.

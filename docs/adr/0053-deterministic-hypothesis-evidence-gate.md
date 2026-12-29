@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -37,3 +37,7 @@ ADR 0016 and ADR 0017 already define measurement honesty and observation complet
 - A model can propose interpretations, but only code certifies the evidence conditions for status transitions. False `Supported` and false "fix verified" rates drop at the cost of more honest `Inconclusive` outcomes.
 - Some conclusions that models previously reported confidently will move to `Inconclusive`, which may lower apparent agentic "yield" on weak hypotheses. Reports must present that shift as epistemic accuracy, not a regression.
 - `EvidenceRequirement` needs explicit definition per supported hypothesis family; unknown or custom hypotheses default to `ObservationPresence` plus the `Inconclusive` rule on any `Unavailable` citation, and never infer stronger claims from `proposed_explanation`.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.2`): promoted to `Accepted` and implemented the pure gate in `src/investigation/evidence_gate.rs` (`EvidenceRequirement`, `GateReason`, `EvidenceRoleLookup`, `GateVerdict`, `required_collector_captured`, `evaluate_evidence_gate`). Wired into `src/investigation/hypothesis.rs::evaluate_hypothesis` across **both** offline query tools and non-offline tools (closing the prior bypass where uncited `Supported`/`Rejected` claims passed for non-query tools). `DiagnosticHypothesis` gains serde-default `evidence_requirement` and `gate_reason`. Deterministic findings and model-free `verify`/`recheck` remain untouched; `reporting::compute_release_readiness` consumes only gate-approved hypothesis statuses. Implementing the gate also surfaced and fixed a latent bug in `src/investigation/followups.rs::run_performance_tool`, which previously discarded the retained HTTP snapshot and skipped emitting Lighthouse CWV findings/`EvidenceRef`s. Two legacy unit tests asserting uncited `Supported` from `query_browser_evidence` were updated to expect `Inconclusive` with `GateReason::NoEvidenceCited`.
