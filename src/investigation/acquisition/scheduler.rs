@@ -130,6 +130,35 @@ impl AcquisitionScheduler {
         &mut self.loop_guards
     }
 
+    /// Checks follow-up budget admission for a direct or catalogue tool call and returns
+    /// the remaining follow-up wall time (never exceeding the shared mission deadline).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::budget::ExhaustionReason`] when the shared deadline or follow-up
+    /// pool prevents execution.
+    pub fn admit_direct_followup(
+        &self,
+        now: Instant,
+        est: &super::types::CostEstimate,
+    ) -> Result<Duration, super::budget::ExhaustionReason> {
+        if let Some(reason) = self.budgets.check_followup(now, est) {
+            return Err(reason);
+        }
+        Ok(self.budgets.remaining_followup_time(now))
+    }
+
+    /// Records elapsed follow-up spend for a direct or catalogue tool invocation that
+    /// completed outside `execute_next`.
+    pub fn record_direct_followup_spend(
+        &mut self,
+        elapsed: Duration,
+        pages: usize,
+        renders: usize,
+    ) {
+        self.budgets.record_followup_spend(elapsed, pages, renders);
+    }
+
     /// Pending (undecided and uncancelled) approval request for `intent_id`.
     #[must_use]
     pub fn pending_approval_for(&self, intent_id: &str) -> Option<&ApprovalRequest> {

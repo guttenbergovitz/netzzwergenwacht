@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::HypothesisStatus;
-use crate::domain::{CollectorOutcome, EvidenceSnapshot};
+use crate::domain::{CollectorOutcome, EvidenceRef, EvidenceSnapshot, EvidenceSource};
 
 /// Evidence role requirement declared for a hypothesis evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -132,6 +132,126 @@ impl GateVerdict {
             factual_summary: Some(summary),
         }
     }
+}
+
+/// Derives the default ADR 0053 evidence requirement implied by a follow-up tool family.
+#[must_use]
+pub fn requirement_for_tool(tool: &str) -> EvidenceRequirement {
+    if matches!(
+        tool,
+        "compare_source_and_rendered" | "compare_with_retained_run"
+    ) {
+        return EvidenceRequirement::BaselineContrast;
+    }
+    if matches!(
+        tool,
+        "verify_finding" | "verify_finding_resolution" | "nzw_recheck"
+    ) || tool.starts_with("probe_")
+    {
+        return EvidenceRequirement::NegativeControl;
+    }
+    EvidenceRequirement::ObservationPresence
+}
+
+/// Derives [`EvidenceRoleLookup`] directly from retained observations and cited [`EvidenceRef`]s.
+///
+/// Extracts real `BaselineContrast` (`src_words` vs `dom_words` or paired baseline/proof refs)
+/// and `NegativeControl` signals rather than collapsing every tool into `ObservationPresence`.
+#[must_use]
+pub fn lookup_from_evidence(
+    tool: &str,
+    tool_succeeded: bool,
+    snapshot: &EvidenceSnapshot,
+    refs: &[EvidenceRef],
+) -> EvidenceRoleLookup {
+    let collector_ok = required_collector_captured(snapshot, tool);
+    let mut lookup = EvidenceRoleLookup::for_observation(tool_succeeded, collector_ok, refs.len());
+    let requirement = requirement_for_tool(tool);
+    if requirement == EvidenceRequirement::BaselineContrast {
+        populate_baseline_contrast(&mut lookup, refs);
+    } else if requirement == EvidenceRequirement::NegativeControl {
+        populate_negative_control(&mut lookup, refs);
+    }
+    lookup
+}
+
+fn populate_baseline_contrast(lookup: &mut EvidenceRoleLookup, refs: &[EvidenceRef]) {
+    let mut saw_baseline = false;
+    let mut saw_proof = false;
+    let mut differs = false;
+    for r in refs {
+        if let Some((src_words, dom_words)) = parse_source_vs_rendered_words(&r.detail) {
+            saw_baseline = true;
+            saw_proof = true;
+            if src_words != dom_words {
+                differs = true;
+            }
+            continue;
+        }
+        let lower = r.detail.to_ascii_lowercase();
+        let is_baseline = matches!(
+            r.source,
+            EvidenceSource::HttpHeaders | EvidenceSource::HttpBody
+        ) || lower.contains("baseline")
+            || lower.contains("source")
+            || lower.contains("before");
+        let is_proof = matches!(r.source, EvidenceSource::BrowserRuntime)
+            || lower.contains("rendered")
+            || lower.contains("current")
+            || lower.contains("after")
+            || lower.contains("comparison");
+        if is_baseline {
+            saw_baseline = true;
+        }
+        if is_proof {
+            saw_proof = true;
+        }
+    }
+    if saw_baseline && saw_proof && !differs && refs.len() >= 2 {
+        let distinct = refs
+            .windows(2)
+            .any(|w| w[0].source != w[1].source || w[0].detail != w[1].detail);
+        differs = distinct;
+    }
+    lookup.baseline_ref_present = saw_baseline;
+    lookup.proof_ref_present = saw_proof;
+    lookup.baseline_and_proof_differ = differs;
+}
+
+fn parse_source_vs_rendered_words(detail: &str) -> Option<(u64, u64)> {
+    let src_part = detail.split("src_words=").nth(1)?;
+    let src_digits: String = src_part.chars().take_while(char::is_ascii_digit).collect();
+    let dom_part = detail.split("dom_words=").nth(1)?;
+    let dom_digits: String = dom_part.chars().take_while(char::is_ascii_digit).collect();
+    Some((src_digits.parse().ok()?, dom_digits.parse().ok()?))
+}
+
+fn populate_negative_control(lookup: &mut EvidenceRoleLookup, refs: &[EvidenceRef]) {
+    let mut control_present = false;
+    let mut control_failed = false;
+    for r in refs {
+        let lower = r.detail.to_ascii_lowercase();
+        let is_control = matches!(r.source, EvidenceSource::ProbeExchange)
+            || lower.contains("control")
+            || lower.contains("owner_reads_resource")
+            || lower.contains("other_reads_own_resource")
+            || lower.contains("baseline");
+        if is_control {
+            control_present = true;
+            if lower.contains("expired")
+                || lower.contains("rate_limited")
+                || lower.contains("challenge")
+                || lower.contains("failed")
+                || lower.contains("status=401")
+                || lower.contains("status=403")
+                || lower.contains("status=429")
+            {
+                control_failed = true;
+            }
+        }
+    }
+    lookup.negative_control_present = control_present;
+    lookup.negative_control_passed = control_present && !control_failed;
 }
 
 /// Checks whether the collectors required by `tool` recorded `Captured` observations.
@@ -412,5 +532,76 @@ mod tests {
             &falsified,
         );
         assert_eq!(ok.status, HypothesisStatus::Rejected);
+    }
+
+    #[test]
+    fn lookup_derives_baseline_contrast_and_negative_control_from_real_refs() {
+        let target = crate::domain::AuditTarget::parse(
+            "https://example.org/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .unwrap();
+        let snap = EvidenceSnapshot {
+            target,
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Captured {
+                data: crate::domain::HttpEvidence {
+                    final_url: "https://example.org/".to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: Vec::new(),
+                    elapsed_ms: crate::domain::Measurement::Unavailable {
+                        reason: "test".to_owned(),
+                    },
+                    body_bytes: 0,
+                    body_truncated: false,
+                    body_text: String::new(),
+                },
+            },
+            tls: CollectorOutcome::default(),
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        };
+
+        assert_eq!(
+            requirement_for_tool("compare_source_and_rendered"),
+            EvidenceRequirement::BaselineContrast
+        );
+        assert_eq!(
+            requirement_for_tool("probe_access_control"),
+            EvidenceRequirement::NegativeControl
+        );
+
+        let same_words = vec![EvidenceRef::new(
+            EvidenceSource::BrowserRuntime,
+            "source-vs-rendered:role=Main:src_words=10:dom_words=10",
+        )];
+        let l_same = lookup_from_evidence("compare_source_and_rendered", true, &snap, &same_words);
+        assert!(l_same.baseline_ref_present && l_same.proof_ref_present);
+        assert!(!l_same.baseline_and_proof_differ);
+
+        let diff_words = vec![EvidenceRef::new(
+            EvidenceSource::BrowserRuntime,
+            "source-vs-rendered:role=Main:src_words=10:dom_words=0",
+        )];
+        let l_diff = lookup_from_evidence("compare_source_and_rendered", true, &snap, &diff_words);
+        assert!(l_diff.baseline_and_proof_differ);
+
+        let bad_ctrl = vec![EvidenceRef::new(
+            EvidenceSource::ProbeExchange,
+            "owner_reads_resource:status=401:expired",
+        )];
+        let l_bad = lookup_from_evidence("probe_access_control", true, &snap, &bad_ctrl);
+        assert!(l_bad.negative_control_present && !l_bad.negative_control_passed);
+
+        let good_ctrl = vec![EvidenceRef::new(
+            EvidenceSource::ProbeExchange,
+            "owner_reads_resource:status=200:marker=present",
+        )];
+        let l_good = lookup_from_evidence("probe_access_control", true, &snap, &good_ctrl);
+        assert!(l_good.negative_control_present && l_good.negative_control_passed);
     }
 }

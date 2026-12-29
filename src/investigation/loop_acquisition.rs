@@ -86,6 +86,28 @@ impl AcquireTurnEnv<'_> {
     }
 }
 
+fn direct_tool_footprint(tool_id: &str) -> (usize, usize) {
+    if tool_id.starts_with("query_")
+        || matches!(
+            tool_id,
+            "compare_source_and_rendered"
+                | "inspect_waivers"
+                | "inspect_patrol_memory"
+                | "inspect_previous_findings"
+                | "calculate_distribution"
+        )
+    {
+        return (0, 0);
+    }
+    if matches!(
+        tool_id,
+        "inspect_browser_runtime" | "inspect_page_performance" | "inspect_rendered_accessibility"
+    ) {
+        return (1, 1);
+    }
+    (1, 0)
+}
+
 struct ProposedTurn {
     intent_id: String,
     request: AcquisitionRequest,
@@ -149,6 +171,34 @@ impl LoopAcquisition {
 
     pub fn record_loop_guards(&mut self, input: &ToolOutcomeInput<'_>) -> LoopGuardOutcome {
         self.scheduler.loop_guards_mut().record_tool_outcome(input)
+    }
+
+    /// Estimates cost and checks follow-up budget admission for direct/`invoke_tool` calls
+    /// so no non-`acquire` path can bypass `AcquisitionScheduler` budgets or timeouts.
+    pub fn admit_direct_tool(
+        &self,
+        tool_id: &str,
+        now: Instant,
+    ) -> Result<(std::time::Duration, usize, usize), super::acquisition::ExhaustionReason> {
+        let (pages, renders) = direct_tool_footprint(tool_id);
+        let est = super::acquisition::CostEstimate {
+            wall_time: std::time::Duration::ZERO,
+            pages,
+            browser_renders: renders,
+        };
+        let rem = self.scheduler.admit_direct_followup(now, &est)?;
+        Ok((rem, pages, renders))
+    }
+
+    /// Records follow-up spend after a direct/`invoke_tool` execution finishes.
+    pub fn record_direct_tool_spend(
+        &mut self,
+        elapsed: std::time::Duration,
+        pages: usize,
+        renders: usize,
+    ) {
+        self.scheduler
+            .record_direct_followup_spend(elapsed, pages, renders);
     }
 
     /// Handles one `requested_tool == "acquire"` model decision end-to-end.
