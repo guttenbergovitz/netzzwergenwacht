@@ -33,8 +33,8 @@ Two options were considered. A separate tool would keep the audit free of active
 
    | Request | Expected | Otherwise |
    |---|---|---|
-   | The owner reads the resource | Success with the marker | Inconclusive: the resource or session is not usable |
-   | The other identity reads its own resource | Success with its own marker | Inconclusive: a dead session would look like a refusal |
+   | The owner reads the resource | Success with the marker and no refusal body marker | Inconclusive: the resource or session is not usable, or the refusal body marker is not distinctive |
+   | The other identity reads its own resource | Success with its own marker and no refusal body marker | Inconclusive: a dead session would look like a refusal, or the refusal body marker is not distinctive |
    | The other identity reads a missing resource | No marker of the owner | Inconclusive: the marker does not identify the resource |
    | The other identity reads the resource | Refused | Success with the marker is a violation |
    | A visitor without identity reads the resource | Refused | Success with the marker is a violation |

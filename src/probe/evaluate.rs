@@ -247,7 +247,7 @@ impl fmt::Display for InconclusiveReason {
                 "the other identity did not receive its own resource, so its session may be dead"
             }
             Self::MarkerNotDistinctive => {
-                "the marker could not be ruled out in an answer that is not the resource"
+                "the marker could not be ruled out in an answer that is not the resource, or a declared refusal marker also appeared on a positive control"
             }
             Self::AnswerNotClear => {
                 "an answer was neither the resource nor a recognised refusal (401, 403, 404, a \
@@ -294,17 +294,32 @@ fn find(exchanges: &[ProbeExchange], step: ProbeStep) -> Option<&ProbeExchange> 
 ///
 /// Returns the first reason why they do not. A control that is missing counts as failed.
 pub fn controls_hold(exchanges: &[ProbeExchange]) -> Result<(), InconclusiveReason> {
+    let clean_refusal_marker = |exchange: &ProbeExchange| {
+        matches!(
+            &exchange.answer,
+            ProbeAnswer::Received {
+                refusal_marker: MarkerObservation::Absent,
+                ..
+            }
+        )
+    };
     if !find(exchanges, ProbeStep::OwnerReadsResource).is_some_and(ProbeExchange::read_resource) {
         return Err(InconclusiveReason::OwnerCannotRead);
+    }
+    if !find(exchanges, ProbeStep::OwnerReadsResource).is_some_and(clean_refusal_marker) {
+        return Err(InconclusiveReason::MarkerNotDistinctive);
     }
     match find(exchanges, ProbeStep::OtherReadsOwnResource).map(|exchange| &exchange.answer) {
         Some(ProbeAnswer::Received {
             status: 200..=299,
             other_marker: MarkerObservation::Present,
             owner_marker,
+            refusal_marker,
             ..
         }) => {
-            if *owner_marker != MarkerObservation::Absent {
+            if *owner_marker != MarkerObservation::Absent
+                || *refusal_marker != MarkerObservation::Absent
+            {
                 return Err(InconclusiveReason::MarkerNotDistinctive);
             }
         }
@@ -614,6 +629,112 @@ mod tests {
                 evaluate(&pass[..len]),
                 ProbeOutcome::Inconclusive { .. }
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod refusal_marker_control_tests {
+    use super::MarkerObservation::{Absent, Present, Unknown};
+    use super::*;
+
+    fn pass_with_control_refusal_marker(control_marker: MarkerObservation) -> Vec<ProbeExchange> {
+        let steps_and_answers = [
+            (
+                ProbeStep::OwnerReadsResource,
+                200,
+                Present,
+                Absent,
+                control_marker,
+            ),
+            (
+                ProbeStep::OtherReadsOwnResource,
+                200,
+                Absent,
+                Present,
+                control_marker,
+            ),
+            (
+                ProbeStep::OtherReadsMissingResource,
+                404,
+                Absent,
+                Absent,
+                Absent,
+            ),
+            (ProbeStep::OtherReadsResource, 200, Absent, Absent, Present),
+            (
+                ProbeStep::AnonymousReadsResource,
+                200,
+                Absent,
+                Absent,
+                Present,
+            ),
+        ];
+        steps_and_answers
+            .into_iter()
+            .map(
+                |(step, status, owner_marker, other_marker, refusal_marker)| ProbeExchange {
+                    step,
+                    actor: match step {
+                        ProbeStep::OwnerReadsResource => {
+                            Actor::Identity(IdentityName::new("alice").unwrap())
+                        }
+                        ProbeStep::AnonymousReadsResource => Actor::Anonymous,
+                        _ => Actor::Identity(IdentityName::new("bob").unwrap()),
+                    },
+                    path: "/r".to_owned(),
+                    answer: ProbeAnswer::Received {
+                        status,
+                        body_bytes: 20,
+                        owner_marker,
+                        other_marker,
+                        redirect_is_auth: false,
+                        refusal_marker,
+                        throttle: ThrottleObservation::None,
+                    },
+                },
+            )
+            .collect()
+    }
+
+    #[test]
+    fn clean_refusal_markers_with_enforced_attempts_pass() {
+        assert_eq!(
+            evaluate(&pass_with_control_refusal_marker(Absent)),
+            ProbeOutcome::Enforced
+        );
+    }
+
+    #[test]
+    fn non_absent_refusal_marker_on_either_positive_control_forces_inconclusive() {
+        for marker in [Present, Unknown] {
+            let pass = pass_with_control_refusal_marker(marker);
+            assert_eq!(
+                evaluate(&pass),
+                ProbeOutcome::Inconclusive {
+                    reason: InconclusiveReason::MarkerNotDistinctive
+                }
+            );
+            for broken_step in [
+                ProbeStep::OwnerReadsResource,
+                ProbeStep::OtherReadsOwnResource,
+            ] {
+                let mut one_bad = pass_with_control_refusal_marker(Absent);
+                if let ProbeAnswer::Received { refusal_marker, .. } = &mut one_bad
+                    .iter_mut()
+                    .find(|e| e.step == broken_step)
+                    .unwrap()
+                    .answer
+                {
+                    *refusal_marker = marker;
+                }
+                assert_eq!(
+                    evaluate(&one_bad),
+                    ProbeOutcome::Inconclusive {
+                        reason: InconclusiveReason::MarkerNotDistinctive
+                    }
+                );
+            }
         }
     }
 }

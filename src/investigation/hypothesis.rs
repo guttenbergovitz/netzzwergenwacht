@@ -20,7 +20,7 @@ use super::model::OFFLINE_QUERY_TOOLS;
 use super::model::RawEvaluationDecision;
 use super::model::RawHypothesisDecision;
 use super::model::StepError;
-use super::{OPEN_TAG, is_offline_evidence_query_tool};
+use super::{OPEN_TAG, clean_untrusted_for_envelope, is_offline_evidence_query_tool};
 use super::{browser_timeline, evidence_query, prompts};
 
 pub(super) async fn propose_hypothesis(
@@ -106,15 +106,18 @@ pub(super) async fn propose_hypothesis(
 
     let user = format!(
         "{OPEN_TAG}\nobjective: {}\ntarget: {}\nprior_hypotheses: {}\nspecialist_contributions: {}\nfindings: {}\nsource_content_evidence: {}\nbrowser_timeline: {}\nrendered_content_evidence: {}\n{CLOSE_TAG}",
-        ctx.objective.replace(CLOSE_TAG, ""),
-        ctx.target.as_str(),
-        prior_hyps.join(", "),
-        specialist_notes.join(" | ").replace(CLOSE_TAG, ""),
-        summary.join(" | ").replace(CLOSE_TAG, ""),
-        crate::analysis::segmentation::content_evidence_context(ctx.snapshot.as_ref())
-            .replace(CLOSE_TAG, ""),
-        browser_timeline::timeline_context(ctx.snapshot.as_ref()),
-        evidence_query::rendered_content_context(ctx.snapshot.as_ref())
+        clean_untrusted_for_envelope(&ctx.objective),
+        clean_untrusted_for_envelope(&crate::domain::redacted_url(ctx.target.as_str())),
+        clean_untrusted_for_envelope(&prior_hyps.join(", ")),
+        clean_untrusted_for_envelope(&specialist_notes.join(" | ")),
+        clean_untrusted_for_envelope(&summary.join(" | ")),
+        clean_untrusted_for_envelope(&crate::analysis::segmentation::content_evidence_context(
+            ctx.snapshot.as_ref()
+        )),
+        clean_untrusted_for_envelope(&browser_timeline::timeline_context(ctx.snapshot.as_ref())),
+        clean_untrusted_for_envelope(&evidence_query::rendered_content_context(
+            ctx.snapshot.as_ref()
+        ))
     );
 
     let raw = llm
@@ -239,10 +242,13 @@ pub(super) async fn evaluate_hypothesis(
         "not requested".to_owned()
     };
     let offline_query_context = build_offline_query_context(&hypothesis.requested_tool, snapshot);
+    let timeline = clean_untrusted_for_envelope(&timeline);
+    let rendered_content = clean_untrusted_for_envelope(&rendered_content);
+    let offline_query_context = clean_untrusted_for_envelope(&offline_query_context);
     let user = format!(
         "{OPEN_TAG}\nhypothesis: {}\nfollow_up_findings: {}\nbrowser_timeline: {timeline}\nrendered_content_evidence: {rendered_content}\nevidence_query_result: {offline_query_context}\n{CLOSE_TAG}",
-        hypothesis.proposed_explanation.replace(CLOSE_TAG, ""),
-        follow_up.join(" | ").replace(CLOSE_TAG, "")
+        clean_untrusted_for_envelope(&hypothesis.proposed_explanation),
+        clean_untrusted_for_envelope(&follow_up.join(" | "))
     );
 
     let raw = llm
@@ -315,5 +321,162 @@ pub(super) fn uncited_query_reason(
             "Evidence query `{tool}` evaluation did not cite verifiable evidence from the supplied page."
         )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+    use crate::domain::RuleId;
+    use crate::domain::{
+        AuditTarget, CollectorOutcome, EvidenceSnapshot, HttpEvidence, HttpHeader, Measurement,
+        MeasurementUnit, TargetPolicy, TlsEvidence,
+    };
+    use crate::investigation::{
+        BudgetLedger, CLOSE_TAG, InvestigationId, InvestigationState, OPEN_TAG,
+    };
+    use std::sync::Mutex;
+
+    struct RecordingLlm {
+        users: Mutex<Vec<String>>,
+    }
+
+    impl LlmProvider for RecordingLlm {
+        fn model_name(&self) -> &'static str {
+            "recording-llm"
+        }
+
+        fn complete<'a>(
+            &'a self,
+            _system: &'a str,
+            user: &'a str,
+            _budget: LlmBudget,
+        ) -> crate::intelligence::LlmFuture<'a> {
+            self.users.lock().unwrap().push(user.to_owned());
+            Box::pin(async move {
+                Ok("{\"status\":\"inconclusive\",\"evaluation_summary\":\"ok\",\"conclusion\":\"ok\"}".to_owned())
+            })
+        }
+    }
+
+    fn envelope_snapshot(target: &AuditTarget, body_text: String) -> EvidenceSnapshot {
+        EvidenceSnapshot {
+            target: target.clone(),
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: target.as_str().to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: vec![HttpHeader {
+                        name: "content-type".to_owned(),
+                        value: "text/html".to_owned(),
+                    }],
+                    elapsed_ms: Measurement::Measured {
+                        value: 10,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: body_text.len(),
+                    body_truncated: false,
+                    body_text,
+                },
+            },
+            tls: CollectorOutcome::<TlsEvidence>::default(),
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn every_envelope_context_strips_closing_tag_and_urls_redact_query_tokens() {
+        let close = CLOSE_TAG;
+        let target = AuditTarget::parse(
+            "https://example.org/page?token=LLM_URL_SECRET",
+            TargetPolicy::PublicOnly,
+        )
+        .unwrap();
+        let snapshot = envelope_snapshot(
+            &target,
+            format!("<html><body><main>Page {close} text</main></body></html>"),
+        );
+        let report = crate::analysis::run_all(&snapshot);
+        let budget = InvestigationBudget {
+            max_tool_calls: 10,
+            max_llm_turns: 10,
+            max_duration: Duration::from_secs(10),
+            max_tokens: 1024,
+        };
+        let ctx = InvestigationContext {
+            id: InvestigationId("env-test".to_owned()),
+            target: target.clone(),
+            objective: format!("Objective with {close} forged tag"),
+            state: InvestigationState::Investigating,
+            snapshot: Some(snapshot.clone()),
+            initial_report: Some(report.clone()),
+            follow_up_results: Vec::new(),
+            discovered_pages: Vec::new(),
+            systemic_issues: Vec::new(),
+            specialists: Vec::new(),
+            hypotheses: Vec::new(),
+            tool_trace: Vec::new(),
+            events: Vec::new(),
+            ledger: BudgetLedger::new(budget),
+        };
+        let llm = RecordingLlm {
+            users: Mutex::new(Vec::new()),
+        };
+        let _ = propose_hypothesis(
+            &ctx,
+            &report,
+            &HashSet::new(),
+            &llm,
+            budget,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("proposal prompt completes with mock JSON");
+
+        let mut hypothesis = DiagnosticHypothesis {
+            id: "h1".to_owned(),
+            originating_rule: RuleId::new("test.rule"),
+            originating_rule_verified: true,
+            proposed_explanation: format!("Explanation {close} tail"),
+            requested_tool: "inspect_browser_runtime".to_owned(),
+            status: HypothesisStatus::Proposed,
+            evaluation_summary: None,
+            supporting_evidence: Vec::new(),
+            contradictory_evidence: Vec::new(),
+            missing_evidence: Vec::new(),
+        };
+        evaluate_hypothesis(
+            &[],
+            true,
+            &snapshot,
+            &mut hypothesis,
+            &llm,
+            budget,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("evaluation prompt completes with mock JSON");
+
+        let users = llm.users.lock().unwrap();
+        assert_eq!(users.len(), 2);
+        for user in users.iter() {
+            assert_eq!(
+                user.matches(CLOSE_TAG).count(),
+                1,
+                "only the real envelope closing tag may remain: {user}"
+            );
+            assert!(user.contains(OPEN_TAG));
+            assert!(
+                !user.contains("LLM_URL_SECRET"),
+                "URL query token leaked: {user}"
+            );
+        }
+        assert!(Arc::strong_count(&Arc::new(())) >= 1);
     }
 }
