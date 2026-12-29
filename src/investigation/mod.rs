@@ -10,6 +10,7 @@ pub mod acquisition;
 mod backend;
 pub mod browser_timeline;
 pub mod catalogue;
+pub mod clean_room;
 pub mod escalation;
 pub mod events;
 pub mod evidence_gate;
@@ -550,6 +551,48 @@ pub async fn run_investigation_with_events_and_router(
         // Check for specialist consultation requests.
         let mut invoke_extra_observation: Option<String> = None;
         let mut evaluate_tool_result = true;
+        let is_consultation_req = decision.requested_tool.starts_with("consult_specialist:");
+        let mut direct_budget_grant: Option<(Duration, usize, usize)> = None;
+        if !is_consultation_req {
+            match loop_acq.admit_direct_tool(&guard_tool_id, Instant::now()) {
+                Ok(grant) => direct_budget_grant = Some(grant),
+                Err(reason) => {
+                    let msg = format!("follow-up scheduler refused `{guard_tool_id}`: {reason:?}");
+                    ctx.events.push(InvestigationEvent::ToolRejected {
+                        tool_id: guard_tool_id.clone(),
+                        reason: msg.clone(),
+                    });
+                    ctx.tool_trace.push(ToolInvocationRecord {
+                        tool_id: decision.requested_tool.clone(),
+                        acquisition_intent_id: None,
+                        dwarf_id: DwarfId::Kommandant,
+                        authorised: false,
+                        succeeded: false,
+                        summary: msg.clone(),
+                        via_search: false,
+                        retrieved_rank: None,
+                    });
+                    hypothesis.status = HypothesisStatus::Inconclusive;
+                    hypothesis.evaluation_summary = Some(msg.clone());
+                    hypothesis.gate_reason = Some(evidence_gate::GateReason::ToolFailed);
+                    loop_cat.push_observation(
+                        &serde_json::json!({
+                            "error": "followup_budget_exhausted",
+                            "tool_id": guard_tool_id,
+                            "reason": msg
+                        })
+                        .to_string(),
+                    );
+                    ctx.hypotheses.push(hypothesis);
+                    ctx.state = InvestigationState::Investigating;
+                    loop_acq.sync_ctx(&mut ctx);
+                    continue;
+                }
+            }
+        }
+        let tool_started = Instant::now();
+        let bounded_tool_rem =
+            direct_budget_grant.map_or(tool_rem, |(rem, _, _)| tool_rem.min(rem));
         let (tool_succeeded, new_results, is_consultation) =
             if let Some(dwarf_str) = decision.requested_tool.strip_prefix("consult_specialist:") {
                 let dwarf_id = match dwarf_str {
@@ -630,7 +673,7 @@ pub async fn run_investigation_with_events_and_router(
                         catalogue: &loop_cat.catalogue,
                         policy,
                         shared: &loop_cat.shared,
-                        remaining: tool_rem,
+                        remaining: bounded_tool_rem,
                         snapshot: &mut snapshot,
                         ctx: &mut ctx,
                         retrieval: catalogue::RetrievalTag {
@@ -651,7 +694,7 @@ pub async fn run_investigation_with_events_and_router(
                     &decision.requested_tool,
                     &target,
                     policy,
-                    tool_rem,
+                    bounded_tool_rem,
                     Arc::clone(&backend),
                     &mut snapshot,
                     &mut ctx,
@@ -659,6 +702,9 @@ pub async fn run_investigation_with_events_and_router(
                 .await;
                 (ok, results, false)
             };
+        if let Some((_, pages, renders)) = direct_budget_grant {
+            loop_acq.record_direct_tool_spend(tool_started.elapsed(), pages, renders);
+        }
         // Consultation tool execution returns results that need to be added to follow_up_results.
         // Regular tool execution via execute_rig_tool already adds to ctx.follow_up_results internally.
         if is_consultation {

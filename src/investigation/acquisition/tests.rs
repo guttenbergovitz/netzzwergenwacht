@@ -719,3 +719,22 @@ fn llm_token_pool_and_shared_deadline_are_enforced() {
             .is_some()
     );
 }
+
+#[test]
+fn remaining_followup_time_respects_followup_duration_pool_and_spend() {
+    let now = std::time::Instant::now();
+    let budget = InvestigationBudget {
+        max_duration: Duration::from_secs(120),
+        ..InvestigationBudget::default()
+    };
+    let limits = FollowUpBudgetLimits {
+        max_followup_duration_secs: 5,
+        ..tiny_followup_limits()
+    };
+    let mut dual = super::budget::DualBudget::new(&budget, limits, now + Duration::from_secs(120));
+    assert_eq!(dual.remaining_followup_time(now), Duration::from_secs(5));
+    dual.record_followup_spend(Duration::from_secs(3), 0, 0);
+    assert_eq!(dual.remaining_followup_time(now), Duration::from_secs(2));
+    dual.record_followup_spend(Duration::from_secs(4), 0, 0);
+    assert_eq!(dual.remaining_followup_time(now), Duration::ZERO);
+}

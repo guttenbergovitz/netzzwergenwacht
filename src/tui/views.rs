@@ -4,6 +4,7 @@
 //! [`Frame`]. No network I/O, filesystem access, or subprocess execution takes
 //! place during rendering.
 
+mod approvals;
 mod brigade;
 mod chrome;
 mod evidence;
@@ -18,6 +19,7 @@ use crate::tui::state::{AppState, WorkbenchView};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout};
 
+use self::approvals::render_approvals_modal;
 use self::brigade::{render_brigade, render_targets};
 use self::chrome::{
     render_footer, render_header, render_minimum_size_fallback, render_navigation_bar,
@@ -85,6 +87,9 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
     }
     if state.overview_brief_open {
         render_overview_brief_modal(frame, area, state);
+    }
+    if state.approvals.modal_open {
+        render_approvals_modal(frame, area, state);
     }
 }
 

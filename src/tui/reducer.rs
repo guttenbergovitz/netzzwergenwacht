@@ -137,6 +137,10 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
         return reduce_search_input(state, action);
     }
 
+    if state.approvals.modal_open {
+        return reduce_approval_modal(state, action);
+    }
+
     if !matches!(action, UserAction::Quit) {
         state.quit_armed = false;
     }
@@ -191,6 +195,10 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
         UserAction::ToggleReview => {
             state.review_open = !state.review_open;
         }
+        UserAction::ToggleApprovalModal => {
+            state.approvals.modal_open = !state.approvals.modal_open;
+            state.approvals.last_error = None;
+        }
         UserAction::CancelRun => {
             if state.lifecycle.can_cancel() {
                 state.lifecycle = state.lifecycle.on(LifecycleEvent::CancelRequested);
@@ -201,7 +209,15 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
             }
         }
         UserAction::Quit => return request_quit(state),
-        UserAction::InputChar(_) | UserAction::InputBackspace | UserAction::InputClear => {}
+        UserAction::InputChar(_)
+        | UserAction::InputBackspace
+        | UserAction::InputClear
+        | UserAction::ApproveSelectedRequest
+        | UserAction::RejectSelectedRequest
+        | UserAction::SteerIntentTogglePause
+        | UserAction::SteerIntentCancel
+        | UserAction::SteerIntentPrioritise
+        | UserAction::SteerIntentDeprioritise => {}
     }
 
     Vec::new()
@@ -318,6 +334,76 @@ fn scroll_finding_detail(state: &mut AppState, down: bool) {
 }
 
 /// Handles input while the Executive Domain Brief overlay is open on the overview.
+fn reduce_approval_modal(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
+    use crate::investigation::escalation::DecisionOutcome;
+    use crate::tui::state::IntentSteeringOp;
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    match action {
+        UserAction::ToggleApprovalModal | UserAction::BackOrClose => {
+            state.approvals.modal_open = false;
+            state.approvals.last_error = None;
+        }
+        UserAction::MoveDown => state.approvals.step_approval(1),
+        UserAction::MoveUp => state.approvals.step_approval(-1),
+        UserAction::MoveRight => state.approvals.step_intent(1),
+        UserAction::MoveLeft => state.approvals.step_intent(-1),
+        UserAction::ApproveSelectedRequest => {
+            if let Ok(d) = state
+                .approvals
+                .decide_selected(DecisionOutcome::Approved, now_unix)
+            {
+                state.push_activity(&format!(
+                    "L3 approval {} recorded by {}",
+                    d.decision_id, d.actor_principal
+                ));
+            }
+        }
+        UserAction::RejectSelectedRequest => {
+            if let Ok(d) = state
+                .approvals
+                .decide_selected(DecisionOutcome::Rejected, now_unix)
+            {
+                state.push_activity(&format!(
+                    "L3 rejection {} recorded by {}",
+                    d.decision_id, d.actor_principal
+                ));
+            }
+        }
+        UserAction::SteerIntentTogglePause => {
+            let paused = state
+                .approvals
+                .intents
+                .get(state.approvals.selected_intent_index)
+                .is_some_and(|r| r.paused);
+            let op = if paused {
+                IntentSteeringOp::Resume
+            } else {
+                IntentSteeringOp::Pause
+            };
+            let _ = state.approvals.steer_selected_intent(op);
+        }
+        UserAction::SteerIntentCancel => {
+            let _ = state
+                .approvals
+                .steer_selected_intent(IntentSteeringOp::Cancel);
+        }
+        UserAction::SteerIntentPrioritise => {
+            let _ = state
+                .approvals
+                .steer_selected_intent(IntentSteeringOp::RaisePriority);
+        }
+        UserAction::SteerIntentDeprioritise => {
+            let _ = state
+                .approvals
+                .steer_selected_intent(IntentSteeringOp::LowerPriority);
+        }
+        _ => {}
+    }
+    Vec::new()
+}
+
 fn reduce_brief_overlay(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
     if !matches!(action, UserAction::Quit) {
         state.quit_armed = false;
@@ -505,6 +591,10 @@ fn reduce_launcher_action(state: &mut AppState, action: UserAction) -> Vec<AppEf
         }
         UserAction::ToggleReview => {
             state.review_open = !state.review_open;
+        }
+        UserAction::ToggleApprovalModal => {
+            state.approvals.modal_open = !state.approvals.modal_open;
+            state.approvals.last_error = None;
         }
         UserAction::Quit => {
             state.should_quit = true;

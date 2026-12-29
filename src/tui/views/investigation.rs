@@ -171,8 +171,12 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
         top_cols[1],
     );
 
+    let pending = state.approvals.pending.len();
+    let intents = state.approvals.intents.len();
     let tool_block = Block::default()
-        .title(" TOOL EXECUTION TRACE & CONCLUSION ")
+        .title(format!(
+            " TOOL TRACE & CONCLUSION  [A: Approvals ({pending} pending) / Intents ({intents})] "
+        ))
         .borders(Borders::ALL)
         .border_style(state.theme.border_style(false));
     frame.render_widget(

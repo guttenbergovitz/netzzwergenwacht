@@ -336,23 +336,21 @@ fn apply_evidence_gate(
     eval: RawEvaluationDecision,
     refs: Vec<EvidenceRef>,
 ) -> String {
-    let collector_ok = {
-        let tool = hypothesis
-            .catalog_tool_id
-            .as_deref()
-            .unwrap_or(&hypothesis.requested_tool);
-        super::evidence_gate::required_collector_captured(snapshot, tool)
+    let effective_tool = hypothesis
+        .catalog_tool_id
+        .as_deref()
+        .unwrap_or(&hypothesis.requested_tool);
+    let requirement = if hypothesis.evidence_requirement
+        == super::evidence_gate::EvidenceRequirement::ObservationPresence
+    {
+        super::evidence_gate::requirement_for_tool(effective_tool)
+    } else {
+        hypothesis.evidence_requirement
     };
-    let lookup = super::evidence_gate::EvidenceRoleLookup::for_observation(
-        tool_succeeded,
-        collector_ok,
-        refs.len(),
-    );
-    let gate = super::evidence_gate::evaluate_evidence_gate(
-        eval.status,
-        hypothesis.evidence_requirement,
-        &lookup,
-    );
+    hypothesis.evidence_requirement = requirement;
+    let lookup =
+        super::evidence_gate::lookup_from_evidence(effective_tool, tool_succeeded, snapshot, &refs);
+    let gate = super::evidence_gate::evaluate_evidence_gate(eval.status, requirement, &lookup);
     hypothesis.gate_reason = Some(gate.reason);
     if gate.status != eval.status {
         let tool = hypothesis

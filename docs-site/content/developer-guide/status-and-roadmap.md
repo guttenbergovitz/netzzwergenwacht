@@ -18,7 +18,7 @@ NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic audi
 | Active access-control probes (`nzw probe`) | Implemented | Explicit TOML scope, `GET`-only, no redirects, `NZW_PROBE_*` credentials, rate-limit/WAF abort as `Inconclusive` (ADR 0051) |
 | Agentic core (ADRs 0052, 0053, 0055, 0056, 0060) | Implemented (core API) | 128-bit per-run nonce framing, pure hypothesis evidence gate across all tools, 40-tool Rig `0.47.2` RAG catalogue, closed `AcquisitionRequest` intents, dual/deep budgets, quiet-mode wake fingerprint, loop guards and SHA-256 Level 3 approval API |
 | Desktop workbench (`nzw-desktop`) | Early alpha | Milestone 1 demonstration on macOS; English-only summary, cannot launch `investigate`/`patrol`, unverified on Linux and Windows |
-| Interactive Level 3 approval UI & per-intent steering | Not yet built | API exists under ADR 0056; `Zwergenleitstand` UI is planned |
+| Interactive Level 3 approval UI & per-intent steering | Implemented (modal over reports) | `Zwergenleitstand` modal (`A`) approves/rejects specs, logs attributed decisions and steers queued intents (ADR 0056); live mid-run steering awaits cooperative cancellation |
 | Cooperative cancellation for `investigate` and `patrol` | Not yet built | Currently reaches `check` and `scan`; stopping investigations/patrols aborts the task |
 | Loopback HTTP embedder TOML/CLI config | Deferred | Engine API exists (ADR 0060); default runs use offline feature-hash ranking |
 | Empirical validation corpus | Not attempted | No published precision, recall or false-positive benchmarks on real applications yet |
@@ -44,8 +44,8 @@ Planned work keeps NetzZwergenWacht focused as a **standalone, evidence-first di
    - [ADR 0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md) (`Proposed`): self-describing ZIP evidence bundles with `manifest.json` and offline `nzw evidence verify`.
    - External orchestrator invocation/import guide and contract test (ADR 0061; non-interactive commissioned profiles default `require_complete_coverage = true` so coverage gaps fail closed).
 5. **Feedback loops and clean-room verification**
-   - [ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) (`Proposed`): deterministic, single-origin operational lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout (default `off`).
-   - [ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md) (`Proposed`): two-stage verification — deterministic replay first (model-free), then an optional blind verification session stripped of finding metadata and bound to fresh controls.
+   - [ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) (`Accepted`, core implemented): deterministic, single-origin operational lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout (default `off`).
+   - [ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md) (`Accepted`, core implemented): two-stage verification — deterministic replay first (model-free), then an optional blind verification session stripped of finding metadata and bound to fresh controls.
 
 ## Deliberate non-goals
 
