@@ -270,7 +270,7 @@ These are the variables the implementation actually reads.
 | `NZW_CONFIG` | Configuration file path, part of discovery |
 | `NZW_LLM_API_KEY` | Credential for OpenAI-compatible providers |
 | `NZW_LLM_MODEL` | Model override for the default provider |
-| `NZW_LLM_BASE_URL` | Endpoint override for the default provider |
+| `NZW_LLM_BASE_URL` | Custom endpoint override (`https` or loopback `http` only). Provider default keys are **never** forwarded to it: set an explicit `api_key_env` in the model config or store a session credential scoped to that endpoint |
 | `OPENCODE_API_KEY`, `OPENCODE_BASE_URL`, `OPENCODE_MODEL`, `OPENCODE_SESSION_ID` | OpenCode-compatible fallbacks |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_KEY` | Provider credentials |
 | `NZW_CHROMIUM_BIN` | Explicit Chromium/Chrome binary for the CDP harness |

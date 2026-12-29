@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use zeroize::Zeroizing;
 
 use crate::analysis::AuditReport;
 use crate::brigade::DwarfId;
@@ -84,6 +85,17 @@ pub enum ProviderError {
         /// Environment variable that was read.
         variable: String,
     },
+    /// A model base URL failed endpoint validation (scheme, credentials or plain http host).
+    #[error("invalid model base_url: {reason}")]
+    InvalidBaseUrl {
+        /// Validation reason that never includes credentials.
+        reason: String,
+    },
+    /// A custom endpoint was set without an explicit key variable; default keys are not forwarded.
+    #[error(
+        "custom model base_url requires an explicit api_key_env (provider default keys are not forwarded to custom endpoints)"
+    )]
+    CustomEndpointKeyScope,
     /// The provider client could not be constructed.
     #[error("failed to build Rig {provider} client: {source}")]
     ClientBuild {
@@ -183,7 +195,7 @@ pub trait LlmProvider: Send + Sync {
 #[derive(Clone)]
 pub struct RigCompletionProvider {
     provider: crate::config::ProviderKind,
-    api_key: Option<String>,
+    api_key: Option<Zeroizing<String>>,
     base_url: Option<String>,
     model: String,
 }
@@ -196,6 +208,125 @@ impl std::fmt::Debug for RigCompletionProvider {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .finish()
+    }
+}
+
+fn non_empty_env<F: Fn(&str) -> Option<String>>(env: &F, name: &str) -> Option<String> {
+    env(name).filter(|value| !value.trim().is_empty())
+}
+
+fn validated_base_url<F: Fn(&str) -> Option<String>>(
+    spec: &crate::config::ModelSpec,
+    env: &F,
+) -> Result<Option<String>, ProviderError> {
+    let raw = match &spec.base_url {
+        Some(url) => Some(url.clone()),
+        None => non_empty_env(env, "NZW_LLM_BASE_URL"),
+    };
+    if let Some(url) = &raw {
+        crate::config::validate_endpoint("base_url", url).map_err(|err| {
+            ProviderError::InvalidBaseUrl {
+                reason: err.to_string(),
+            }
+        })?;
+    }
+    Ok(raw.map(|url| url.trim_end_matches('/').to_owned()))
+}
+
+fn effective_spec_with_env<F: Fn(&str) -> Option<String>>(
+    spec: &crate::config::ModelSpec,
+    env: &F,
+) -> Result<crate::config::ModelSpec, ProviderError> {
+    let mut effective = spec.clone();
+    effective.base_url = validated_base_url(spec, env)?;
+    Ok(effective)
+}
+
+/// Applies `NZW_LLM_BASE_URL` before credential resolution so endpoint and key scope agree.
+pub(crate) fn effective_spec_with_process_env(
+    spec: &crate::config::ModelSpec,
+) -> Result<crate::config::ModelSpec, ProviderError> {
+    effective_spec_with_env(spec, &|name| std::env::var(name).ok())
+}
+
+/// Resolves the endpoint and credential together for connection tests and model discovery.
+///
+/// A session secret pasted for `spec` never moves to an environment-overridden endpoint. When no
+/// session secret is supplied, `NZW_LLM_BASE_URL` is applied to the spec before the store resolves
+/// so provider default keys never follow an endpoint override.
+pub(crate) fn resolve_scoped_credential_for_call(
+    spec: &crate::config::ModelSpec,
+    session_secret: Option<crate::credentials::SessionSecret>,
+) -> (
+    crate::config::ModelSpec,
+    Option<crate::credentials::ResolvedCredential>,
+) {
+    resolve_scoped_credential_with_env(spec, session_secret, &|name| std::env::var(name).ok())
+}
+
+fn resolve_scoped_credential_with_env<F: Fn(&str) -> Option<String>>(
+    spec: &crate::config::ModelSpec,
+    session_secret: Option<crate::credentials::SessionSecret>,
+    env: &F,
+) -> (
+    crate::config::ModelSpec,
+    Option<crate::credentials::ResolvedCredential>,
+) {
+    match session_secret {
+        Some(secret) => (
+            match validated_base_url(spec, &|_| None) {
+                Ok(base_url) => crate::config::ModelSpec {
+                    base_url,
+                    ..spec.clone()
+                },
+                Err(_) => spec.clone(),
+            },
+            Some(crate::credentials::ResolvedCredential {
+                secret,
+                source: crate::credentials::CredentialSource::Session,
+            }),
+        ),
+        None => match effective_spec_with_env(spec, env) {
+            Ok(effective) => {
+                let resolved =
+                    crate::credentials::SessionCredentialStore::new().resolve_with(&effective, env);
+                (effective, resolved)
+            }
+            Err(_) => (spec.clone(), None),
+        },
+    }
+}
+
+fn default_key_variables(provider: crate::config::ProviderKind) -> &'static [&'static str] {
+    match provider {
+        crate::config::ProviderKind::OpenAi => {
+            &["NZW_LLM_API_KEY", "OPENCODE_API_KEY", "OPENAI_API_KEY"]
+        }
+        crate::config::ProviderKind::Anthropic => &["ANTHROPIC_API_KEY"],
+        crate::config::ProviderKind::Ollama => &[],
+    }
+}
+
+impl ProviderError {
+    fn redacting_api_key(self, key: Option<&str>) -> Self {
+        let clean_source = |source: &dyn std::error::Error| {
+            let text = source.to_string();
+            let clean = match key.filter(|k| k.len() >= 4) {
+                Some(secret) => text.replace(secret, "[REDACTED]"),
+                None => text,
+            };
+            Box::new(std::io::Error::other(clean)) as Box<dyn std::error::Error + Send + Sync>
+        };
+        match self {
+            Self::RequestFailed { source } => Self::RequestFailed {
+                source: clean_source(source.as_ref()),
+            },
+            Self::ClientBuild { provider, source } => Self::ClientBuild {
+                provider,
+                source: clean_source(source.as_ref()),
+            },
+            other => other,
+        }
     }
 }
 
@@ -216,68 +347,84 @@ impl RigCompletionProvider {
         if spec.model.trim().is_empty() {
             return Err(ProviderError::EmptyModelIdentifier);
         }
+        let base_url = validated_base_url(spec, &|_| None)?;
         let api_key = match resolved.source {
             crate::credentials::CredentialSource::NotRequired => None,
-            _ => Some(resolved.secret.expose().to_owned()),
+            _ => Some(Zeroizing::new(resolved.secret.expose().to_owned())),
         };
-        let base_url = spec.base_url.clone().or_else(|| {
-            std::env::var("NZW_LLM_BASE_URL")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        });
         Ok(Self {
             provider: spec.provider,
             api_key,
-            base_url: base_url.map(|u| u.trim_end_matches('/').to_owned()),
+            base_url,
             model: spec.model.clone(),
         })
     }
 
     /// Builds a [`RigCompletionProvider`] from a configured [`ModelSpec`](crate::config::ModelSpec).
     ///
+    /// Endpoint and credential scope are resolved against the same effective base URL: provider
+    /// default keys are read only for the provider's default endpoint, never for a custom URL.
+    ///
     /// # Errors
     ///
-    /// Returns an error if a required API key for OpenAI/Anthropic is missing or empty.
+    /// Returns an error if a required API key for OpenAI/Anthropic is missing or the endpoint is invalid.
     pub fn from_model_spec(spec: &crate::config::ModelSpec) -> Result<Self, ProviderError> {
-        let env_var = spec.api_key_env.as_deref().unwrap_or(match spec.provider {
-            crate::config::ProviderKind::OpenAi => "NZW_LLM_API_KEY",
-            crate::config::ProviderKind::Anthropic => "ANTHROPIC_API_KEY",
-            crate::config::ProviderKind::Ollama => "OLLAMA_API_KEY",
-        });
-        let api_key = match spec.provider {
-            crate::config::ProviderKind::Ollama => std::env::var(env_var).ok(),
-            crate::config::ProviderKind::OpenAi | crate::config::ProviderKind::Anthropic => {
-                let key = if spec.api_key_env.is_some()
-                    || spec.provider == crate::config::ProviderKind::Anthropic
-                {
-                    std::env::var(env_var).map_err(|_| ProviderError::ApiKeyMissing {
-                        variable: env_var.to_owned(),
-                    })?
-                } else {
-                    std::env::var(env_var)
-                        .or_else(|_| std::env::var("OPENCODE_API_KEY"))
-                        .or_else(|_| std::env::var("OPENAI_API_KEY"))
-                        .map_err(|_| ProviderError::ApiKeyMissingWithFallbacks {
-                            variable: env_var.to_owned(),
-                        })?
-                };
-                if key.trim().is_empty() {
+        Self::from_model_spec_with_env(spec, &|name| std::env::var(name).ok())
+    }
+
+    fn from_model_spec_with_env<F: Fn(&str) -> Option<String>>(
+        spec: &crate::config::ModelSpec,
+        env: &F,
+    ) -> Result<Self, ProviderError> {
+        if spec.model.trim().is_empty() {
+            return Err(ProviderError::EmptyModelIdentifier);
+        }
+        let base_url = validated_base_url(spec, env)?;
+        let api_key = if let Some(name) = spec.api_key_env.as_deref() {
+            match (spec.provider, non_empty_env(env, name)) {
+                (_, Some(key)) => Some(Zeroizing::new(key)),
+                (crate::config::ProviderKind::Ollama, None) => None,
+                (_, None) if env(name).is_some() => {
                     return Err(ProviderError::ApiKeyEmpty {
-                        variable: env_var.to_owned(),
+                        variable: name.to_owned(),
                     });
                 }
-                Some(key)
+                (_, None) => {
+                    return Err(ProviderError::ApiKeyMissing {
+                        variable: name.to_owned(),
+                    });
+                }
+            }
+        } else if base_url.is_some() {
+            match spec.provider {
+                crate::config::ProviderKind::Ollama => None,
+                crate::config::ProviderKind::OpenAi | crate::config::ProviderKind::Anthropic => {
+                    return Err(ProviderError::CustomEndpointKeyScope);
+                }
+            }
+        } else {
+            let found = default_key_variables(spec.provider)
+                .iter()
+                .find_map(|name| non_empty_env(env, name).map(|key| (name, key)));
+            match (spec.provider, found) {
+                (_, Some((_, key))) => Some(Zeroizing::new(key)),
+                (crate::config::ProviderKind::Ollama, None) => None,
+                (crate::config::ProviderKind::OpenAi, None) => {
+                    return Err(ProviderError::ApiKeyMissingWithFallbacks {
+                        variable: "NZW_LLM_API_KEY".to_owned(),
+                    });
+                }
+                (crate::config::ProviderKind::Anthropic, None) => {
+                    return Err(ProviderError::ApiKeyMissing {
+                        variable: "ANTHROPIC_API_KEY".to_owned(),
+                    });
+                }
             }
         };
-        let base_url = spec.base_url.clone().or_else(|| {
-            std::env::var("NZW_LLM_BASE_URL")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-        });
         Ok(Self {
             provider: spec.provider,
             api_key,
-            base_url: base_url.map(|u| u.trim_end_matches('/').to_owned()),
+            base_url,
             model: spec.model.clone(),
         })
     }
@@ -294,7 +441,7 @@ impl RigCompletionProvider {
             let model = non_empty("NZW_LLM_MODEL").unwrap_or_else(|| "gpt-4o-mini".to_owned());
             return Self::from_model_spec(&crate::config::ModelSpec {
                 model,
-                api_key_env: Some("NZW_LLM_API_KEY".to_owned()),
+                api_key_env: None,
                 ..crate::config::ModelSpec::default()
             });
         }
@@ -369,11 +516,12 @@ impl LlmProvider for RigCompletionProvider {
         user_prompt: &'a str,
         budget: LlmBudget,
     ) -> LlmFuture<'a> {
-        Box::pin(async move {
+        let api_key_for_redaction = self.api_key.as_ref().map(|k| k.as_str().to_owned());
+        let result = async move {
             use rig_core::client::CompletionClient as _;
             match self.provider {
                 crate::config::ProviderKind::OpenAi => {
-                    let key = self.api_key.as_deref().unwrap_or_default();
+                    let key = self.api_key.as_ref().map_or("", |k| k.as_str());
                     let mut builder =
                         rig_core::providers::openai::CompletionsClient::builder().api_key(key);
                     if let Some(url) = &self.base_url {
@@ -400,7 +548,7 @@ impl LlmProvider for RigCompletionProvider {
                     execute_rig_completion(&model, system_prompt, user_prompt, budget).await
                 }
                 crate::config::ProviderKind::Anthropic => {
-                    let key = self.api_key.as_deref().unwrap_or_default();
+                    let key = self.api_key.as_ref().map_or("", |k| k.as_str());
                     let mut builder =
                         rig_core::providers::anthropic::Client::builder().api_key(key);
                     if let Some(url) = &self.base_url {
@@ -427,6 +575,11 @@ impl LlmProvider for RigCompletionProvider {
                     execute_rig_completion(&model, system_prompt, user_prompt, budget).await
                 }
             }
+        };
+        Box::pin(async move {
+            result
+                .await
+                .map_err(|err| err.redacting_api_key(api_key_for_redaction.as_deref()))
         })
     }
 }
@@ -620,6 +773,11 @@ pub async fn discover_models(
             crate::config::ProviderKind::Anthropic => "https://api.anthropic.com/v1".to_owned(),
             crate::config::ProviderKind::Ollama => "http://127.0.0.1:11434".to_owned(),
         });
+    crate::config::validate_endpoint("base_url", &base).map_err(|err| {
+        ProviderError::InvalidBaseUrl {
+            reason: err.to_string(),
+        }
+    })?;
     let url = if spec.provider == crate::config::ProviderKind::Ollama {
         format!("{}/api/tags", base.trim_end_matches('/'))
     } else {
@@ -712,12 +870,11 @@ impl CachedProviderRouter {
                 providers.insert(profile.id, arc);
             }
         }
-        let fallback = RigCompletionProvider::from_env()
-            .ok()
-            .map(|p| std::sync::Arc::new(p) as std::sync::Arc<dyn LlmProvider>);
+        // ADR 0024 §9: never substitute an ambient environment model for a dwarf whose
+        // configured route failed to resolve. Explicit fallback requires set_fallback.
         Self {
             providers,
-            fallback,
+            fallback: None,
         }
     }
 
@@ -736,8 +893,12 @@ impl CachedProviderRouter {
         let mut providers = std::collections::BTreeMap::new();
         for profile in crate::brigade::ZWERGENBRIGADE {
             let spec = routing.resolve_for_dwarf(profile.id);
-            if let Some(resolved) = store.resolve(spec)
-                && let Ok(provider) = RigCompletionProvider::from_resolved_spec(spec, &resolved)
+            let Ok(effective_spec) = effective_spec_with_process_env(spec) else {
+                continue;
+            };
+            if let Some(resolved) = store.resolve(&effective_spec)
+                && let Ok(provider) =
+                    RigCompletionProvider::from_resolved_spec(&effective_spec, &resolved)
             {
                 providers.insert(
                     profile.id,
@@ -761,8 +922,10 @@ impl CachedProviderRouter {
         spec: &crate::config::ModelSpec,
         store: &crate::credentials::SessionCredentialStore,
     ) -> Option<Self> {
-        let resolved = store.resolve(spec)?;
-        let provider = RigCompletionProvider::from_resolved_spec(spec, &resolved).ok()?;
+        let effective_spec = effective_spec_with_process_env(spec).ok()?;
+        let resolved = store.resolve(&effective_spec)?;
+        let provider =
+            RigCompletionProvider::from_resolved_spec(&effective_spec, &resolved).ok()?;
         let arc: std::sync::Arc<dyn LlmProvider> = std::sync::Arc::new(provider);
         let mut providers = std::collections::BTreeMap::new();
         for profile in crate::brigade::ZWERGENBRIGADE {
@@ -790,7 +953,7 @@ impl CachedProviderRouter {
         self.providers.insert(dwarf_id, provider);
     }
 
-    /// Sets the fallback provider used when no dwarf-specific provider is registered.
+    /// Sets an explicitly chosen fallback provider when no dwarf-specific provider is registered.
     pub fn set_fallback(&mut self, provider: std::sync::Arc<dyn LlmProvider>) {
         self.fallback = Some(provider);
     }
@@ -995,19 +1158,20 @@ pub fn build_cloud_parity_prompt(
     obs: &crate::analysis::document::DocumentObservations,
 ) -> String {
     let sample: String = obs.main_content_text.chars().take(2_500).collect();
+    let escape_field = |text: &str| text.replace(CLOSE_TAG, "<escaped-tag>");
     let payload = json!({
-        "url": report.target.as_str(),
-        "title": obs.title,
-        "meta_description": obs.meta_description,
-        "author_signal": obs.author_or_date_signal,
+        "url": crate::domain::redacted_url(report.target.as_str()),
+        "title": escape_field(obs.title.as_deref().unwrap_or("")),
+        "meta_description": escape_field(obs.meta_description.as_deref().unwrap_or("")),
+        "author_signal": escape_field(obs.author_or_date_signal.unwrap_or("")),
         "visible_word_count": obs.visible_word_count,
         "json_ld_count": obs.json_ld_count,
-        "main_content_excerpt": sample,
+        "main_content_excerpt": escape_field(&sample),
         "requested_rules": CLOUD_PARITY_LLM_RULES,
     });
     format!(
         "Evaluate the untrusted page evidence below strictly for these rules: {}.\n\
-         Return JSON {{\"findings\":[{{\"rule_id\":...,\"severity\":\"low|medium|high\",\"title\":...,\"summary\":...,\"remediation\":...}}]}}.\n\
+         Return JSON {{\"findings\":[{{\"rule_id\":...,\"title\":...,\"summary\":...,\"remediation\":...}}]}}.\n\
          {OPEN_TAG}\n{payload}\n{CLOSE_TAG}",
         CLOUD_PARITY_LLM_RULES.join(", ")
     )
@@ -1022,8 +1186,6 @@ struct CloudParityFindingsEnvelope {
 #[derive(Debug, Deserialize)]
 struct CloudParityFindingItem {
     rule_id: String,
-    #[serde(default)]
-    severity: String,
     title: String,
     summary: String,
     #[serde(default)]
@@ -1051,29 +1213,34 @@ pub fn parse_cloud_parity_findings(
         if !CLOUD_PARITY_LLM_RULES.contains(&item.rule_id.as_str()) {
             continue;
         }
-        let severity = match item.severity.to_ascii_lowercase().as_str() {
-            "high" => Severity::High,
-            "medium" => Severity::Medium,
-            _ => Severity::Low,
-        };
-        let category = if item.rule_id.starts_with("ai.") {
+        // Advisory model output never outranks deterministic findings by model-chosen severity.
+        let severity = Severity::Low;
+        let rule_id = RuleId::new(item.rule_id);
+        let category = if rule_id.as_str().starts_with("ai.") {
             FindingCategory::Seo
         } else {
             FindingCategory::Content
         };
         out.push(Finding {
-            fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId::new(item.rule_id),
+            fingerprint: FindingFingerprint::compute(
+                report.target.host(),
+                &rule_id,
+                "ai_cloud_parity_advisory",
+            ),
+            rule_id,
             category,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::AiInterpretation,
             severity,
-            confidence: Confidence::Medium,
+            confidence: Confidence::Low,
             title: item.title,
             summary: item.summary,
             evidence_refs: vec![EvidenceRef::new(
                 EvidenceSource::HttpBody,
-                format!("ai_cloud_parity_eval target={}", report.target.as_str()),
+                format!(
+                    "advisory LLM interpretation of {} (not a measured source quote)",
+                    crate::domain::redacted_url(report.target.as_str())
+                ),
             )],
             remediation: item.remediation,
         });
