@@ -1636,3 +1636,53 @@ async fn investigation_frames_all_model_messages_with_one_nonce_and_protects_spe
     let report_json = serde_json::to_string(&report).expect("serialise report");
     assert!(!report_json.contains(token));
 }
+
+#[tokio::test]
+async fn investigation_cancellation_stops_promptly_with_cancelled_state() {
+    struct HangingLlm;
+
+    impl LlmProvider for HangingLlm {
+        fn model_name(&self) -> &'static str {
+            "hanging-mock"
+        }
+
+        fn complete<'a>(&'a self, _s: &'a str, _u: &'a str, _b: LlmBudget) -> LlmFuture<'a> {
+            Box::pin(async { std::future::pending().await })
+        }
+    }
+
+    let (handle, signal) = crate::cancellation::CancellationSignal::channel();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        handle.cancel();
+    });
+    let llm = HangingLlm;
+    let router = SingleProviderRouter(&llm);
+    let backend = Arc::new(MockBackend {
+        browser: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::default(),
+    });
+    let target = AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
+    let budget = InvestigationBudget {
+        max_duration: Duration::from_secs(30),
+        ..InvestigationBudget::default()
+    };
+    let report = tokio::time::timeout(
+        Duration::from_secs(2),
+        Box::pin(run_investigation_cancellable(
+            target,
+            "Hang test".to_owned(),
+            TargetPolicy::PublicOnly,
+            budget,
+            backend,
+            &router,
+            Vec::new(),
+            &crate::events::DiagnosticEventSink::noop(),
+            &signal,
+        )),
+    )
+    .await
+    .expect("investigation must cancel well before timeout");
+    assert_eq!(report.state, InvestigationState::Cancelled);
+}
