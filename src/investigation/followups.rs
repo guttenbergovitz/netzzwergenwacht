@@ -416,6 +416,9 @@ pub(super) async fn run_performance_tool(
     {
         Ok(out) => {
             snapshot.lighthouse = out.outcome.clone();
+            // Re-run performance analysis against the full retained snapshot (HTTP + Lighthouse)
+            // because the standalone tool builds a Lighthouse-only snapshot with skipped HTTP.
+            let performance_result = crate::analysis::performance::analyse(snapshot);
             let succeeded = !matches!(out.outcome, CollectorOutcome::Failed { .. });
             ctx.tool_trace.push(ToolInvocationRecord {
                 tool_id: "inspect_page_performance".to_owned(),
@@ -425,12 +428,12 @@ pub(super) async fn run_performance_tool(
                 succeeded,
                 summary: format!(
                     "Lighthouse CWV findings: {}",
-                    out.performance_result.findings.len()
+                    performance_result.findings.len()
                 ),
                 via_search: false,
                 retrieved_rank: None,
             });
-            let results = vec![out.performance_result];
+            let results = vec![performance_result];
             record_specialist(
                 ctx,
                 DwarfId::Leistungs,
