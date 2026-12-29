@@ -482,6 +482,11 @@ pub enum SourceUnavailable {
     /// The body was cut at the byte budget, so absence checks would be unreliable.
     #[error("HTTP response body truncated at budget; skipping full-document HTML checks")]
     BodyTruncated,
+    /// The body was intentionally omitted when the report or snapshot was persisted.
+    #[error(
+        "HTTP response body was not retained in persisted evidence; re-capture to inspect source"
+    )]
+    BodyNotRetained,
     /// The response is not an HTML document.
     #[error("response is not HTML; skipping HTML document checks")]
     NotHtml,
@@ -500,6 +505,9 @@ pub(crate) fn require_complete_html(
     let http = require_http(snapshot)?;
     if http.body_truncated {
         return Err(SourceUnavailable::BodyTruncated);
+    }
+    if http.retained_body_text().is_none() {
+        return Err(SourceUnavailable::BodyNotRetained);
     }
     let is_html = header_value(http, "content-type")
         .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"))

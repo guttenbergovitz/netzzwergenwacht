@@ -200,3 +200,19 @@ fn renamed_visual_artefact_fields_keep_their_wire_names() {
     let back: BrowserEvidence = serde_json::from_value(json).unwrap();
     assert!(back.visual_artefacts.is_some());
 }
+
+#[test]
+fn redacted_url_preserves_non_sensitive_query_and_removes_fragment() {
+    let url = crate::domain::redacted_url("https://example.org/p?token=SECRET&view=full#frag");
+    assert!(!url.contains("SECRET"));
+    assert!(!url.contains("frag"));
+    assert!(url.contains("view=full"), "{url}");
+    assert!(url.contains("token=redacted"), "{url}");
+
+    let clean = "https://example.org/p?page=2&view=full";
+    assert_eq!(crate::domain::redacted_url(clean), clean);
+    assert_eq!(
+        crate::domain::redact_set_cookie_value("sid=abc123"),
+        "sid=<redacted>"
+    );
+}

@@ -16,6 +16,7 @@ pub mod seo_structured_data;
 
 use crate::brigade::DwarfId;
 use schemars::JsonSchema;
+use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
@@ -99,6 +100,7 @@ pub enum TargetError {
 /// Validated external audit target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct AuditTarget {
+    #[serde(serialize_with = "serialize_redacted_url_str")]
     url: String,
     scheme: TargetScheme,
     host: String,
@@ -603,6 +605,7 @@ pub enum EvidenceSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct EvidenceExcerpt {
     /// Location label (for example the audited URL or header source).
+    #[serde(serialize_with = "serialize_redacted_url_str")]
     pub location: String,
     /// 1-based line number within the captured source, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -813,22 +816,122 @@ impl AnalyserResult {
 }
 
 /// Single HTTP header observed in a response (name lowercased).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, JsonSchema)]
 pub struct HttpHeader {
     /// Lowercased header name.
     pub name: String,
-    /// Raw header value (lossy UTF-8 if non-ASCII).
+    /// Raw header value (lossy UTF-8 if non-ASCII). Cookie values are redacted on write.
     pub value: String,
+}
+
+impl Serialize for HttpHeader {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut state = serializer.serialize_struct("HttpHeader", 2)?;
+        state.serialize_field("name", &self.name)?;
+        if self.name.eq_ignore_ascii_case("set-cookie") {
+            state.serialize_field("value", &redact_set_cookie_value(&self.value))?;
+        } else {
+            state.serialize_field("value", &self.value)?;
+        }
+        state.end()
+    }
+}
+
+/// Replaces only the cookie value in a `Set-Cookie` header line, keeping its name and attributes.
+#[must_use]
+pub fn redact_set_cookie_value(raw: &str) -> String {
+    let Some((name_part, attrs)) = raw.split_once(';') else {
+        let name = raw.split('=').next().unwrap_or("cookie").trim();
+        return format!("{name}=<redacted>");
+    };
+    let name = name_part.split('=').next().unwrap_or("cookie").trim();
+    format!("{name}=<redacted>;{attrs}")
+}
+
+/// Whether a query parameter name typically carries credentials or session tokens.
+#[must_use]
+pub fn is_sensitive_query_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    let exact = [
+        "token",
+        "auth",
+        "secret",
+        "key",
+        "sig",
+        "code",
+        "sid",
+        "password",
+        "passwd",
+        "apikey",
+        "api_key",
+        "access_token",
+        "id_token",
+        "refresh_token",
+        "csrf",
+        "jwt",
+        "credential",
+        "session",
+        "session_id",
+        "signature",
+    ];
+    exact.contains(&lower.as_str())
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
+}
+
+/// Redacts sensitive query values and removes URL fragments for persisted evidence and views.
+#[must_use]
+pub fn redacted_url(raw: &str) -> String {
+    if let Ok(mut parsed) = url::Url::parse(raw) {
+        parsed.set_fragment(None);
+        if let Some(query) = parsed.query() {
+            let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes())
+                .into_owned()
+                .map(|(k, v)| {
+                    if is_sensitive_query_key(&k) {
+                        (k, "redacted".to_owned())
+                    } else {
+                        (k, v)
+                    }
+                })
+                .collect();
+            if pairs.iter().any(|(_, v)| v == "redacted") {
+                parsed
+                    .query_pairs_mut()
+                    .clear()
+                    .extend_pairs(pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+            }
+        }
+        return parsed.to_string();
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.split(['?', '#']).next().unwrap_or(raw).to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
+pub(crate) fn serialize_redacted_url_str<S>(value: &str, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(&redacted_url(value))
 }
 
 /// Single redirect hop followed during HTTP collection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RedirectHop {
     /// URL requested in this hop.
+    #[serde(serialize_with = "serialize_redacted_url_str")]
     pub from_url: String,
     /// HTTP redirect status code (for example `301`, `302`).
     pub status_code: u16,
     /// Resolved target URL from the `Location` header.
+    #[serde(serialize_with = "serialize_redacted_url_str")]
     pub to_url: String,
 }
 
@@ -836,6 +939,7 @@ pub struct RedirectHop {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct HttpEvidence {
     /// Final URL after following allowed redirects.
+    #[serde(serialize_with = "serialize_redacted_url_str")]
     pub final_url: String,
     /// HTTP status code of the final response.
     pub status_code: u16,
@@ -849,11 +953,25 @@ pub struct HttpEvidence {
     pub body_bytes: usize,
     /// Whether the body was truncated at `ExecutionBudget::max_response_bytes`.
     pub body_truncated: bool,
-    /// Lossy UTF-8 body text (empty if non-textual or truncated at 0).
+    /// Lossy UTF-8 body text in memory; never serialised into persisted reports (ADR 0021, ADR 0028).
+    #[serde(default, skip_serializing)]
     pub body_text: String,
 }
 
 impl HttpEvidence {
+    /// Returns body text when its content was retained alongside this evidence.
+    ///
+    /// Persisted reports omit `body_text`; an empty `body_text` with positive `body_bytes` therefore
+    /// means "content not retained", never "empty body measured" (ADR 0021 point 2).
+    #[must_use]
+    pub fn retained_body_text(&self) -> Option<&str> {
+        if self.body_text.is_empty() && self.body_bytes > 0 {
+            None
+        } else {
+            Some(&self.body_text)
+        }
+    }
+
     /// Returns all header values matching `name` (ASCII case-insensitive).
     #[must_use]
     pub fn header_values(&self, name: &str) -> Vec<&str> {

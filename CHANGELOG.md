@@ -12,6 +12,10 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Breaking Changes
+
+- Serialised `AuditReport` and `EvidenceSnapshot` JSON no longer include `http.body_text` (raw page bodies are not retained by default per ADR 0021 and ADR 0028; bodies stay in memory for analysis, and reloaded snapshots report body-dependent offline checks as `Unavailable` rather than empty passes). `Set-Cookie` header values are redacted to `name=<redacted>` when collected and in every `HttpHeader` JSON serialisation (attributes and cookie names are preserved). Sensitive query parameter values are redacted and URL fragments removed in serialised target, redirect and final URLs and evidence excerpt locations. Older reports containing `body_text` or raw cookies still deserialise.
+
 ### Added
 
 - `nzw probe <file>` tests whether one identity can read a resource of another (ADR 0051). It is active, reads its scope from the file, sends only `GET` requests and takes credentials only from environment variables. The rules `sec.access.cross_identity_read` and `sec.access.anonymous_read` and the evidence source `probe_exchange` are new. Older versions cannot read a report that contains this source. An optional `[refusal]` table in the probe file declares `auth_path_prefixes` (same-origin sign-in redirect targets, inspected from `Location` without following them) and `body_markers` (exact refusal strings on `200` pages); rate limits and WAF/browser challenges abort the pass as `Inconclusive` with `rate_limited` or `challenge_observed` reasons (supersedes ADR 0058).

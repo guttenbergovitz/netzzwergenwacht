@@ -761,3 +761,127 @@ fn integrity_indicators_ignore_case_and_same_origin_refresh() {
     assert!(finding.summary.contains("hidden_or_zero_size_iframe"));
     assert!(!finding.summary.contains("cross_origin_meta_refresh"));
 }
+
+#[test]
+fn redacting_cookie_values_does_not_change_cookie_findings() {
+    let raw_snap = snapshot_with_headers(
+        "https://example.com/",
+        vec![(
+            "set-cookie",
+            "session_id=SUPER_SECRET_COOKIE_VALUE; Path=/; SameSite=None",
+        )],
+    );
+    let mut redacted_snap = raw_snap.clone();
+    if let crate::domain::CollectorOutcome::Captured { data } = &mut redacted_snap.http {
+        for header in &mut data.headers {
+            if header.name == "set-cookie" {
+                header.value = crate::domain::redact_set_cookie_value(&header.value);
+            }
+        }
+    }
+    let raw_rules: Vec<String> = crate::analysis::run_all(&raw_snap)
+        .analysers
+        .into_iter()
+        .flat_map(|a| a.findings)
+        .map(|f| f.rule_id.as_str().to_owned())
+        .collect();
+    let redacted_rules: Vec<String> = crate::analysis::run_all(&redacted_snap)
+        .analysers
+        .into_iter()
+        .flat_map(|a| a.findings)
+        .map(|f| f.rule_id.as_str().to_owned())
+        .collect();
+    assert!(
+        raw_rules
+            .iter()
+            .any(|rule| rule.contains("cookie") || rule.contains("samesite")),
+        "expected cookie findings to be produced, got {raw_rules:?}"
+    );
+    assert_eq!(raw_rules, redacted_rules);
+}
+
+#[test]
+fn persisted_report_and_snapshot_never_serialise_cookie_body_or_url_secrets() {
+    let mut snap = snapshot_with_headers(
+        "https://example.com/invoice?token=URL_TOKEN_SECRET&view=full#access_token=FRAGMENT_SECRET",
+        vec![(
+            "set-cookie",
+            "session_id=COOKIE_VALUE_SECRET; Path=/; HttpOnly",
+        )],
+    );
+    if let crate::domain::CollectorOutcome::Captured { data } = &mut snap.http {
+        data.body_bytes = 4096;
+        data.body_text =
+            "<html><body><p>Ordinary page paragraph content</p></body></html>".to_owned();
+    }
+    let mut report = crate::analysis::run_all(&snap);
+    crate::analysis::excerpt::enrich_evidence_excerpts(&snap, &mut report.analysers);
+
+    for json in [
+        serde_json::to_string(&report).expect("serialise report"),
+        serde_json::to_string(&snap).expect("serialise snapshot"),
+    ] {
+        for secret in ["COOKIE_VALUE_SECRET", "URL_TOKEN_SECRET", "FRAGMENT_SECRET"] {
+            if let Some(pos) = json.find(secret) {
+                let start = json[..pos]
+                    .char_indices()
+                    .rev()
+                    .nth(110)
+                    .map_or(0, |(i, _)| i);
+                let end = (pos + secret.len() + 80).min(json.len());
+                panic!(
+                    "persisted JSON leaked `{secret}` near: {}",
+                    &json[start..end]
+                );
+            }
+        }
+        assert!(
+            !json.contains("body_text"),
+            "persisted JSON still contains body_text"
+        );
+    }
+
+    let roundtrip: crate::domain::EvidenceSnapshot =
+        serde_json::from_str(&serde_json::to_string(&snap).unwrap()).expect("roundtrip snapshot");
+    let err = crate::analysis::require_complete_html(&roundtrip).unwrap_err();
+    assert!(matches!(
+        err,
+        crate::analysis::SourceUnavailable::BodyNotRetained
+    ));
+
+    let mut enriched = report.analysers;
+    let mut found_redacted_cookie_excerpt = false;
+    for analyser in &mut enriched {
+        for finding in &mut analyser.findings {
+            for reference in &mut finding.evidence_refs {
+                if reference.source == crate::domain::EvidenceSource::HttpHeaders {
+                    reference.detail = "set-cookie".to_owned();
+                    reference.excerpt = None;
+                }
+            }
+        }
+    }
+    crate::analysis::excerpt::enrich_evidence_excerpts(&snap, &mut enriched);
+    for analyser in &enriched {
+        for finding in &analyser.findings {
+            for reference in &finding.evidence_refs {
+                if reference.source == crate::domain::EvidenceSource::HttpHeaders
+                    && let Some(excerpt) = &reference.excerpt
+                    && excerpt.snippet.contains("set-cookie")
+                {
+                    assert!(
+                        excerpt.snippet.contains("<redacted>"),
+                        "{}",
+                        excerpt.snippet
+                    );
+                    assert!(!excerpt.snippet.contains("COOKIE_VALUE_SECRET"));
+                    found_redacted_cookie_excerpt = true;
+                }
+            }
+        }
+    }
+    assert!(
+        found_redacted_cookie_excerpt,
+        "expected a set-cookie excerpt to be produced"
+    );
+}

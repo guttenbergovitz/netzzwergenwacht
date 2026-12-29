@@ -114,12 +114,11 @@ fn build_excerpt_for_ref(
         }),
         EvidenceSource::HttpStatus | EvidenceSource::HttpFinalUrl => http.map(|h| {
             let status_str = h.status_code.to_string();
-            let snippet = truncate_chars(
-                &format!("HTTP {status_str} {}", h.final_url),
-                MAX_EXCERPT_CHARS,
-            );
+            let safe_url = crate::domain::redacted_url(&h.final_url);
+            let snippet =
+                truncate_chars(&format!("HTTP {status_str} {safe_url}"), MAX_EXCERPT_CHARS);
             EvidenceExcerpt {
-                location: location.to_owned(),
+                location: crate::domain::redacted_url(location),
                 line: None,
                 column: None,
                 snippet,
@@ -132,12 +131,14 @@ fn build_excerpt_for_ref(
         EvidenceSource::HttpRedirectChain => http.and_then(|h| {
             let hop = h.redirect_chain.first()?;
             let status_str = hop.status_code.to_string();
+            let from = crate::domain::redacted_url(&hop.from_url);
+            let to = crate::domain::redacted_url(&hop.to_url);
             let snippet = truncate_chars(
-                &format!("HTTP {status_str} {} -> {}", hop.from_url, hop.to_url),
+                &format!("HTTP {status_str} {from} -> {to}"),
                 MAX_EXCERPT_CHARS,
             );
             Some(EvidenceExcerpt {
-                location: location.to_owned(),
+                location: crate::domain::redacted_url(location),
                 line: None,
                 column: None,
                 snippet,
@@ -179,14 +180,19 @@ fn excerpt_from_headers(
     if let Some(header_name) = detect_header_name(rule_id, detail) {
         if let Some(value) = http.first_header_value(header_name) {
             let prefix = format!("{header_name}: ");
-            let raw_line = format!("{prefix}{value}");
+            let display_value = if header_name.eq_ignore_ascii_case("set-cookie") {
+                crate::domain::redact_set_cookie_value(value)
+            } else {
+                value.to_owned()
+            };
+            let raw_line = format!("{prefix}{display_value}");
             let snippet = truncate_chars(&raw_line, MAX_EXCERPT_CHARS);
             let prefix_chars = prefix.chars().count();
             let snippet_chars = snippet.chars().count();
             let highlight_start = prefix_chars.min(snippet_chars);
             let highlight_len = snippet_chars.saturating_sub(highlight_start).max(1);
             return Some(EvidenceExcerpt {
-                location: location.to_owned(),
+                location: crate::domain::redacted_url(location),
                 line: None,
                 column: None,
                 snippet,
@@ -208,7 +214,7 @@ fn excerpt_from_headers(
             .map(|b| snippet[..b].chars().count());
         let len = start.map(|_| header_name.chars().count());
         return Some(EvidenceExcerpt {
-            location: location.to_owned(),
+            location: crate::domain::redacted_url(location),
             line: None,
             column: None,
             snippet,
@@ -228,7 +234,7 @@ fn excerpt_from_headers(
     let start = prefix.chars().count().min(snippet.chars().count());
     let len = snippet.chars().count().saturating_sub(start).max(1);
     Some(EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
@@ -312,7 +318,7 @@ fn excerpt_from_timing(
         .min(snippet.chars().count().saturating_sub(start))
         .max(1);
     EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
@@ -364,7 +370,7 @@ fn excerpt_from_tls(
         .saturating_sub(highlight_start)
         .max(1);
     EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
@@ -427,7 +433,7 @@ fn excerpt_from_lighthouse(
         .count()
         .max(1);
     EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
@@ -471,7 +477,7 @@ fn excerpt_from_prefixed(
     let prefix_chars = prefix.chars().count().min(snippet.chars().count());
     let highlight_len = snippet.chars().count().saturating_sub(prefix_chars).max(1);
     Some(EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
@@ -733,7 +739,7 @@ fn build_line_excerpt(
     );
 
     Some(EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: Some(line_number),
         column: Some(column),
         snippet,
@@ -771,7 +777,7 @@ fn excerpt_from_axe(
     let prefix_chars = "DOM selector: ".chars().count();
     let highlight_len = snippet.chars().count().saturating_sub(prefix_chars).max(1);
     Some(EvidenceExcerpt {
-        location: location.to_owned(),
+        location: crate::domain::redacted_url(location),
         line: None,
         column: None,
         snippet,
