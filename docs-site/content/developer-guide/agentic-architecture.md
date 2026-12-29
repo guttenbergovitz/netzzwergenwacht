@@ -21,12 +21,12 @@ NetzZwergenWacht uses `rig-core` (`0.47.2`) strictly inside the boundary set by 
 | Operational lessons in shadow mode (ADR 0062) | `src/patrol/lessons.rs` | Deterministic single-`ApplicationId` lessons (`Positive`/`Negative`/`Caution`) with idempotent links, `withdrawn_at_unix_secs` retraction, `Off`/`Shadow`/`Inject` rollout (default `Off`) and `NonceEnvelope` framing on `Inject`. |
 | Clean-room verification (ADR 0063) | `src/investigation/clean_room.rs` | Stage 1 model-free deterministic replay plus Stage 2 blind prompt/tool isolation, fresh CSPRNG `nzw-verify-*` marker and baseline version mutation check. |
 | Evidence-version-bound reports (ADR 0054) | `src/investigation/evidence_version.rs` | Canonical SHA-256 `evidence_digest`, `evidence_version` (`0` = unversioned legacy), `evidence_partial` and `VersionedReportSlot` optimistic writes. |
+| Probe lineage graph (ADR 0057) | `src/investigation/lineage.rs`, `src/evidence_store/schema.rs` | Typed `LineageGraph` + `SCHEMA_VERSION = 12` tables (`lineage_nodes`/`lineage_edges`) enforcing six edge kinds, hash-bound `Produced` links, immutable `OperatorDecision` nodes and writer authority. |
 
 ## Planned safeguards (`Proposed` — not yet implemented)
 
 These ADRs define the next steps for hardening agentic trust, traceability and verification:
 
-- **Probe lineage graph ([ADR 0057](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md)):** persists typed `lineage_nodes` and six edge kinds (`motivated_by`, `produced`, `supports`, `refutes`, `approved_by`, `supersedes`) alongside immutable snapshots so operators can audit what was tried, approved and proven without mixing facts and model narrative.
 - **Verifiable evidence bundles ([ADR 0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md)):** exports atomic ZIP bundles with `manifest.json` (no probe bodies or secrets) and offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
 
 The companion file [`docs/architecture/agentic-loop-and-trust-boundaries.md`](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/architecture/agentic-loop-and-trust-boundaries.md) tracks the exact active trust-boundary gaps in code.
