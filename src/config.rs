@@ -1092,7 +1092,7 @@ fn is_local_host(host: &str) -> bool {
             .is_ok_and(|address| address.is_loopback())
 }
 
-fn validate_endpoint(field: &str, raw: &str) -> Result<(), ConfigError> {
+pub(crate) fn validate_endpoint(field: &str, raw: &str) -> Result<(), ConfigError> {
     let url = url::Url::parse(raw)
         .map_err(|err| ConfigError::validation(field, format!("not a valid URL: {err}")))?;
     if !url.username().is_empty() || url.password().is_some() {
