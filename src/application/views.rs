@@ -24,7 +24,7 @@ pub(super) fn summary(run: &StoredRun, verdicts: Option<&StoredVerdicts>) -> Run
     RunSummaryView {
         run: RunRef(run.run_id.clone()),
         application: run.application.clone(),
-        seed_url: run.seed_url.clone(),
+        seed_url: crate::domain::redacted_url(&run.seed_url),
         recorded_at_unix_secs: run.recorded_at_unix_secs,
         complete: run.complete,
         discovered_urls: run.discovered_urls,
@@ -221,7 +221,7 @@ pub(super) fn finding(stored: StoredFinding, waivers: &Waivers) -> FindingView {
         domain: domain_for_rule(stored.dwarf_id, &stored.rule_id),
         theme: theme_for_rule(&stored.rule_id),
         finding_index: stored.finding_index,
-        page_url: stored.page_url,
+        page_url: crate::domain::redacted_url(&stored.page_url),
         rule_id: stored.rule_id,
         dwarf: stored.dwarf_id.display_name().to_owned(),
         severity: stored.severity,

@@ -494,13 +494,7 @@ pub(super) fn check_cross_origin_forms(
 }
 
 pub(super) fn redacted_url(raw: &str) -> String {
-    if let Ok(mut parsed) = url::Url::parse(raw) {
-        if parsed.query().is_some() {
-            parsed.set_query(Some("redacted"));
-        }
-        return parsed.to_string();
-    }
-    raw.split('?').next().unwrap_or(raw).to_owned()
+    crate::domain::redacted_url(raw)
 }
 
 pub(super) fn check_sensitive_url_params(

@@ -10,7 +10,7 @@ use super::{
     decode_body_text, format_error_chain, is_stale_pooled_connection, parse_retry_after_secs,
     read_bounded_body, resolve_and_validate, strip_ipv6_brackets,
 };
-use crate::domain::{AuditTarget, ExecutionBudget, HttpHeader, Origin, TargetPolicy};
+use crate::domain::{AuditTarget, ExecutionBudget, Origin, TargetPolicy};
 
 /// Throttling or anti-automation challenge observed on an answer. Never a refusal of the resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,14 +85,7 @@ impl IdentifiedClient {
         .map_err(|err| format_error_chain(&err.without_url()))?;
 
         let status = response.status().as_u16();
-        let headers: Vec<HttpHeader> = response
-            .headers()
-            .iter()
-            .map(|(name, value)| HttpHeader {
-                name: name.as_str().to_owned(),
-                value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            })
-            .collect();
+        let headers = super::collect_response_headers(response.headers());
         let (raw, raw_truncated) = read_bounded_body(&mut response, self.max_response_bytes)
             .await
             .map_err(|_| "failed reading the response body".to_owned())?;

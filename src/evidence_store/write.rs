@@ -71,13 +71,14 @@ impl EvidenceStore {
                     deadline_reached, cancelled_by_request
                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)";
+        let seed_url = crate::domain::redacted_url(record.summary.seed.as_str());
         connection
             .execute(
                 statement,
                 turso::params![
                     record.run_id,
                     record.application,
-                    record.summary.seed.as_str(),
+                    seed_url.as_str(),
                     epoch(record.recorded_at_unix_secs),
                     flag(coverage.complete),
                     flag(record.summary.budget_exhausted),
@@ -125,10 +126,11 @@ impl EvidenceStore {
             .map_err(classify)?;
         for page in &record.summary.pages {
             super::yield_point().await;
+            let page_url = crate::domain::redacted_url(page.url.as_str());
             stmt_pages
                 .execute((
                     record.run_id,
-                    page.url.as_str(),
+                    page_url.as_str(),
                     count(page.depth),
                     page_type_label(page.page_type),
                     page_status_label(page.status),
@@ -182,11 +184,13 @@ impl EvidenceStore {
             .map_err(classify)?;
         for edge in &record.summary.page_resources {
             super::yield_point().await;
+            let page_url = crate::domain::redacted_url(&edge.page_url);
+            let resource_url = crate::domain::redacted_url(&edge.resource_url);
             stmt_page_resources
                 .execute((
                     record.run_id,
-                    edge.page_url.as_str(),
-                    edge.resource_url.as_str(),
+                    page_url.as_str(),
+                    resource_url.as_str(),
                     resource_kind_label(edge.kind),
                 ))
                 .await
@@ -232,11 +236,12 @@ impl EvidenceStore {
             .map_err(classify)?;
         for page in pages {
             super::yield_point().await;
+            let page_url = crate::domain::redacted_url(page.url.as_str());
             for (finding_index, finding) in page.findings.iter().enumerate() {
                 stmt_page_findings
                     .execute((
                         run_id,
-                        page.url.as_str(),
+                        page_url.as_str(),
                         count(finding_index),
                         finding.rule_id.to_string(),
                         finding.dwarf_id.config_key(),
@@ -262,7 +267,7 @@ impl EvidenceStore {
                     stmt_finding_evidence
                         .execute((
                             run_id,
-                            page.url.as_str(),
+                            page_url.as_str(),
                             count(finding_index),
                             count(evidence_index),
                             evidence_source_label(reference.source),
@@ -333,6 +338,7 @@ async fn insert_resources(
         .map_err(classify)?;
     for resource in resources {
         super::yield_point().await;
+        let resource_url = crate::domain::redacted_url(&resource.url);
         let signals_json = resource
             .content_signals
             .as_ref()
@@ -343,7 +349,7 @@ async fn insert_resources(
         stmt_resources
             .execute(turso::params![
                 run_id,
-                resource.url.as_str(),
+                resource_url.as_str(),
                 resource_kind_label(resource.kind),
                 resource_status_label(resource.status),
                 resource.http_status.map(i64::from),

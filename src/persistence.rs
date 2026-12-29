@@ -425,11 +425,22 @@ mod tests {
         append_report(&path, &r1).unwrap();
         append_report(&path, &r2).unwrap();
 
+        let raw_jsonl = fs::read_to_string(&path).unwrap();
+        assert!(!raw_jsonl.contains("body_text"));
+
         let loaded = load_reports(&path).unwrap();
         assert_eq!(loaded.len(), 2);
-        assert_eq!(loaded[0], r1);
-        assert_eq!(loaded[1], r2);
-        assert_eq!(latest_for_host(&loaded, "example.org"), Some(&r2));
+        assert_eq!(loaded[0].analysers, r1.analysers);
+        assert_eq!(loaded[1].analysers, r2.analysers);
+        for report in &loaded {
+            if let crate::domain::CollectorOutcome::Captured { data } = &report.http {
+                assert!(data.retained_body_text().is_none());
+            }
+        }
+        assert_eq!(
+            latest_for_host(&loaded, "example.org").map(|r| r.captured_at_unix_secs),
+            Some(200)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
