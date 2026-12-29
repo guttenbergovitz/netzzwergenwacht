@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -38,3 +38,7 @@ An adjacent offensive-security tool (`ARTEX`, `docs/rsi-lessons.md`) demonstrate
 - `KommandantZwerg` and patrol specialists gain an auditable, self-retracting institutional memory without letting models rewrite their own prompts or contaminate deterministic checks.
 - Starting in `shadow` mode lets empirical evaluation (Bead `netzzwergenwacht-yi2.12`) measure whether surfaced lessons reduce repeated low-value proposals before enabling prompt injection.
 - Storing lessons and evidence links adds modest local storage alongside `ApplicationMemory` and inherits existing retention/redaction rules (no response bodies, markers or credentials inside `cue` or `action`).
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.15`): promoted to `Accepted` and implemented the core module in `src/patrol/lessons.rs` (`LessonStore`, `OperationalLesson`, `LessonEvidence`, `LessonDisposition`, `LessonMode`, `LessonSelectionOutput`), attached via `#[serde(default)] pub lessons: LessonStore` on `ApplicationMemory`. Enforces blank/pending refusal, idempotent `(source_kind, source_id)` links, `withdrawn_at_unix_secs` retraction and automatic `retired` status at zero live support, single-`ApplicationId` isolation, multi-origin no-mint rule, `320`-char action cap preserving negative suffixes, `8`-lesson/`1,800`-char block cap, and `Off` / `Shadow` / `Inject` modes (default `Off`; `Inject` framed with `NonceEnvelope` under ADR 0052). Patrol CLI/TOML mode flag wiring follows once empirical benchmark evaluation (`netzzwergenwacht-yi2.12`) measures shadow-mode value.

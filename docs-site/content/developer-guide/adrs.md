@@ -63,5 +63,5 @@ Architectural decisions live in [`docs/adr/`](https://github.com/guttenbergovitz
 | [0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md) | `Proposed` | Exportable evidence manifest and offline verifier |
 | [0060](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0060-dynamic-tool-catalogue-and-rag-selection.md) | `Accepted` | Dynamic tool catalogue and RAG-based tool selection |
 | [0061](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0061-standalone-tool-with-external-orchestrator-support.md) | `Accepted` | Standalone NZW tool with optional external orchestrator support |
-| [0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) | `Proposed` | Evidence-gated operational lessons in shadow mode |
+| [0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) | `Accepted` | Evidence-gated operational lessons in shadow mode |
 | [0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md) | `Proposed` | Clean-room verification for findings and probes |

@@ -44,7 +44,7 @@ Planned work keeps NetzZwergenWacht focused as a **standalone, evidence-first di
    - [ADR 0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md) (`Proposed`): self-describing ZIP evidence bundles with `manifest.json` and offline `nzw evidence verify`.
    - External orchestrator invocation/import guide and contract test (ADR 0061; non-interactive commissioned profiles default `require_complete_coverage = true` so coverage gaps fail closed).
 5. **Feedback loops and clean-room verification**
-   - [ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) (`Proposed`): deterministic, single-origin operational lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout (default `off`).
+   - [ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) (`Accepted`, core implemented): deterministic, single-origin operational lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout (default `off`).
    - [ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md) (`Proposed`): two-stage verification — deterministic replay first (model-free), then an optional blind verification session stripped of finding metadata and bound to fresh controls.
 
 ## Deliberate non-goals
