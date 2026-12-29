@@ -30,6 +30,11 @@ pub fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<UserAction
         };
     }
 
+    // 1b. Level 3 approval and steering modal open.
+    if state.approvals.modal_open {
+        return translate_approval_key(key);
+    }
+
     // 2. Search/filter input bar focused.
     if state.search_focused {
         return match key.code {
@@ -114,9 +119,27 @@ pub fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<UserAction
         KeyCode::Char('e') => Some(UserAction::ExportHtmlReport),
         KeyCode::Char('t') => Some(UserAction::CycleTheme),
         KeyCode::Char('a') => Some(UserAction::ToggleAscii),
+        KeyCode::Char('A') => Some(UserAction::ToggleApprovalModal),
         KeyCode::Char('?') => Some(UserAction::ToggleHelp),
         KeyCode::Char('c') => Some(UserAction::CancelRun),
         KeyCode::Char('q') => Some(UserAction::Quit),
+        _ => None,
+    }
+}
+
+fn translate_approval_key(key: KeyEvent) -> Option<UserAction> {
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('A') => Some(UserAction::ToggleApprovalModal),
+        KeyCode::Char('y') => Some(UserAction::ApproveSelectedRequest),
+        KeyCode::Char('x') => Some(UserAction::RejectSelectedRequest),
+        KeyCode::Char('p') => Some(UserAction::SteerIntentTogglePause),
+        KeyCode::Char('C') => Some(UserAction::SteerIntentCancel),
+        KeyCode::Char('+') => Some(UserAction::SteerIntentPrioritise),
+        KeyCode::Char('-') => Some(UserAction::SteerIntentDeprioritise),
+        KeyCode::Char('j') | KeyCode::Down => Some(UserAction::MoveDown),
+        KeyCode::Char('k') | KeyCode::Up => Some(UserAction::MoveUp),
+        KeyCode::Char('h') | KeyCode::Left => Some(UserAction::MoveLeft),
+        KeyCode::Char('l') | KeyCode::Right => Some(UserAction::MoveRight),
         _ => None,
     }
 }
