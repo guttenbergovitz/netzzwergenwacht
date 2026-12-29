@@ -18,7 +18,10 @@ nzw investigate https://example.org --format markdown --audience po
 
 ```bash
 nzw patrol https://example.org --max-pages 10
+nzw patrol https://example.org --max-pages 10 --ai
 nzw patrol --targets applications.toml --browser
 ```
 
 A patrol remembers the application in `.nzw/memory`, so a later run compares against earlier observations and reports what changed. Models are set up in [Configuration](@/getting-started/configuration.md).
+
+By default a patrol is deterministic on the model side: LLM escalation (`KommandantZwerg` and specialists) runs only when you pass `--ai` explicitly — an API key present in your shell environment alone never sends page evidence to a model. With `--ai`, a configured model route is still required. A patrol whose fetches fail is never reported as quiet, and a failed run does not overwrite previously retained healthy baseline or latest reports in memory.

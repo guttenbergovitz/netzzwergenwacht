@@ -6,7 +6,8 @@ use netzzwergenwacht::tui::TuiStartupOptions;
 use std::process::ExitCode;
 
 use super::args::{
-    EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, PatrolArgs, target_policy,
+    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat, PatrolArgs,
+    target_policy,
 };
 use super::check::load_optional_config;
 use super::output::{render_patrol, render_portfolio_patrol};
@@ -17,8 +18,8 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
     let config_path = args.config.as_deref();
     let targets_path = args.targets.as_deref();
     let memory_dir = args.memory_dir.as_path();
-    let (enable_level2, max_pages, allow_private) =
-        (args.browser, args.max_pages, args.allow_private);
+    let (enable_level2, max_pages, allow_private, ai_enabled) =
+        (args.browser, args.max_pages, args.allow_private, args.ai);
     let (format, audience) = (args.format, args.audience);
     let app_cfg = match load_optional_config(config_path) {
         Ok(cfg) => cfg,
@@ -33,6 +34,7 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
     let patrol_budget = netzzwergenwacht::patrol::PatrolBudget {
         max_pages: max_pages.max(1),
         enable_level2,
+        allow_ai_escalation: ai_enabled,
         ..netzzwergenwacht::patrol::PatrolBudget::default()
     };
 
@@ -45,14 +47,21 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
                     return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
                 }
             };
-        let router_arc: std::sync::Arc<dyn netzzwergenwacht::intelligence::ProviderRouter> = router;
+        let router_arc: Option<std::sync::Arc<dyn netzzwergenwacht::intelligence::ProviderRouter>> =
+            if ai_enabled {
+                Some(std::sync::Arc::<
+                    netzzwergenwacht::intelligence::CachedProviderRouter,
+                >::clone(&router))
+            } else {
+                None
+            };
         let portfolio = netzzwergenwacht::patrol::portfolio::run_portfolio_patrol(
             &cfg,
             allow_private || app_cfg.policy.allow_private,
             exec_budget,
             patrol_budget,
             Some(memory_dir),
-            Some(router_arc),
+            router_arc,
             backend,
         )
         .await;
@@ -86,7 +95,11 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
         exec_budget,
         patrol_budget,
         Some(memory_dir),
-        Some(router.as_ref()),
+        if ai_enabled {
+            Some(router.as_ref())
+        } else {
+            None
+        },
         backend,
     ))
     .await;
@@ -98,7 +111,15 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
         report.store_error = Some(err.to_string());
     }
 
-    match render_patrol(&report, format, audience) {
+    render_and_exit_code(&report, format, audience)
+}
+
+fn render_and_exit_code(
+    report: &netzzwergenwacht::patrol::PatrolReport,
+    format: OutputFormat,
+    audience: AudienceArg,
+) -> ExitCode {
+    match render_patrol(report, format, audience) {
         Ok(rendered) => println!("{rendered}"),
         Err(err) => {
             eprintln!("failed to serialise patrol report: {err}");

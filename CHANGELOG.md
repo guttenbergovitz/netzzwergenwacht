@@ -14,6 +14,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Breaking Changes
 
+- `nzw probe` probe files must now name credential environment variables starting with `NZW_PROBE_` in `value_env` (so a probe file cannot read unrelated secrets like `AWS_SECRET_ACCESS_KEY`), and plain `http` probe origins are allowed only to loopback or private addresses even with `--allow-private` (public addresses always need `https`).
 - Serialised `AuditReport` and `EvidenceSnapshot` JSON no longer include `http.body_text` (raw page bodies are not retained by default per ADR 0021 and ADR 0028; bodies stay in memory for analysis, and reloaded snapshots report body-dependent offline checks as `Unavailable` rather than empty passes). `Set-Cookie` header values are redacted to `name=<redacted>` when collected and in every `HttpHeader` JSON serialisation (attributes and cookie names are preserved). Sensitive query parameter values are redacted and URL fragments removed in serialised target, redirect and final URLs and evidence excerpt locations. Older reports containing `body_text` or raw cookies still deserialise.
 
 ### Added
@@ -25,11 +26,13 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ### Changed
 
+- Patrol LLM escalation (`KommandantZwerg` and specialists) is now explicit opt-in: `PatrolBudget.allow_ai_escalation` defaults to `false` and `nzw patrol` gains `--ai`; ambient `NZW_LLM_API_KEY` alone no longer sends page evidence to a language model.
 - Roadmap and product positioning re-scoped under ADR 0061: NZW remains a standalone tool with episodic local patrols, optionally invocable by an external orchestrator (such as Ravner) for deep periodic audits; multi-tenant web/auth/central-store and platform scheduling/alerting scopes move out of NZW core to the orchestrator.
 - Engineering standards tightened: `clippy::allow_attributes` is denied in favour of `#[expect(lint, reason = "...")]`, `cargo-deny` bans `openssl-sys` to keep the TLS stack on pure `rustls`, and `AGENTS.md` and `docs/conventions.md` record handoff verification, documentation-sync and chat-style rules.
 
 ### Fixed
 
+- A patrol whose seed fetch failed or whose page fetches failed is never marked `is_quiet_patrol` and never extends `healthy_streak`, and failed runs no longer overwrite the retained healthy baseline, latest report or per-page `latest_report` in patrol memory.
 - `nzw diff` no longer exits with `0` when it compared nothing: reports of different targets, an audit that failed to collect the target and a cancelled current audit now exit with `2` and say why.
 - The TLS probe connects to the address the HTTP request reached, not to the first resolved one. A host whose first address does not answer, such as `localhost` resolving to `::1` first, no longer loses its protocol version and cipher suite.
 - `TargetPolicy::PublicOnly` now also blocks the RFC 8215 local-use NAT64 prefix `64:ff9b:1::/48` in `is_forbidden_ip`.

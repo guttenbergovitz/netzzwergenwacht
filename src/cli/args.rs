@@ -456,6 +456,10 @@ pub(crate) struct VerifyArgs {
 }
 
 #[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Flat clap flags, not a state machine"
+)]
 pub(crate) struct PatrolArgs {
     /// Target HTTP or HTTPS URL to patrol (omit when using `--targets`).
     pub(crate) url: Option<String>,
@@ -468,6 +472,9 @@ pub(crate) struct PatrolArgs {
     /// Enable selective Level 2 headless browser diagnostics on deep samples.
     #[arg(long)]
     pub(crate) browser: bool,
+    /// Opt in to AI specialist and `KommandantZwerg` escalation (never enabled by ambient API keys).
+    #[arg(long)]
+    pub(crate) ai: bool,
     /// Directory for persistent application memory (defaults to `.nzw/memory`).
     #[arg(long, default_value = netzzwergenwacht::patrol::memory::DEFAULT_MEMORY_DIR)]
     pub(crate) memory_dir: PathBuf,

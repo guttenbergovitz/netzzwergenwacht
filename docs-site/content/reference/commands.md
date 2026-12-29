@@ -283,6 +283,7 @@ Options:
   -c, --config <CONFIG>          Optional TOML configuration file (`[budget]`, `[policy]`, `[models]`)
       --targets <TARGETS>        Path to a portfolio TOML file (`applications.toml`)
       --browser                  Enable selective Level 2 headless browser diagnostics on deep samples
+      --ai                       Opt in to AI specialist and `KommandantZwerg` escalation (never enabled by ambient API keys)
       --memory-dir <MEMORY_DIR>  Directory for persistent application memory (defaults to `.nzw/memory`) [default: .nzw/memory]
       --max-pages <MAX_PAGES>    Maximum pages actively inspected per patrol [default: 10]
       --allow-private            Allow loopback and private network targets (for local testing only)

@@ -123,6 +123,14 @@ pub enum PlanError {
         /// The variable it names.
         variable: String,
     },
+    /// Credential variable is not inside the dedicated `NZW_PROBE_` environment namespace.
+    #[error(
+        "value_env `{0}` must start with `NZW_PROBE_` so a probe file cannot read unrelated secrets"
+    )]
+    CredentialEnvName(String),
+    /// A plain http probe targets a public address even with `--allow-private`.
+    #[error("a plain http probe to a public IP sends credentials unencrypted; use https")]
+    PublicHttp,
     /// Two identities are the same account, so a read by the other would prove nothing.
     #[error("identities `{0}` and `{1}` have the same credential")]
     SharedCredential(IdentityName, IdentityName),
@@ -277,6 +285,11 @@ impl ProbePlan {
         let mut identities = BTreeMap::new();
         for (name, identity) in file.identities {
             let name = IdentityName::new(&name)?;
+            if !identity.value_env.starts_with("NZW_PROBE_")
+                || identity.value_env.len() <= "NZW_PROBE_".len()
+            {
+                return Err(PlanError::CredentialEnvName(identity.value_env));
+            }
             let header = HeaderName::from_bytes(identity.header.as_bytes())
                 .ok()
                 .filter(|header| !FORBIDDEN_HEADERS.contains(&header.as_str()))
@@ -412,8 +425,15 @@ fn parse_scope(raw: &RawScope, policy: TargetPolicy) -> Result<(AuditTarget, Sco
     if base.path() != "/" || base.query().is_some() || base.fragment().is_some() {
         return Err(PlanError::OriginHasPath);
     }
-    if origin.scheme() == TargetScheme::Http && policy == TargetPolicy::PublicOnly {
-        return Err(PlanError::Unencrypted);
+    if origin.scheme() == TargetScheme::Http {
+        if policy == TargetPolicy::PublicOnly {
+            return Err(PlanError::Unencrypted);
+        }
+        if let Ok(ip) = origin.host().parse::<std::net::IpAddr>()
+            && !crate::domain::is_forbidden_ip(ip)
+        {
+            return Err(PlanError::PublicHttp);
+        }
     }
     if raw.path_prefixes.is_empty() || !raw.path_prefixes.iter().all(|p| p.starts_with('/')) {
         return Err(PlanError::PathPrefixes);
@@ -507,11 +527,11 @@ path_prefixes = ["/api/invoices/"]
 
 [identities.alice]
 header = "Authorization"
-value_env = "ALICE"
+value_env = "NZW_PROBE_TEST_ALICE"
 
 [identities.bob]
 header = "Authorization"
-value_env = "BOB"
+value_env = "NZW_PROBE_TEST_BOB"
 
 [[probes]]
 id = "invoice-read"
@@ -627,6 +647,34 @@ missing_path = "/api/invoices/99999999"
     }
 
     #[test]
+    fn credentials_require_probe_env_prefix_and_local_http() {
+        for bad_env in [
+            "ALICE",
+            "AWS_SECRET_ACCESS_KEY",
+            "NZW_LLM_API_KEY",
+            "NZW_PROBE_",
+        ] {
+            let raw = VALID.replacen("NZW_PROBE_TEST_ALICE", bad_env, 1);
+            assert!(
+                matches!(parse(&raw), Err(PlanError::CredentialEnvName(_))),
+                "{bad_env} must be refused"
+            );
+        }
+        let allow_private = TargetPolicy::AllowPrivate;
+        assert_eq!(
+            ProbePlan::parse(
+                &VALID.replace("https://staging.example.org", "http://93.184.216.34"),
+                allow_private,
+            )
+            .unwrap_err(),
+            PlanError::PublicHttp
+        );
+        let local = VALID.replace("https://staging.example.org", "http://127.0.0.1");
+        assert!(ProbePlan::parse(&local, allow_private).is_ok());
+        assert!(ProbePlan::parse(&local, TargetPolicy::PublicOnly).is_err());
+    }
+
+    #[test]
     fn refusal_contract_is_optional_and_validated() {
         let with_refusal = format!(
             "{VALID}\n[refusal]\nauth_path_prefixes = [\"/login\", \"/auth/\"]\nbody_markers = [\"Permission denied by policy\"]\n"
@@ -665,12 +713,15 @@ missing_path = "/api/invoices/99999999"
     #[test]
     fn a_misplaced_credential_is_not_repeated_in_the_error() {
         for (from, to) in [
-            ("value_env = \"ALICE\"", "value = \"s3cr3t\""),
+            ("value_env = \"NZW_PROBE_TEST_ALICE\"", "value = \"s3cr3t\""),
             (
-                "[identities.alice]\nheader = \"Authorization\"\nvalue_env = \"ALICE\"",
+                "[identities.alice]\nheader = \"Authorization\"\nvalue_env = \"NZW_PROBE_TEST_ALICE\"",
                 "[identities]\nalice = \"s3cr3t\"",
             ),
-            ("value_env = \"ALICE\"", "value_env = \"s3cr3t"),
+            (
+                "value_env = \"NZW_PROBE_TEST_ALICE\"",
+                "value_env = \"s3cr3t",
+            ),
         ] {
             let error = refused(from, to);
             assert!(matches!(error, PlanError::Syntax { line: Some(_), .. }));

@@ -160,11 +160,11 @@ path_prefixes = ["/invoices"]
 
 [identities.alice]
 header = "Authorization"
-value_env = "NZW_TEST_PROBE_ALICE"
+value_env = "NZW_PROBE_TEST_ALICE"
 
 [identities.bob]
 header = "Authorization"
-value_env = "NZW_TEST_PROBE_BOB"
+value_env = "NZW_PROBE_TEST_BOB"
 
 [[probes]]
 id = "invoice-read"
@@ -483,10 +483,10 @@ async fn nzw(addr: SocketAddr, name: &str, extra: &[&str], bob: Option<&str>) ->
         .arg("probe")
         .arg(&path)
         .args(extra)
-        .env("NZW_TEST_PROBE_ALICE", ALICE_TOKEN)
-        .env_remove("NZW_TEST_PROBE_BOB");
+        .env("NZW_PROBE_TEST_ALICE", ALICE_TOKEN)
+        .env_remove("NZW_PROBE_TEST_BOB");
     if let Some(bob) = bob {
-        command.env("NZW_TEST_PROBE_BOB", bob);
+        command.env("NZW_PROBE_TEST_BOB", bob);
     }
     let output = command.output().await.unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -514,7 +514,7 @@ async fn the_command_maps_outcomes_to_exit_codes() {
             3,
             "INCONCLUSIVE",
         ),
-        (corrected, "unset", private, None, 2, "NZW_TEST_PROBE_BOB"),
+        (corrected, "unset", private, None, 2, "NZW_PROBE_TEST_BOB"),
         (corrected, "public", &[], Some(BOB_TOKEN), 2, "refused"),
     ] {
         let (found, printed) = nzw(addr, name, extra, bob).await;
@@ -522,4 +522,29 @@ async fn the_command_maps_outcomes_to_exit_codes() {
         assert!(printed.contains(text), "{name}: {printed}");
         assert!(!printed.contains("s3cr3t"), "{name} prints a credential");
     }
+}
+
+#[tokio::test]
+async fn cli_refuses_value_env_outside_probe_namespace() {
+    let addr = spawn(Behaviour::Corrected).await;
+    let path = std::env::temp_dir().join(format!("nzw-probe-bad-env-{}.toml", std::process::id()));
+    let raw = file(addr).replace(
+        "value_env = \"NZW_PROBE_TEST_ALICE\"",
+        "value_env = \"AWS_SECRET_ACCESS_KEY\"",
+    );
+    assert!(raw.contains("AWS_SECRET_ACCESS_KEY"));
+    std::fs::write(&path, raw).unwrap();
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_nzw"))
+        .arg("probe")
+        .arg(&path)
+        .arg("--allow-private")
+        .env("AWS_SECRET_ACCESS_KEY", "ambient-secret-must-not-be-sent")
+        .output()
+        .await
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(output.status.code(), Some(2));
+    let printed = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+    assert!(printed.contains("NZW_PROBE_"), "{printed}");
+    assert!(!printed.contains("ambient-secret-must-not-be-sent"));
 }

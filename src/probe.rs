@@ -75,12 +75,22 @@ pub async fn run(
     policy: TargetPolicy,
 ) -> Result<ProbeReport, String> {
     let deadline = Instant::now() + budget.audit_timeout;
-    let client = tokio::time::timeout_at(
+    let addrs = tokio::time::timeout_at(
         deadline,
-        IdentifiedClient::resolve(plan.origin(), budget, policy),
+        crate::collection::resolve_and_validate(plan.origin(), policy),
     )
     .await
-    .map_err(|_| "resolving the origin exceeded the time budget".to_owned())??;
+    .map_err(|_| "resolving the origin exceeded the time budget".to_owned())?
+    .map_err(|err| err.to_string())?;
+    if plan.origin().scheme() == crate::domain::TargetScheme::Http
+        && !resolved_addrs_are_local(&addrs)
+    {
+        return Err(
+            "a plain http probe origin resolves to a public address; refusing to send credentials              unencrypted (use https)"
+                .to_owned(),
+        );
+    }
+    let client = IdentifiedClient::resolve(plan.origin(), &addrs, budget)?;
     let mut runner = Runner {
         client,
         plan,
@@ -350,11 +360,20 @@ fn finding(
     }
 }
 
-/// Budget of a probe run: the defaults of an audit with a shorter wait for a single answer.
+/// Addresses from DNS are local only when every resolved address is loopback or private.
+fn resolved_addrs_are_local(addrs: &[std::net::SocketAddr]) -> bool {
+    !addrs.is_empty()
+        && addrs
+            .iter()
+            .all(|addr| crate::domain::is_forbidden_ip(addr.ip()))
+}
+
+/// Budget of a probe run: a shorter per-request wait and a 2 MiB cap per response body.
 #[must_use]
 pub fn default_budget() -> ExecutionBudget {
     ExecutionBudget {
         http_timeout: Duration::from_secs(15),
+        max_response_bytes: 2 * 1024 * 1024,
         ..ExecutionBudget::default()
     }
 }
@@ -362,6 +381,21 @@ pub fn default_budget() -> ExecutionBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_http_addrs_require_all_private_or_loopback() {
+        let local_only = [
+            "127.0.0.1:80".parse().unwrap(),
+            "10.0.0.5:80".parse().unwrap(),
+        ];
+        assert!(resolved_addrs_are_local(&local_only));
+        let mixed = [
+            "127.0.0.1:80".parse().unwrap(),
+            "93.184.216.34:80".parse().unwrap(),
+        ];
+        assert!(!resolved_addrs_are_local(&mixed));
+        assert!(!resolved_addrs_are_local(&[]));
+    }
 
     #[test]
     fn the_recorded_path_has_no_origin_and_no_query() {
