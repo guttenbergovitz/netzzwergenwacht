@@ -10,7 +10,7 @@ coordinator — investigate the results without ever inventing a measurement.
 The brigade consists of eleven dwarfs (`Die Zwergenbrigade`). Each one owns one competency, and
 every finding they publish points back to the evidence it was derived from.
 
-**Status: pre-release `0.4.0-alpha.1`.** The command line, the MCP server and the terminal
+**Status: pre-release `0.4.1-alpha.1`.** The command line, the MCP server and the terminal
 workbench (Zwergenleitstand) are the established interfaces. The desktop Workbench is an alpha and a
 demonstration: it starts audits, browses the audited sites, their runs, findings and evidence,
 compares runs, exports them and summarises them, and the MCP server gives the same to AI agents.
@@ -115,9 +115,9 @@ The repository provides a multi-target `Dockerfile` and a profile-driven `docker
 - **full (`guttenbergovitz/netzzwergenwacht:main`)**: bundles `nzw` together with
   headless Chromium, Node.js 22, `@axe-core/cli`, Lighthouse, the Nu HTML Checker (`vnu`) and
   `testssl.sh` so all Level 1, Level 2 and Level 3 instruments report `ready` out of the box.
-- **slim (`guttenbergovitz/netzzwergenwacht:main-slim`)**: minimal `debian:bookworm-slim` image (~50 MB
-  compressed) containing only the statically-linked `nzw` binary, root certificates and `tini` for
-  fast deterministic Level 1 audits, diffing, verification and MCP serving.
+- **slim (`guttenbergovitz/netzzwergenwacht:main-slim`)**: minimal `debian:bookworm-slim` image
+  containing only the `nzw` binary, root certificates and `tini` for fast deterministic Level 1
+  audits, diffing, verification and MCP serving.
 
 ```bash
 # Run a full audit with all instruments enabled
@@ -243,11 +243,17 @@ design is in `docs/adr/0050-mcp-agent-interface-over-the-workbench-service.md`.
 ```bash
 nzw check https://example.org --browser --axe --lighthouse
 nzw check https://example.org --profile nzw-profile.toml
-nzw check https://example.org --format markdown --audience cto
+nzw check https://example.org --format markdown
 nzw batch targets.txt --max-concurrency 4 --history audit-history.jsonl
 nzw check https://example.org --fail-on high
 nzw scan https://example.org --max-pages 50 --browser-sample 3
+nzw probe scope.toml   # explicit cross-identity GET checks only (ADR 0051)
 ```
+
+`nzw probe` is never started by `check`, `scan`, `investigate`, `patrol` or MCP tools. It sends
+`GET` requests without following redirects, requires `NZW_PROBE_*` credential environment
+variables, keeps plain `http` restricted to loopback/private origins and treats `429`/WAF challenges
+as `Inconclusive`. See [access-control probes](docs-site/content/user-guide/access-control-probes.md).
 
 `check` returns a non-zero exit code when the quality gate fails, which makes it usable directly in
 CI. An optional `--profile` supplies a versioned `ApplicationQualityProfile` (expected collectors,
@@ -438,8 +444,14 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 
 ## Security and privacy
 
-- Target validation runs before any request. Private and loopback targets are rejected unless
+- Target validation runs before any request, and HTTP clients pin connections to the resolved,
+  validated addresses at dial time. Private and loopback targets are rejected unless
   `--allow-private` (or `[policy] allow_private = true`) is set deliberately.
+- `Set-Cookie` header values are redacted to `name=<redacted>` on collection and in JSON output;
+  raw `http.body_text` is dropped from serialised `AuditReport` and `EvidenceSnapshot` JSON by
+  default.
+- Active cross-identity access-control probes run only via `nzw probe <file>` (ADR 0051), never
+  through `check`, `scan`, `investigate`, `patrol` or MCP tools.
 - A configured language model provider receives diagnostic content: page text excerpts, findings,
   headers, URLs and citations that the coordinator is asked to reason about. Do not configure an
   external provider for targets whose content may not leave your network.
@@ -476,6 +488,29 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 - Not yet implemented: initiator stack frames, INP and full Event Timing, long animation frames,
   main-thread breakdowns, media binary inspection, PDF reports, multi-engine browser coverage and
   historical query surfaces beyond the patrol catalogue.
+
+## Direction and roadmap
+
+NetzZwergenWacht stays a **standalone-first**, evidence-driven tool that external orchestrators
+(such as Ravner) may invoke one way for deep, episodic audits ([ADR 0061](docs/adr/0061-standalone-tool-with-external-orchestrator-support.md)).
+Core agentic mechanics (`ADR 0055`, `0056`, `0060`) are implemented on `develop`; the next planned
+safeguards remain **`Proposed` and not yet implemented**:
+
+- **Epistemic trust boundaries:** per-run nonce framing ([ADR 0052](docs/adr/0052-nonce-framed-untrusted-model-input.md))
+  and deterministic hypothesis evidence gating ([ADR 0053](docs/adr/0053-deterministic-hypothesis-evidence-gate.md)).
+- **Operator control:** interactive Level 3 approval UI and per-intent steering in `Zwergenleitstand`,
+  plus cooperative cancellation for `investigate` and `patrol`.
+- **Empirical validation:** labelled corpus benchmarking over `Zwergenprüfstand` with black-box
+  prompts and shadow-mode autonomy metrics before expanding heuristics.
+- **Lineage, versioning and handoff:** probe lineage graph ([ADR 0057](docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md)),
+  evidence-version-bound reports ([ADR 0054](docs/adr/0054-evidence-version-bound-reports.md)) and
+  offline-verifiable evidence bundles ([ADR 0059](docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md)).
+- **Feedback loops and verification:** evidence-gated operational lessons in shadow mode
+  ([ADR 0062](docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room
+  verification ([ADR 0063](docs/adr/0063-clean-room-verification-for-findings-and-probes.md)).
+
+See the handbook's [status and roadmap](docs-site/content/developer-guide/status-and-roadmap.md) and
+[`docs/roadmap.md`](docs/roadmap.md) for the full breakdown.
 
 ## Development
 
@@ -538,6 +573,10 @@ not committed.
 | `docs/conventions.md` | Branching, releases, commits and the workspace layout |
 | `docs/architecture/workbench-presentation-contracts.md` | How the Workbench's views map to the engine's types, and the verdict vocabularies |
 | `docs/architecture/collection-engine.md` | Collector design, bounds and evidence semantics |
+| `docs/architecture/agentic-loop-and-trust-boundaries.md` | Implemented agentic loop (`ADRs 0055, 0056, 0060`) vs active gaps and `Proposed` trust ADRs |
+| `docs-site/content/developer-guide/status-and-roadmap.md` | Handbook overview of project maturity, limits and phased direction |
+| `docs-site/content/developer-guide/agentic-architecture.md` | Handbook guide to `KommandantZwerg`, Rig tool RAG, dual budgets and approvals |
+| `docs-site/content/developer-guide/adrs.md` | Handbook index of ADRs `0001`–`0063` with current statuses |
 | `docs/research/collector-capability-matrix.md` | What each collector observes and with what limits |
 | `docs/roadmap.md` | Honest status per observation family |
 | `docs/adr/` | Architecture decision records, including the Workbench (0041 to 0048) |

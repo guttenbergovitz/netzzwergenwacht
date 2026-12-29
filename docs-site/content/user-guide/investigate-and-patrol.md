@@ -1,6 +1,6 @@
 +++
 title = "Investigations and patrols"
-description = "Hypothesis-driven investigation with a model, and recurring patrols."
+description = "Bounded hypothesis-driven investigation with KommandantZwerg, dynamic tool selection and recurring local patrols."
 weight = 3
 +++
 
@@ -12,7 +12,14 @@ nzw investigate https://example.org --objective "Assess release readiness"
 nzw investigate https://example.org --format markdown --audience po
 ```
 
-`KommandantZwerg` proposes hypotheses, queries the collected evidence and must cite the observation it relied on. A hypothesis without a citation is recorded as inconclusive. The configured model provider receives findings and page excerpts; see [Security and privacy](@/user-guide/security-and-privacy.md).
+An investigation starts with deterministic evidence collection and then runs `KommandantZwerg` over a bounded orchestration loop:
+
+- **Dynamic tool catalogue (ADR 0060):** `KommandantZwerg` can discover and invoke tools from a 40-tool catalogue via `search_tools`, `describe_tool` and `invoke_tool`, backed by Rig `0.47.2` `InMemoryVectorIndex`. Discovery uses an offline feature-hash embedder by default so model-written queries never leave your host; loopback-only HTTP embedders exist in the engine API (TOML/CLI configuration is still pending).
+- **Typed acquisition intents and dual budgets (ADR 0055):** follow-up work uses the closed `AcquisitionRequest` enum (`acquire`), never arbitrary shell commands or free-form JSON. Deterministic baseline spend is protected from model proposals; follow-up work and Level 2 browser renders consume separate `follow_up` and `deep_budget` pools under one shared deadline. Quiet-mode wake fingerprinting skips redundant planner wakes when nothing changed.
+- **Escalation ladder and loop guards (ADR 0056):** follow-ups carry L0–L3 rungs, code-level loop guards and duplicate-refusal caps. Level 3 specs remain `blocked` with a SHA-256 `ApprovalRequest` until an attributed `OperatorDecision` for that exact spec is supplied via the scheduler API.
+- **Citation discipline:** a hypothesis that requests evidence without citing an observation is recorded as `inconclusive`, and failed tool executions never produce passing claims.
+
+Configured model providers receive diagnostic content (findings, headers, URLs, citations and bounded excerpts). See [Security and privacy](@/user-guide/security-and-privacy.md) before configuring an external provider.
 
 ## Patrols
 
@@ -22,6 +29,14 @@ nzw patrol https://example.org --max-pages 10 --ai
 nzw patrol --targets applications.toml --browser
 ```
 
-A patrol remembers the application in `.nzw/memory`, so a later run compares against earlier observations and reports what changed. Models are set up in [Configuration](@/getting-started/configuration.md).
+A patrol keeps operator-local application memory in `.nzw/memory`, so later runs compare against earlier observations, reuse unchanged pages and report anomalies against history.
 
 By default a patrol is deterministic on the model side: LLM escalation (`KommandantZwerg` and specialists) runs only when you pass `--ai` explicitly — an API key present in your shell environment alone never sends page evidence to a model. With `--ai`, a configured model route is still required. A patrol whose fetches fail is never reported as quiet, and a failed run does not overwrite previously retained healthy baseline or latest reports in memory.
+
+## Current limitations
+
+- **No interactive Level 3 approval prompt yet:** approved `OperatorDecision` execution exists in the scheduler API (ADR 0056), but `Zwergenleitstand` does not yet render an interactive approval screen.
+- **Cancellation:** cooperative `CancellationSignal` currently reaches `check` and `scan`; stopping an `investigate` or `patrol` run still aborts the task.
+- **Planned safeguards not yet implemented:** per-run nonce framing ([ADR 0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md)), full `EvidenceRequirement` gating across non-query tools ([ADR 0053](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0053-deterministic-hypothesis-evidence-gate.md)), persistent shadow-mode lessons ([ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room verification ([ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md)).
+
+For internal architecture and trust boundaries, see [Agentic architecture](@/developer-guide/agentic-architecture.md).
