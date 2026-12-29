@@ -66,6 +66,7 @@ fn public_only_blocks_private_loopback_and_link_local_ips() {
         "http://[fe80::1]/",
         "http://[fc00::1]/",
         "http://[::ffff:127.0.0.1]/",
+        "http://[64:ff9b:1::1]/",
     ];
 
     for raw in forbidden {
@@ -121,6 +122,8 @@ fn ssrf_guard_blocks_extended_reserved_ipv4_and_ipv6_ranges() {
         "198.19.255.254",
         "240.0.0.1",
         "64:ff9b::1",
+        "64:ff9b:1::1",
+        "64:ff9b:1:abcd:1234:5678:9abc:def0",
         "2002:7f00:1::1",
         "fec0::1",
     ];
@@ -128,6 +131,7 @@ fn ssrf_guard_blocks_extended_reserved_ipv4_and_ipv6_ranges() {
         let ip: IpAddr = raw.parse().expect("ip");
         assert!(is_forbidden_ip(ip), "expected {raw} to be blocked");
     }
+    assert!(!is_forbidden_ip("64:ff9b:2::1".parse().expect("ip")));
     assert!(!is_forbidden_ip("93.184.216.34".parse().expect("ip")));
 }
 

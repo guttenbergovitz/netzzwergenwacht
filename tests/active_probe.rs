@@ -33,6 +33,18 @@ enum Behaviour {
     RedirectTo(SocketAddr),
     /// The defect shows once and then disappears.
     DefectOnlyOnce,
+    /// Refuses by redirecting to a same-origin login page path.
+    LoginRedirect,
+    /// Refuses by redirecting to a same-origin path outside auth prefixes.
+    NonAuthRedirect,
+    /// Redirects cross-origin to a path that matches the declared auth prefix.
+    CrossOriginLoginRedirect(SocketAddr),
+    /// Refuses with a status 200 page containing a declared refusal marker.
+    PermissionPage,
+    /// Answers the first attempt with a rate limit and `Retry-After`.
+    RateLimitOnAttempt,
+    /// Answers the first attempt with a WAF challenge.
+    ChallengeOnAttempt,
 }
 
 fn answer(behaviour: Behaviour, request: &str, foreign_reads: &AtomicUsize) -> String {
@@ -62,6 +74,22 @@ fn answer(behaviour: Behaviour, request: &str, foreign_reads: &AtomicUsize) -> S
     }
     match behaviour {
         Behaviour::AlwaysOk => response("200 OK", "", "please sign in"),
+        Behaviour::LoginRedirect => response("302 Found", "Location: /login\r\n", ""),
+        Behaviour::NonAuthRedirect => response("302 Found", "Location: /session/new\r\n", ""),
+        Behaviour::CrossOriginLoginRedirect(addr) => response(
+            "302 Found",
+            &format!("Location: http://{addr}/login\r\n"),
+            "",
+        ),
+        Behaviour::PermissionPage => response("200 OK", "", "Permission denied by policy"),
+        Behaviour::RateLimitOnAttempt => {
+            response("429 Too Many Requests", "Retry-After: 1\r\n", "")
+        }
+        Behaviour::ChallengeOnAttempt => response(
+            "503 Service Unavailable",
+            "cf-mitigated: challenge\r\n",
+            "checking",
+        ),
         Behaviour::RedirectTo(addr) => response(
             "302 Found",
             &format!("Location: http://{addr}/sign-in\r\n"),
@@ -79,13 +107,26 @@ fn response(status: &str, headers: &str, body: &str) -> String {
     )
 }
 
+#[derive(Default)]
+struct FixtureStats {
+    total: AtomicUsize,
+    login_path: AtomicUsize,
+}
+
 async fn spawn(behaviour: Behaviour) -> SocketAddr {
+    spawn_with_stats(behaviour).await.0
+}
+
+async fn spawn_with_stats(behaviour: Behaviour) -> (SocketAddr, Arc<FixtureStats>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let foreign_reads = Arc::new(AtomicUsize::new(0));
+    let stats = Arc::new(FixtureStats::default());
+    let server_stats = Arc::clone(&stats);
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let foreign_reads = Arc::clone(&foreign_reads);
+            let stats = Arc::clone(&server_stats);
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 let mut chunk = [0u8; 1024];
@@ -96,13 +137,18 @@ async fn spawn(behaviour: Behaviour) -> SocketAddr {
                     }
                 }
                 let request = String::from_utf8_lossy(&request);
+                let path = request.split_whitespace().nth(1).unwrap_or("");
+                stats.total.fetch_add(1, Ordering::SeqCst);
+                if path == "/login" {
+                    stats.login_path.fetch_add(1, Ordering::SeqCst);
+                }
                 let reply = answer(behaviour, &request, &foreign_reads);
                 let _ = socket.write_all(reply.as_bytes()).await;
                 let _ = socket.shutdown().await;
             });
         }
     });
-    addr
+    (addr, stats)
 }
 
 fn file(addr: SocketAddr) -> String {
@@ -277,6 +323,131 @@ async fn a_redirect_is_not_followed_to_another_origin() {
     let contacted =
         tokio::time::timeout(std::time::Duration::from_millis(100), elsewhere.accept()).await;
     assert!(contacted.is_err(), "the other origin received a connection");
+}
+
+async fn run_with_refusal(
+    behaviour: Behaviour,
+    refusal_toml: &str,
+) -> (ProbeReport, Arc<FixtureStats>) {
+    let (addr, stats) = spawn_with_stats(behaviour).await;
+    let policy = TargetPolicy::AllowPrivate;
+    let raw = format!("{}\n{refusal_toml}\n", file(addr));
+    let plan = ProbePlan::parse(&raw, policy).unwrap();
+    let credentials = plan
+        .resolve_credentials(|name| {
+            Some(if name.ends_with("ALICE") {
+                ALICE_TOKEN.to_owned()
+            } else {
+                BOB_TOKEN.to_owned()
+            })
+        })
+        .unwrap();
+    let report = probe::run(&plan, &credentials, &default_budget(), policy)
+        .await
+        .unwrap();
+    (report, stats)
+}
+
+#[tokio::test]
+async fn a_declared_same_origin_login_redirect_is_enforced_and_never_followed() {
+    let (report, stats) = run_with_refusal(
+        Behaviour::LoginRedirect,
+        "[refusal]\nauth_path_prefixes = [\"/login\"]",
+    )
+    .await;
+    assert_eq!(report.probes[0].outcome, ProbeOutcome::Enforced);
+    assert_eq!(stats.login_path.load(Ordering::SeqCst), 0);
+    assert_eq!(report.analyser.findings, []);
+    assert!(
+        report
+            .analyser
+            .checks
+            .iter()
+            .all(|check| matches!(check, CheckStatus::Passed { .. }))
+    );
+}
+
+#[tokio::test]
+async fn non_auth_and_cross_origin_redirects_stay_inconclusive() {
+    let (report, _) = run_with_refusal(
+        Behaviour::NonAuthRedirect,
+        "[refusal]\nauth_path_prefixes = [\"/login\"]",
+    )
+    .await;
+    assert_eq!(
+        report.probes[0].outcome,
+        inconclusive(InconclusiveReason::AnswerNotClear)
+    );
+
+    let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (cross, _) = run_with_refusal(
+        Behaviour::CrossOriginLoginRedirect(elsewhere.local_addr().unwrap()),
+        "[refusal]\nauth_path_prefixes = [\"/login\"]",
+    )
+    .await;
+    assert_eq!(
+        cross.probes[0].outcome,
+        inconclusive(InconclusiveReason::AnswerNotClear)
+    );
+    let contacted =
+        tokio::time::timeout(std::time::Duration::from_millis(100), elsewhere.accept()).await;
+    assert!(
+        contacted.is_err(),
+        "a cross-origin auth redirect was contacted"
+    );
+}
+
+#[tokio::test]
+async fn a_declared_refusal_marker_page_is_enforced_only_when_declared() {
+    let (report, _) = run_with_refusal(
+        Behaviour::PermissionPage,
+        "[refusal]\nbody_markers = [\"Permission denied by policy\"]",
+    )
+    .await;
+    assert_eq!(report.probes[0].outcome, ProbeOutcome::Enforced);
+
+    let undeclared = run(Behaviour::PermissionPage).await;
+    assert_eq!(
+        undeclared.probes[0].outcome,
+        inconclusive(InconclusiveReason::AnswerNotClear)
+    );
+}
+
+#[tokio::test]
+async fn rate_limits_and_challenges_abort_the_pass_without_requests_left_over() {
+    let (limited, stats) = run_with_refusal(
+        Behaviour::RateLimitOnAttempt,
+        "[refusal]\nauth_path_prefixes = [\"/login\"]",
+    )
+    .await;
+    assert_eq!(
+        limited.probes[0].outcome,
+        inconclusive(InconclusiveReason::RateLimited)
+    );
+    assert_eq!(
+        stats.total.load(Ordering::SeqCst),
+        4,
+        "three controls plus the first attempt only, no second pass"
+    );
+    assert_eq!(limited.probes[0].passes.len(), 1);
+    assert!(
+        limited
+            .analyser
+            .checks
+            .iter()
+            .all(|check| matches!(check, CheckStatus::Unavailable { .. }))
+    );
+
+    let (challenged, stats) = run_with_refusal(
+        Behaviour::ChallengeOnAttempt,
+        "[refusal]\nbody_markers = [\"checking\"]",
+    )
+    .await;
+    assert_eq!(
+        challenged.probes[0].outcome,
+        inconclusive(InconclusiveReason::ChallengeObserved)
+    );
+    assert_eq!(stats.total.load(Ordering::SeqCst), 4);
 }
 
 #[tokio::test]

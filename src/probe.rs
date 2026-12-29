@@ -14,9 +14,10 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tokio::time::Instant;
+use url::Url;
 
 use crate::brigade::DwarfId;
-use crate::collection::identified::{IdentifiedClient, IdentifiedResponse};
+use crate::collection::identified::{IdentifiedClient, IdentifiedResponse, ThrottleSignal};
 use crate::domain::{
     AnalyserResult, AuditTarget, CheckStatus, Confidence, EvidenceLevel, EvidenceRef,
     EvidenceSource, ExecutionBudget, Finding, FindingCategory, FindingFingerprint, FindingKind,
@@ -24,7 +25,7 @@ use crate::domain::{
 };
 use evaluate::{
     Actor, InconclusiveReason, MarkerObservation, ProbeAnswer, ProbeExchange, ProbeOutcome,
-    ProbeStep, controls_hold, evaluate,
+    ProbeStep, ThrottleObservation, controls_hold, evaluate,
 };
 use plan::{Credentials, Probe, ProbePlan};
 
@@ -80,10 +81,12 @@ pub async fn run(
     )
     .await
     .map_err(|_| "resolving the origin exceeded the time budget".to_owned())??;
-    let runner = Runner {
+    let mut runner = Runner {
         client,
+        plan,
         credentials,
         deadline,
+        throttle_until: None,
     };
 
     let mut probes = Vec::with_capacity(plan.probes().len());
@@ -107,12 +110,14 @@ pub async fn run(
 
 struct Runner<'a> {
     client: IdentifiedClient,
+    plan: &'a ProbePlan,
     credentials: &'a Credentials,
     deadline: Instant,
+    throttle_until: Option<Instant>,
 }
 
 impl Runner<'_> {
-    async fn probe(&self, probe: &Probe) -> ProbeResult {
+    async fn probe(&mut self, probe: &Probe) -> ProbeResult {
         let first = self.pass(probe).await;
         let mut outcome = evaluate(&first);
         let mut passes = vec![first];
@@ -133,20 +138,36 @@ impl Runner<'_> {
     }
 
     /// Sends the controls, and the two attempts only when the controls can support a conclusion.
-    async fn pass(&self, probe: &Probe) -> Vec<ProbeExchange> {
+    ///
+    /// Stops a pass as soon as an answer is throttled or challenged so no further requests are
+    /// sent on a rate limit or an intermediary challenge.
+    async fn pass(&mut self, probe: &Probe) -> Vec<ProbeExchange> {
         let mut exchanges = Vec::with_capacity(ProbeStep::ALL.len());
         for step in ProbeStep::CONTROLS {
-            exchanges.push(self.exchange(probe, step).await);
+            let exchange = self.exchange(probe, step).await;
+            let interrupted = exchange.throttle() != ThrottleObservation::None;
+            exchanges.push(exchange);
+            if interrupted {
+                return exchanges;
+            }
         }
         if controls_hold(&exchanges).is_ok() {
             for step in ProbeStep::ATTEMPTS {
-                exchanges.push(self.exchange(probe, step).await);
+                let exchange = self.exchange(probe, step).await;
+                let interrupted = exchange.throttle() != ThrottleObservation::None;
+                exchanges.push(exchange);
+                if interrupted {
+                    return exchanges;
+                }
             }
         }
         exchanges
     }
 
-    async fn exchange(&self, probe: &Probe, step: ProbeStep) -> ProbeExchange {
+    async fn exchange(&mut self, probe: &Probe, step: ProbeStep) -> ProbeExchange {
+        if let Some(allowed_at) = self.throttle_until.filter(|t| *t > Instant::now()) {
+            tokio::time::sleep_until(allowed_at.min(self.deadline)).await;
+        }
         let (identity, target) = match step {
             ProbeStep::OwnerReadsResource => (Some(&probe.owner), &probe.resource.target),
             ProbeStep::OtherReadsOwnResource => (Some(&probe.other), &probe.other_resource.target),
@@ -164,20 +185,51 @@ impl Runner<'_> {
                     .unwrap_or_else(|_| Err("the time budget of the run is exhausted".to_owned()))
             }
         };
+        if let Ok(response) = &answer
+            && response.throttle != ThrottleSignal::None
+        {
+            let secs = response.retry_after_secs.unwrap_or(5).clamp(1, 30);
+            self.throttle_until = Some(Instant::now() + Duration::from_secs(secs));
+        }
         ProbeExchange {
             step,
             actor: identity.map_or(Actor::Anonymous, |name| Actor::Identity(name.clone())),
             path: path_of(target),
             answer: answer.map_or_else(
                 |error| ProbeAnswer::Failed { error },
-                |response| observe(&response, probe),
+                |response| observe(&response, probe, self.plan),
             ),
         }
     }
 }
 
+/// Whether a redirect target is on the probe origin under a declared auth path prefix.
+fn targets_auth_path(response: &IdentifiedResponse, plan: &ProbePlan) -> bool {
+    if !(300..=399).contains(&response.status) || plan.refusal_paths().is_empty() {
+        return false;
+    }
+    let Some(location) = &response.redirect_location else {
+        return false;
+    };
+    let Ok(base) = Url::parse(plan.origin().as_str()) else {
+        return false;
+    };
+    let Ok(resolved) = base.join(location) else {
+        return false;
+    };
+    if resolved.origin().ascii_serialization() != base.origin().ascii_serialization() {
+        return false;
+    }
+    plan.refusal_paths().iter().any(|prefix| {
+        resolved
+            .path()
+            .strip_prefix(prefix.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 /// Reduces a response to what the evidence keeps: neither the body nor a marker survives this.
-fn observe(response: &IdentifiedResponse, probe: &Probe) -> ProbeAnswer {
+fn observe(response: &IdentifiedResponse, probe: &Probe, plan: &ProbePlan) -> ProbeAnswer {
     let look_for = |marker: &str| {
         if response.body_text.contains(marker) {
             MarkerObservation::Present
@@ -187,11 +239,31 @@ fn observe(response: &IdentifiedResponse, probe: &Probe) -> ProbeAnswer {
             MarkerObservation::Absent
         }
     };
+    let refusal_marker = if plan.refusal_markers().is_empty() {
+        MarkerObservation::Absent
+    } else if plan
+        .refusal_markers()
+        .iter()
+        .any(|marker| response.body_text.contains(marker.as_str()))
+    {
+        MarkerObservation::Present
+    } else if response.body_truncated {
+        MarkerObservation::Unknown
+    } else {
+        MarkerObservation::Absent
+    };
     ProbeAnswer::Received {
         status: response.status,
         body_bytes: response.body_bytes,
         owner_marker: look_for(&probe.resource.marker),
         other_marker: look_for(&probe.other_resource.marker),
+        redirect_is_auth: targets_auth_path(response, plan),
+        refusal_marker,
+        throttle: match response.throttle {
+            ThrottleSignal::None => ThrottleObservation::None,
+            ThrottleSignal::RateLimited => ThrottleObservation::RateLimited,
+            ThrottleSignal::Challenged => ThrottleObservation::Challenged,
+        },
     }
 }
 
