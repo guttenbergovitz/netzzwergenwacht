@@ -320,6 +320,7 @@ fn test_budget() -> BudgetT {
         max_llm_turns: 6,
         max_duration: Duration::from_secs(60),
         max_tokens: 1024,
+        followup_limits: None,
     }
 }
 

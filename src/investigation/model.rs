@@ -57,6 +57,9 @@ pub struct InvestigationBudget {
     pub max_duration: Duration,
     /// Per-turn completion token limit.
     pub max_tokens: u32,
+    /// Optional explicit follow-up budget caps (ADR 0055); defaults derive from total budget.
+    #[serde(default)]
+    pub followup_limits: Option<super::acquisition::FollowUpBudgetLimits>,
 }
 
 /// Runtime budget ledger enforced outside the LLM.
@@ -127,6 +130,9 @@ pub struct DiagnosticHypothesis {
     pub proposed_explanation: String,
     /// Typed diagnostic tool selected to test this hypothesis.
     pub requested_tool: String,
+    /// Follow-up `AcquisitionIntent` identifier executed for this hypothesis (ADR 0055).
+    #[serde(default)]
+    pub acquisition_intent_id: Option<String>,
     /// Concrete catalogue `ToolId` executed through `invoke_tool`, when applicable.
     #[serde(default)]
     pub catalog_tool_id: Option<String>,
@@ -148,6 +154,9 @@ pub struct DiagnosticHypothesis {
 pub struct ToolInvocationRecord {
     /// Typed tool identifier.
     pub tool_id: String,
+    /// Follow-up `AcquisitionIntent` ID that produced this trace entry (ADR 0055).
+    #[serde(default)]
+    pub acquisition_intent_id: Option<String>,
     /// Owning specialist dwarf.
     pub dwarf_id: DwarfId,
     /// Whether policy and budget authorised the call.
@@ -234,6 +243,10 @@ pub struct InvestigationContext {
     pub ledger: BudgetLedger,
     /// Dynamic tool catalogue and retrieval metrics collected during the run.
     pub catalogue_diagnostics: CatalogueDiagnostics,
+    /// Typed follow-up acquisition intents tracked by orchestrator scheduler.
+    pub acquisition_intents: Vec<super::acquisition::AcquisitionIntent>,
+    /// Follow-up vs baseline budget usage snapshot (present once intents were scheduled).
+    pub followup_budget: Option<super::acquisition::FollowUpBudgetSnapshot>,
 }
 
 /// Final structured output of an agentic investigation.
@@ -276,6 +289,12 @@ pub struct InvestigationReport {
     /// Dynamic tool catalogue and RAG retrieval metrics.
     #[serde(default)]
     pub catalogue_diagnostics: CatalogueDiagnostics,
+    /// Typed follow-up acquisition intents (empty for historical reports).
+    #[serde(default)]
+    pub acquisition_intents: Vec<super::acquisition::AcquisitionIntent>,
+    /// Dual budget usage snapshot for follow-up and baseline pools.
+    #[serde(default)]
+    pub followup_budget: Option<super::acquisition::FollowUpBudgetSnapshot>,
     /// Stakeholder-facing executive brief.
     pub executive_brief: ExecutiveBrief,
     /// Defensible release readiness assessment.
@@ -360,7 +379,7 @@ pub(super) struct RawEvaluationDecision {
     pub(super) conclusion: String,
 }
 
-pub(super) const OFFLINE_QUERY_TOOLS: &[&str] = &[
+pub(crate) const OFFLINE_QUERY_TOOLS: &[&str] = &[
     "query_browser_timeline",
     "query_request_chains",
     "query_failed_dependencies",
@@ -403,6 +422,7 @@ impl Default for InvestigationBudget {
             max_llm_turns: 6,
             max_duration: Duration::from_secs(90),
             max_tokens: 4_096,
+            followup_limits: None,
         }
     }
 }
