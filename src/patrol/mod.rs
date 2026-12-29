@@ -247,6 +247,9 @@ pub struct PatrolReport {
     pub coverage_summary: String,
     /// Concise change-oriented stakeholder summary.
     pub executive_summary: String,
+    /// `true` when stopped by a cooperative operator [`crate::cancellation::CancellationSignal`].
+    #[serde(default)]
+    pub cancelled: bool,
     /// `true` when no material changes, anomalies, or unverified gaps were detected.
     pub is_quiet_patrol: bool,
     /// Non-empty when loading existing [`ApplicationMemory`] failed.
@@ -317,7 +320,7 @@ pub async fn run_patrol_with_router(
     router: Option<&dyn ProviderRouter>,
     backend: Arc<dyn DiagnosticBackend>,
 ) -> PatrolReport {
-    let mut run = run::PatrolRun::start(
+    Box::pin(run_patrol_with_router_cancellable(
         seed,
         policy,
         exec_budget,
@@ -325,7 +328,40 @@ pub async fn run_patrol_with_router(
         memory_dir,
         router,
         backend,
-    )
+        &crate::cancellation::CancellationSignal::never(),
+    ))
+    .await
+}
+
+/// Executes an autonomous web quality patrol with cooperative cancellation support.
+///
+/// When `cancel` fires, the patrol stops promptly, marks [`PatrolReport::cancelled`]
+/// `true` and [`PatrolReport::execution_succeeded`] `false`, and skips overwriting
+/// retained institutional memory.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Cancellable variant shares patrol parameters plus explicit CancellationSignal"
+)]
+pub async fn run_patrol_with_router_cancellable(
+    seed: AuditTarget,
+    policy: TargetPolicy,
+    exec_budget: ExecutionBudget,
+    patrol_budget: PatrolBudget,
+    memory_dir: Option<&Path>,
+    router: Option<&dyn ProviderRouter>,
+    backend: Arc<dyn DiagnosticBackend>,
+    cancel: &crate::cancellation::CancellationSignal,
+) -> PatrolReport {
+    let mut run = run::PatrolRun::start(run::PatrolStart {
+        seed,
+        policy,
+        exec_budget,
+        patrol_budget,
+        memory_dir,
+        router,
+        backend,
+        cancel,
+    })
     .await;
     run.inspect_sample().await;
     run.verify_reused().await;
@@ -520,4 +556,42 @@ fn build_executive_summary(
         "Patrol #{patrol_number}: detected {} material anomaly(ies); {resolved} prior finding(s) verified resolved.",
         anomalies.len()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancelled_patrol_stops_promptly_and_skips_memory_overwrite() {
+        let (handle, signal) = crate::cancellation::CancellationSignal::channel();
+        handle.cancel();
+        let seed = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let tmp = std::env::temp_dir().join(format!(
+            "nzw-patrol-cancel-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let report = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            Box::pin(run_patrol_with_router_cancellable(
+                seed,
+                TargetPolicy::PublicOnly,
+                ExecutionBudget::default(),
+                PatrolBudget::default(),
+                Some(&tmp),
+                None,
+                Arc::new(crate::investigation::LiveDiagnosticBackend),
+                &signal,
+            )),
+        )
+        .await
+        .expect("cancelled patrol must return promptly");
+        assert!(report.cancelled);
+        assert!(!report.execution_succeeded);
+        assert!(!report.is_quiet_patrol);
+        assert!(!tmp.exists(), "cancelled patrol must not write memory");
+    }
 }

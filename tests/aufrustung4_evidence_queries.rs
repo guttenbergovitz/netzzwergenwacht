@@ -1348,6 +1348,7 @@ fn patrol_catalog_persists_and_answers_queries() {
         regression: None,
         coverage_summary: "1 inspected URL".to_owned(),
         executive_summary: "Offline catalogue fixture".to_owned(),
+        cancelled: false,
         is_quiet_patrol: false,
         memory_load_error: None,
         memory_save_error: None,

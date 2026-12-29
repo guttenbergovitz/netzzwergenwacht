@@ -187,7 +187,6 @@ pub async fn run_investigation_with_events(
 /// their own consultations. When no provider is configured for the required dwarf the
 /// run stops with an explicit reason instead of silently substituting another model.
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
     reason = "Router variant shares the full investigation lifecycle and adds explicit provider routing inputs"
 )]
@@ -200,6 +199,41 @@ pub async fn run_investigation_with_events_and_router(
     router: &dyn crate::intelligence::ProviderRouter,
     prior_specialists: Vec<SpecialistContribution>,
     sink: &crate::events::DiagnosticEventSink,
+) -> InvestigationReport {
+    Box::pin(run_investigation_cancellable(
+        target,
+        objective,
+        policy,
+        budget,
+        backend,
+        router,
+        prior_specialists,
+        sink,
+        &crate::cancellation::CancellationSignal::never(),
+    ))
+    .await
+}
+
+/// Runs an agentic investigation with cooperative cancellation support.
+///
+/// Observes `cancel` before and across every long-running collection, model and tool await.
+/// When cancelled, returns promptly with [`InvestigationState::Cancelled`] and cancels any
+/// pending Level 3 approval requests so resuming never auto-approves them.
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "Cancellable variant shares the full investigation lifecycle with explicit signal propagation"
+)]
+pub async fn run_investigation_cancellable(
+    target: AuditTarget,
+    objective: String,
+    policy: TargetPolicy,
+    budget: InvestigationBudget,
+    backend: Arc<dyn DiagnosticBackend>,
+    router: &dyn crate::intelligence::ProviderRouter,
+    prior_specialists: Vec<SpecialistContribution>,
+    sink: &crate::events::DiagnosticEventSink,
+    cancel: &crate::cancellation::CancellationSignal,
 ) -> InvestigationReport {
     let started = Instant::now();
     let id = InvestigationId::generate(target.host());
@@ -276,7 +310,13 @@ pub async fn run_investigation_with_events_and_router(
         },
     );
     let initial_fetch_started = Instant::now();
-    let mut snapshot = backend.collect_http(&target, exec_budget, policy).await;
+    let mut snapshot = tokio::select! {
+        biased;
+        () = cancel.cancelled() => {
+            return finish_cancelled(ctx, "investigation cancelled by operator".to_owned());
+        }
+        snap = backend.collect_http(&target, exec_budget, policy) => snap,
+    };
     let http_ok = !matches!(snapshot.http, CollectorOutcome::Failed { .. });
     if http_ok {
         sink.emit(
@@ -338,6 +378,11 @@ pub async fn run_investigation_with_events_and_router(
     while ctx.ledger.llm_turns_used < budget.max_llm_turns
         && !ctx.ledger.remaining_duration(started).is_zero()
     {
+        if cancel.is_cancelled() {
+            loop_acq.cancel_pending_approvals();
+            loop_acq.sync_ctx(&mut ctx);
+            return finish_cancelled(ctx, "investigation cancelled by operator".to_owned());
+        }
         let Some(kommandant) = router.resolve_for_dwarf(DwarfId::Kommandant) else {
             ctx.state = InvestigationState::PartiallyCompleted;
             let reason =
@@ -358,20 +403,27 @@ pub async fn run_investigation_with_events_and_router(
         loop_cat
             .refresh_shortlist(&ctx.objective, &ctx.hypotheses)
             .await;
-        let decision = match propose_hypothesis(
-            &ctx,
-            &initial_report,
-            &used_tools,
-            &loop_cat.prompt_input(),
-            hypothesis::TurnCall {
-                llm: kommandant,
-                budget,
-                timeout: llm_rem,
-                envelope: &envelope,
-            },
-        )
-        .await
-        {
+        let cat_input = loop_cat.prompt_input();
+        let decision = match tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                loop_acq.cancel_pending_approvals();
+                loop_acq.sync_ctx(&mut ctx);
+                return finish_cancelled(ctx, "investigation cancelled by operator".to_owned());
+            }
+            res = propose_hypothesis(
+                &ctx,
+                &initial_report,
+                &used_tools,
+                &cat_input,
+                hypothesis::TurnCall {
+                    llm: kommandant,
+                    budget,
+                    timeout: llm_rem,
+                    envelope: &envelope,
+                },
+            ) => res,
+        } {
             Ok(d) => {
                 ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 d
@@ -423,6 +475,7 @@ pub async fn run_investigation_with_events_and_router(
                     target: &target,
                     budget,
                     envelope: &envelope,
+                    cancel,
                 };
                 loop_acq.handle_turn(&decision, &mut acq_env).await
             };
@@ -773,21 +826,29 @@ pub async fn run_investigation_with_events_and_router(
             return finish_budget_exhausted(ctx, "LLM evaluation budget exhausted".to_owned());
         };
 
-        match evaluate_hypothesis(
-            hypothesis::FollowUpEvidence {
-                new_results: &new_results,
-                tool_succeeded,
-                snapshot: &snapshot,
-                extra_observation: invoke_extra_observation.as_deref(),
-            },
-            &mut hypothesis,
-            kommandant,
-            budget,
-            eval_rem,
-            &envelope,
-        )
-        .await
-        {
+        match tokio::select! {
+            biased;
+            () = cancel.cancelled() => {
+                loop_acq.cancel_pending_approvals();
+                loop_acq.sync_ctx(&mut ctx);
+                hypothesis.status = HypothesisStatus::Inconclusive;
+                ctx.hypotheses.push(hypothesis);
+                return finish_cancelled(ctx, "investigation cancelled by operator".to_owned());
+            }
+            res = evaluate_hypothesis(
+                hypothesis::FollowUpEvidence {
+                    new_results: &new_results,
+                    tool_succeeded,
+                    snapshot: &snapshot,
+                    extra_observation: invoke_extra_observation.as_deref(),
+                },
+                &mut hypothesis,
+                kommandant,
+                budget,
+                eval_rem,
+                &envelope,
+            ) => res,
+        } {
             Ok(c) => {
                 ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 if hypothesis.status != HypothesisStatus::Inconclusive
@@ -1141,6 +1202,16 @@ fn parse_invoke_decision(
     }
     loop_cat.invoked_keys.insert(key);
     Some(inv)
+}
+
+fn finish_cancelled(mut ctx: InvestigationContext, reason: String) -> InvestigationReport {
+    ctx.state = InvestigationState::Cancelled;
+    ctx.events
+        .push(InvestigationEvent::InvestigationPartiallyCompleted {
+            investigation_id: ctx.id.0.clone(),
+            reason: reason.clone(),
+        });
+    build_report(ctx, reason)
 }
 
 fn finish_budget_exhausted(mut ctx: InvestigationContext, reason: String) -> InvestigationReport {

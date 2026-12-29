@@ -19,7 +19,7 @@ NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic audi
 | Agentic core (ADRs 0052, 0053, 0055, 0056, 0060) | Implemented (core API) | 128-bit per-run nonce framing, pure hypothesis evidence gate across all tools, 40-tool Rig `0.47.2` RAG catalogue, closed `AcquisitionRequest` intents, dual/deep budgets, quiet-mode wake fingerprint, loop guards and SHA-256 Level 3 approval API |
 | Desktop workbench (`nzw-desktop`) | Early alpha | Milestone 1 demonstration on macOS; English-only summary, cannot launch `investigate`/`patrol`, unverified on Linux and Windows |
 | Interactive Level 3 approval UI & per-intent steering | Implemented (modal over reports) | `Zwergenleitstand` modal (`A`) approves/rejects specs, logs attributed decisions and steers queued intents (ADR 0056); live mid-run steering awaits cooperative cancellation |
-| Cooperative cancellation for `investigate` and `patrol` | Not yet built | Currently reaches `check` and `scan`; stopping investigations/patrols aborts the task |
+| Cooperative cancellation for `investigate` and `patrol` | Implemented | `run_investigation_cancellable` and `run_patrol_with_router_cancellable` stop promptly on `CancellationSignal`, cancel pending L3 approvals and leave patrol memory intact |
 | Loopback HTTP embedder TOML/CLI config | Deferred | Engine API exists (ADR 0060); default runs use offline feature-hash ranking |
 | Empirical validation corpus | Not attempted | No published precision, recall or false-positive benchmarks on real applications yet |
 | Deep browser/telemetry extras | Deferred | Request initiator top stack frame, full Event Timing/INP, LoAF, main-thread trace breakdowns, multi-state CMP consent matrix, media binary inspection, multi-engine browser coverage |
