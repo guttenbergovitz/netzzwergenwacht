@@ -247,6 +247,12 @@ pub struct InvestigationContext {
     pub acquisition_intents: Vec<super::acquisition::AcquisitionIntent>,
     /// Follow-up vs baseline budget usage snapshot (present once intents were scheduled).
     pub followup_budget: Option<super::acquisition::FollowUpBudgetSnapshot>,
+    /// Pending or resolved Level 3 approval requests during the mission.
+    #[serde(default)]
+    pub approval_requests: Vec<super::escalation::ApprovalRequest>,
+    /// Recorded operator decisions for Level 3 approvals (auditable).
+    #[serde(default)]
+    pub operator_decisions: Vec<super::escalation::OperatorDecision>,
 }
 
 /// Final structured output of an agentic investigation.
@@ -295,6 +301,12 @@ pub struct InvestigationReport {
     /// Dual budget usage snapshot for follow-up and baseline pools.
     #[serde(default)]
     pub followup_budget: Option<super::acquisition::FollowUpBudgetSnapshot>,
+    /// Level 3 approval requests raised during the run.
+    #[serde(default)]
+    pub approval_requests: Vec<super::escalation::ApprovalRequest>,
+    /// Operator decisions persisted for audit (principal, timestamp, spec hash).
+    #[serde(default)]
+    pub operator_decisions: Vec<super::escalation::OperatorDecision>,
     /// Stakeholder-facing executive brief.
     pub executive_brief: ExecutiveBrief,
     /// Defensible release readiness assessment.

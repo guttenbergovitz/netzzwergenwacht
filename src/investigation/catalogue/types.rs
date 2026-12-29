@@ -103,11 +103,22 @@ pub enum CostClass {
 
 /// Safety rung mapped to the L0–L3 ladder of ADR 0056.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Default,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SafetyTier {
     /// Pure read-only inspection of retained or local configuration state.
+    #[default]
     L0,
     /// Read-only network or instrument acquisition against the authorised origin.
     L1,
