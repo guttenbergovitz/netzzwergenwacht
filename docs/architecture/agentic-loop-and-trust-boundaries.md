@@ -36,7 +36,6 @@ The following ADRs extend the loop without changing NZW's standalone, evidence-f
 - **Evidence-version-bound reports** ([ADR 0054](../adr/0054-evidence-version-bound-reports.md), `Proposed`): `evidence_version` + SHA-256 `evidence_digest`, optimistic writes, explicit stale-narrative labels without recomputing stored verdicts.
 - **Lineage graph / coverage ledger** ([ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md), `Proposed`): separate relational `lineage_nodes` and `lineage_edges` separating *what exists* from *what was tried, approved and proven*; single writer authority in Rust.
 - **Verifiable evidence bundles** ([ADR 0059](../adr/0059-exportable-evidence-manifest-and-offline-verifier.md), `Proposed`): self-describing ZIP + `manifest.json` with offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
-- **Evidence-gated operational lessons** ([ADR 0062](../adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md), `Proposed`): deterministic, single-origin lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout.
 - **Clean-room verification** ([ADR 0063](../adr/0063-clean-room-verification-for-findings-and-probes.md), `Proposed`): deterministic replay first (model-free), optional blind verification session stripped of finding metadata and bound to fresh controls.
 
 ## 4. Deliberate non-goals

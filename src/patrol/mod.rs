@@ -5,6 +5,7 @@
 //! selective specialist investigation via `KommandantZwerg`, and change-oriented
 //! stakeholder reporting.
 
+pub mod lessons;
 pub mod memory;
 pub mod portfolio;
 mod run;
@@ -31,6 +32,11 @@ use crate::intelligence::{LlmBudget, LlmProvider, ProviderRouter};
 use crate::investigation::{DiagnosticBackend, InvestigationBudget, InvestigationReport, prompts};
 use crate::persistence::{self, RegressionReport};
 
+pub use self::lessons::{
+    LessonDisposition, LessonError, LessonEvidence, LessonKind, LessonMode, LessonOutcomeInput,
+    LessonSelectionOutput, LessonStore, MAX_LESSON_ACTION_CHARS, MAX_LESSON_BLOCK_CHARS,
+    MAX_SELECTED_LESSONS, OperationalLesson,
+};
 pub use self::memory::{
     ApplicationId, ApplicationMemory, CATALOG_SCHEMA_VERSION, CatalogAnomalyFilter,
     CatalogAnomalyRow, CatalogPageRow, CatalogRunRow, CatalogTargetRow, DEFAULT_MEMORY_DIR,
