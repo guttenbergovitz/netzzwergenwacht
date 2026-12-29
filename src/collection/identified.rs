@@ -8,9 +8,9 @@ use reqwest::header::{HeaderName, HeaderValue};
 use super::{
     RefusalKind, build_pinned_client, classify_http_refusal, decode_body_encoding,
     decode_body_text, format_error_chain, is_stale_pooled_connection, parse_retry_after_secs,
-    read_bounded_body, resolve_and_validate, strip_ipv6_brackets,
+    read_bounded_body, strip_ipv6_brackets,
 };
-use crate::domain::{AuditTarget, ExecutionBudget, Origin, TargetPolicy};
+use crate::domain::{AuditTarget, ExecutionBudget, Origin};
 
 /// Throttling or anti-automation challenge observed on an answer. Never a refusal of the resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,18 +42,15 @@ pub(crate) struct IdentifiedResponse {
 }
 
 impl IdentifiedClient {
-    /// Resolves `origin` once under `policy` and pins the client to the result.
-    pub(crate) async fn resolve(
+    /// Pins the client to pre-validated addresses of `origin` (no second DNS lookup).
+    pub(crate) fn resolve(
         origin: &AuditTarget,
+        addrs: &[std::net::SocketAddr],
         budget: &ExecutionBudget,
-        policy: TargetPolicy,
     ) -> Result<Self, String> {
-        let addrs = resolve_and_validate(origin, policy)
-            .await
-            .map_err(|err| err.to_string())?;
         let host = strip_ipv6_brackets(origin.host());
-        let client = build_pinned_client(host, &addrs, budget.http_timeout)
-            .map_err(|err| err.to_string())?;
+        let client =
+            build_pinned_client(host, addrs, budget.http_timeout).map_err(|err| err.to_string())?;
         Ok(Self {
             client,
             origin: Origin::from_target(origin),

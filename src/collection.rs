@@ -1301,7 +1301,7 @@ async fn probe_tls_certificate_unverified(
     }
 }
 
-async fn resolve_and_validate(
+pub(crate) async fn resolve_and_validate(
     target: &AuditTarget,
     policy: TargetPolicy,
 ) -> Result<Vec<SocketAddr>, CollectionError> {

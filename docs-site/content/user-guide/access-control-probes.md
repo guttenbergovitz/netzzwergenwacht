@@ -38,7 +38,7 @@ missing_path = "/api/invoices/99999999"
 ```
 
 - `scope` is the limit. A request to another origin or outside the path prefixes is refused before it is sent, and a redirect is never followed.
-- `value_env` names an environment variable with the whole header value, for example `Bearer …`. Never write the value itself into the file.
+- `value_env` names an environment variable with the whole header value, for example `Bearer …`. Never write the value itself into the file. For safety, `value_env` must start with `NZW_PROBE_`, so a probe file cannot point at unrelated variables such as `AWS_SECRET_ACCESS_KEY` or `NZW_LLM_API_KEY`. Plain `http` origins are allowed only to loopback or private addresses and still need `--allow-private`.
 - `marker` is a text that only this resource contains. It must not occur in a path.
 - `missing_path` is an address of the same kind that does not exist.
 - `refusal` (optional) tells the probe how the application signals refusal besides `401`, `403` and `404`. `auth_path_prefixes` names sign-in path prefixes on the same origin; a `302` redirecting there counts as a refusal, but the target is never requested. `body_markers` names exact strings that only a refusal page carries; each must not overlap any resource marker.
