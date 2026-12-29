@@ -95,7 +95,7 @@ pub struct PatrolBudget {
     pub max_deep_samples: usize,
     /// Freshness TTL in seconds before a healthy remembered page is re-sampled.
     pub freshness_ttl_secs: u64,
-    /// Whether material anomalies may trigger `KommandantZwerg` agentic investigation.
+    /// Explicit opt-in: whether material anomalies may trigger LLM escalation (off by default).
     pub allow_ai_escalation: bool,
     /// Whether `Level2Deep` samples should execute headless browser diagnostics.
     pub enable_level2: bool,
@@ -107,7 +107,7 @@ impl Default for PatrolBudget {
             max_pages: 25,
             max_deep_samples: 2,
             freshness_ttl_secs: 3_600,
-            allow_ai_escalation: true,
+            allow_ai_escalation: false,
             enable_level2: false,
         }
     }
