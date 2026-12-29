@@ -4024,6 +4024,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "futures",
+ "getrandom 0.4.3",
  "nzw-contracts",
  "ratatui",
  "reqwest 0.12.28",

@@ -1,0 +1,48 @@
+# Agentic Loop and Trust Boundaries
+
+> **Status**: Living companion describing implemented behaviour on `develop` alongside clearly labelled `Proposed` ADRs. Never treat a `Proposed` section as active protection.
+
+This document maps how `KommandantZwerg` runs agentic investigations (`src/investigation/`), which code-enforced boundaries apply today, and which follow-on safeguards are planned. It complements [intelligence-layer.md](intelligence-layer.md) and [security-model.md](security-model.md).
+
+## 1. Implemented architecture (`develop`)
+
+The investigation orchestrator combines deterministic collection with Rig-backed tool selection while keeping policy, scope, budgets and state transitions in Rust (ADRs [0005](../adr/0005-agentic-investigation-architecture.md), [0008](../adr/0008-rig-and-nzw-responsibility-boundary.md), [0055](../adr/0055-typed-acquisition-intents-and-dual-budgets.md), [0056](../adr/0056-escalation-ladder-loop-guards-and-approvals.md), [0060](../adr/0060-dynamic-tool-catalogue-and-rag-selection.md)):
+
+| Concern | Implementation | Status |
+| --- | --- | --- |
+| Dynamic tool discovery | 40-tool catalogue backed by Rig `0.47.2` `InMemoryVectorIndex` (`src/investigation/catalogue/`, `loop_catalogue.rs`). Offline feature-hash default; optional loopback-only HTTP embedder (`InvalidEmbedderConfig` rejects public hosts). | Implemented (ADR 0060; TOML/CLI embedder config deferred) |
+| Typed follow-up requests | Closed `AcquisitionRequest` enum (`FetchHttpObservation`, `RenderPageWithBrowser`, `RunDiagnosticQuery`, `CompareWithRetainedRun`, `RequestL3Approval`) with `#[serde(deny_unknown_fields)]` and closed `EvidenceQuerySpec` (`src/investigation/acquisition/`). | Implemented (ADR 0055) |
+| Intent lifecycle & dual budgets | Private `AcquisitionIntent.state` mutated only by `AcquisitionScheduler`; baseline pool protected from model proposals; separate `follow_up` and `deep_budget` (L2 browser render) pools under one shared deadline; quiet-mode `last_wake_fingerprint`. | Implemented (ADRs 0055, 0056) |
+| Escalation & loop guards | L0–L3 rungs, code-level loop guards (`src/investigation/escalation/guards.rs`), duplicate-refusal caps and discovery call caps. | Implemented (ADR 0056) |
+| Level 3 approvals | SHA-256 `ApprovalSpec` hash binding `ApprovalRequest` and attributed `OperatorDecision`; pre-send re-verification of `TargetPolicy`, origin and path prefixes (`src/investigation/escalation/approval.rs`). | API implemented (ADR 0056; interactive TUI approval prompt not yet implemented) |
+| Nonce-framed untrusted input | `NonceEnvelope` (`src/intelligence/framing.rs`) wraps all untrusted fields in per-run 128-bit `<evidence-{token}>` delimiters, strips control/`BiDi` characters, counts `boundary_spoof_attempts`, emits explicit `{"truncated":true,"original_bytes":N}` metadata under `8 KiB`/`32 KiB` byte caps, and keeps hypothesis/anomaly text out of specialist system prompts. | Implemented ([ADR 0052](../adr/0052-nonce-framed-untrusted-model-input.md); structural escape prevention only — does not eliminate persuasive text inside the block) |
+| Hypothesis evidence gate | Pure `evaluate_evidence_gate` (`src/investigation/evidence_gate.rs`) checks `ObservationPresence`, `BaselineContrast` and `NegativeControl` roles plus `required_collector_captured` across all follow-up tools before persisting `Supported` or `Rejected`. | Implemented ([ADR 0053](../adr/0053-deterministic-hypothesis-evidence-gate.md)) |
+| External orchestrator boundary | Standalone-first tool; optional one-way invocation via CLI/JSON, local MCP stdio or exported artefacts; no shared database or callback credentials. | Accepted policy (ADR 0061; handbook guide and contract test pending) |
+
+## 2. Active trust boundaries
+
+| Boundary | Enforced today | Known gap |
+| --- | --- | --- |
+| Model → network | Every request passes `TargetPolicy` validation and DNS pinning at dial time (`build_pinned_client` / `resolve_and_validate`). Private/loopback targets require explicit `--allow-private`. | Interactive L3 approval UX in `Zwergenleitstand` is not built yet. |
+| Model → tool catalogue | Tool RAG only selects candidates; Rust code constructs `CatalogueTool::init(state, context)` with trusted `Arc<ToolRunContext>`. Unknown fields are rejected. | Loopback embedder settings are not yet exposed in TOML/CLI. |
+| Untrusted content → model | Per-run 128-bit `NonceEnvelope` delimiters (`src/intelligence/framing.rs`), control/`BiDi` stripping, `boundary_spoof_attempts` counter, `8 KiB`/`32 KiB` byte caps with explicit truncation metadata, and static specialist system prompts. | Structural escape prevention only — persuasive text inside the envelope remains untrusted data; MCP JSON contract marks `untrusted` fields without per-run tags. |
+| Model verdict → hypothesis status | Pure `evaluate_evidence_gate` (`src/investigation/evidence_gate.rs`) covers all offline and non-offline follow-up tools, checks `required_collector_captured`, records `gate_reason` and `missing_evidence`, and forces `Inconclusive` on uncited/failed/skipped/unavailable claims. | `BaselineContrast` and `NegativeControl` role extraction from live multi-step probes will deepen with [ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md) and [ADR 0063](../adr/0063-clean-room-verification-for-findings-and-probes.md). |
+| Session control | `check` and `scan` honour cooperative `CancellationSignal`. | `investigate` and `patrol` still need cooperative cancellation (`netzzwergenwacht-e34.1.13`). |
+
+## 3. Planned safeguards (`Proposed` — not yet implemented)
+
+The following ADRs extend the loop without changing NZW's standalone, evidence-first posture. Several ideas adapt lessons from `ARTEX` while omitting its multi-service offensive platform stack:
+
+- **Evidence-version-bound reports** ([ADR 0054](../adr/0054-evidence-version-bound-reports.md), `Proposed`): `evidence_version` + SHA-256 `evidence_digest`, optimistic writes, explicit stale-narrative labels without recomputing stored verdicts.
+- **Lineage graph / coverage ledger** ([ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md), `Proposed`): separate relational `lineage_nodes` and `lineage_edges` separating *what exists* from *what was tried, approved and proven*; single writer authority in Rust.
+- **Verifiable evidence bundles** ([ADR 0059](../adr/0059-exportable-evidence-manifest-and-offline-verifier.md), `Proposed`): self-describing ZIP + `manifest.json` with offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
+- **Evidence-gated operational lessons** ([ADR 0062](../adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md), `Proposed`): deterministic, single-origin lessons (`positive`, `negative`, `caution`) with `withdrawn_at` retraction and `off` / `shadow` / `inject` rollout.
+- **Clean-room verification** ([ADR 0063](../adr/0063-clean-room-verification-for-findings-and-probes.md), `Proposed`): deterministic replay first (model-free), optional blind verification session stripped of finding metadata and bound to fresh controls.
+
+## 4. Deliberate non-goals
+
+Per [ADR 0061](../adr/0061-standalone-tool-with-external-orchestrator-support.md), NZW does not adopt:
+
+- A multi-tenant remote control plane, RBAC server, PostgreSQL backend or alert-routing pipeline.
+- Arbitrary shell/proxy execution or offensive exploit primitives.
+- Unsupervised prompt self-modification or automatic rewriting of deterministic verdicts by language models.

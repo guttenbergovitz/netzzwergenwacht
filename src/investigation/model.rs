@@ -147,6 +147,12 @@ pub struct DiagnosticHypothesis {
     /// Evidence gaps recorded when observations were absent or insufficient.
     #[serde(default)]
     pub missing_evidence: Vec<String>,
+    /// Declared evidence role requirement evaluated by the ADR 0053 gate.
+    #[serde(default)]
+    pub evidence_requirement: super::evidence_gate::EvidenceRequirement,
+    /// Machine-readable reason code from the ADR 0053 gate, when evaluated.
+    #[serde(default)]
+    pub gate_reason: Option<super::evidence_gate::GateReason>,
 }
 
 /// Audit trail entry for a single typed diagnostic tool invocation.
@@ -253,6 +259,9 @@ pub struct InvestigationContext {
     /// Recorded operator decisions for Level 3 approvals (auditable).
     #[serde(default)]
     pub operator_decisions: Vec<super::escalation::OperatorDecision>,
+    /// Number of spoofed boundary tokens or legacy delimiter tags neutralised during LLM framing.
+    #[serde(default)]
+    pub boundary_spoof_attempts: u64,
 }
 
 /// Final structured output of an agentic investigation.
@@ -307,6 +316,9 @@ pub struct InvestigationReport {
     /// Operator decisions persisted for audit (principal, timestamp, spec hash).
     #[serde(default)]
     pub operator_decisions: Vec<super::escalation::OperatorDecision>,
+    /// Number of spoofed boundary tokens or legacy delimiter tags neutralised during LLM framing.
+    #[serde(default)]
+    pub boundary_spoof_attempts: u64,
     /// Stakeholder-facing executive brief.
     pub executive_brief: ExecutiveBrief,
     /// Defensible release readiness assessment.

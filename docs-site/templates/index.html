@@ -1,11 +1,12 @@
 {% extends "gtbgz/templates/index.html" %}
 
 {% block hero %}
-<p class="gtbgz-eyebrow">NetzZwergenWacht handbook · v{{ config.extra.version }}</p>
+<p class="gtbgz-eyebrow">NetzZwergenWacht handbook · v{{ config.extra.version }} (pre-release)</p>
 <h1>NetzZwergenWacht</h1>
-<p class="gtbgz-docs-lead">An external web quality and reliability audit that shows its evidence. Run it from the command line or in CI, explore a run in the terminal or desktop workbench, or give it to a coding agent over MCP. A language model is optional.</p>
+<p class="gtbgz-docs-lead">An evidence-driven external web quality and reliability audit written in Rust. Run it standalone from the CLI, CI, terminal or desktop workbench, give it to a coding agent over MCP, or invoke it episodically from an external orchestrator. A language model is optional, and missing evidence is never reported as a pass.</p>
 <div class="gtbgz-cluster gtbgz-u-gap-small">
   <a class="gtbgz-button gtbgz-button--primary" href="{{ get_url(path='@/getting-started/quick-start.md') }}">Quick start</a>
+  <a class="gtbgz-button gtbgz-button--secondary" href="{{ get_url(path='@/developer-guide/status-and-roadmap.md') }}">Status &amp; roadmap</a>
   <a class="gtbgz-button gtbgz-button--secondary" href="{{ get_url(path='@/user-guide/ci.md') }}">Use it in CI</a>
   <a class="gtbgz-button gtbgz-button--secondary" href="{{ get_url(path='@/reference/commands.md') }}">Command reference</a>
 </div>

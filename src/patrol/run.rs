@@ -604,7 +604,10 @@ impl<'a> PatrolRun<'a> {
                     .map(|f| format!("[{:?}] {}: {}", f.severity, f.rule_id.as_str(), f.title))
                     .collect()
             });
-        // Keep page-derived anomaly text out of system instructions and inside a cleaned data envelope.
+        // Keep page-derived anomaly text out of system instructions and inside a per-run nonce envelope.
+        let Ok(envelope) = crate::intelligence::NonceEnvelope::generate() else {
+            return;
+        };
         let contract = prompts::specialist_prompt(
             a.suggested_competency,
             "Investigate the reported anomaly from the supplied evidence and state what is confirmed versus uncertain",
@@ -612,17 +615,20 @@ impl<'a> PatrolRun<'a> {
         let source_evidence = analysis::segmentation::content_evidence_context(
             self.page_snapshots.get(&a.affected_url),
         );
-        let clean = crate::investigation::clean_untrusted_for_envelope;
-        let user_msg = format!(
-            "{}\nAnomaly `{}` on `{}` ({:?}): {}\nObserved deterministic findings on page: {}\nSource content evidence: {}\n{}",
-            crate::investigation::OPEN_TAG,
-            clean(&a.id),
-            clean(&crate::domain::redacted_url(&a.affected_url)),
-            a.severity,
-            clean(&a.summary),
-            clean(&page_findings.join(" | ")),
-            clean(&source_evidence),
-            crate::investigation::CLOSE_TAG,
+        let redacted_target = crate::domain::redacted_url(&a.affected_url);
+        let severity = format!("{:?}", a.severity);
+        let findings_text = page_findings.join(" | ");
+        let user_msg = envelope.frame_fields(
+            &[
+                ("anomaly_id", &a.id),
+                ("target", &redacted_target),
+                ("severity", &severity),
+                ("summary", &a.summary),
+                ("page_findings", &findings_text),
+                ("source_content_evidence", &source_evidence),
+            ],
+            crate::intelligence::DEFAULT_FIELD_BYTE_CAP,
+            crate::intelligence::DEFAULT_TURN_BYTE_CAP,
         );
         let llm_budget = LlmBudget {
             max_tokens: 512,

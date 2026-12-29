@@ -19,7 +19,7 @@ No capability in this repository has been empirically validated against real app
 
 ## Operation Aufrüstung IV — implementation status
 
-Rule-count expansion remains frozen at **235 rules** while sensory depth, element-level evidence, and the **Evidence Query Engine** were completed and then hardened under **Operation Aufrüstung IV — Evidence Integrity** (ADRs `0016`–`0021`).
+During Operation Aufrüstung IV, rule-count expansion was temporarily frozen at 235 rules while sensory depth, element-level evidence, and the **Evidence Query Engine** were completed and hardened under **Evidence Integrity** (ADRs `0016`–`0021`). The current rule catalogue count is listed at the top of this document.
 
 ### Status vocabulary
 
@@ -84,6 +84,7 @@ The following are **not implemented**. They remain candidates for a later operat
 2. **External Instrument Integrations**: optional `testssl.sh` TLS protocol/cipher enumeration and Nu HTML Checker (`vnu`) conformance adapter behind `CollectorOutcome`.
 3. **Interaction safety depth**: network-restricted behavioural probes with explicit authorisation policies, plus multi-state consent observation.
 4. **Historical evidence**: longitudinal comparison across observation families with explicit compatibility rules for differing coverage and fingerprint contracts.
+5. **Agentic trust, verification and feedback (`Proposed` — not yet implemented)**: evidence-version-bound reports ([ADR 0054](adr/0054-evidence-version-bound-reports.md)), probe lineage graph ([ADR 0057](adr/0057-probe-lineage-graph-over-immutable-snapshots.md)), exportable evidence bundles ([ADR 0059](adr/0059-exportable-evidence-manifest-and-offline-verifier.md)), shadow-mode operational lessons ([ADR 0062](adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room verification ([ADR 0063](adr/0063-clean-room-verification-for-findings-and-probes.md)). Per-run nonce framing ([ADR 0052](adr/0052-nonce-framed-untrusted-model-input.md)) and deterministic hypothesis evidence gating ([ADR 0053](adr/0053-deterministic-hypothesis-evidence-gate.md)) are `Accepted` and implemented. See [agentic-loop-and-trust-boundaries.md](architecture/agentic-loop-and-trust-boundaries.md).
 
 ## Phase II: External Technical Quality Assurance
 
