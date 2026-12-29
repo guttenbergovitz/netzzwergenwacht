@@ -18,6 +18,7 @@ The investigation orchestrator combines deterministic collection with Rig-backed
 | Nonce-framed untrusted input | `NonceEnvelope` (`src/intelligence/framing.rs`) wraps all untrusted fields in per-run 128-bit `<evidence-{token}>` delimiters, strips control/`BiDi` characters, counts `boundary_spoof_attempts`, emits explicit `{"truncated":true,"original_bytes":N}` metadata under `8 KiB`/`32 KiB` byte caps, and keeps hypothesis/anomaly text out of specialist system prompts. | Implemented ([ADR 0052](../adr/0052-nonce-framed-untrusted-model-input.md); structural escape prevention only — does not eliminate persuasive text inside the block) |
 | Hypothesis evidence gate | Pure `evaluate_evidence_gate` (`src/investigation/evidence_gate.rs`) checks `ObservationPresence`, `BaselineContrast` and `NegativeControl` roles plus `required_collector_captured` across all follow-up tools before persisting `Supported` or `Rejected`. | Implemented ([ADR 0053](../adr/0053-deterministic-hypothesis-evidence-gate.md)) |
 | Evidence-version-bound reports | `evidence_version` (`0` = unversioned legacy), order-independent SHA-256 `evidence_digest`, `evidence_partial` and `VersionedReportSlot` optimistic writes (`src/investigation/evidence_version.rs`). | Implemented (ADR 0054 core; store column migration & UI stale badge follow with ADR 0057) |
+| Probe lineage graph | Typed `LineageGraph` (`src/investigation/lineage.rs`) + `EvidenceStore` `MIGRATION_V12` (`lineage_nodes`/`lineage_edges`) validating per-kind states, six edge kinds, hash-bound `Produced` edges and single-writer authority. | Implemented (ADR 0057 core & schema; store write-through wiring pending) |
 | External orchestrator boundary | Standalone-first tool; optional one-way invocation via CLI/JSON, local MCP stdio or exported artefacts; no shared database or callback credentials. | Accepted policy (ADR 0061; handbook guide and contract test pending) |
 
 ## 2. Active trust boundaries
@@ -34,7 +35,6 @@ The investigation orchestrator combines deterministic collection with Rig-backed
 
 The following ADRs extend the loop without changing NZW's standalone, evidence-first posture. Several ideas adapt lessons from `ARTEX` while omitting its multi-service offensive platform stack:
 
-- **Lineage graph / coverage ledger** ([ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md), `Proposed`): separate relational `lineage_nodes` and `lineage_edges` separating *what exists* from *what was tried, approved and proven*; single writer authority in Rust.
 - **Verifiable evidence bundles** ([ADR 0059](../adr/0059-exportable-evidence-manifest-and-offline-verifier.md), `Proposed`): self-describing ZIP + `manifest.json` with offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
 
 ## 4. Deliberate non-goals

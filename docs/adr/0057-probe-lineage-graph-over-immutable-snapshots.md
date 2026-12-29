@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -38,3 +38,7 @@ Putting follow-up reasoning directly into the mutable analysis graph or letting 
 - Every finding, probe outcome or rejected hypothesis can be audited back to specific immutable observations and explicit human or model proposals, strengthening technical acceptance and external QA reports (Phase II sections 6 and 13).
 - Lineage storage adds modest row counts per mission (tens to hundreds of rows for typical investigations), well within local Turso capacity; retention follows the mission's stored run lifecycle.
 - Because the model cannot write factual edges directly, new kinds of follow-up observation must map onto existing typed intents or extend the enum deliberately rather than improvising graph nodes.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.6`): promoted to `Accepted` and implemented the typed lineage graph in `src/investigation/lineage.rs` (`LineageGraph`, `LineageNodeKind`, `LineageNodeState`, `LineageEdgeKind`, `LineageWriteAuthority`, `is_valid_state`, `is_valid_edge_endpoints`, `reconstruct_chain`, `compact_summary`) alongside forward `EvidenceStore` migration `MIGRATION_V12` (`SCHEMA_VERSION = 12`, creating `lineage_nodes` and `lineage_edges` without modifying `EvidenceSnapshot`). Enforces per-kind states, the six typed edge endpoint rules, executor-only hash-bound `produced` edges, immutable `OperatorDecision` nodes and model-write refusal. Live orchestrator/store write-through calls remain follow-up work once `evidence_store` query surfaces are added.

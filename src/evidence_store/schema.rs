@@ -48,7 +48,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 11] = [
+pub(super) const MIGRATIONS: [&str; 12] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -60,6 +60,7 @@ pub(super) const MIGRATIONS: [&str; 11] = [
     MIGRATION_V9,
     MIGRATION_V10,
     MIGRATION_V11,
+    MIGRATION_V12,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -285,4 +286,30 @@ ALTER TABLE finding_evidence ADD COLUMN excerpt_json TEXT;
 /// no identities, and an empty one would claim a finding that has none.
 pub(super) const MIGRATION_V11: &str = "
 ALTER TABLE page_findings ADD COLUMN fingerprint TEXT;
+";
+
+/// Separate probe lineage graph tables (ADR 0057) keeping goals, intents, hypotheses,
+/// decisions and snapshot anchors distinct without mutating `EvidenceSnapshot`.
+pub(super) const MIGRATION_V12: &str = "
+CREATE TABLE IF NOT EXISTS lineage_nodes (
+    node_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    mission_id TEXT NOT NULL,
+    content_hash TEXT,
+    created_at_unix_secs INTEGER NOT NULL,
+    updated_at_unix_secs INTEGER NOT NULL,
+    content_version INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lineage_nodes_by_mission ON lineage_nodes(mission_id, kind);
+
+CREATE TABLE IF NOT EXISTS lineage_edges (
+    from_node_id TEXT NOT NULL REFERENCES lineage_nodes(node_id) ON DELETE CASCADE,
+    to_node_id TEXT NOT NULL REFERENCES lineage_nodes(node_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    content_hash TEXT,
+    PRIMARY KEY (from_node_id, to_node_id, kind)
+);
+CREATE INDEX IF NOT EXISTS lineage_edges_by_target ON lineage_edges(to_node_id, kind);
 ";

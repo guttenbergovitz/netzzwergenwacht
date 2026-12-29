@@ -18,6 +18,7 @@ pub mod evidence_query;
 pub mod evidence_version;
 mod followups;
 mod hypothesis;
+pub mod lineage;
 mod loop_acquisition;
 mod loop_catalogue;
 mod model;
