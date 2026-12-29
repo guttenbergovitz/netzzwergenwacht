@@ -1065,6 +1065,26 @@ fn follow_redirect(
     Ok(next_target)
 }
 
+/// Converts response headers into evidence headers, redacting `Set-Cookie` values at capture.
+fn collect_response_headers(headers: &reqwest::header::HeaderMap) -> Vec<HttpHeader> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let header_name = name.as_str().to_ascii_lowercase();
+            let raw_value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            let value = if header_name == "set-cookie" {
+                crate::domain::redact_set_cookie_value(&raw_value)
+            } else {
+                raw_value
+            };
+            HttpHeader {
+                name: header_name,
+                value,
+            }
+        })
+        .collect()
+}
+
 async fn execute_bounded_get(
     initial_target: &AuditTarget,
     budget: &ExecutionBudget,
@@ -1124,14 +1144,7 @@ async fn execute_bounded_get(
             continue;
         }
 
-        let headers: Vec<HttpHeader> = response
-            .headers()
-            .iter()
-            .map(|(name, value)| HttpHeader {
-                name: name.as_str().to_ascii_lowercase(),
-                value: String::from_utf8_lossy(value.as_bytes()).into_owned(),
-            })
-            .collect();
+        let headers = collect_response_headers(response.headers());
 
         let tls = enrich_tls_evidence(
             &current_target,

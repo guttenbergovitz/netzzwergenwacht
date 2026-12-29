@@ -118,6 +118,7 @@ pub struct StoredDependent {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredFinding {
     /// Page the finding was raised for.
+    #[serde(serialize_with = "crate::domain::serialize_redacted_url_str")]
     pub page_url: String,
     /// Position of the finding within its page, stable within the stored run.
     pub finding_index: usize,
@@ -171,6 +172,7 @@ pub struct StoredRun {
     /// Application identity.
     pub application: String,
     /// Seed URL of the crawl.
+    #[serde(serialize_with = "crate::domain::serialize_redacted_url_str")]
     pub seed_url: String,
     /// When the run was recorded, in Unix seconds.
     pub recorded_at_unix_secs: u64,
@@ -184,6 +186,7 @@ pub struct StoredRun {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct StoredPage {
     /// Normalised page URL.
+    #[serde(serialize_with = "crate::domain::serialize_redacted_url_str")]
     pub url: String,
     /// Hop depth from the seed.
     pub depth: usize,

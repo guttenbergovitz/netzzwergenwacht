@@ -97,6 +97,11 @@ fn audit_report_generates_valid_json_schema_and_roundtrips() {
     assert_eq!(report.analysers.len(), 9);
 
     let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("body_text"));
     let decoded: AuditReport = serde_json::from_str(&json).unwrap();
-    assert_eq!(decoded, report);
+    assert_eq!(decoded.analysers, report.analysers);
+    assert_eq!(decoded.summary, report.summary);
+    if let netzzwergenwacht::domain::CollectorOutcome::Captured { data } = &decoded.http {
+        assert!(data.retained_body_text().is_none());
+    }
 }

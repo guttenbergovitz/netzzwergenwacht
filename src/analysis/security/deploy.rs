@@ -96,7 +96,7 @@ pub(super) fn check_localhost_leaks(
             ),
             summary: format!(
                 "Public page `{}` references {} local/development endpoint(s) (for example `{}`), indicating a misconfigured build or deployment base URL.",
-                http.final_url,
+                crate::domain::redacted_url(&http.final_url),
                 leaks.len(),
                 leaks[0]
             ),
