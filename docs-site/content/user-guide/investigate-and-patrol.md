@@ -36,7 +36,7 @@ By default a patrol is deterministic on the model side: LLM escalation (`Kommand
 ## Current limitations
 
 - **Level 3 approval modal (`Zwergenleitstand`):** press `A` to review pending `ApprovalRequest` specs (with full SHA-256 `spec_sha256`), record attributed approve/reject decisions and steer queued intents (`p`, `+/-`, `C`). Live mid-run steering during an active investigation task still awaits cooperative cancellation (`investigate`/`patrol`).
-- **Cancellation:** cooperative `CancellationSignal` currently reaches `check` and `scan`; stopping an `investigate` or `patrol` run still aborts the task.
+- **Cancellation:** cooperative `CancellationSignal` reaches `check`, `scan`, `investigate` and `patrol` (cancelled investigations cancel pending L3 approvals; cancelled patrols skip overwriting retained memory).
 - **Citation and evidence gate (ADR 0053):** a pure gate evaluates `ObservationPresence`, `BaselineContrast` and `NegativeControl` roles across all follow-up tools; uncited, failed, skipped or unavailable claims are downgraded to `inconclusive` with named `missing_evidence` roles and `gate_reason`.
 - **Planned safeguards not yet implemented:** persistent shadow-mode lessons ([ADR 0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room verification ([ADR 0063](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0063-clean-room-verification-for-findings-and-probes.md)).
 
