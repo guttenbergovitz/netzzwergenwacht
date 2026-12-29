@@ -451,6 +451,8 @@ mod envelope_tests {
             catalogue_diagnostics: crate::investigation::model::CatalogueDiagnostics::default(),
             acquisition_intents: Vec::new(),
             followup_budget: None,
+            approval_requests: Vec::new(),
+            operator_decisions: Vec::new(),
         };
         let llm = RecordingLlm {
             users: Mutex::new(Vec::new()),

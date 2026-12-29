@@ -353,6 +353,7 @@ fn exec_ctx<'a>(
         current_report: None,
         baseline_report: None,
         cancel: CancellationSignal::never(),
+        branch_key: None,
     }
 }
 
@@ -619,6 +620,7 @@ async fn offline_query_diff_and_cancellation_and_path_prefix() {
             current_report: Some(&baseline),
             baseline_report: Some(&baseline),
             cancel: CancellationSignal::never(),
+            branch_key: None,
         };
         s.run_intent(&qid, &vctx_offline, &mut ectx).await
     };
@@ -649,6 +651,7 @@ async fn offline_query_diff_and_cancellation_and_path_prefix() {
             current_report: Some(&baseline),
             baseline_report: Some(&baseline),
             cancel: CancellationSignal::never(),
+            branch_key: None,
         };
         s.run_intent(&cid, &vctx_offline, &mut ectx).await
     };
@@ -684,6 +687,7 @@ async fn pre_cancelled_signal_cancels_running_intent_without_failing_baseline() 
         current_report: None,
         baseline_report: None,
         cancel: signal,
+        branch_key: None,
     };
     let obs = s.run_intent(&id, &vctx_pub, &mut ectx).await;
     assert_eq!(s.intent(&id).expect("i").state(), IntentState::Cancelled);

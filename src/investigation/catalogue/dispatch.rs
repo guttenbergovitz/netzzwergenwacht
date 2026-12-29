@@ -22,7 +22,6 @@ use super::super::tools::{
 };
 use super::ToolCatalogue;
 use super::context::{SharedRunConfig, ToolRunContext};
-use super::embedder::fnv1a_hex;
 use super::types::{
     InvokeStatus, InvokeToolArgs, InvokeToolOutput, SafetyTier, ToolDefinitionEntry, ToolKind,
 };
@@ -138,9 +137,63 @@ pub fn canonical_json(value: &Value) -> Value {
     }
 }
 
-fn proposal_fingerprint(tool_id: &str, args: &Value, origin: &str) -> String {
-    let material = format!("{tool_id}|{origin}|{}", canonical_json(args));
-    fnv1a_hex(&material)
+fn proposal_fingerprint(
+    tool_id: &str,
+    args: &Value,
+    origin: &str,
+    spec: Option<&crate::investigation::escalation::ApprovalSpec>,
+) -> (
+    String,
+    Option<crate::investigation::escalation::ApprovalSpec>,
+) {
+    if let Some(spec) = spec
+        && let Ok(hash) = crate::investigation::escalation::approval_spec_sha256(spec)
+    {
+        return (hash, spec.canonicalised().ok());
+    }
+    let hash = crate::investigation::escalation::sha256_canonical_json(
+        &json!({ "tool_id": tool_id, "origin": origin, "args": args }),
+    );
+    (hash, None)
+}
+
+fn l3_spec_for_receipt(
+    validated: &ValidatedArgs,
+) -> Option<crate::investigation::escalation::ApprovalSpec> {
+    use crate::investigation::escalation::{ApprovalActionType, ApprovalSpec};
+    match validated {
+        ValidatedArgs::ProbeProposal(pargs, target) => {
+            let origin = url::Url::parse(target.as_str())
+                .ok()?
+                .origin()
+                .ascii_serialization();
+            Some(ApprovalSpec {
+                action_type: ApprovalActionType::ActiveProbe,
+                method: "GET".to_owned(),
+                origin,
+                path_prefixes: pargs.path_prefixes.clone(),
+                probe_file_diff: None,
+                estimated_requests: 20,
+                max_duration_secs: 60,
+            })
+        }
+        ValidatedArgs::JourneyProposal(_, target) => {
+            let origin = url::Url::parse(target.as_str())
+                .ok()?
+                .origin()
+                .ascii_serialization();
+            Some(ApprovalSpec {
+                action_type: ApprovalActionType::MutatingJourney,
+                method: "POST".to_owned(),
+                origin,
+                path_prefixes: vec!["/".to_owned()],
+                probe_file_diff: None,
+                estimated_requests: 20,
+                max_duration_secs: 120,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn now_unix_secs() -> u64 {
@@ -632,11 +685,19 @@ fn run_l3_proposal(
     validated: &ValidatedArgs,
     args_json: &Value,
 ) -> (InvokeToolOutput, String) {
+    let spec = l3_spec_for_receipt(validated);
     let receipt = match validated {
         ValidatedArgs::ProbeProposal(pargs, target) => {
-            let fp = proposal_fingerprint(&entry.tool_id.to_string(), args_json, target.as_str());
+            let (fp, canon) = proposal_fingerprint(
+                &entry.tool_id.to_string(),
+                args_json,
+                target.as_str(),
+                spec.as_ref(),
+            );
             json!({
                 "proposal_fingerprint": fp,
+                "spec_sha256": fp,
+                "spec": canon,
                 "status": "awaiting_operator_decision",
                 "proposal_kind": "active_access_probe",
                 "origin": redacted_url(target.as_str()),
@@ -647,9 +708,16 @@ fn run_l3_proposal(
             })
         }
         ValidatedArgs::JourneyProposal(jargs, target) => {
-            let fp = proposal_fingerprint(&entry.tool_id.to_string(), args_json, target.as_str());
+            let (fp, canon) = proposal_fingerprint(
+                &entry.tool_id.to_string(),
+                args_json,
+                target.as_str(),
+                spec.as_ref(),
+            );
             json!({
                 "proposal_fingerprint": fp,
+                "spec_sha256": fp,
+                "spec": canon,
                 "status": "awaiting_operator_decision",
                 "proposal_kind": "mutating_journey",
                 "start_url": redacted_url(target.as_str()),
@@ -1011,5 +1079,7 @@ fn local_ctx(state: &ToolRunContext, ledger: &BudgetLedger) -> InvestigationCont
         catalogue_diagnostics: CatalogueDiagnostics::default(),
         acquisition_intents: Vec::new(),
         followup_budget: None,
+        approval_requests: Vec::new(),
+        operator_decisions: Vec::new(),
     }
 }
