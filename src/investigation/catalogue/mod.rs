@@ -19,19 +19,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rig_core::vector_store::VectorSearchRequest;
+use rig_core::vector_store::VectorSearchResult;
 use rig_core::vector_store::VectorStoreIndex;
 use rig_core::vector_store::in_memory_store::{InMemoryVectorIndex, InMemoryVectorStore};
 use rig_core::vector_store::request::Filter;
 
-use types::{
-    CATALOGUE_SCHEMA_VERSION, DEFAULT_SEARCH_TOP_K, MAX_SEARCH_QUERY_CHARS, MAX_SEARCH_TOP_K,
-};
+use types::{DEFAULT_SEARCH_TOP_K, MAX_SEARCH_QUERY_CHARS, MAX_SEARCH_TOP_K};
 
 pub use context::ToolRunContext;
 pub(crate) use dispatch::{DispatchContext, RetrievalTag, canonical_json, invoke_with_context};
 pub use dispatchers::{CatalogueTool, DescribeToolTool, InvokeToolTool, SearchToolsTool};
 pub use embedder::{FeatureHashEmbedder, HttpEmbedderApi, HttpEmbeddingClient};
-pub use types::AvailabilityContext;
+pub use types::{AvailabilityContext, CATALOGUE_SCHEMA_VERSION};
 pub use types::{
     CostClass, DescribeToolArgs, InvokeStatus, InvokeToolArgs, InvokeToolOutput, SafetyTier,
     SearchToolsArgs, SearchToolsOutput, ToolCard, ToolCatalogueError, ToolContextPayload,
@@ -40,7 +39,7 @@ pub use types::{
 
 pub use context::SharedRunConfig;
 use dispatchers::static_card;
-use embedder::{CatalogueEmbedder, FEATURE_HASH_DIMS};
+use embedder::{CatalogueLocalTransport, FEATURE_HASH_DIMS};
 use types::ToolIndexDoc;
 
 /// Default probe set for runtime availability cards.
@@ -180,7 +179,7 @@ async fn query_index<I>(
     query: &str,
     fetch_n: usize,
     filter: Option<Filter<serde_json::Value>>,
-) -> Result<Vec<(f64, String, ToolIndexDoc)>, String>
+) -> Result<Vec<VectorSearchResult<ToolIndexDoc>>, String>
 where
     I: VectorStoreIndex<Filter = Filter<serde_json::Value>>,
 {
@@ -206,8 +205,8 @@ where
 pub struct ToolCatalogue {
     entries: Vec<ToolDefinitionEntry>,
     by_id: HashMap<String, usize>,
-    primary_index: InMemoryVectorIndex<CatalogueEmbedder, ToolIndexDoc>,
-    fallback_index: InMemoryVectorIndex<FeatureHashEmbedder, ToolIndexDoc>,
+    primary_index: InMemoryVectorIndex<ToolIndexDoc>,
+    fallback_index: InMemoryVectorIndex<ToolIndexDoc>,
     neural_active: bool,
     neural_configured: bool,
 }
@@ -230,10 +229,12 @@ impl ToolCatalogue {
         let texts: Vec<String> = entries.iter().map(document_embedding_text).collect();
         let fh_embedder = FeatureHashEmbedder::with_corpus_idf(&texts, FEATURE_HASH_DIMS);
         let fallback_store = build_feature_hash_store(&entries, &fh_embedder);
-        let fallback_index = InMemoryVectorIndex::new(fh_embedder.clone(), fallback_store);
+        let fallback_model =
+            CatalogueLocalTransport::FeatureHash(fh_embedder.clone()).erased_model();
+        let fallback_index = InMemoryVectorIndex::new(fallback_model, fallback_store);
         let primary_store = build_feature_hash_store(&entries, &fh_embedder);
-        let primary_index =
-            InMemoryVectorIndex::new(CatalogueEmbedder::FeatureHash(fh_embedder), primary_store);
+        let primary_model = CatalogueLocalTransport::FeatureHash(fh_embedder).erased_model();
+        let primary_index = InMemoryVectorIndex::new(primary_model, primary_store);
         let by_id = entries
             .iter()
             .enumerate()
@@ -269,8 +270,8 @@ impl ToolCatalogue {
         let mut catalogue = Self::assemble_sync(entries);
         catalogue.neural_configured = true;
         if let Some(store) = http_store {
-            catalogue.primary_index =
-                InMemoryVectorIndex::new(CatalogueEmbedder::Http(client), store);
+            let model = CatalogueLocalTransport::Http(client).erased_model();
+            catalogue.primary_index = InMemoryVectorIndex::new(model, store);
             catalogue.neural_active = true;
         }
         Ok(catalogue)
@@ -300,7 +301,6 @@ impl ToolCatalogue {
         tool_id: &str,
         state: Arc<ToolRunContext>,
     ) -> Result<CatalogueTool, ToolCatalogueError> {
-        use rig_core::tool::PortableToolEmbedding;
         let context = ToolContextPayload {
             tool_id: tool_id.to_owned(),
             schema_version: CATALOGUE_SCHEMA_VERSION,
@@ -361,13 +361,12 @@ impl ToolCatalogue {
         };
 
         let mut rows = rows;
-        rows.sort_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then_with(|| a.2.tool_id.cmp(&b.2.tool_id))
-        });
+        rows.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
         let include_schemas = args.include_schemas.unwrap_or(false);
         let mut results = Vec::with_capacity(top_k);
-        for (score, _id, doc) in rows {
+        for result in rows {
+            let score = result.score;
+            let doc = result.document;
             if let Some(d) = &args.domain
                 && &doc.domain != d
             {

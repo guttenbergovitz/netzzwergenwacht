@@ -12,7 +12,7 @@ use crate::domain::{AuditTarget, EvidenceSnapshot, TargetPolicy, redacted_url};
 use crate::investigation::{
     InvestigationContext, InvestigationId, InvestigationState, ToolInvocationRecord,
 };
-use rig_core::tool::PortableTool;
+use rig_core::tool::Tool;
 
 use super::super::followups::{execute_rig_tool, run_snapshot_page_query};
 use super::super::model::{BudgetLedger, CatalogueDiagnostics};
@@ -806,15 +806,29 @@ async fn run_validated_non_l3(
                 env.remaining,
                 Arc::clone(&env.shared.backend),
             );
-            run_portable_simple(env, entry, tool.call(vargs).await)
+            run_portable_simple(
+                env,
+                entry,
+                tool.call(&mut rig_core::tool::ToolContext::default(), vargs)
+                    .await,
+            )
         }
         ValidatedArgs::Previous(pargs) => {
             let tool = InspectPreviousFindingsTool::new(env.shared.target.clone(), env.policy);
-            run_portable_simple(env, entry, tool.call(pargs).await)
+            run_portable_simple(
+                env,
+                entry,
+                tool.call(&mut rig_core::tool::ToolContext::default(), pargs)
+                    .await,
+            )
         }
-        ValidatedArgs::Distribution(dargs) => {
-            run_portable_simple(env, entry, CalculateDistributionTool.call(dargs).await)
-        }
+        ValidatedArgs::Distribution(dargs) => run_portable_simple(
+            env,
+            entry,
+            CalculateDistributionTool
+                .call(&mut rig_core::tool::ToolContext::default(), dargs)
+                .await,
+        ),
         ValidatedArgs::Limit(lim) => {
             match run_baseline_diff_view(lim.limit.unwrap_or(20), env.ctx, env.shared) {
                 Ok((value, summary)) => finish_simple(env, entry, value, &summary),

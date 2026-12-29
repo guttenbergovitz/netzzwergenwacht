@@ -190,7 +190,7 @@ pub trait LlmProvider: Send + Sync {
     ) -> LlmFuture<'a>;
 }
 
-/// Rig-native provider backed by `rig-core` [`CompletionClient`](rig_core::client::CompletionClient)
+/// Rig-native provider backed by `rig-core` `Model` / `Completion` contracts
 /// supporting `OpenAI` / OpenAI-compatible, Anthropic, and Ollama models.
 #[derive(Clone)]
 pub struct RigCompletionProvider {
@@ -467,19 +467,21 @@ impl RigCompletionProvider {
     }
 }
 
-async fn execute_rig_completion<M: rig_core::completion::CompletionModel + Clone>(
-    model: &M,
+async fn execute_rig_completion(
+    model: &rig_core::DynModel<rig_core::operation::Completion>,
     system_prompt: &str,
     user_prompt: &str,
     budget: LlmBudget,
+    session_key: Option<&str>,
 ) -> Result<String, ProviderError> {
-    let req = model
-        .completion_request(user_prompt)
+    let mut req = rig_core::completion::CompletionRequest::new(user_prompt)
         .preamble(system_prompt.to_owned())
         .max_tokens(u64::from(budget.max_tokens))
-        .temperature(0.1)
-        .build();
-    let resp = tokio::time::timeout(budget.timeout, model.completion(req))
+        .temperature(0.1);
+    if let Some(key) = session_key {
+        req.options.cache_key = Some(key.to_owned());
+    }
+    let resp = tokio::time::timeout(budget.timeout, model.call(req))
         .await
         .map_err(|_| ProviderError::RequestTimedOut {
             timeout_ms: budget.timeout.as_millis(),
@@ -489,9 +491,9 @@ async fn execute_rig_completion<M: rig_core::completion::CompletionModel + Clone
         })?;
 
     let mut text = String::new();
-    for item in resp.choice {
+    for item in &resp.choice {
         if let rig_core::completion::AssistantContent::Text(t) = item {
-            text.push_str(&t.text);
+            text.push_str(t.text());
         }
     }
     if text.len() > MAX_LLM_RESPONSE_BYTES {
@@ -516,63 +518,64 @@ impl LlmProvider for RigCompletionProvider {
         user_prompt: &'a str,
         budget: LlmBudget,
     ) -> LlmFuture<'a> {
+        use rig_core::providers::{
+            anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAIConfig,
+        };
+
         let api_key_for_redaction = self.api_key.as_ref().map(|k| k.as_str().to_owned());
         let result = async move {
-            use rig_core::client::CompletionClient as _;
             match self.provider {
                 crate::config::ProviderKind::OpenAi => {
                     let key = self.api_key.as_ref().map_or("", |k| k.as_str());
-                    let mut builder =
-                        rig_core::providers::openai::CompletionsClient::builder().api_key(key);
+                    let is_opencode = self
+                        .base_url
+                        .as_deref()
+                        .is_some_and(|u| u.contains("opencode.ai"));
+                    let mut config = if is_opencode {
+                        OpenAIConfig::with_key(&rig_core::providers::openai::wire::OPENCODE_GO, key)
+                    } else {
+                        OpenAIConfig::new(key)
+                    };
                     if let Some(url) = &self.base_url {
-                        builder = builder.base_url(url);
-                        if url.contains("opencode.ai") {
-                            let session_id = std::env::var("OPENCODE_SESSION_ID")
+                        config = config.with_base_url(url);
+                    }
+                    let client = config.client();
+                    let model = client.chat(&self.model).erase();
+                    let session_key = if is_opencode {
+                        Some(
+                            std::env::var("OPENCODE_SESSION_ID")
                                 .ok()
                                 .filter(|s| !s.trim().is_empty())
-                                .unwrap_or_else(|| format!("nzw-{}", std::process::id()));
-                            let mut headers = rig_core::http_client::HeaderMap::new();
-                            if let Ok(val) =
-                                rig_core::http_client::HeaderValue::from_str(&session_id)
-                            {
-                                headers.insert("x-opencode-session", val);
-                            }
-                            builder = builder.http_headers(headers);
-                        }
-                    }
-                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
-                        provider: "OpenAI",
-                        source: Box::new(e),
-                    })?;
-                    let model = client.completion_model(&self.model);
-                    execute_rig_completion(&model, system_prompt, user_prompt, budget).await
+                                .unwrap_or_else(|| format!("nzw-{}", std::process::id())),
+                        )
+                    } else {
+                        None
+                    };
+                    execute_rig_completion(
+                        &model,
+                        system_prompt,
+                        user_prompt,
+                        budget,
+                        session_key.as_deref(),
+                    )
+                    .await
                 }
                 crate::config::ProviderKind::Anthropic => {
                     let key = self.api_key.as_ref().map_or("", |k| k.as_str());
-                    let mut builder =
-                        rig_core::providers::anthropic::Client::builder().api_key(key);
+                    let mut config = AnthropicConfig::new(key);
                     if let Some(url) = &self.base_url {
-                        builder = builder.base_url(url);
+                        config = config.with_base_url(url);
                     }
-                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
-                        provider: "Anthropic",
-                        source: Box::new(e),
-                    })?;
-                    let model = client.completion_model(&self.model);
-                    execute_rig_completion(&model, system_prompt, user_prompt, budget).await
+                    let model = config.client().completion(&self.model).erase();
+                    execute_rig_completion(&model, system_prompt, user_prompt, budget, None).await
                 }
                 crate::config::ProviderKind::Ollama => {
-                    let mut builder = rig_core::providers::ollama::Client::builder()
-                        .api_key(rig_core::client::Nothing);
+                    let mut config = OllamaConfig::new();
                     if let Some(url) = &self.base_url {
-                        builder = builder.base_url(url);
+                        config = config.with_base_url(url);
                     }
-                    let client = builder.build().map_err(|e| ProviderError::ClientBuild {
-                        provider: "Ollama",
-                        source: Box::new(e),
-                    })?;
-                    let model = client.completion_model(&self.model);
-                    execute_rig_completion(&model, system_prompt, user_prompt, budget).await
+                    let model = config.client().native_completion(&self.model).erase();
+                    execute_rig_completion(&model, system_prompt, user_prompt, budget, None).await
                 }
             }
         };
