@@ -351,3 +351,77 @@ async fn cli_patrol_needs_ai_flag_even_with_configured_llm_route() {
 
     let _ = std::fs::remove_dir_all(&mem_dir);
 }
+
+#[tokio::test]
+async fn patrol_specialist_keeps_page_titles_out_of_system_prompt_and_frames_user_data() {
+    use std::sync::Mutex;
+    struct RecLlm {
+        systems: Mutex<Vec<String>>,
+        users: Mutex<Vec<String>>,
+    }
+    impl LlmProvider for RecLlm {
+        fn model_name(&self) -> &'static str {
+            "rec-patrol-llm"
+        }
+        fn complete<'a>(&'a self, system: &'a str, user: &'a str, _b: LlmBudget) -> LlmFuture<'a> {
+            self.systems.lock().unwrap().push(system.to_owned());
+            self.users.lock().unwrap().push(user.to_owned());
+            if system.contains("specialist member of Die Zwergenbrigade") {
+                Box::pin(async move {
+                    Ok(r#"{"confirmed_observations":[],"evidence_refs":[],"remaining_uncertainty":"u","requested_tool":null,"recommendation":"r"}"#.to_owned())
+                })
+            } else {
+                Box::pin(async move {
+                    Ok(r#"{"ready_to_conclude":true,"conclusion":"done"}"#.to_owned())
+                })
+            }
+        }
+    }
+
+    let fail_all = Arc::new(AtomicBool::new(false));
+    let (base, _h) = spawn_site(fail_all).await;
+    let seed = AuditTarget::parse(&format!("{base}/"), TargetPolicy::AllowPrivate).unwrap();
+    let backend: Arc<dyn netzzwergenwacht::investigation::DiagnosticBackend> =
+        Arc::new(LiveDiagnosticBackend);
+    let llm = RecLlm {
+        systems: Mutex::new(Vec::new()),
+        users: Mutex::new(Vec::new()),
+    };
+    let budget = PatrolBudget {
+        allow_ai_escalation: true,
+        ..PatrolBudget::default()
+    };
+    let _ = Box::pin(run_patrol(
+        seed,
+        TargetPolicy::AllowPrivate,
+        fast_budget(),
+        budget,
+        None,
+        Some(&llm),
+        backend,
+    ))
+    .await;
+
+    let systems = llm.systems.lock().unwrap();
+    let users = llm.users.lock().unwrap();
+    let spec_idx: Vec<usize> = systems
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.contains("specialist member of Die Zwergenbrigade"))
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!spec_idx.is_empty(), "expected specialist LLM calls");
+    for &i in &spec_idx {
+        assert!(
+            !systems[i].contains("Same Title") && !systems[i].contains("Same H1"),
+            "page-derived text leaked into specialist system prompt: {}",
+            systems[i]
+        );
+        assert!(users[i].contains("<untrusted_audit_evidence>"));
+        assert_eq!(
+            users[i].matches("</untrusted_audit_evidence>").count(),
+            1,
+            "specialist user message must be wrapped in exactly one envelope"
+        );
+    }
+}
