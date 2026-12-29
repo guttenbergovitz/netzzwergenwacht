@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -29,3 +29,7 @@ Without binding generated narrative and report bindings to the exact evidence se
 - AI-generated summaries and human-facing narrative cannot silently overwrite or contradict newer evidence.
 - Long investigations that change cited evidence frequently will occasionally pay one regeneration pass for rejected writes; regeneration is bounded by the existing LLM budget and never loops automatically more than once per user action without backoff.
 - Schema additions are additive with explicit defaults for older stored reports, preserving forward read of historical records.
+
+## Status history
+
+- 2026-12-29 (`netzzwergenwacht-yi2.3`): promoted to `Accepted` and implemented the core module in `src/investigation/evidence_version.rs` (`EvidenceVersionStamp`, `NarrativeFreshness`, `VersionConflictError`, `compute_evidence_digest`, `evaluate_narrative_freshness`, `VersionedReportSlot`). `InvestigationReport` now carries `#[serde(default)]` `evidence_version` (`1` for newly built reports, `0` / `Unversioned` when deserialising legacy reports), canonical order-independent SHA-256 `evidence_digest` over cited `EvidenceRef`s and hypothesis states, and `evidence_partial` (`ctx.snapshot.is_none()`). `VersionedReportSlot` enforces optimistic writes rejecting stale versions without mutating stored data. Relational persistence of version columns in `EvidenceStore` (`SCHEMA_VERSION` bump) and UI/MCP stale-narrative badge rendering remain additive follow-ups alongside ADR 0057.
