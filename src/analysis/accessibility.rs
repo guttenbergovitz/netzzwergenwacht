@@ -651,6 +651,7 @@ fn check_axe_violations(
     }
 
     for violation in &data.violations {
+        let axe_rule_id = RuleId::new(format!("a11y.rendered.axe.{}", violation.id));
         let severity = match violation.impact.as_deref() {
             Some("critical") => Severity::High,
             Some("serious" | "moderate") => Severity::Medium,
@@ -658,7 +659,7 @@ fn check_axe_violations(
         };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId::new(format!("a11y.rendered.axe.{}", violation.id)),
+            rule_id: axe_rule_id.clone(),
             category: FindingCategory::Accessibility,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
@@ -678,6 +679,7 @@ fn check_axe_violations(
             )],
             remediation: Some(format!("Review axe-core guidance: {}", violation.help_url)),
         });
+        checks.push(CheckStatus::failed(axe_rule_id, EvidenceLevel::Rendered));
     }
 
     checks.push(CheckStatus::failed(

@@ -83,6 +83,10 @@ fn emits_findings_for_axe_violations_and_passes_when_clean() {
             .any(|f| f.rule_id.as_str() == "a11y.rendered.axe.color-contrast"
                 && !f.evidence_refs.is_empty())
     );
+    assert_eq!(
+        failing_res.findings_without_executed_check(),
+        Vec::<&str>::new()
+    );
 
     let incomplete_axe = CollectorOutcome::Captured {
         data: AxeEvidence {

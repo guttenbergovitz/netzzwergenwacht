@@ -215,8 +215,47 @@ pub fn assess_with_profile(
 
     apply_waivers(report, profile, &mut assessment);
     check_required_collectors(report, profile, &mut assessment);
+    flag_unenforced_profile_requirements(profile, &mut assessment);
     recompute_overall_verdict(&mut assessment);
     assessment
+}
+
+fn flag_unenforced_profile_requirements(
+    profile: &ApplicationQualityProfile,
+    assessment: &mut QualityAssessment,
+) {
+    let mut unenforced = Vec::new();
+    if !profile.expected_locales.is_empty() {
+        unenforced.push("expected_locales");
+    }
+    if !profile.critical_pages.is_empty() {
+        unenforced.push("critical_pages");
+    }
+    if profile.performance_budgets.is_some() {
+        unenforced.push("performance_budgets");
+    }
+    if profile.min_coverage_percent.is_some() {
+        unenforced.push("min_coverage_percent");
+    }
+    if profile.max_observation_age_secs.is_some() {
+        unenforced.push("max_observation_age_secs");
+    }
+    if unenforced.is_empty() {
+        return;
+    }
+    let joined = unenforced.join(", ");
+    assessment.limitations.push(format!(
+        "Profile requirement(s) not enforced in single-page assessment: {joined}."
+    ));
+    if let Some(cov) = assessment
+        .domains
+        .iter_mut()
+        .find(|d| d.domain == QualityDomain::EvidenceCoverage)
+        && cov.verdict != DomainVerdict::Fail
+    {
+        cov.verdict = DomainVerdict::InsufficientEvidence;
+        cov.rationale = format!("Profile requirement(s) not enforced: {joined}.");
+    }
 }
 
 fn apply_waivers(
@@ -381,6 +420,37 @@ mod tests {
             .find(|d| d.domain == QualityDomain::EvidenceCoverage)
             .expect("coverage domain");
         assert_eq!(cov.verdict, DomainVerdict::InsufficientEvidence);
+    }
+
+    #[test]
+    fn unenforced_profile_requirements_prevent_false_pass() {
+        let profile = ApplicationQualityProfile::from_toml_str(
+            r#"
+            schema_version = "1"
+            application_name = "Storefront"
+            min_coverage_percent = 90
+            expected_locales = ["en", "de"]
+            critical_pages = ["/checkout"]
+            max_observation_age_secs = 3600
+
+            [performance_budgets]
+            lcp_ms = 2500
+        "#,
+        )
+        .expect("valid profile");
+
+        let report = sample_report(Vec::new());
+        let assessment = assess_with_profile(&report, Some(&profile));
+        assert_eq!(
+            assessment.overall_verdict,
+            DomainVerdict::InsufficientEvidence
+        );
+        assert!(
+            assessment
+                .limitations
+                .iter()
+                .any(|l| l.contains("performance_budgets") && l.contains("min_coverage_percent"))
+        );
     }
 
     #[test]
