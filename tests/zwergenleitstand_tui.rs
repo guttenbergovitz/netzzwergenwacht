@@ -594,7 +594,8 @@ fn launcher_exposes_provider_model_and_session_credential() {
         "Provider",
         "Model",
         "Credential (session only)",
-        "Test connection",
+        "Test reachability (free)",
+        "Test model invocation (billable tokens!)",
     ] {
         assert!(
             text.contains(expected),
