@@ -537,3 +537,43 @@ fn a_failed_read_is_kept_as_a_failure_and_never_as_an_empty_store() {
     );
     assert_eq!(state.runs.site_list().len(), 0);
 }
+
+#[test]
+fn launching_a_new_run_clears_stale_artefacts_and_refuses_stale_export() {
+    let mut state = plain_state();
+    state.launcher.open = true;
+    state.launcher.target_input = String::from("https://example.org/");
+    state.audit_report = Some(crate::analysis::AuditReport {
+        schema_version: crate::analysis::REPORT_SCHEMA_VERSION.to_owned(),
+        target: crate::domain::AuditTarget::parse(
+            "https://previous.example/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .unwrap(),
+        captured_at_unix_secs: 1,
+        http: crate::domain::CollectorOutcome::Skipped {
+            reason: String::from("test"),
+        },
+        level2_collectors: Vec::new(),
+        rendered_history: None,
+        analysers: Vec::new(),
+        summary: crate::analysis::AuditSummary::default(),
+        ai_synthesis: None,
+        store_error: None,
+        cancelled: false,
+    });
+    state.lifecycle = RunLifecycleState::Failed;
+
+    let save_effects = reduce(&mut state, AppAction::User(UserAction::SaveCurrentReport));
+    assert!(
+        save_effects.is_empty(),
+        "failed run context must refuse report export"
+    );
+
+    let effects = reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert!(matches!(effects.as_slice(), [AppEffect::StartRun(_)]));
+    assert!(state.audit_report.is_none());
+    assert!(state.crawl_summary.is_none());
+    assert!(state.snapshot.is_none());
+    assert_ne!(state.quality_verdict_summary().0, "PASS");
+}
