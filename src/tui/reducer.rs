@@ -101,6 +101,10 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
             Vec::new()
         }
         AppAction::ConnectionTested(outcome) => {
+            // Discard stale results if the operator cancelled or changed the route mid-flight.
+            if state.launcher.connection != ConnectionOutcome::Testing {
+                return Vec::new();
+            }
             let label = outcome.label();
             state.status_message = format!("Connection test: {label}");
             state.launcher.connection = outcome;
@@ -572,6 +576,11 @@ fn reduce_launcher_action(state: &mut AppState, action: UserAction) -> Vec<AppEf
 
     match action {
         UserAction::BackOrClose => {
+            if state.launcher.connection == ConnectionOutcome::Testing {
+                state.launcher.connection = ConnectionOutcome::Cancelled;
+                "Connection test: cancelled".clone_into(&mut state.status_message);
+                return vec![AppEffect::CancelConnectionTest];
+            }
             // Only close Launcher if we already have a run or report loaded; otherwise stay in Launcher.
             if state.audit_report.is_some()
                 || state.snapshot.is_some()
@@ -713,7 +722,10 @@ fn launcher_activate(state: &mut AppState) -> Vec<AppEffect> {
             toggle_launcher_bool(state);
         }
         LauncherField::TestConnection => {
-            return request_connection_test(state);
+            return request_connection_probe(state, false);
+        }
+        LauncherField::TestInvocation => {
+            return request_connection_probe(state, true);
         }
         LauncherField::DiscoverModels => {
             return request_model_discovery(state);
@@ -780,7 +792,7 @@ fn absorb_launcher_credential(state: &mut AppState, spec: &ModelSpec) {
     }
 }
 
-fn request_connection_test(state: &mut AppState) -> Vec<AppEffect> {
+fn request_connection_probe(state: &mut AppState, billable: bool) -> Vec<AppEffect> {
     let spec = match launcher_model_spec(state) {
         Ok(spec) => spec,
         Err(message) => {
@@ -791,11 +803,20 @@ fn request_connection_test(state: &mut AppState) -> Vec<AppEffect> {
     absorb_launcher_credential(state, &spec);
     let resolved = state.credentials.resolve(&spec);
     state.launcher.connection = ConnectionOutcome::Testing;
-    state.status_message = format!("Testing {} ...", spec.model);
-    vec![AppEffect::TestConnection {
-        spec,
-        credential: resolved.map(|resolved| resolved.secret),
-    }]
+    let credential = resolved.map(|resolved| resolved.secret);
+    if billable {
+        state.status_message = format!(
+            "Testing billable invocation (max 16 tokens) for {} ...",
+            spec.model
+        );
+        vec![AppEffect::TestInvocation { spec, credential }]
+    } else {
+        state.status_message = format!(
+            "Checking reachability (non-billable) for {} ...",
+            spec.model
+        );
+        vec![AppEffect::TestConnection { spec, credential }]
+    }
 }
 
 /// Requests bounded model discovery from the configured provider.

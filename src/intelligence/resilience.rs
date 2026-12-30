@@ -52,7 +52,11 @@ pub fn classify_rig_error(err: rig_core::error::ProviderError) -> ProviderError 
             status: 429,
             detail: report.message,
         },
-        _ => ProviderError::RequestFailed {
+        Some(status) => ProviderError::HttpStatus {
+            status,
+            detail: report.message,
+        },
+        None => ProviderError::RequestFailed {
             source: Box::new(err),
         },
     }

@@ -137,6 +137,14 @@ pub enum ProviderError {
         /// Sanitisable detail reported by the provider.
         detail: String,
     },
+    /// The provider returned another HTTP error status code.
+    #[error("provider returned HTTP {status}: {detail}")]
+    HttpStatus {
+        /// HTTP status code reported by the provider.
+        status: u16,
+        /// Redacted detail reported by the provider.
+        detail: String,
+    },
     /// Pre-flight token estimate exceeded the configured context window.
     #[error(
         "request exceeds context window ({estimated_input_tokens} estimated input + {max_completion_tokens} max completion > {window_tokens})"
@@ -384,6 +392,10 @@ impl ProviderError {
                 detail: redact_text(detail),
             },
             Self::RateLimited { status, detail } => Self::RateLimited {
+                status,
+                detail: redact_text(detail),
+            },
+            Self::HttpStatus { status, detail } => Self::HttpStatus {
                 status,
                 detail: redact_text(detail),
             },
@@ -694,7 +706,7 @@ pub enum ConnectionOutcome {
     NotTested,
     /// A request is in flight.
     Testing,
-    /// The provider answered a minimal completion.
+    /// The endpoint answered a non-billable reachability/authentication check.
     Reachable,
     /// The provider rejected the credential.
     AuthenticationRejected,
@@ -706,7 +718,7 @@ pub enum ConnectionOutcome {
     ProviderError(String),
     /// The request exceeded the connection-test deadline.
     TimedOut,
-    /// A real completion succeeded during an actual run.
+    /// An explicit billable minimal model invocation succeeded.
     InvocationSucceeded,
     /// The operator cancelled the test.
     Cancelled,
@@ -719,28 +731,40 @@ impl ConnectionOutcome {
         match self {
             Self::NotTested => "not tested".to_owned(),
             Self::Testing => "testing".to_owned(),
-            Self::Reachable => "reachable".to_owned(),
+            Self::Reachable => "reachable (non-billable)".to_owned(),
             Self::AuthenticationRejected => "authentication rejected".to_owned(),
             Self::ModelUnavailable => "model unavailable".to_owned(),
             Self::RateLimited => "rate limited".to_owned(),
             Self::ProviderError(message) => format!("provider error: {message}"),
             Self::TimedOut => "timed out".to_owned(),
-            Self::InvocationSucceeded => "invocation succeeded".to_owned(),
+            Self::InvocationSucceeded => "invocation succeeded (billable)".to_owned(),
             Self::Cancelled => "cancelled".to_owned(),
         }
     }
 
-    /// Classifies a provider failure.
+    /// Classifies a provider failure using structured variants and HTTP status codes first.
     ///
-    /// Typed variants are matched directly. Errors relayed from the remote provider arrive as
-    /// opaque text, so those still fall back to the message heuristic below.
+    /// Falls back to text matching only when the failure carries no HTTP status.
     fn from_provider_error(error: &ProviderError) -> Self {
         match error {
             ProviderError::RequestTimedOut { .. } => Self::TimedOut,
             ProviderError::RateLimited { .. } => Self::RateLimited,
-            ProviderError::QuotaExhausted { detail, .. } => Self::ProviderError(truncate_message(
-                &format!("quota exhausted (402): {detail}"),
-            )),
+            ProviderError::QuotaExhausted { status, detail } => Self::ProviderError(
+                truncate_message(&format!("quota exhausted (HTTP {status}): {detail}")),
+            ),
+            ProviderError::HttpStatus { status, detail } => Self::from_http_status(*status, detail),
+            ProviderError::DiscoveryStatus(status) => {
+                Self::from_http_status(*status, &error.to_string())
+            }
+            ProviderError::DiscoveryRequest(err) => {
+                if err.is_timeout() {
+                    Self::TimedOut
+                } else if let Some(status) = err.status() {
+                    Self::from_http_status(status.as_u16(), &err.to_string())
+                } else {
+                    Self::ProviderError(truncate_message(&err.to_string()))
+                }
+            }
             ProviderError::ContextWindowExceeded { .. } | ProviderError::CircuitOpen { .. } => {
                 Self::ProviderError(truncate_message(&error.to_string()))
             }
@@ -751,7 +775,17 @@ impl ConnectionOutcome {
         }
     }
 
-    /// Classifies a provider error string.
+    fn from_http_status(status: u16, detail: &str) -> Self {
+        match status {
+            401 | 403 => Self::AuthenticationRejected,
+            404 => Self::ModelUnavailable,
+            408 | 504 => Self::TimedOut,
+            429 => Self::RateLimited,
+            _ => Self::ProviderError(truncate_message(&format!("HTTP {status}: {detail}"))),
+        }
+    }
+
+    /// Classifies a provider error string when no structured HTTP status is available.
     fn from_error(message: &str) -> Self {
         let lowered = message.to_ascii_lowercase();
         if lowered.contains("timed out") {
@@ -765,7 +799,13 @@ impl ConnectionOutcome {
             Self::AuthenticationRejected
         } else if lowered.contains("429") || lowered.contains("rate limit") {
             Self::RateLimited
-        } else if lowered.contains("404") || lowered.contains("model") {
+        } else if lowered.contains("404")
+            || lowered.contains("model_not_found")
+            || lowered.contains("model not found")
+            || lowered.contains("unknown model")
+            || lowered.contains("no such model")
+            || lowered.contains("does not exist")
+        {
             Self::ModelUnavailable
         } else {
             Self::ProviderError(truncate_message(message))
@@ -782,17 +822,42 @@ fn truncate_message(message: &str) -> String {
     sanitised.trim().to_owned()
 }
 
-/// Tests a provider connection with a minimal completion.
+/// Checks endpoint reachability, authentication and model advertisement without billing tokens.
 ///
-/// The probe sends one short prompt so the result reflects authenticated model access,
-/// not merely DNS reachability. It never substitutes a result from another provider.
+/// Queries the provider's model catalogue (`GET /models` or `GET /api/tags`) and never
+/// invokes a completion. When the endpoint returns a catalogue that omits a non-empty
+/// requested model, [`ConnectionOutcome::ModelUnavailable`] is returned. An empty catalogue
+/// still reports [`ConnectionOutcome::Reachable`] because the authenticated endpoint answered.
 pub async fn probe_connection(
+    spec: &crate::config::ModelSpec,
+    resolved: &crate::credentials::ResolvedCredential,
+) -> ConnectionOutcome {
+    match discover_models(spec, resolved).await {
+        Ok(models) => {
+            let requested = spec.model.trim();
+            if requested.is_empty() || models.iter().any(|model| model == requested) {
+                ConnectionOutcome::Reachable
+            } else {
+                ConnectionOutcome::ModelUnavailable
+            }
+        }
+        Err(ProviderError::NoModelsAdvertised) => ConnectionOutcome::Reachable,
+        Err(err) => ConnectionOutcome::from_provider_error(&err),
+    }
+}
+
+/// Sends an explicit, billable minimal completion to verify end-to-end model invocation.
+///
+/// Callers must surface a token-cost warning before invoking this helper (ADR 0024 §7).
+/// Success maps to [`ConnectionOutcome::InvocationSucceeded`], never
+/// [`ConnectionOutcome::Reachable`].
+pub async fn test_model_invocation(
     spec: &crate::config::ModelSpec,
     resolved: &crate::credentials::ResolvedCredential,
 ) -> ConnectionOutcome {
     let provider = match RigCompletionProvider::from_resolved_spec(spec, resolved) {
         Ok(provider) => provider,
-        Err(err) => return ConnectionOutcome::ProviderError(truncate_message(&err.to_string())),
+        Err(err) => return ConnectionOutcome::from_provider_error(&err),
     };
     let budget = LlmBudget {
         max_tokens: 16,
@@ -807,7 +872,7 @@ pub async fn probe_connection(
         )
         .await
     {
-        Ok(_) => ConnectionOutcome::Reachable,
+        Ok(_) => ConnectionOutcome::InvocationSucceeded,
         Err(err) => ConnectionOutcome::from_provider_error(&err),
     }
 }

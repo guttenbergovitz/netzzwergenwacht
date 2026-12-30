@@ -103,7 +103,7 @@ fn launcher_footer(state: &AppState) -> Line<'static> {
 }
 
 pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let modal_area = centred_rect(78, 24, area);
+    let modal_area = centred_rect(78, 27, area);
     frame.render_widget(Clear, modal_area);
 
     let launcher = &state.launcher;
@@ -154,10 +154,19 @@ pub(super) fn render_launcher_modal(frame: &mut Frame<'_>, area: Rect, state: &A
             state,
             LauncherField::TestConnection,
             &format!(
-                "[ Test connection ]  status: {}",
+                "[ Test reachability (free) ]  status: {}",
                 launcher.connection.label()
             ),
         ),
+        action(
+            state,
+            LauncherField::TestInvocation,
+            "[ Test model invocation (billable tokens!) ]",
+        ),
+        Line::from(Span::styled(
+            "   Warning: sends a minimal completion (max 16 tokens); may incur API cost.",
+            state.theme.muted_style(),
+        )),
         Line::from(""),
         toggle(
             state,

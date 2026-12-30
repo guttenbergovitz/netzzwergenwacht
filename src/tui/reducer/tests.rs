@@ -599,3 +599,69 @@ fn stale_events_from_another_run_id_are_ignored() {
     assert_eq!(state.lifecycle, RunLifecycleState::Running);
     assert_eq!(state.system_metrics.total_events_received, 0);
 }
+
+#[test]
+fn billable_invocation_test_emits_test_invocation_effect() {
+    let mut state = AppState {
+        launcher: crate::tui::state::LauncherState {
+            open: true,
+            focused_field: LauncherField::TestInvocation,
+            model_input: "test-model".to_owned(),
+            ..crate::tui::state::LauncherState::default()
+        },
+        ..AppState::default()
+    };
+
+    let effects = reduce(&mut state, AppAction::User(UserAction::Activate));
+
+    assert_eq!(state.launcher.connection, ConnectionOutcome::Testing);
+    assert!(
+        state.status_message.contains("billable"),
+        "expected billable warning in status message, got: {}",
+        state.status_message
+    );
+    assert!(
+        effects.iter().any(
+            |effect| matches!(effect, AppEffect::TestInvocation { spec, .. } if spec.model == "test-model")
+        ),
+        "expected TestInvocation effect"
+    );
+}
+
+#[test]
+fn cancelling_in_flight_connection_test_marks_cancelled_and_discards_stale_result() {
+    let mut state = AppState {
+        launcher: crate::tui::state::LauncherState {
+            open: true,
+            focused_field: LauncherField::TestConnection,
+            model_input: "test-model".to_owned(),
+            ..crate::tui::state::LauncherState::default()
+        },
+        ..AppState::default()
+    };
+
+    let start_effects = reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert!(matches!(
+        start_effects.as_slice(),
+        [AppEffect::TestConnection { .. }]
+    ));
+    assert_eq!(state.launcher.connection, ConnectionOutcome::Testing);
+
+    let cancel_effects = reduce(&mut state, AppAction::User(UserAction::BackOrClose));
+    assert_eq!(cancel_effects, vec![AppEffect::CancelConnectionTest]);
+    assert_eq!(state.launcher.connection, ConnectionOutcome::Cancelled);
+    assert!(
+        state.launcher.open,
+        "first Esc cancels probe without closing"
+    );
+
+    let _ = reduce(
+        &mut state,
+        AppAction::ConnectionTested(ConnectionOutcome::Reachable),
+    );
+    assert_eq!(
+        state.launcher.connection,
+        ConnectionOutcome::Cancelled,
+        "stale result after cancellation must be discarded"
+    );
+}

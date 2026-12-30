@@ -110,8 +110,10 @@ pub enum LauncherField {
     AxeToggle,
     /// Toggle Level 2 Lighthouse collector.
     LighthouseToggle,
-    /// Probe the configured provider without starting a run.
+    /// Non-billable reachability/authentication check against the provider catalogue.
     TestConnection,
+    /// Explicit billable minimal model invocation test (may incur token charges).
+    TestInvocation,
     /// Start action button.
     StartButton,
 }
@@ -656,7 +658,8 @@ impl LauncherField {
             Self::BrowserToggle => Self::AxeToggle,
             Self::AxeToggle => Self::LighthouseToggle,
             Self::LighthouseToggle => Self::TestConnection,
-            Self::TestConnection => Self::StartButton,
+            Self::TestConnection => Self::TestInvocation,
+            Self::TestInvocation => Self::StartButton,
             Self::StartButton => Self::TargetUrl,
         }
     }
@@ -675,7 +678,8 @@ impl LauncherField {
             Self::AxeToggle => Self::BrowserToggle,
             Self::LighthouseToggle => Self::AxeToggle,
             Self::TestConnection => Self::LighthouseToggle,
-            Self::StartButton => Self::TestConnection,
+            Self::TestInvocation => Self::TestConnection,
+            Self::StartButton => Self::TestInvocation,
         }
     }
 
