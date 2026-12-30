@@ -33,39 +33,49 @@ impl EvidenceStore {
             .map_err(|e| StoreError::Database(format!("failed to serialise frontier: {e}")))?;
         let visited_json = serde_json::to_string(&checkpoint.visited_urls)
             .map_err(|e| StoreError::Database(format!("failed to serialise visited: {e}")))?;
+        let _slot = self
+            .write_slots
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Database("write slot unavailable".to_owned()))?;
         let connection = self.database.connect()?;
-        connection
-            .execute(
-                "CREATE TABLE IF NOT EXISTS crawl_checkpoints (
-                    application TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    frontier_json TEXT NOT NULL,
-                    visited_urls_json TEXT NOT NULL,
-                    updated_at_unix_secs INTEGER NOT NULL
-                )",
-                (),
-            )
-            .await?;
-        connection
-            .execute(
-                "INSERT INTO crawl_checkpoints
-                 (application, run_id, frontier_json, visited_urls_json, updated_at_unix_secs)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(application) DO UPDATE SET
-                    run_id = excluded.run_id,
-                    frontier_json = excluded.frontier_json,
-                    visited_urls_json = excluded.visited_urls_json,
-                    updated_at_unix_secs = excluded.updated_at_unix_secs",
-                (
-                    checkpoint.application.as_str(),
-                    checkpoint.run_id.as_str(),
-                    frontier_json,
-                    visited_json,
-                    checkpoint.updated_at_unix_secs,
-                ),
-            )
-            .await?;
-        Ok(())
+        let mut attempt = 0_u32;
+        loop {
+            attempt += 1;
+            let result = connection
+                .execute(
+                    "INSERT INTO crawl_checkpoints
+                     (application, run_id, frontier_json, visited_urls_json, updated_at_unix_secs)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(application) DO UPDATE SET
+                        run_id = excluded.run_id,
+                        frontier_json = excluded.frontier_json,
+                        visited_urls_json = excluded.visited_urls_json,
+                        updated_at_unix_secs = excluded.updated_at_unix_secs",
+                    (
+                        checkpoint.application.as_str(),
+                        checkpoint.run_id.as_str(),
+                        frontier_json.as_str(),
+                        visited_json.as_str(),
+                        checkpoint.updated_at_unix_secs,
+                    ),
+                )
+                .await;
+            match result {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if super::is_retryable(&error) && attempt < super::MAX_WRITE_ATTEMPTS =>
+                {
+                    let backoff =
+                        std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                    tokio::time::sleep(backoff).await;
+                }
+                Err(error) if super::is_retryable(&error) => {
+                    return Err(StoreError::WriteConflict { attempts: attempt });
+                }
+                Err(error) => return Err(StoreError::from(error)),
+            }
+        }
     }
 
     /// Loads the latest crawl checkpoint for `application`, if one exists.
@@ -78,18 +88,6 @@ impl EvidenceStore {
         application: &str,
     ) -> Result<Option<CrawlCheckpoint>, StoreError> {
         let connection = self.database.connect()?;
-        connection
-            .execute(
-                "CREATE TABLE IF NOT EXISTS crawl_checkpoints (
-                    application TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    frontier_json TEXT NOT NULL,
-                    visited_urls_json TEXT NOT NULL,
-                    updated_at_unix_secs INTEGER NOT NULL
-                )",
-                (),
-            )
-            .await?;
         let mut rows = connection
             .query(
                 "SELECT run_id, frontier_json, visited_urls_json, updated_at_unix_secs
@@ -147,26 +145,36 @@ impl EvidenceStore {
     ///
     /// Returns [`StoreError`] when the `SQLite` delete fails.
     pub async fn clear_checkpoint(&self, application: &str) -> Result<(), StoreError> {
+        let _slot = self
+            .write_slots
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Database("write slot unavailable".to_owned()))?;
         let connection = self.database.connect()?;
-        connection
-            .execute(
-                "CREATE TABLE IF NOT EXISTS crawl_checkpoints (
-                    application TEXT PRIMARY KEY,
-                    run_id TEXT NOT NULL,
-                    frontier_json TEXT NOT NULL,
-                    visited_urls_json TEXT NOT NULL,
-                    updated_at_unix_secs INTEGER NOT NULL
-                )",
-                (),
-            )
-            .await?;
-        connection
-            .execute(
-                "DELETE FROM crawl_checkpoints WHERE application = ?1",
-                [application],
-            )
-            .await?;
-        Ok(())
+        let mut attempt = 0_u32;
+        loop {
+            attempt += 1;
+            match connection
+                .execute(
+                    "DELETE FROM crawl_checkpoints WHERE application = ?1",
+                    [application],
+                )
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if super::is_retryable(&error) && attempt < super::MAX_WRITE_ATTEMPTS =>
+                {
+                    let backoff =
+                        std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                    tokio::time::sleep(backoff).await;
+                }
+                Err(error) if super::is_retryable(&error) => {
+                    return Err(StoreError::WriteConflict { attempts: attempt });
+                }
+                Err(error) => return Err(StoreError::from(error)),
+            }
+        }
     }
 
     /// Returns stored pages from the most recent fresh run for `application` within `max_age_secs`
