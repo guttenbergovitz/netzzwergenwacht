@@ -377,9 +377,10 @@ class Squirrel(Tool):
             self.unverified_reason = f"version {self.version} differs from pinned {pinned['version']}"
 
     def command(self, url: str, work: Path, scenario: dict, phase: str) -> list[str]:
+        max_pages = str(scenario.get("max_pages", 20))
         return [self.binary, "audit", url, "-f", "json", "-o", str(work / f"{phase}.json"),
                 "--no-publish", "--offline", "--http", "--allow-private-hosts",
-                "-m", "20", "--max-depth", "3"]
+                "-m", max_pages, "--max-depth", "3"]
 
     def env(self, work: Path) -> dict:
         env = dict(os.environ)
