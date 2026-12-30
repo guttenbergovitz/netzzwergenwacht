@@ -902,21 +902,10 @@ fn try_launch_from_launcher(state: &mut AppState) -> Vec<AppEffect> {
     let raw = state.launcher.target_input.trim();
     match AuditTarget::parse(raw, state.launcher.policy) {
         Ok(target) => {
-            state.launcher.open = false;
-            state.launcher.error_message = None;
-            state.target_url = sanitize_url_for_display(target.as_str(), 120);
-            state.run_mode = state.launcher.mode;
-            state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
-            state.active_view = WorkbenchView::Overview;
-            state.reset_for_new_run();
-            state.status_message = format!(
-                "Starting {} against {}...",
-                state.run_mode.label(),
-                state.target_url
-            );
+            // Validate model configuration before mutating or clearing the previous run's state.
             let model = state.launcher.model_input.trim().to_owned();
-            match launcher_model_spec(state) {
-                Ok(spec) => absorb_launcher_credential(state, &spec),
+            let model_spec = match launcher_model_spec(state) {
+                Ok(spec) => Some(spec),
                 Err(message) => {
                     if matches!(
                         state.launcher.mode,
@@ -926,8 +915,24 @@ fn try_launch_from_launcher(state: &mut AppState) -> Vec<AppEffect> {
                         state.launcher.error_message = Some(sanitize_line(&message, 120));
                         return Vec::new();
                     }
+                    None
                 }
+            };
+            state.launcher.open = false;
+            state.launcher.error_message = None;
+            state.target_url = sanitize_url_for_display(target.as_str(), 120);
+            state.run_mode = state.launcher.mode;
+            state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
+            state.active_view = WorkbenchView::Overview;
+            state.reset_for_new_run();
+            if let Some(spec) = model_spec {
+                absorb_launcher_credential(state, &spec);
             }
+            state.status_message = format!(
+                "Starting {} against {}...",
+                state.run_mode.label(),
+                state.target_url
+            );
             vec![AppEffect::StartRun(RunLaunchSpec {
                 target,
                 mode: state.launcher.mode,
@@ -1133,10 +1138,22 @@ fn step_index(current: usize, len: usize, delta: isize) -> usize {
 }
 
 fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
+    let is_run_started = matches!(event.payload, DiagnosticEventPayload::RunStarted { .. });
+    let is_in_flight = matches!(
+        state.lifecycle,
+        RunLifecycleState::Running
+            | RunLifecycleState::Cancelling
+            | RunLifecycleState::TerminationEscalated
+    );
     if let Some(active) = state.active_run_id.as_deref() {
         if active != event.run_id.as_str() {
-            // Stale events from an earlier or cancelled run must never mutate the active run.
-            return;
+            if is_run_started && !is_in_flight {
+                state.reset_for_new_run();
+                state.active_run_id = Some(event.run_id.0.clone());
+            } else {
+                // Stale events from an earlier or cancelled run must never mutate the active run.
+                return;
+            }
         }
     } else {
         state.active_run_id = Some(event.run_id.0.clone());
@@ -1201,6 +1218,9 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
 fn reduce_run_event(state: &mut AppState, payload: DiagnosticEventPayload) {
     match payload {
         DiagnosticEventPayload::RunStarted { mode, target } => {
+            let run_id = state.active_run_id.clone();
+            state.reset_for_new_run();
+            state.active_run_id = run_id;
             state.run_mode = mode;
             state.target_url = sanitize_url_for_display(&target, 120);
             state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
