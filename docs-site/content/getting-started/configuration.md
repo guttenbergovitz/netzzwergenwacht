@@ -138,6 +138,10 @@ model = "your-model-id"
 api_key_env = "TEAM_GATEWAY_KEY"
 ```
 
+For remembered non-secret CLI account profiles (`nzw auth login/list/switch/logout`, `ADR 0064`),
+including OpenCode Go, Kimi, Google AI Studio and Vertex AI (`--method command`), see
+[LLM provider authentication](@/user-guide/llm-auth.md).
+
 ## Session credentials
 
 The workbench never writes a credential to disk. A key typed into Mission Control goes into a
@@ -261,6 +265,22 @@ disclosure controls outside forms and links. A probe records an observation wind
 runtime errors observed inside it, and whether local state restoration succeeded. Those are
 associations, not causal attributions, and the report says so.
 
+## Loopback tool embedder (ADR 0060)
+
+The 40-tool RAG catalogue uses an offline feature-hash embedder by default so model-written queries
+never leave your host. To opt in to a local embedding server on loopback, configure `[embedder]`
+(or pass `--embedder-url`, `--embedder-model` and `--embedder-api` to `nzw investigate`):
+
+```toml
+[embedder]
+base_url = "http://127.0.0.1:11434"
+model = "nomic-embed-text"
+api = "ollama" # or "openai-compatible"
+```
+
+Public hosted endpoints are rejected during validation, and `embedder.model` must be non-empty
+whenever `embedder.base_url` is set.
+
 ## Environment variables
 
 These are the variables the implementation actually reads.
@@ -271,12 +291,16 @@ These are the variables the implementation actually reads.
 | `NZW_LLM_API_KEY` | Credential for OpenAI-compatible providers |
 | `NZW_LLM_MODEL` | Model override for the default provider |
 | `NZW_LLM_BASE_URL` | Custom endpoint override (`https` or loopback `http` only). Provider default keys are **never** forwarded to it: set an explicit `api_key_env` in the model config or store a session credential scoped to that endpoint |
-| `OPENCODE_API_KEY`, `OPENCODE_BASE_URL`, `OPENCODE_MODEL`, `OPENCODE_SESSION_ID` | OpenCode-compatible fallbacks |
+| `OPENCODE_API_KEY`, `OPENCODE_BASE_URL`, `OPENCODE_MODEL`, `OPENCODE_SESSION_ID` | OpenCode-compatible fallbacks (`x-opencode-session` is sent for parsed OpenCode hosts) |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `OLLAMA_API_KEY` | Provider credentials |
+| `NZW_PROBE_*` | Authorised access-control probe header values (`nzw probe` accepts no other prefix) |
 | `NZW_CHROMIUM_BIN` | Explicit Chromium/Chrome binary for the CDP harness |
 | `NZW_AXE_BIN` | Explicit `axe` binary |
+| `NZW_VNU_BIN` | Explicit `vnu` (Nu HTML Checker) binary |
+| `NZW_TESTSSL_BIN` | Explicit `testssl.sh` binary |
 | `NZW_BROWSER_POLICY` | Browser policy override |
-| `NZW_ALLOW_UNSAFE_BROWSER_SANDBOX` | Disables the browser sandbox; CI containers only |
+| `NZW_ALLOW_INTERACTIVE_PROBES` | Enables interactive browser probes (for example cookie-banner reject clicks); off by default |
+| `NZW_ALLOW_UNSAFE_BROWSER_SANDBOX` | Disables the browser sandbox; CI containers only (`nzw doctor` warns when set to `1`) |
 | `NZW_LOAD_TIMEOUT_MS`, `NZW_TIMEOUT_MS` | Browser observation timeout overrides |
 | `NO_COLOR`, `TERM` | Terminal colour and glyph detection |
 
@@ -304,3 +328,6 @@ not served at that endpoint. Use model discovery or enter the provider's exact i
 
 **CAA outcome `not attempted`** — no `[dns] caa_doh_endpoint` is configured. This is the default and
 not an error.
+
+For symptoms across installation, scans, diffs, probes, `nzw auth` and workbenches, see
+[Troubleshooting](@/reference/troubleshooting.md).

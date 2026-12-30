@@ -1,27 +1,76 @@
 +++
 title = "MCP for agents"
-description = "Give a coding agent the findings of a run and let it verify a fix."
+description = "Give coding agents structured run context, grouped issues, evidence excerpts and honest nzw_recheck verification over stdio MCP."
 weight = 6
 +++
 
-`nzw mcp` is an MCP server on standard input and output.
+`nzw mcp` runs a Model Context Protocol (MCP) JSON-RPC 2.0 server over standard input and output. It reads and writes through the same `application::LocalWorkbench` service as the CLI and workbenches (`ADR 0050`).
+
+## Starting the server
 
 ```bash
 nzw mcp --evidence-dir .nzw/evidence
 ```
 
-`--allow-private` lets the agent audit a local development server. Both options are fixed when the server starts, and a tool call cannot change them.
+Add `--allow-private` only when the agent must audit a local development server:
 
-| Tool | What it gives |
+```bash
+nzw mcp --evidence-dir .nzw/evidence --allow-private
+```
+
+Both `--evidence-dir` and `--allow-private` are fixed at startup; **no tool call can widen them**. Store-reading tools open the evidence store read-only and reject paths outside `evidence_dir`.
+
+## Example client configuration
+
+```json
+{
+  "mcpServers": {
+    "netzzwergenwacht": {
+      "command": "nzw",
+      "args": ["mcp", "--evidence-dir", ".nzw/evidence"]
+    }
+  }
+}
+```
+
+## Workbench-backed agent tools (`ADR 0050`)
+
+| Tool | What it returns |
 | --- | --- |
-| `nzw_run_context` | A map of a run in Markdown: summary, gaps, quality domains and problems grouped by rule |
-| `nzw_issues` | Problems grouped by rule, worst first, with filters and paging |
-| `nzw_finding` | One rule on one page with evidence and source excerpt |
-| `nzw_recheck` | Audits up to 10 named pages again and says whether each problem is `gone`, `still_there`, `new` or `not_established` |
-| `nzw_compare` | New, resolved and persistent findings between two runs of one site |
+| `nzw_run_context` | Markdown map of a run: how to read it, summary, coverage gaps, quality domains and problems grouped by rule |
+| `nzw_issues` | Problems grouped by rule, worst first, with example pages, engine recommendation, filters and cursor paging |
+| `nzw_finding` | One rule on one page in full: evidence, source excerpt with line/column and any waiver |
+| `nzw_recheck` | Re-audits up to 10 named pages and classifies each prior problem honestly (see states below) |
+| `nzw_compare` | `new`, `resolved`, `persistent`, `unverified` and `not_previously_checked` deltas between two runs of one site |
 
-A problem is `gone` only when the audit fully observed the page, so a fix the audit cannot confirm is never called fixed.
+### `nzw_recheck` states
 
-The server also offers the resources `nzw://run/{run}/context` and `nzw://run/{run}/issue/{rule}`, and the prompts `explain-run` and `fix-run`. Older tools such as `nzw_audit_url` and `nzw_scan_site` remain.
+| State | Meaning |
+| --- | --- |
+| `gone` | The current audit fully observed the page and required check, and the defect is absent |
+| `still_there` | The defect is still observed |
+| `new` | A defect appeared that was not present before |
+| `not_established` | The audit could not confirm either way (timeout, skipped check, unavailable collector or partial load) |
 
-Text taken from the audited application arrives in an `untrusted` object. That marks it as data; it does not stop a model from following it.
+A finding is **never** labelled `gone` when the recheck failed to observe the page completely.
+
+## Additional legacy tools
+
+The server also retains lower-level tools from `ADR 0036`:
+
+- `nzw_validate_url` — checks a target against `TargetPolicy` without fetching.
+- `nzw_audit_url` — runs a single-page audit (honouring startup `--allow-private`).
+- `nzw_scan_site` — runs a bounded same-origin scan (honouring startup `--allow-private`).
+- `nzw_list_runs`, `nzw_query_findings`, `nzw_query_pages`, `nzw_query_resources`, `nzw_query_systemic_issues`, `nzw_query_graph_results` — direct read-only queries against `evidence_dir`.
+
+## Resources and prompts
+
+- **Resources:** `nzw://run/{run}/context` and `nzw://run/{run}/issue/{rule}`.
+- **Prompts:** `explain-run` and `fix-run`.
+
+## Security boundaries and limits
+
+- **Bounded transport:** line size is capped (`256 KiB`) and operations run under an explicit session budget.
+- **No active probes:** `nzw mcp` never runs `nzw probe` cross-identity access-control tests.
+- **Untrusted data labelling:** text originating from an audited application (titles, URLs, excerpts, headers) is returned inside an `untrusted` object. That labels it clearly as data; it **does not** by itself stop an LLM from following prompt-injection text inside that data.
+- **No external credentials required:** MCP inspection and deterministic audits run with zero LLM API keys.
