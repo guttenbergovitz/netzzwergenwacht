@@ -1,14 +1,16 @@
 +++
 title = "Developer guide"
-description = "Architecture, current project status, agentic mechanics, ADRs and contribution rules."
+description = "System guarantees, architecture, agentic safeguards, benchmarks, project status, full ADR index and contribution workflow."
 sort_by = "weight"
 weight = 4
 +++
 
-This section explains how NetzZwergenWacht is structured today, which parts are still pre-release or `Proposed`, and where architectural decisions live.
+This section explains what NetzZwergenWacht guarantees today, how the Rust workspace is structured, which parts remain alpha or planned, and how to contribute safely.
 
-- Start with [Status and roadmap](@/developer-guide/status-and-roadmap.md) for an honest overview of project maturity and direction.
-- Read [Architecture](@/developer-guide/architecture.md) for the workspace crates, evidence pipeline and standalone-first boundary (ADR 0061).
-- Read [Agentic architecture](@/developer-guide/agentic-architecture.md) for `KommandantZwerg`, tool RAG, dual budgets, escalation approvals and planned trust boundaries.
-- Browse the [ADR index](@/developer-guide/adrs.md) for every recorded decision (`0001`–`0063`) and its current status.
-- Read [Working on the code](@/developer-guide/contributing.md) for setup, quality gates and handbook theme rules.
+- Read [System guarantees](@/developer-guide/guarantees.md) for the exact engineering contract and explicit non-guarantees.
+- Read [Architecture](@/developer-guide/architecture.md) for the pipeline, module map, workspace crates and non-negotiable invariants.
+- Read [Agentic architecture](@/developer-guide/agentic-architecture.md) for `KommandantZwerg`, Rig `0.47.2` tool RAG, dual budgets, L0–L3 approvals and trust gates.
+- Read [Benchmarks and evaluation](@/developer-guide/benchmarks-and-evaluation.md) for synthetic 15-scenario detection and 100/1,000/10,000-page scale measurements with honest caveats.
+- Read [Status and roadmap](@/developer-guide/status-and-roadmap.md) for the maturity matrix and phased direction.
+- Browse the [ADR index](@/developer-guide/adrs.md) for every recorded decision (`0001`–`0064`) and its canonical status.
+- Read [Working on the code](@/developer-guide/contributing.md) for setup, quality gates, doc generation and conventions.
