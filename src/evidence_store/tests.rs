@@ -1029,6 +1029,7 @@ async fn page_validators_round_trip_for_conditional_recrawl() {
         etag: Some("\"v1\"".to_owned()),
         last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
         cached_page: None,
+        preencoded_cached_page_json: None,
         preserve_cached_page: false,
     }];
     store
@@ -1080,6 +1081,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         etag: Some("\"v1\"".to_owned()),
         last_modified: None,
         cached_page: Some(cached.clone()),
+        preencoded_cached_page_json: None,
         preserve_cached_page: false,
     }];
     store
@@ -1106,6 +1108,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         etag: Some("\"v2\"".to_owned()),
         last_modified: None,
         cached_page: None,
+        preencoded_cached_page_json: None,
         preserve_cached_page: false,
     }];
     store
@@ -1140,6 +1143,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         etag: Some("\"v3\"".to_owned()),
         last_modified: None,
         cached_page: Some(stale),
+        preencoded_cached_page_json: None,
         preserve_cached_page: false,
     }];
     store
@@ -1183,6 +1187,7 @@ async fn warm_revalidation_preserves_cached_page_json_and_updates_validator() {
         etag: Some("\"v4\"".to_owned()),
         last_modified: None,
         cached_page: Some(cached),
+        preencoded_cached_page_json: None,
         preserve_cached_page: false,
     }];
     store
@@ -1201,6 +1206,7 @@ async fn warm_revalidation_preserves_cached_page_json_and_updates_validator() {
         etag: Some("\"v5\"".to_owned()),
         last_modified: None,
         cached_page: None,
+        preencoded_cached_page_json: None,
         preserve_cached_page: true,
     }];
     store
@@ -1304,6 +1310,7 @@ async fn page_validators_are_not_capped_below_the_requested_limit() {
             etag: Some(format!("\"v{index}\"")),
             last_modified: None,
             cached_page: None,
+            preencoded_cached_page_json: None,
             preserve_cached_page: false,
         })
         .collect();

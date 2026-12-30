@@ -10,11 +10,7 @@ mod sampling;
 use super::frontier::{CrawlFrontier, DiscoverySource, EnqueueOutcome};
 use super::resources::{self, ResourceCoverage, ResourceObservation, ResourceRef, ResourceStatus};
 use super::robots;
-use super::{
-    CrawlBudget, CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType,
-    aggregate_analysis_totals_with_graph, cluster_systemic_issues,
-};
-use crate::analysis::AuditReport;
+use super::{CrawlBudget, CrawlCoverage, CrawlSummary, DiscoveredPage, PageCrawlStatus, PageType};
 use crate::analysis::graph::{ApplicationGraph, GraphPageInput};
 use crate::collection;
 use crate::domain::{AuditTarget, ExecutionBudget, TargetPolicy};
@@ -75,8 +71,9 @@ struct CrawlRun<'a> {
     sitemap_evidences: Vec<super::sitemap::SitemapEvidence>,
     cache: Arc<collection::CrawlHttpCache>,
     pages: Vec<DiscoveredPage>,
-    /// Shared with the warm-scan cache entry of the same page, so each report is held once.
-    page_reports: Vec<(AuditTarget, PageType, std::sync::Arc<AuditReport>)>,
+    /// Per-specialist totals accumulated incrementally as pages complete so full
+    /// `AuditReport`s can be dropped immediately (`netzzwergenwacht-1mo`).
+    analysis_totals: std::collections::BTreeMap<crate::brigade::DwarfId, super::DwarfAnalysisTotal>,
     page_diagnostics: Vec<super::PageDiagnostics>,
     page_validators: Vec<super::PageValidator>,
     recovery_errors: Vec<String>,
@@ -174,7 +171,7 @@ impl<'a> CrawlRun<'a> {
             sitemap_evidences: Vec::new(),
             cache: Arc::new(collection::CrawlHttpCache::new(global_limit.max(2))),
             pages: Vec::new(),
-            page_reports: Vec::new(),
+            analysis_totals: std::collections::BTreeMap::new(),
             page_diagnostics: Vec::new(),
             page_validators: Vec::new(),
             recovery_errors: Vec::new(),
@@ -608,7 +605,7 @@ impl<'a> CrawlRun<'a> {
                 outcome.status,
                 PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
             ) {
-                val.cached_page = Some(super::CachedPageEvidence {
+                let cached = super::CachedPageEvidence {
                     rules_version: super::CACHE_RULES_VERSION,
                     config_fingerprint: super::compute_cache_fingerprint(
                         self.policy,
@@ -625,7 +622,15 @@ impl<'a> CrawlRun<'a> {
                     report: outcome.report.clone(),
                     http_status: outcome.http_status,
                     external_links: outcome.external_links.clone(),
-                });
+                };
+                // Pre-encode compact JSON immediately so we do not hold millions of
+                // heap-allocated `CheckStatus` structs alive until the write transaction.
+                if let Ok(json) = serde_json::to_string(&cached) {
+                    val.preencoded_cached_page_json = Some(json);
+                    val.cached_page = None;
+                } else {
+                    val.cached_page = Some(cached);
+                }
             }
             self.page_validators.push(val);
         }
@@ -741,11 +746,9 @@ impl<'a> CrawlRun<'a> {
             diag.external_links = outcome.external_links;
             self.page_diagnostics.push(diag);
             if let Some(report) = outcome.report {
-                let report_target = outcome
-                    .final_target
-                    .unwrap_or_else(|| outcome.target.clone());
-                self.page_reports
-                    .push((report_target, outcome.page_type, report));
+                for analyser in &report.analysers {
+                    super::accumulate_analyser_totals(&mut self.analysis_totals, analyser);
+                }
             }
         }
         let completed_url = outcome.target.as_str().to_owned();
@@ -944,8 +947,6 @@ impl<'a> CrawlRun<'a> {
         self.drain_unacquired();
         self.pages
             .sort_by(|left, right| left.url.as_str().cmp(right.url.as_str()));
-        self.page_reports
-            .sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
         let complete = !self.budget_exhausted
             && !self.deadline_reached
             && !self.cancelled_by_request
@@ -958,7 +959,8 @@ impl<'a> CrawlRun<'a> {
         self.page_resources.dedup();
         self.page_diagnostics
             .sort_by(|left, right| left.url.cmp(&right.url));
-        let mut systemic_issues = cluster_systemic_issues(&self.page_reports);
+        let mut systemic_issues =
+            super::cluster_systemic_issues_from_diagnostics(&self.page_diagnostics);
         systemic_issues.extend(super::cluster_failed_resource_dependencies(
             &resource_observations,
             &self.page_resources,
@@ -967,8 +969,10 @@ impl<'a> CrawlRun<'a> {
         let graph_results = self
             .analyse_graph(complete, resource_coverage, &resource_observations)
             .await;
-        let analysis_totals =
-            aggregate_analysis_totals_with_graph(&self.page_reports, &graph_results);
+        for analyser in &graph_results {
+            super::accumulate_analyser_totals(&mut self.analysis_totals, analyser);
+        }
+        let analysis_totals = self.analysis_totals.into_values().collect();
 
         CrawlSummary {
             seed: self.seed,

@@ -117,3 +117,37 @@ and 0.61 to 0.64 GiB, with every cold/warm equivalence and workbench/CLI equival
 unchanged. Time and CPU were not compared: the machine's load average was 50 to 60 during that
 run.
 
+## Follow-up: warm cache preservation, compact checks and report dropping (2026-12-30)
+
+Measured on macOS 27.0.1, arm64, 8 CPUs, `nzw 0.5.0-alpha.1` (load average 1.6, 1 cold rep per
+size, `scripts/benchmark/scale.py --sizes 100,1000,10000 --reps 1`).
+
+Baseline `53932b0` (already includes `preserve_cached_page` skip on `304` and compact
+`CheckStatus` encoding with `CACHE_RULES_VERSION = 2`):
+
+| Pages | Cold wall | CPU | Peak RSS | Pages/s | Store | Persist | Warm wall (`304`) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.19 s | 0.16 s | 57 MiB | 538 | 4.3 MiB | 80 ms | 0.18 s (`99`) |
+| 1,000 | 1.77 s | 1.73 s | 326 MiB | 564 | 41.7 MiB | 1,346 ms | 1.64 s (`999`) |
+| 10,000 | 22.87 s | 22.26 s | 2,560 MiB | 437 | 416.2 MiB | 16,837 ms | 22.23 s (`9,999`) |
+
+On the 10,000-page run at `53932b0`, the warm run grew the store from 436.5 MB to 603.8 MB
+(+167.3 MB instead of +436.5 MB) because unchanged `cached_page_json` rows were no longer
+rewritten.
+
+After removing `CrawlState::page_reports` (incremental `analysis_totals` + systemic clustering
+from `page_diagnostics`) and pre-encoding `CachedPageEvidence` into compact JSON strings as each
+page completes (dropping per-page `CheckStatus` heap structs before persistence):
+
+| Pages | Cold wall | CPU | Peak RSS | Pages/s | Store | Persist | Warm wall (`304`) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.18 s | 0.17 s | 56 MiB | 566 | 4.3 MiB | 79 ms | 0.18 s (`99`) |
+| 1,000 | 1.47 s | 1.67 s | 315 MiB | 679 | 41.7 MiB | 1,049 ms | 1.51 s (`999`) |
+| 10,000 | 20.19 s | 22.09 s | 2,487 MiB | 495 | 416.2 MiB | 14,077 ms | 21.18 s (`9,999`) |
+
+At 10,000 pages this cut cold persistence from 16.84 s to 14.08 s (-16.4%), cold wall time from
+22.87 s to 20.19 s (+13.3% throughput) and peak RSS from 2,560 MiB to 2,487 MiB (-73 MiB). Peak
+RSS remains dominated by buffering the entire crawl and its single `BEGIN CONCURRENT` MVCC write
+transaction in memory; larger RSS reductions require streaming/batched persistence
+(`netzzwergenwacht-wi8`).
+
