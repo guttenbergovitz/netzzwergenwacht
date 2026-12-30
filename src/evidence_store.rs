@@ -162,7 +162,8 @@ impl EvidenceStore {
     /// build, and [`StoreError::Path`] when the parent directory cannot be used.
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
         if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|error| StoreError::Path(error.to_string()))?;
+            crate::persistence::ensure_private_dir(parent)
+                .map_err(|error| StoreError::Path(error.to_string()))?;
         }
         let location = path
             .to_str()
@@ -172,6 +173,7 @@ impl EvidenceStore {
             .await
             .map_err(StoreError::from)?;
         initialise(&database).await?;
+        let _ = crate::persistence::set_private_file_permissions(path);
         Ok(Self {
             database,
             write_slots: Arc::new(Semaphore::new(MAX_WRITE_CONNECTIONS)),
