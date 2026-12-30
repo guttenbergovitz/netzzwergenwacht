@@ -696,3 +696,20 @@ typo_field = true
 "#;
     assert!(toml::from_str::<FindingWaiver>(raw).is_err());
 }
+
+#[test]
+fn crawl_policy_fails_with_error_when_recovery_errors_are_present() {
+    let mut crawl = crawl_with_page_and_graph_findings();
+    crawl
+        .recovery_errors
+        .push("failed to persist crawl checkpoint: disk full".to_owned());
+
+    let eval = evaluate_crawl_policy(&crawl, &PolicyConfig::default(), false, None);
+    assert_eq!(eval.outcome, AcceptanceOutcome::Error);
+    assert!(!eval.passed);
+    assert!(
+        eval.violations
+            .iter()
+            .any(|v| v.contains("checkpoint/recovery"))
+    );
+}

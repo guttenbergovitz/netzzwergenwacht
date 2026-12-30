@@ -577,3 +577,25 @@ fn launching_a_new_run_clears_stale_artefacts_and_refuses_stale_export() {
     assert!(state.snapshot.is_none());
     assert_ne!(state.quality_verdict_summary().0, "PASS");
 }
+
+#[test]
+fn stale_events_from_another_run_id_are_ignored() {
+    let mut state = plain_state();
+    state.active_run_id = Some(String::from("run-new"));
+    state.lifecycle = RunLifecycleState::Running;
+    let old_event = crate::events::DiagnosticEvent {
+        run_id: crate::events::RunId::new("run-old"),
+        sequence: 1,
+        elapsed_ms: 5,
+        dropped_progress_events: 0,
+        dropped_events: 0,
+        context: crate::events::EventContext::new(),
+        payload: crate::events::DiagnosticEventPayload::RunCompleted {
+            summary: String::from("old run finished"),
+        },
+    };
+    reduce(&mut state, AppAction::Diagnostic(Box::new(old_event)));
+    assert_eq!(state.active_run_id.as_deref(), Some("run-new"));
+    assert_eq!(state.lifecycle, RunLifecycleState::Running);
+    assert_eq!(state.system_metrics.total_events_received, 0);
+}

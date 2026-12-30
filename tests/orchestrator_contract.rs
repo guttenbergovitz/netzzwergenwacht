@@ -116,9 +116,19 @@ fn orchestrator_mapping_preserves_non_clean_verdicts_and_recheck_states() {
 #[tokio::test]
 async fn live_nzw_check_json_matches_orchestrator_contract() {
     let (url, server) = spawn_fixture().await;
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-orch-check-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_for_cmd = dir.clone();
     let bin = env!("CARGO_BIN_EXE_nzw");
     let output = tokio::task::spawn_blocking(move || {
         Command::new(bin)
+            .current_dir(dir_for_cmd)
             .args(["check", &url, "--allow-private", "--format", "json"])
             .output()
             .expect("run nzw check")
@@ -126,6 +136,7 @@ async fn live_nzw_check_json_matches_orchestrator_contract() {
     .await
     .unwrap();
     server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
 
     let code = output.status.code().expect("exit code");
     assert!(
@@ -143,4 +154,53 @@ async fn live_nzw_check_json_matches_orchestrator_contract() {
             .is_some()
     );
     assert!(payload.get("http").is_some());
+}
+
+#[tokio::test]
+async fn live_nzw_investigate_without_model_runs_baseline_and_exits_nonzero() {
+    let (url, server) = spawn_fixture().await;
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-orch-inv-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir_for_cmd = dir.clone();
+    let bin = env!("CARGO_BIN_EXE_nzw");
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(bin)
+            .current_dir(dir_for_cmd)
+            .args(["investigate", &url, "--allow-private", "--format", "json"])
+            .env_remove("OPENAI_API_KEY")
+            .env_remove("NZW_LLM_API_KEY")
+            .env_remove("NZW_LLM_MODEL")
+            .env_remove("NZW_LLM_BASE_URL")
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("OPENCODE_API_KEY")
+            .env_remove("OLLAMA_API_KEY")
+            .output()
+            .expect("run nzw investigate")
+    })
+    .await
+    .unwrap();
+    server.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("agentic investigation not completed"),
+        "expected explicit incomplete message, got: {stderr}"
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("deterministic baseline JSON");
+    assert!(payload.get("http").is_some());
+    assert!(
+        payload
+            .get("analysers")
+            .and_then(|v| v.as_array())
+            .is_some()
+    );
 }

@@ -295,8 +295,10 @@ nzw investigate https://example.org --format markdown --audience po
 
 `KommandantZwerg` proposes hypotheses, calls the offline evidence query tools and can discover and invoke tools from a dynamic 40-tool RAG catalogue via `search_tools`, `describe_tool` and `invoke_tool` (ADR 0060), and must cite the
 observation it relied on. A hypothesis that requests evidence without citing any is recorded as
-`inconclusive` rather than accepted. If no model is configured for the coordinator, the run stops
-with an explicit message instead of substituting another provider. Follow-up acquisition can also
+`inconclusive` rather than accepted. If no model is configured for the coordinator, `nzw investigate`
+still runs the deterministic baseline first, retains that baseline report, and exits non-zero (`2`)
+with an explicit `agentic investigation not completed` message instead of substituting another
+provider or fabricating an investigation (ADR 0026). Follow-up acquisition can also
 run as typed L0–L3 intents with separate follow-up and deep budgets and code-level loop guards
 (ADR 0055, ADR 0056): Level 3 work stays `blocked` with a SHA-256-hashed `ApprovalRequest` until an
 attributed `OperatorDecision` for the exact spec is supplied through the scheduler API (there is
