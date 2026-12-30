@@ -245,9 +245,12 @@ pub(super) async fn acquire_page(
     let exec_budget = schedule.exec_budget;
     let policy = schedule.policy;
     let max_depth = schedule.max_depth;
+    // `CrawlRun::drive` aborts in-flight page tasks at `crawl_deadline`.
+    // Drive the per-page acquisition from `http_timeout` so a slow seed cancelled
+    // by the audit deadline is recorded as `SkippedBudget` rather than racing into
+    // `Unreachable`.
     let per_page_budget = ExecutionBudget {
-        audit_timeout: exec_budget.audit_timeout.min(remaining),
-        http_timeout: exec_budget.http_timeout.min(remaining),
+        audit_timeout: exec_budget.http_timeout,
         ..exec_budget
     };
     let prior = match prior {
