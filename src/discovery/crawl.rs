@@ -599,11 +599,14 @@ impl<'a> CrawlRun<'a> {
     /// Stores the page's HTTP validators, with cached evidence when the page was analysed.
     fn record_validator(&mut self, outcome: &mut PageOutcome) {
         if let Some(mut val) = outcome.validator.take() {
-            if matches!(
+            if outcome.status == PageCrawlStatus::ReusedEvidence {
+                // Revalidated unchanged via 304: keep the existing cached_page_json row
+                // intact instead of cloning and rewriting ~38 KiB per page.
+                val.cached_page = None;
+                val.preserve_cached_page = true;
+            } else if matches!(
                 outcome.status,
-                PageCrawlStatus::Investigated
-                    | PageCrawlStatus::PartiallyInvestigated
-                    | PageCrawlStatus::ReusedEvidence
+                PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
             ) {
                 val.cached_page = Some(super::CachedPageEvidence {
                     rules_version: super::CACHE_RULES_VERSION,
