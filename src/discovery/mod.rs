@@ -6,6 +6,7 @@
 //! recurring findings across pages into [`SystemicIssue`]s.
 
 pub mod canonical;
+mod compact_checks;
 mod crawl;
 mod fixes;
 pub mod frontier;
@@ -563,8 +564,9 @@ pub async fn crawl(request: CrawlRequest<'_>) -> CrawlSummary {
 
 /// Version of the deterministic analysis rule set baked into [`CachedPageEvidence`].
 ///
-/// Bumping this invalidates persisted `304 Not Modified` snapshots after rule changes.
-pub const CACHE_RULES_VERSION: u32 = 1;
+/// Bumping this invalidates persisted `304 Not Modified` snapshots after rule or cache-encoding
+/// changes.
+pub const CACHE_RULES_VERSION: u32 = 2;
 
 /// Default freshness window (in seconds) for cached browser runtime evidence.
 pub const DEFAULT_BROWSER_FRESHNESS_SECS: u64 = 3600;
@@ -642,7 +644,9 @@ pub struct CachedPageEvidence {
     /// Application-graph input record for this page.
     pub graph_input: Option<crate::analysis::graph::GraphPageInput>,
     /// Per-page deterministic audit report from the prior crawl. Its HTTP body text is not
-    /// retained (only the analysers are read back); headers, status and sizes are.
+    /// retained (only the analysers are read back); headers, status and sizes are. Checks are
+    /// serialised compactly with a deduplicated reason table (`netzzwergenwacht-qm3`).
+    #[serde(default, with = "compact_checks::option_report")]
     pub report: Option<std::sync::Arc<crate::analysis::AuditReport>>,
     /// Original HTTP status observed when the page was acquired.
     pub http_status: Option<u16>,
