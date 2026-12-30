@@ -626,16 +626,28 @@ fn read_staging_pages(path: &Path) -> std::io::Result<Vec<StagedCrawlPage>> {
         Err(err) => return Err(err),
     };
     let mut by_url = std::collections::BTreeMap::new();
-    for line in BufReader::new(file).lines() {
-        let Ok(line) = line else {
-            // Stop at a torn trailing sequence caused by a hard kill mid-write.
-            break;
-        };
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Ok(page) = serde_json::from_str::<StagedCrawlPage>(&line) {
-            by_url.insert(page.url.clone(), page);
+    let lines: Vec<String> = BufReader::new(file)
+        .lines()
+        .take_while(Result::is_ok)
+        .filter_map(Result::ok)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last_idx = lines.len().saturating_sub(1);
+    for (idx, line) in lines.into_iter().enumerate() {
+        match serde_json::from_str::<StagedCrawlPage>(&line) {
+            Ok(page) => {
+                by_url.insert(page.url.clone(), page);
+            }
+            Err(_err) if idx == last_idx => {
+                // Ignore an incomplete trailing line left by a hard kill mid-write.
+                break;
+            }
+            Err(err) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("corrupt staged JSONL line {}: {err}", idx + 1),
+                ));
+            }
         }
     }
     Ok(by_url.into_values().collect())
