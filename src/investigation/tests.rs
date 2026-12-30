@@ -246,7 +246,7 @@ async fn kommandant_consults_specialist_with_full_context() {
     };
 
     let budget = InvestigationBudget {
-        max_tool_calls: 2,
+        max_tool_calls: 3,
         max_llm_turns: 3,
         ..InvestigationBudget::default()
     };
@@ -287,6 +287,67 @@ async fn kommandant_consults_specialist_with_full_context() {
             .any(|t| t.tool_id == "inspect_security_posture" && t.dwarf_id == DwarfId::Sicherheits),
         "Tool should be traced to specialist"
     );
+    // Initial audit (1) + consultation dispatch (1) + specialist tool (1) = 3 tool calls.
+    // Propose (1) + specialist consultation (1) + evaluate (1) = 3 LLM turns.
+    assert_eq!(report.ledger.llm_turns_used, 3);
+    assert_eq!(report.ledger.tool_calls_used, 3);
+    assert!(report.ledger.input_tokens_used > 0);
+}
+
+#[tokio::test]
+async fn specialist_consultation_is_blocked_when_llm_turn_budget_exhausted() {
+    let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+    let backend = Arc::new(MockBackend {
+        browser: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::default(),
+    });
+    let llm = SequenceLlm {
+        responses: Mutex::new(VecDeque::from([
+            r#"{"ready_to_conclude":false,"originating_rule":"sec.http.tls","proposed_explanation":"Check TLS","requested_tool":"consult_specialist:Sicherheits"}"#.to_owned(),
+            r#"{"confirmed_observations":["should not run"],"evidence_refs":[],"remaining_uncertainty":"","requested_tool":null,"recommendation":""}"#.to_owned(),
+        ])),
+    };
+    let budget = InvestigationBudget {
+        max_tool_calls: 3,
+        max_llm_turns: 1,
+        ..InvestigationBudget::default()
+    };
+    let report = run_investigation(
+        target,
+        "Assess TLS".to_owned(),
+        TargetPolicy::PublicOnly,
+        budget,
+        backend,
+        &llm,
+    )
+    .await;
+    assert_eq!(report.ledger.llm_turns_used, 1);
+    assert_eq!(report.specialists.len(), 0);
+    assert!(
+        report
+            .tool_trace
+            .iter()
+            .any(|t| t.summary.contains("budget exhausted") || t.summary.contains("blocked"))
+    );
+}
+
+#[test]
+fn budget_ledger_enforces_input_token_cap_and_remaining_duration() {
+    let budget = InvestigationBudget {
+        max_llm_turns: 5,
+        max_input_tokens: Some(10),
+        max_duration: Duration::from_secs(10),
+        ..InvestigationBudget::default()
+    };
+    let mut ledger = BudgetLedger::new(budget);
+    let started = std::time::Instant::now();
+    assert!(ledger.try_consume_llm_with_input(started, 20).is_ok()); // 5 est tokens
+    assert_eq!(ledger.input_tokens_used, 5);
+    assert_eq!(ledger.remaining_input_tokens(), 5);
+    assert!(ledger.try_consume_llm_with_input(started, 24).is_err()); // 6 est tokens -> 11 > 10
+    assert_eq!(ledger.llm_turns_used, 1);
+    assert_eq!(ledger.input_tokens_used, 5);
 }
 
 #[tokio::test]
@@ -968,6 +1029,7 @@ fn generous_budget() -> InvestigationBudget {
         max_llm_turns: 12,
         max_duration: Duration::from_secs(60),
         max_tokens: 1024,
+        max_input_tokens: None,
         followup_limits: None,
     }
 }
@@ -1438,6 +1500,7 @@ fn mission_budget() -> InvestigationBudget {
         max_llm_turns: 20,
         max_duration: Duration::from_secs(60),
         max_tokens: 512,
+        max_input_tokens: None,
         followup_limits: Some(crate::investigation::acquisition::FollowUpBudgetLimits {
             max_followup_duration_secs: 60,
             max_acquisitions: 2,
@@ -1600,6 +1663,7 @@ async fn investigation_frames_all_model_messages_with_one_nonce_and_protects_spe
         max_llm_turns: 6,
         max_duration: Duration::from_secs(10),
         max_tokens: 1024,
+        max_input_tokens: None,
         followup_limits: None,
     };
 

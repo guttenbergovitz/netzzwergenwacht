@@ -33,6 +33,8 @@ A patrol keeps operator-local application memory in `.nzw/memory`, so later runs
 
 By default a patrol is deterministic on the model side: LLM escalation (`KommandantZwerg` and specialists) runs only when you pass `--ai` explicitly — an API key present in your shell environment alone never sends page evidence to a model. With `--ai`, a configured model route is still required. A patrol whose fetches fail is never reported as quiet, and a failed run does not overwrite previously retained healthy baseline or latest reports in memory.
 
+Portfolio patrol files (`applications.toml`) are capped at 64 applications and share one global `audit_timeout` deadline. An entry with `allow_private = true` is refused unless you also pass `--allow-private` (or enable `[policy] allow_private = true` in an explicit config file). Memory files in `.nzw/memory` are validated on load for schema version, `app_id`, origin binding, file size (16 MiB) and collection caps (2,000 remembered pages).
+
 ## Current limitations
 
 - **Level 3 approval modal (`Zwergenleitstand`):** press `A` to review pending `ApprovalRequest` specs (with full SHA-256 `spec_sha256`), record attributed approve/reject decisions and steer queued intents (`p`, `+/-`, `C`). Live mid-run steering during an active investigation task still awaits cooperative cancellation (`investigate`/`patrol`).

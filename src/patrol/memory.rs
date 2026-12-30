@@ -18,6 +18,21 @@ use crate::persistence::PersistenceError;
 /// Version of the persisted [`ApplicationMemory`] schema.
 pub const MEMORY_SCHEMA_VERSION: &str = "1.0.0";
 
+/// Maximum accepted size of a persisted `app-*.json` memory file (16 MiB, C-17).
+pub const MAX_MEMORY_FILE_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum accepted size of `catalog.index.json` or `app-*.runs.jsonl` (32 MiB, C-17).
+pub const MAX_CATALOG_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Maximum remembered pages retained per application memory file (C-17).
+pub const MAX_REMEMBERED_PAGES: usize = 2_000;
+/// Maximum distinct locale tags retained per application memory file (C-17).
+pub const MAX_KNOWN_LOCALES: usize = 64;
+/// Maximum graph rule IDs retained per application memory file (C-17).
+pub const MAX_KNOWN_GRAPH_RULES: usize = 256;
+/// Maximum patrol run summary rows retained in `catalog.index.json` (C-17).
+pub const MAX_CATALOG_RUNS: usize = 1_000;
+/// Maximum anomaly rows retained in `catalog.index.json` (C-17).
+pub const MAX_CATALOG_ANOMALIES: usize = 5_000;
+
 /// Stable identifier derived from a canonical [`Origin`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ApplicationId(pub String);
@@ -166,11 +181,110 @@ pub fn hash_body(body: &str) -> String {
     format!("fnv1a-{hash:016x}")
 }
 
+fn invalid_memory_data(message: impl Into<String>) -> PersistenceError {
+    PersistenceError::Io(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        message.into(),
+    ))
+}
+
+fn is_derived_app_id(raw: &str) -> bool {
+    raw.len() == 20
+        && raw.starts_with("app-")
+        && raw.as_bytes()[4..].iter().all(u8::is_ascii_hexdigit)
+}
+
+fn validate_memory_invariants(
+    mem: &ApplicationMemory,
+    expected_app_id: &ApplicationId,
+) -> Result<(), PersistenceError> {
+    if mem.schema_version != MEMORY_SCHEMA_VERSION {
+        return Err(invalid_memory_data(format!(
+            "unsupported memory schema_version `{}` (expected `{MEMORY_SCHEMA_VERSION}`)",
+            mem.schema_version
+        )));
+    }
+    if mem.app_id != *expected_app_id {
+        return Err(invalid_memory_data(format!(
+            "memory app_id mismatch: expected `{}`, found `{}`",
+            expected_app_id.0, mem.app_id.0
+        )));
+    }
+    let parsed_origin = url::Url::parse(&mem.origin).map_err(|err| {
+        invalid_memory_data(format!("invalid memory origin `{}`: {err}", mem.origin))
+    })?;
+    if !matches!(parsed_origin.scheme(), "http" | "https") || parsed_origin.host_str().is_none() {
+        return Err(invalid_memory_data(format!(
+            "memory origin `{}` must use http or https with a host",
+            mem.origin
+        )));
+    }
+    if is_derived_app_id(&mem.app_id.0)
+        && let Ok(origin) =
+            AuditTarget::parse(&mem.origin, crate::domain::TargetPolicy::AllowPrivate)
+                .map(|t| Origin::from_target(&t))
+    {
+        let derived = ApplicationId::from_origin(&origin);
+        if derived != mem.app_id {
+            return Err(invalid_memory_data(format!(
+                "memory origin `{}` does not match derived app_id `{}`",
+                mem.origin, mem.app_id.0
+            )));
+        }
+    }
+    if mem.page_records.len() > MAX_REMEMBERED_PAGES {
+        return Err(invalid_memory_data(format!(
+            "memory contains {} page records, exceeding cap of {MAX_REMEMBERED_PAGES}",
+            mem.page_records.len()
+        )));
+    }
+    if mem.known_locales.len() > MAX_KNOWN_LOCALES {
+        return Err(invalid_memory_data(format!(
+            "memory contains {} locales, exceeding cap of {MAX_KNOWN_LOCALES}",
+            mem.known_locales.len()
+        )));
+    }
+    if mem.known_graph_rule_ids.len() > MAX_KNOWN_GRAPH_RULES {
+        return Err(invalid_memory_data(format!(
+            "memory contains {} graph rule IDs, exceeding cap of {MAX_KNOWN_GRAPH_RULES}",
+            mem.known_graph_rule_ids.len()
+        )));
+    }
+    Ok(())
+}
+
+fn bound_memory_collections(memory: &ApplicationMemory) -> std::borrow::Cow<'_, ApplicationMemory> {
+    let needs_trim = memory.page_records.len() > MAX_REMEMBERED_PAGES
+        || memory.known_locales.len() > MAX_KNOWN_LOCALES
+        || memory.known_graph_rule_ids.len() > MAX_KNOWN_GRAPH_RULES;
+    if !needs_trim {
+        return std::borrow::Cow::Borrowed(memory);
+    }
+    let mut trimmed = memory.clone();
+    if trimmed.page_records.len() > MAX_REMEMBERED_PAGES {
+        let mut by_age: Vec<(u64, String)> = trimmed
+            .page_records
+            .iter()
+            .map(|(url, rec)| (rec.last_inspected_unix_secs, url.clone()))
+            .collect();
+        by_age.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let drop_count = trimmed.page_records.len() - MAX_REMEMBERED_PAGES;
+        for (_, url) in by_age.into_iter().take(drop_count) {
+            trimmed.page_records.remove(&url);
+        }
+    }
+    trimmed.known_locales.truncate(MAX_KNOWN_LOCALES);
+    trimmed.known_graph_rule_ids.truncate(MAX_KNOWN_GRAPH_RULES);
+    std::borrow::Cow::Owned(trimmed)
+}
+
 /// Loads [`ApplicationMemory`] for `app_id` from `dir`, returning `Ok(None)` if absent.
+///
+/// Enforces schema version, origin/app-id binding, file size, and collection caps (C-17).
 ///
 /// # Errors
 ///
-/// Returns [`PersistenceError`] if reading or JSON deserialisation fails.
+/// Returns [`PersistenceError`] if reading, validation, or JSON deserialisation fails.
 pub fn load_memory(
     dir: &Path,
     app_id: &ApplicationId,
@@ -180,8 +294,16 @@ pub fn load_memory(
     if !path.exists() {
         return Ok(None);
     }
+    let len = fs::metadata(&path)?.len();
+    if len > MAX_MEMORY_FILE_BYTES {
+        return Err(invalid_memory_data(format!(
+            "memory file `{}` is {len} bytes, exceeding cap of {MAX_MEMORY_FILE_BYTES}",
+            path.display()
+        )));
+    }
     let raw = fs::read_to_string(&path)?;
     let mem: ApplicationMemory = serde_json::from_str(&raw)?;
+    validate_memory_invariants(&mem, app_id)?;
     Ok(Some(mem))
 }
 
@@ -194,14 +316,16 @@ pub fn load_memory(
 /// or atomic rename fails.
 pub fn save_memory(dir: &Path, memory: &ApplicationMemory) -> Result<(), PersistenceError> {
     memory.app_id.validate_safe_name()?;
+    let bounded = bound_memory_collections(memory);
+    validate_memory_invariants(bounded.as_ref(), &memory.app_id)?;
     crate::persistence::ensure_private_dir(dir)?;
     let _lock = acquire_catalog_lock(dir)?;
     let path = dir.join(format!("{}.json", memory.app_id.0));
-    let json = serde_json::to_string_pretty(memory)?;
+    let json = serde_json::to_string_pretty(bounded.as_ref())?;
     crate::persistence::write_file_atomic_private(&path, json.as_bytes())?;
 
     let mut catalog = load_or_rebuild_catalog_unlocked(dir)?;
-    upsert_memory_into_catalog(&mut catalog, memory);
+    upsert_memory_into_catalog(&mut catalog, bounded.as_ref());
     save_catalog_unlocked(dir, &catalog)?;
     Ok(())
 }
@@ -497,6 +621,10 @@ fn upsert_run_into_catalog(
     catalog
         .runs
         .sort_by_key(|r| (r.patrolled_at_unix_secs, r.patrol_number));
+    if catalog.runs.len() > MAX_CATALOG_RUNS {
+        let excess = catalog.runs.len() - MAX_CATALOG_RUNS;
+        catalog.runs.drain(..excess);
+    }
 
     catalog
         .anomalies
@@ -514,11 +642,16 @@ fn upsert_run_into_catalog(
             summary: anomaly.summary.clone(),
         });
     }
+    if catalog.anomalies.len() > MAX_CATALOG_ANOMALIES {
+        let excess = catalog.anomalies.len() - MAX_CATALOG_ANOMALIES;
+        catalog.anomalies.drain(..excess);
+    }
 }
 
 fn load_or_rebuild_catalog_unlocked(dir: &Path) -> Result<PatrolIndexCatalog, PersistenceError> {
     let path = catalog_path(dir);
     if path.exists()
+        && fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_CATALOG_FILE_BYTES)
         && let Ok(raw) = fs::read_to_string(&path)
         && let Ok(catalog) = serde_json::from_str::<PatrolIndexCatalog>(&raw)
         && catalog.schema_version == CATALOG_SCHEMA_VERSION
@@ -546,17 +679,26 @@ fn load_or_rebuild_catalog_unlocked(dir: &Path) -> Result<PatrolIndexCatalog, Pe
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
             && !name.ends_with(".index.json")
         {
-            if let Ok(raw) = fs::read_to_string(&file_path)
+            let stem = name.trim_end_matches(".json");
+            let expected_id = ApplicationId(stem.to_owned());
+            if expected_id.validate_safe_name().is_ok()
+                && fs::metadata(&file_path).is_ok_and(|m| m.len() <= MAX_MEMORY_FILE_BYTES)
+                && let Ok(raw) = fs::read_to_string(&file_path)
                 && let Ok(mem) = serde_json::from_str::<ApplicationMemory>(&raw)
+                && validate_memory_invariants(&mem, &expected_id).is_ok()
             {
                 upsert_memory_into_catalog(&mut catalog, &mem);
             }
         } else if name.starts_with("app-")
             && name.ends_with(".runs.jsonl")
+            && fs::metadata(&file_path).is_ok_and(|m| m.len() <= MAX_CATALOG_FILE_BYTES)
             && let Ok(raw) = fs::read_to_string(&file_path)
         {
             let stem = name.trim_end_matches(".runs.jsonl");
             let app_id = ApplicationId(stem.to_owned());
+            if app_id.validate_safe_name().is_err() {
+                continue;
+            }
             for line in raw.lines().filter(|l| !l.trim().is_empty()) {
                 if let Ok(run_report) = serde_json::from_str::<PatrolReport>(line) {
                     upsert_run_into_catalog(&mut catalog, &app_id, &run_report);
@@ -820,6 +962,78 @@ mod tests {
             assert_eq!(mem_mode, 0o600);
             assert_eq!(cat_mode, 0o600);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_memory_rejects_bad_schema_origin_mismatch_and_oversized_records() {
+        let dir = std::env::temp_dir().join(format!("nzw-c17-validate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let base = ApplicationMemory::new(&target, 1_700_000_000);
+        let path = dir.join(format!("{}.json", base.app_id.0));
+
+        // Wrong schema version.
+        let mut bad_schema = base.clone();
+        bad_schema.schema_version = "99.0.0".to_owned();
+        fs::write(&path, serde_json::to_string(&bad_schema).unwrap()).unwrap();
+        assert!(load_memory(&dir, &base.app_id).is_err());
+
+        // Mismatched app_id inside file.
+        let mut bad_id = base.clone();
+        bad_id.app_id = ApplicationId("app-0000000000000000".to_owned());
+        fs::write(&path, serde_json::to_string(&bad_id).unwrap()).unwrap();
+        assert!(load_memory(&dir, &base.app_id).is_err());
+
+        // Origin does not match derived hash id.
+        let mut bad_origin = base.clone();
+        bad_origin.origin = "https://other.example/".to_owned();
+        fs::write(&path, serde_json::to_string(&bad_origin).unwrap()).unwrap();
+        assert!(load_memory(&dir, &base.app_id).is_err());
+
+        // Invalid non-HTTP origin scheme.
+        let mut file_origin = base.clone();
+        file_origin.origin = "file:///etc/passwd".to_owned();
+        fs::write(&path, serde_json::to_string(&file_origin).unwrap()).unwrap();
+        assert!(load_memory(&dir, &base.app_id).is_err());
+
+        // Excess remembered pages rejected on load.
+        let mut too_many = base.clone();
+        for idx in 0..=MAX_REMEMBERED_PAGES {
+            let url = format!("https://example.org/p/{idx}");
+            too_many.page_records.insert(
+                url.clone(),
+                RememberedPage {
+                    url,
+                    locale: None,
+                    page_type: PageType::Article,
+                    template_fingerprint: None,
+                    content_hash: None,
+                    etag: None,
+                    last_modified: None,
+                    latest_report: None,
+                    last_inspected_unix_secs: idx as u64,
+                    open_finding_count: 0,
+                    healthy_streak: 0,
+                    freshness: EvidenceFreshness::PreviouslyVerified,
+                },
+            );
+        }
+        fs::write(&path, serde_json::to_string(&too_many).unwrap()).unwrap();
+        assert!(load_memory(&dir, &base.app_id).is_err());
+
+        // save_memory bounds oversized page_records to MAX_REMEMBERED_PAGES (dropping oldest).
+        save_memory(&dir, &too_many).unwrap();
+        let reloaded = load_memory(&dir, &base.app_id).unwrap().unwrap();
+        assert_eq!(reloaded.page_records.len(), MAX_REMEMBERED_PAGES);
+        assert!(
+            !reloaded
+                .page_records
+                .contains_key("https://example.org/p/0")
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

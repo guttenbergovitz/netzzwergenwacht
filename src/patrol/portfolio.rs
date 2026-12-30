@@ -13,6 +13,9 @@ use crate::intelligence::ProviderRouter;
 use crate::investigation::DiagnosticBackend;
 use crate::patrol::{PatrolBudget, PatrolReport, run_patrol_with_router};
 
+/// Maximum number of applications allowed in a single portfolio configuration (C-07).
+pub const MAX_PORTFOLIO_APPLICATIONS: usize = 64;
+
 /// Business criticality tier for a portfolio application.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -71,6 +74,14 @@ pub enum PortfolioError {
     /// The portfolio names no applications.
     #[error("portfolio TOML must define at least one [[applications]] entry")]
     NoApplications,
+    /// The portfolio exceeds the hard application cap.
+    #[error("portfolio defines {count} applications, exceeding the maximum of {max}")]
+    TooManyApplications {
+        /// Number of configured entries.
+        count: usize,
+        /// Hard upper bound.
+        max: usize,
+    },
 }
 
 impl PortfolioConfig {
@@ -78,11 +89,18 @@ impl PortfolioConfig {
     ///
     /// # Errors
     ///
-    /// Returns a [`PortfolioError`] if the TOML is invalid or `applications` is empty.
+    /// Returns a [`PortfolioError`] if the TOML is invalid, `applications` is empty,
+    /// or more than [`MAX_PORTFOLIO_APPLICATIONS`] entries are declared.
     pub fn from_toml_str(raw: &str) -> Result<Self, PortfolioError> {
         let cfg: Self = toml::from_str(raw)?;
         if cfg.applications.is_empty() {
             return Err(PortfolioError::NoApplications);
+        }
+        if cfg.applications.len() > MAX_PORTFOLIO_APPLICATIONS {
+            return Err(PortfolioError::TooManyApplications {
+                count: cfg.applications.len(),
+                max: MAX_PORTFOLIO_APPLICATIONS,
+            });
         }
         Ok(cfg)
     }
@@ -127,12 +145,18 @@ pub struct PortfolioPatrolReport {
     pub quiet_count: usize,
     /// Applications that triggered specialist escalation.
     pub escalated_count: usize,
+    /// Portfolio-level warnings (cap truncation or refused `allow_private` overrides).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// Individual application outcomes ordered by criticality then config order.
     pub outcomes: Vec<ApplicationPatrolOutcome>,
 }
 
 /// Patrols one portfolio application, turning every failure into an outcome so a bad
 /// target never aborts the rest of the portfolio.
+///
+/// An entry in `applications.toml` may never widen egress policy from `PublicOnly` to
+/// `AllowPrivate` unless the operator explicitly enabled `default_allow_private`.
 async fn patrol_application(
     entry: ApplicationEntry,
     default_allow_private: bool,
@@ -141,7 +165,17 @@ async fn patrol_application(
     memory_dir: Option<&Path>,
     router: Option<&dyn ProviderRouter>,
     backend: Arc<dyn DiagnosticBackend>,
-) -> ApplicationPatrolOutcome {
+) -> (ApplicationPatrolOutcome, Option<String>) {
+    if entry.allow_private == Some(true) && !default_allow_private {
+        let warning = format!(
+            "application `{}` requested allow_private = true in portfolio config without --allow-private; entry refused",
+            entry.id
+        );
+        return (
+            ApplicationPatrolOutcome::failed(entry, warning.clone()),
+            Some(warning),
+        );
+    }
     let policy = if entry.allow_private.unwrap_or(default_allow_private) {
         TargetPolicy::AllowPrivate
     } else {
@@ -150,7 +184,10 @@ async fn patrol_application(
     let target = match AuditTarget::parse(&entry.url, policy) {
         Ok(t) => t,
         Err(err) => {
-            return ApplicationPatrolOutcome::failed(entry, format!("invalid target: {err}"));
+            return (
+                ApplicationPatrolOutcome::failed(entry, format!("invalid target: {err}")),
+                None,
+            );
         }
     };
     let budget = PatrolBudget {
@@ -170,13 +207,16 @@ async fn patrol_application(
         backend,
     ))
     .await;
-    ApplicationPatrolOutcome {
-        id: entry.id,
-        url: entry.url,
-        criticality: entry.criticality,
-        report: Some(report),
-        error: None,
-    }
+    (
+        ApplicationPatrolOutcome {
+            id: entry.id,
+            url: entry.url,
+            criticality: entry.criticality,
+            report: Some(report),
+            error: None,
+        },
+        None,
+    )
 }
 
 impl ApplicationPatrolOutcome {
@@ -192,11 +232,75 @@ impl ApplicationPatrolOutcome {
     }
 }
 
+struct PortfolioTaskCtx {
+    default_allow_private: bool,
+    exec_budget: ExecutionBudget,
+    base_patrol_budget: PatrolBudget,
+    deadline: tokio::time::Instant,
+    memory_dir: Option<std::path::PathBuf>,
+    router: Option<Arc<dyn ProviderRouter>>,
+    backend: Arc<dyn DiagnosticBackend>,
+}
+
+async fn run_bounded_portfolio_entry(
+    entry: ApplicationEntry,
+    ctx: Arc<PortfolioTaskCtx>,
+) -> (ApplicationPatrolOutcome, Option<String>) {
+    let remaining = ctx
+        .deadline
+        .saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+        return (
+            ApplicationPatrolOutcome::failed(
+                entry,
+                "portfolio global audit_timeout exhausted".to_owned(),
+            ),
+            None,
+        );
+    }
+    let app_budget = ExecutionBudget {
+        audit_timeout: ctx.exec_budget.audit_timeout.min(remaining),
+        http_timeout: ctx.exec_budget.http_timeout.min(remaining),
+        ..ctx.exec_budget
+    };
+    let id_for_timeout = entry.id.clone();
+    let url_for_timeout = entry.url.clone();
+    let crit_for_timeout = entry.criticality;
+    match tokio::time::timeout(
+        remaining,
+        patrol_application(
+            entry,
+            ctx.default_allow_private,
+            app_budget,
+            ctx.base_patrol_budget,
+            ctx.memory_dir.as_deref(),
+            ctx.router.as_deref(),
+            Arc::clone(&ctx.backend),
+        ),
+    )
+    .await
+    {
+        Ok(res) => res,
+        Err(_) => (
+            ApplicationPatrolOutcome {
+                id: id_for_timeout,
+                url: url_for_timeout,
+                criticality: crit_for_timeout,
+                report: None,
+                error: Some("portfolio global audit_timeout exhausted".to_owned()),
+            },
+            None,
+        ),
+    }
+}
+
 /// Runs bounded patrols across all configured applications in `config`.
 ///
-/// Orders `High` criticality applications ahead of `Medium` and `Low`, limits
-/// concurrency via a [`Semaphore`] (default `2`, capped at `4`), and isolates
-/// individual application failures so one failing target never aborts the portfolio.
+/// Orders `High` criticality applications ahead of `Medium` and `Low`, enforces
+/// [`MAX_PORTFOLIO_APPLICATIONS`], shares one global `exec_budget.audit_timeout`
+/// deadline across the entire portfolio, limits concurrency via a [`Semaphore`]
+/// (default `2`, capped at `4`), refuses `allow_private = true` overrides unless
+/// `default_allow_private` is enabled, and isolates individual failures.
 pub async fn run_portfolio_patrol(
     config: &PortfolioConfig,
     default_allow_private: bool,
@@ -206,49 +310,64 @@ pub async fn run_portfolio_patrol(
     router: Option<Arc<dyn ProviderRouter>>,
     backend: Arc<dyn DiagnosticBackend>,
 ) -> PortfolioPatrolReport {
+    let mut warnings = Vec::new();
     let mut indexed: Vec<(usize, ApplicationEntry)> =
         config.applications.iter().cloned().enumerate().collect();
     indexed.sort_by_key(|(idx, entry)| (entry.criticality, *idx));
+    if indexed.len() > MAX_PORTFOLIO_APPLICATIONS {
+        warnings.push(format!(
+            "portfolio contained {} applications; capped at {MAX_PORTFOLIO_APPLICATIONS}",
+            indexed.len()
+        ));
+        indexed.truncate(MAX_PORTFOLIO_APPLICATIONS);
+    }
 
     let concurrency = config.max_concurrency.unwrap_or(2).clamp(1, 4);
     let semaphore = Arc::new(Semaphore::new(concurrency));
-    let mem_dir_owned = memory_dir.map(Path::to_path_buf);
+    let task_ctx = Arc::new(PortfolioTaskCtx {
+        default_allow_private,
+        exec_budget,
+        base_patrol_budget,
+        deadline: tokio::time::Instant::now() + exec_budget.audit_timeout,
+        memory_dir: memory_dir.map(Path::to_path_buf),
+        router,
+        backend,
+    });
 
     let mut join_set = JoinSet::new();
     for (order_idx, entry) in indexed {
         let sem = Arc::clone(&semaphore);
-        let mem_dir_task = mem_dir_owned.clone();
-        let router_task = router.clone();
-        let backend_task = Arc::clone(&backend);
-
+        let ctx = Arc::clone(&task_ctx);
         join_set.spawn(async move {
             let Ok(_permit) = sem.acquire_owned().await else {
                 let error = "portfolio concurrency semaphore closed".to_owned();
-                return (order_idx, ApplicationPatrolOutcome::failed(entry, error));
+                return (
+                    order_idx,
+                    ApplicationPatrolOutcome::failed(entry, error),
+                    None,
+                );
             };
-            let outcome = patrol_application(
-                entry,
-                default_allow_private,
-                exec_budget,
-                base_patrol_budget,
-                mem_dir_task.as_deref(),
-                router_task.as_deref(),
-                backend_task,
-            )
-            .await;
-            (order_idx, outcome)
+            let (outcome, warning) = run_bounded_portfolio_entry(entry, ctx).await;
+            (order_idx, outcome, warning)
         });
     }
 
-    let mut collected = Vec::with_capacity(config.applications.len());
+    let mut collected =
+        Vec::with_capacity(config.applications.len().min(MAX_PORTFOLIO_APPLICATIONS));
     while let Some(res) = join_set.join_next().await {
         if let Ok(item) = res {
             collected.push(item);
         }
     }
-    collected.sort_by_key(|(idx, outcome)| (outcome.criticality, *idx));
+    collected.sort_by_key(|(idx, outcome, _)| (outcome.criticality, *idx));
 
-    let outcomes: Vec<ApplicationPatrolOutcome> = collected.into_iter().map(|(_, o)| o).collect();
+    let mut outcomes = Vec::with_capacity(collected.len());
+    for (_, outcome, warning) in collected {
+        if let Some(w) = warning {
+            warnings.push(w);
+        }
+        outcomes.push(outcome);
+    }
     let total_applications = outcomes.len();
     let succeeded_count = outcomes
         .iter()
@@ -268,6 +387,7 @@ pub async fn run_portfolio_patrol(
         succeeded_count,
         quiet_count,
         escalated_count,
+        warnings,
         outcomes,
     }
 }
@@ -347,7 +467,7 @@ criticality = "high"
         let backend: Arc<dyn DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
         let report = run_portfolio_patrol(
             &cfg,
-            false,
+            true,
             ExecutionBudget::default(),
             PatrolBudget {
                 allow_ai_escalation: false,
@@ -370,5 +490,108 @@ criticality = "high"
         );
         assert_eq!(report.outcomes[1].id, "bad-target");
         assert!(report.outcomes[1].error.is_some());
+    }
+
+    #[test]
+    fn rejects_portfolio_exceeding_max_applications() {
+        use std::fmt::Write;
+        let mut raw = String::new();
+        for idx in 0..=MAX_PORTFOLIO_APPLICATIONS {
+            let _ = write!(
+                raw,
+                "[[applications]]\nid = \"app-{idx}\"\nurl = \"https://example-{idx}.org\"\n\n"
+            );
+        }
+        let err = PortfolioConfig::from_toml_str(&raw).unwrap_err();
+        assert!(matches!(err, PortfolioError::TooManyApplications { .. }));
+    }
+
+    #[tokio::test]
+    async fn entry_allow_private_cannot_override_public_only_default() {
+        let cfg = PortfolioConfig {
+            applications: vec![ApplicationEntry {
+                id: "sneaky-local".to_owned(),
+                url: "http://127.0.0.1:9/".to_owned(),
+                criticality: ApplicationCriticality::High,
+                allow_private: Some(true),
+                max_pages: Some(1),
+            }],
+            max_concurrency: Some(1),
+        };
+        let backend: Arc<dyn DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
+        let report = run_portfolio_patrol(
+            &cfg,
+            false,
+            ExecutionBudget::default(),
+            PatrolBudget::default(),
+            None,
+            None,
+            backend,
+        )
+        .await;
+        assert_eq!(report.succeeded_count, 0);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("allow_private"));
+        assert!(
+            report.outcomes[0]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("allow_private"))
+        );
+    }
+
+    #[tokio::test]
+    async fn portfolio_enforces_shared_global_audit_timeout() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((_socket, _)) = listener.accept().await {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+
+        let cfg = PortfolioConfig {
+            applications: vec![
+                ApplicationEntry {
+                    id: "slow-1".to_owned(),
+                    url: format!("http://127.0.0.1:{}/1", addr.port()),
+                    criticality: ApplicationCriticality::High,
+                    allow_private: None,
+                    max_pages: Some(1),
+                },
+                ApplicationEntry {
+                    id: "slow-2".to_owned(),
+                    url: format!("http://127.0.0.1:{}/2", addr.port()),
+                    criticality: ApplicationCriticality::Low,
+                    allow_private: None,
+                    max_pages: Some(1),
+                },
+            ],
+            max_concurrency: Some(1),
+        };
+        let backend: Arc<dyn DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
+        let started = std::time::Instant::now();
+        let report = run_portfolio_patrol(
+            &cfg,
+            true,
+            ExecutionBudget {
+                audit_timeout: std::time::Duration::from_millis(250),
+                http_timeout: std::time::Duration::from_millis(250),
+                ..ExecutionBudget::default()
+            },
+            PatrolBudget::default(),
+            None,
+            None,
+            backend,
+        )
+        .await;
+        assert!(started.elapsed() < std::time::Duration::from_secs(3));
+        assert_eq!(report.succeeded_count, 0);
+        assert!(
+            report
+                .outcomes
+                .iter()
+                .any(|o| o.error.as_deref().is_some_and(|e| e.contains("timeout")))
+        );
     }
 }

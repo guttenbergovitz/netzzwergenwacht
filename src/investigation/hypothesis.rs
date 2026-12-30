@@ -73,7 +73,7 @@ pub(super) async fn propose_hypothesis(
     used_tools: &HashSet<String>,
     catalogue_input: &CataloguePromptInput<'_>,
     call: TurnCall<'_>,
-) -> Result<RawHypothesisDecision, StepError> {
+) -> Result<(RawHypothesisDecision, usize), StepError> {
     let TurnCall {
         llm,
         budget,
@@ -115,6 +115,15 @@ pub(super) async fn propose_hypothesis(
         available.join(", ")
     );
 
+    let prompt_bytes = sys.len() + user.len();
+    if super::model::BudgetLedger::estimate_tokens(prompt_bytes)
+        > ctx.ledger.remaining_input_tokens()
+    {
+        return Err(StepError::Budget(
+            super::model::BudgetExhausted::InputTokens,
+        ));
+    }
+
     let raw = llm
         .complete(
             &sys,
@@ -126,10 +135,11 @@ pub(super) async fn propose_hypothesis(
             },
         )
         .await?;
-    serde_json::from_str(&raw).map_err(|source| StepError::InvalidOutput {
+    let decision = serde_json::from_str(&raw).map_err(|source| StepError::InvalidOutput {
         context: "invalid hypothesis JSON",
         source,
-    })
+    })?;
+    Ok((decision, prompt_bytes))
 }
 
 fn summary_text(report: &AuditReport) -> String {
@@ -239,8 +249,9 @@ pub(super) async fn evaluate_hypothesis(
     llm: &dyn LlmProvider,
     budget: InvestigationBudget,
     timeout: Duration,
+    remaining_input_tokens: u64,
     envelope: &NonceEnvelope,
-) -> Result<String, StepError> {
+) -> Result<(String, usize), StepError> {
     let FollowUpEvidence {
         new_results,
         tool_succeeded,
@@ -257,7 +268,7 @@ pub(super) async fn evaluate_hypothesis(
             "Follow-up tool `{effective_tool}` failed or produced no usable evidence; hypothesis cannot be confirmed."
         );
         hypothesis.evaluation_summary = Some(msg.clone());
-        return Ok(msg);
+        return Ok((msg, 0));
     }
 
     let contract = prompts::kommandant_evaluation_prompt();
@@ -302,6 +313,13 @@ pub(super) async fn evaluate_hypothesis(
         DEFAULT_TURN_BYTE_CAP,
     );
 
+    let prompt_bytes = sys.len() + user.len();
+    if super::model::BudgetLedger::estimate_tokens(prompt_bytes) > remaining_input_tokens {
+        return Err(StepError::Budget(
+            super::model::BudgetExhausted::InputTokens,
+        ));
+    }
+
     let raw = llm
         .complete(
             sys,
@@ -320,12 +338,9 @@ pub(super) async fn evaluate_hypothesis(
         })?;
 
     let refs = cited_refs(new_results, effective_tool, snapshot, &eval);
-    Ok(apply_evidence_gate(
-        hypothesis,
-        snapshot,
-        tool_succeeded,
-        eval,
-        refs,
+    Ok((
+        apply_evidence_gate(hypothesis, snapshot, tool_succeeded, eval, refs),
+        prompt_bytes,
     ))
 }
 
@@ -530,6 +545,7 @@ mod envelope_tests {
             max_llm_turns: 10,
             max_duration: Duration::from_secs(10),
             max_tokens: 1024,
+            max_input_tokens: None,
             followup_limits: None,
         };
         let ctx = envelope_context(
@@ -587,6 +603,7 @@ mod envelope_tests {
             &llm,
             budget,
             Duration::from_secs(5),
+            budget.effective_max_input_tokens(),
             &env,
         )
         .await
