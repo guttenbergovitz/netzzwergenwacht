@@ -600,8 +600,12 @@ async fn live_browser_detects_ineffective_reject_consent_button() {
         TargetPolicy::AllowPrivate,
     )
     .await;
-    snapshot.browser =
-        run_browser_with_policy(&target, Duration::from_secs(30), TargetPolicy::AllowPrivate).await;
+    snapshot.browser = netzzwergenwacht::adapters::browser::run_browser_with_interactive_probes(
+        &target,
+        Duration::from_secs(30),
+        TargetPolicy::AllowPrivate,
+    )
+    .await;
     server.abort();
 
     let report = analysis::run_all(&snapshot);
