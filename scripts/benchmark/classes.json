@@ -104,6 +104,12 @@
       "nzw": [
         "such.indexability.noindex_canonical_conflict"
       ]
+    },
+    "soft_404": {
+      "scope": "page",
+      "nzw": [
+        "netz.http.soft_error"
+      ]
     }
   }
 }

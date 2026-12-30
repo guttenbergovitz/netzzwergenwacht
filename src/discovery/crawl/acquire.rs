@@ -65,12 +65,13 @@ pub(super) struct PageOutcome {
 }
 
 /// Crawl-wide acquisition settings shared by every page task.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct PageSchedule {
     pub(super) exec_budget: ExecutionBudget,
     pub(super) policy: TargetPolicy,
     pub(super) max_depth: usize,
     pub(super) strategy: CrawlStrategy,
+    pub(super) soft_404_baseline: Option<Arc<crate::analysis::network::Soft404Baseline>>,
 }
 
 pub(super) fn origin_key(target: &AuditTarget) -> String {
@@ -244,7 +245,6 @@ pub(super) async fn acquire_page(
 ) -> PageOutcome {
     let exec_budget = schedule.exec_budget;
     let policy = schedule.policy;
-    let max_depth = schedule.max_depth;
     // `CrawlRun::drive` aborts in-flight page tasks at `crawl_deadline`.
     // Drive the per-page acquisition from `http_timeout` so a slow seed cancelled
     // by the audit deadline is recorded as `SkippedBudget` rather than racing into
@@ -310,8 +310,7 @@ pub(super) async fn acquire_page(
         )
         .await;
     }
-    let mut outcome =
-        outcome_from_snapshot(target, depth, max_depth, in_sitemap, policy, &snapshot);
+    let mut outcome = outcome_from_snapshot(target, depth, in_sitemap, &schedule, &snapshot);
     if final_in_scope
         && let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
             &snapshot.browser
@@ -461,24 +460,17 @@ fn outcome_status_code(outcome: &CollectorOutcome<crate::domain::HttpEvidence>) 
 pub(super) fn outcome_from_snapshot(
     target: AuditTarget,
     depth: usize,
-    max_depth: usize,
     in_sitemap: bool,
-    policy: TargetPolicy,
+    schedule: &PageSchedule,
     snapshot: &crate::domain::EvidenceSnapshot,
 ) -> PageOutcome {
+    let max_depth = schedule.max_depth;
+    let policy = schedule.policy;
+    let soft_404_baseline = schedule.soft_404_baseline.as_deref();
     let http_status = outcome_status_code(&snapshot.http);
+    let validator = extract_page_validator(snapshot);
 
-    let (
-        status,
-        final_target,
-        page_type,
-        links,
-        graph_input,
-        report,
-        resources,
-        external_resources,
-        external_links,
-    ) = match &snapshot.http {
+    match &snapshot.http {
         CollectorOutcome::Captured { data } => {
             let effective_target =
                 AuditTarget::parse(&data.final_url, policy).unwrap_or_else(|_| target.clone());
@@ -500,23 +492,31 @@ pub(super) fn outcome_from_snapshot(
             };
             // Resources are only inventoried from a complete body: a truncated document would
             // produce a partial resource list that must not be presented as the page's full set.
-            let (page_resources, external_resources) = if same_origin_as_requested {
+            let (resources, external_resources) = if same_origin_as_requested {
                 resources::discover_page_resources(&effective_target, &observations, policy)
             } else {
                 (Vec::new(), 0)
             };
             let external_links = discover_external_links(&effective_target, &observations);
-            (
-                PageCrawlStatus::Investigated,
-                Some(effective_target),
+            PageOutcome {
+                target,
+                final_target: Some(effective_target),
+                depth,
+                status: PageCrawlStatus::Investigated,
                 page_type,
                 links,
-                Some(graph_input),
-                Some(std::sync::Arc::new(analyse_for_crawl(snapshot))),
-                page_resources,
+                graph_input: Some(graph_input),
+                report: Some(std::sync::Arc::new(analyse_for_crawl(
+                    snapshot,
+                    soft_404_baseline,
+                ))),
+                http_status,
+                resources,
                 external_resources,
                 external_links,
-            )
+                browser_captured_at_unix_secs: None,
+                validator,
+            }
         }
         CollectorOutcome::Partial { data, .. } => {
             let effective_target =
@@ -525,51 +525,44 @@ pub(super) fn outcome_from_snapshot(
             let page_type = classify_page(&effective_target, &observations);
             let graph =
                 build_captured_graph_input(&target, data, &observations, depth, in_sitemap, policy);
-            let report = analyse_for_crawl(snapshot);
-            (
-                PageCrawlStatus::PartiallyInvestigated,
-                Some(effective_target),
+            PageOutcome {
+                target,
+                final_target: Some(effective_target),
+                depth,
+                status: PageCrawlStatus::PartiallyInvestigated,
                 page_type,
-                Vec::new(),
-                Some(graph),
-                Some(std::sync::Arc::new(report)),
-                Vec::new(),
-                0,
-                Vec::new(),
-            )
+                links: Vec::new(),
+                graph_input: Some(graph),
+                report: Some(std::sync::Arc::new(analyse_for_crawl(
+                    snapshot,
+                    soft_404_baseline,
+                ))),
+                http_status,
+                resources: Vec::new(),
+                external_resources: 0,
+                external_links: Vec::new(),
+                browser_captured_at_unix_secs: None,
+                validator,
+            }
         }
         CollectorOutcome::Failed { .. }
         | CollectorOutcome::Unavailable { .. }
-        | CollectorOutcome::Skipped { .. } => (
-            PageCrawlStatus::Unreachable,
-            None,
-            PageType::Unknown,
-            Vec::new(),
-            Some(unreachable_graph_input(&target, depth, in_sitemap)),
-            None,
-            Vec::new(),
-            0,
-            Vec::new(),
-        ),
-    };
-
-    let validator = extract_page_validator(snapshot);
-
-    PageOutcome {
-        target,
-        final_target,
-        depth,
-        status,
-        page_type,
-        links,
-        graph_input,
-        report,
-        http_status,
-        resources,
-        external_resources,
-        external_links,
-        browser_captured_at_unix_secs: None,
-        validator,
+        | CollectorOutcome::Skipped { .. } => PageOutcome {
+            target: target.clone(),
+            final_target: None,
+            depth,
+            status: PageCrawlStatus::Unreachable,
+            page_type: PageType::Unknown,
+            links: Vec::new(),
+            graph_input: Some(unreachable_graph_input(&target, depth, in_sitemap)),
+            report: None,
+            http_status,
+            resources: Vec::new(),
+            external_resources: 0,
+            external_links: Vec::new(),
+            browser_captured_at_unix_secs: None,
+            validator,
+        },
     }
 }
 
@@ -580,8 +573,11 @@ pub(super) fn outcome_from_snapshot(
 /// largest part of every kept report, and with it a 2,000-page crawl of 50 KiB pages held about
 /// 1 GiB in memory. Evidence excerpts are already attached to the findings. `body_bytes` and
 /// `body_truncated` still describe the response; `body_text` is empty because it was not kept.
-fn analyse_for_crawl(snapshot: &crate::domain::EvidenceSnapshot) -> AuditReport {
-    let mut report = crate::analysis::run_all(snapshot);
+fn analyse_for_crawl(
+    snapshot: &crate::domain::EvidenceSnapshot,
+    soft_404_baseline: Option<&crate::analysis::network::Soft404Baseline>,
+) -> AuditReport {
+    let mut report = crate::analysis::run_all_with_soft_404_baseline(snapshot, soft_404_baseline);
     if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
         &mut report.http
     {

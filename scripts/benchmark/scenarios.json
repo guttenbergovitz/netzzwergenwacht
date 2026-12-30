@@ -171,6 +171,19 @@
         {"class": "missing_title", "page": "/gone"},
         {"class": "missing_lang", "page": "/gone"}
       ]
+    },
+    {
+      "name": "soft_404",
+      "purpose": "Catch-all soft-404 origin: unknown paths return HTTP 200 with a not-found template, and /missing serves that same template.",
+      "catch_all_soft_404": true,
+      "routes": {
+        "/": {"kind": "page", "links": ["/about", "/missing"]},
+        "/about": {"kind": "page"},
+        "/missing": {"kind": "soft_404"}
+      },
+      "truth": [
+        {"class": "soft_404", "page": "/missing"}
+      ]
     }
   ]
 }
