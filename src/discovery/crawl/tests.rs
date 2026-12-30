@@ -1031,3 +1031,70 @@ async fn compressed_stylesheets_are_inspected_as_decoded_text() {
         "the trailing source map comment is in the sample"
     );
 }
+
+#[test]
+fn in_crawl_scope_allows_canonical_aliases_and_rejects_downgrades_or_other_origins() {
+    let seed_http = AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
+    let seed_https = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+
+    assert!(super::in_crawl_scope(
+        &seed_http,
+        &AuditTarget::parse("https://www.example.org/about", TargetPolicy::PublicOnly).unwrap()
+    ));
+    assert!(!super::in_crawl_scope(
+        &seed_https,
+        &AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap()
+    ));
+    assert!(!super::in_crawl_scope(
+        &seed_https,
+        &AuditTarget::parse("https://evil.example/", TargetPolicy::PublicOnly).unwrap()
+    ));
+    assert!(!super::in_crawl_scope(
+        &seed_https,
+        &AuditTarget::parse("https://example.org:8443/", TargetPolicy::PublicOnly).unwrap()
+    ));
+}
+
+#[test]
+fn rehydrate_page_outcome_filters_cross_origin_links_and_resources() {
+    let seed = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+    let same_link =
+        AuditTarget::parse("https://example.org/docs", TargetPolicy::PublicOnly).unwrap();
+    let evil_link = AuditTarget::parse("https://evil.example/x", TargetPolicy::PublicOnly).unwrap();
+    let same_res =
+        AuditTarget::parse("https://example.org/app.js", TargetPolicy::PublicOnly).unwrap();
+    let evil_res =
+        AuditTarget::parse("https://evil.example/evil.js", TargetPolicy::PublicOnly).unwrap();
+
+    let cached = super::super::CachedPageEvidence {
+        rules_version: super::super::CACHE_RULES_VERSION,
+        config_fingerprint: 0,
+        browser_captured_at_unix_secs: None,
+        page_type: super::super::PageType::Unknown,
+        http_status: Some(200),
+        links: vec![same_link, evil_link],
+        resources: vec![
+            super::super::resources::ResourceRef {
+                url: same_res,
+                kind: super::super::ResourceKind::Script,
+            },
+            super::super::resources::ResourceRef {
+                url: evil_res,
+                kind: super::super::ResourceKind::Script,
+            },
+        ],
+        external_resources: 0,
+        external_links: Vec::new(),
+        graph_input: None,
+        report: None,
+    };
+
+    let outcome = super::acquire::rehydrate_page_outcome(seed, 0, None, None, cached);
+    assert_eq!(outcome.links.len(), 1);
+    assert_eq!(outcome.links[0].as_str(), "https://example.org/docs");
+    assert_eq!(outcome.resources.len(), 1);
+    assert_eq!(
+        outcome.resources[0].url.as_str(),
+        "https://example.org/app.js"
+    );
+}
