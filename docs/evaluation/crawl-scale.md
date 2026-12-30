@@ -151,3 +151,26 @@ RSS remains dominated by buffering the entire crawl and its single `BEGIN CONCUR
 transaction in memory; larger RSS reductions require streaming/batched persistence
 (`netzzwergenwacht-wi8`).
 
+## Follow-up: staged per-page durable recovery (2026-12-30, `wi8`)
+
+Measured at `7a78815` (`MIGRATION_V14` `staged_crawl_pages`, `STAGE_BATCH_SIZE = 16`, 1 cold rep
+per size, `scripts/benchmark/scale.py --sizes 100,1000,10000 --reps 1`):
+
+| Pages | Cold wall | CPU | Peak RSS | Store (after cleanup) | Persist | Warm wall (`304`) | Resumed after kill |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.25 s | 0.19 s | 68 MiB | 6.9 MiB | 124 ms | 0.18 s (`99`) | 0.18 s |
+| 1,000 | 1.64 s | 1.75 s | 316 MiB | 67.5 MiB | 1,094 ms | 1.59 s (`999`) | 1.59 s |
+| 10,000 | 25.29 s | 23.31 s | 2,345 MiB | 673.8 MiB | 18,164 ms | 22.04 s (`9,999`) | 17.06 s |
+
+On the 10,000-page forced-kill recovery run (killed during final persistence), the resumed scan
+reconstructed **all 10,000 pages** from `staged_crawl_pages` in **1.35 s** execution time with
+`fetched_urls = 0`, `reused_evidence_urls = 10,000`, and only 1,032 fixture requests (subresources
+only — zero HTML pages re-fetched), cutting resumed wall time from 21.55 s to 17.06 s (-20.8%).
+
+Trade-off observed honestly: staging writes page JSON before final `record_crawl` commits, so cold
+10,000-page wall time rose from 20.19 s to 25.29 s (+25.3%), cold persistence from 14.08 s to
+18.16 s, and the store file grew from 416.2 MiB to 673.8 MiB (+61.9%) because deleting staged rows
+leaves free MVCC pages in the database file rather than shrinking it. Reusing `staged_crawl_pages`
+rows directly as the final `page_validators` cache (or a separate temp staging DB file) would
+remove that double write.
+
