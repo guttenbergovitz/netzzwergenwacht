@@ -17,11 +17,8 @@ use crate::domain::{
 use reqwest::StatusCode;
 use reqwest::redirect::Policy;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::lookup_host;
-use tokio::sync::Semaphore;
-use tokio::task::JoinSet;
 use url::Url;
 
 pub use self::crawl_cache::CrawlHttpCache;
@@ -556,7 +553,8 @@ pub struct ExternalLinkCheck {
     pub outcome: CollectorOutcome<u16>,
 }
 
-/// Checks up to `max_links` distinct external URLs concurrently under `budget` and `policy`.
+/// Checks up to `max_links` distinct external URLs using the ADR 0040 HEAD-first
+/// bounded collector (`external_links::ExternalLinkCollector`) with per-host caps.
 ///
 /// Only runs when explicitly opted into (e.g. `--check-external`). Private/loopback targets
 /// remain governed by `policy`, and `403`/`429` bot-blocks are recorded without false-flagging
@@ -567,95 +565,59 @@ pub async fn check_external_links(
     policy: TargetPolicy,
     max_links: usize,
 ) -> Vec<ExternalLinkCheck> {
-    let mut unique = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for u in urls {
-        if unique.len() >= max_links {
-            break;
-        }
-        if seen.insert(u.clone()) {
-            unique.push(u.clone());
-        }
-    }
-
-    let sem = Arc::new(Semaphore::new(budget.max_concurrency.max(1)));
-    let budget = *budget;
-    let mut join_set = JoinSet::new();
-
-    for (idx, raw_url) in unique.into_iter().enumerate() {
-        let sem = Arc::clone(&sem);
-        join_set.spawn(async move {
-            let _permit = sem.acquire_owned().await;
-            let Ok(target) = AuditTarget::parse(&raw_url, policy) else {
-                return (
-                    idx,
-                    ExternalLinkCheck {
-                        url: raw_url,
-                        status_code: None,
-                        broken: false,
-                        outcome: CollectorOutcome::Skipped {
-                            reason: "blocked by target policy or invalid URL".to_owned(),
+    let links_budget = ExecutionBudget {
+        audit_timeout: budget.audit_timeout.min(Duration::from_secs(30)),
+        http_timeout: budget.http_timeout.min(Duration::from_secs(10)),
+        max_redirects: budget.max_redirects.min(3),
+        max_response_bytes: budget.max_response_bytes.min(8 * 1024),
+        max_concurrency: budget.max_concurrency.clamp(1, 8),
+    };
+    let collector = external_links::ExternalLinkCollector {
+        max_links,
+        ..external_links::ExternalLinkCollector::default()
+    };
+    let outcome = collector
+        .check_links_with_policy("", urls.to_vec(), &links_budget, policy)
+        .await;
+    match outcome {
+        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data
+            .checks
+            .into_iter()
+            .map(|check| {
+                let broken = matches!(check.status_code, Some(404 | 410 | 500..=599))
+                    || matches!(
+                        check.status,
+                        crate::domain::ExternalLinkStatus::Timeout
+                            | crate::domain::ExternalLinkStatus::Error
+                    );
+                let check_outcome = match check.status {
+                    crate::domain::ExternalLinkStatus::Timeout
+                    | crate::domain::ExternalLinkStatus::Error => CollectorOutcome::Failed {
+                        error: check
+                            .detail
+                            .unwrap_or_else(|| "external check failed".to_owned()),
+                    },
+                    _ => match check.status_code {
+                        Some(code) => CollectorOutcome::Captured { data: code },
+                        None => CollectorOutcome::Failed {
+                            error: check
+                                .detail
+                                .unwrap_or_else(|| "external check returned no status".to_owned()),
                         },
                     },
-                );
-            };
-            match tokio::time::timeout(
-                budget.http_timeout,
-                execute_bounded_get(&target, &budget, policy, ClientSource::Fresh),
-            )
-            .await
-            {
-                Ok(Ok((http, _))) => {
-                    let broken = http.status_code == 404
-                        || http.status_code == 410
-                        || http.status_code >= 500;
-                    (
-                        idx,
-                        ExternalLinkCheck {
-                            url: raw_url,
-                            status_code: Some(http.status_code),
-                            broken,
-                            outcome: CollectorOutcome::Captured {
-                                data: http.status_code,
-                            },
-                        },
-                    )
+                };
+                ExternalLinkCheck {
+                    url: check.url,
+                    status_code: check.status_code,
+                    broken,
+                    outcome: check_outcome,
                 }
-                Ok(Err(err)) => (
-                    idx,
-                    ExternalLinkCheck {
-                        url: raw_url,
-                        status_code: None,
-                        broken: true,
-                        outcome: CollectorOutcome::Failed { error: err.error },
-                    },
-                ),
-                Err(_) => (
-                    idx,
-                    ExternalLinkCheck {
-                        url: raw_url,
-                        status_code: None,
-                        broken: true,
-                        outcome: CollectorOutcome::Failed {
-                            error: format!(
-                                "external check timed out after {} ms",
-                                budget.http_timeout.as_millis()
-                            ),
-                        },
-                    },
-                ),
-            }
-        });
+            })
+            .collect(),
+        CollectorOutcome::Failed { .. }
+        | CollectorOutcome::Unavailable { .. }
+        | CollectorOutcome::Skipped { .. } => Vec::new(),
     }
-
-    let mut ordered = Vec::new();
-    while let Some(res) = join_set.join_next().await {
-        if let Ok(item) = res {
-            ordered.push(item);
-        }
-    }
-    ordered.sort_by_key(|(idx, _)| *idx);
-    ordered.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Evidence returned by an opt-in archive indexing check (Wayback Machine CDX API).

@@ -127,6 +127,32 @@ const ALL_SOURCE_RULES: &[&str] = &[
     RULE_FONT_DISPLAY_SWAP,
 ];
 
+/// All Level 2 browser-runtime rules owned by `LeistungsZwerg`.
+pub const ALL_RUNTIME_RULES: &[&str] = &[
+    RULE_RUNTIME_TRANSFER_WEIGHT,
+    RULE_RUNTIME_UNCOMPRESSED,
+    RULE_RUNTIME_UNCACHED,
+    RULE_RENDERED_DOM_SIZE,
+    RULE_RUNTIME_THIRD_PARTY_REQUESTS,
+    RULE_LCP_SLOW_TTFB,
+    RULE_JS_LONG_TASKS,
+    RULE_WATERFALL_REDIRECTS,
+    RULE_CACHE_ZERO_MAX_AGE,
+    RULE_RUNTIME_CLS,
+    RULE_RUNTIME_LCP,
+    RULE_RUNTIME_INP,
+    RULE_RUNTIME_LOAF,
+    RULE_RUNTIME_HEAP_AND_DOM,
+    RULE_FONT_LEGACY_FORMAT,
+    RULE_EXCESSIVE_WEBFONTS,
+    RULE_UNBOUNDED_IMAGE_WEIGHT,
+    RULE_HASHED_ASSET_SHORT_TTL,
+    RULE_JS_UNUSED_COVERAGE,
+    RULE_CSS_UNUSED_COVERAGE,
+    RULE_JS_CPU_BUDGET,
+    RULE_JS_CPU_HOTSPOT,
+];
+
 /// Configurable thresholds for Phase 1 HTTP performance checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PerformanceThresholds {
@@ -191,6 +217,11 @@ fn analyse_with_thresholds_and_document(
                 &reason,
             );
             res.checks.push(cwv_unavailable_check());
+            ensure_runtime_checks(
+                &mut res.checks,
+                &snapshot.browser,
+                "HTTP document unavailable; runtime performance checks not established",
+            );
             return res;
         }
     };
@@ -224,11 +255,55 @@ fn analyse_with_thresholds_and_document(
     check_runtime_asset_budgets(&snapshot.browser, &mut findings, &mut checks);
     check_runtime_code_coverage(&snapshot.browser, &mut findings, &mut checks);
     check_runtime_cpu_profile(&snapshot.browser, &mut findings, &mut checks);
+    ensure_runtime_checks(
+        &mut checks,
+        &snapshot.browser,
+        "required browser runtime telemetry was not captured",
+    );
 
     AnalyserResult {
         dwarf_id: DwarfId::Leistungs,
         findings,
         checks,
+    }
+}
+
+fn ensure_runtime_checks(
+    checks: &mut Vec<CheckStatus>,
+    browser: &CollectorOutcome<crate::domain::BrowserEvidence>,
+    fallback_reason: &str,
+) {
+    let emitted: std::collections::BTreeSet<&str> = checks
+        .iter()
+        .map(|check| {
+            let (CheckStatus::Passed { rule_id, .. }
+            | CheckStatus::Failed { rule_id, .. }
+            | CheckStatus::Skipped { rule_id, .. }
+            | CheckStatus::Unavailable { rule_id, .. }) = check;
+            rule_id.as_str()
+        })
+        .collect();
+    let missing: Vec<&str> = ALL_RUNTIME_RULES
+        .iter()
+        .copied()
+        .filter(|rule| !emitted.contains(rule))
+        .collect();
+    for rule in missing {
+        let status = match browser {
+            CollectorOutcome::Skipped { reason } => {
+                CheckStatus::skipped(rule, EvidenceLevel::Rendered, reason.clone())
+            }
+            CollectorOutcome::Unavailable { reason } => {
+                CheckStatus::unavailable(rule, EvidenceLevel::Rendered, reason.clone())
+            }
+            CollectorOutcome::Failed { error } => {
+                CheckStatus::unavailable(rule, EvidenceLevel::Rendered, error.clone())
+            }
+            CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. } => {
+                CheckStatus::unavailable(rule, EvidenceLevel::Rendered, fallback_reason.to_owned())
+            }
+        };
+        checks.push(status);
     }
 }
 

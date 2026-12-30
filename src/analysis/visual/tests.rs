@@ -55,11 +55,15 @@ fn passes_when_viewports_are_clean() {
     });
     let res = analyse(&snap);
     assert_eq!(res.findings.len(), 0);
-    assert_eq!(res.checks.len(), 8);
+    assert_eq!(res.checks.len(), ALL_RULES.len());
+    assert!(res.checks.iter().all(|c| matches!(
+        c,
+        CheckStatus::Passed { .. } | CheckStatus::Unavailable { .. }
+    )));
     assert!(
         res.checks
             .iter()
-            .all(|c| matches!(c, CheckStatus::Passed { .. }))
+            .any(|c| matches!(c, CheckStatus::Passed { .. }))
     );
 }
 

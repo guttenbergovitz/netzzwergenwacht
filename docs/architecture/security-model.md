@@ -20,7 +20,7 @@ Auditing external websites involves handling untrusted network responses, untrus
 ## 2. Untrusted Content Handling
 
 - External HTML, headers, redirects, and console output are treated as hostile/untrusted.
-- **SSRF / Internal Network Guardrails**: `AuditTarget` validation must be able to block loopback, link-local, and private RFC1918/ULA ranges unless explicitly permitted for local testing.
+- **SSRF / Internal Network Guardrails**: `AuditTarget` validation and pre-spawn `resolve_and_validate` block loopback, link-local and private RFC1918/ULA ranges across HTTP collection and external instrument adapters (`axe`, `Lighthouse`, `testssl.sh`) unless explicitly permitted for local testing. **Known boundary:** external CLI subprocesses (`axe`, `Lighthouse`, `testssl.sh`) are not routed through a local egress proxy with DNS pinning, so subresource fetches inside `@axe-core/cli`/Lighthouse Chromium and post-validation DNS re-resolution inside `testssl.sh` are not fully pinned (Lighthouse `PublicOnly` additionally passes `--host-resolver-rules` blocking `localhost`, `*.localhost`, `*.local`, `*.internal` and `*.home.arpa`).
 - **Response Size Caps**: Prevent memory exhaustion from oversized or compressed-bomb responses.
 - **Browser Sandboxing**: Run headless Chromium with isolated temporary profiles and no persistent user cookies/credentials.
 - **LLM Prompt Injection**: Untrusted page content is never trusted as instructions (see `docs/architecture/intelligence-layer.md`).

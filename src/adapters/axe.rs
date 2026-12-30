@@ -2,6 +2,13 @@
 //!
 //! Invokes the `@axe-core/cli` (`axe`) binary in headless mode with an explicit
 //! timeout and parses its JSON report into typed [`AxeEvidence`].
+//!
+//! **Target policy boundary:** before spawning `axe`, the target host is
+//! resolved and validated with `collection::resolve_and_validate`.
+//! Subresources subsequently fetched by `@axe-core/cli`'s internal browser are
+//! not routed through an egress proxy with DNS pinning; treat `PublicOnly`
+//! enforcement here as pre-spawn origin validation rather than full subresource
+//! isolation.
 
 use std::time::Duration;
 
@@ -9,14 +16,28 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::adapters::{AdapterError, run_bounded_command};
-use crate::domain::{AuditTarget, AxeEvidence, AxeViolation, CollectorOutcome};
+use crate::domain::{AuditTarget, AxeEvidence, AxeViolation, CollectorOutcome, TargetPolicy};
 
-/// Runs `axe` against `target` within `timeout`, returning a typed outcome.
+/// Runs `axe` against `target` within `timeout` using [`TargetPolicy::PublicOnly`].
 ///
 /// Respects `NZW_AXE_BIN` if set, otherwise invokes `axe`. If the binary is
 /// not installed, returns [`CollectorOutcome::Unavailable`] without aborting the
 /// remaining audit stages.
 pub async fn run_axe(target: &AuditTarget, timeout: Duration) -> CollectorOutcome<AxeEvidence> {
+    run_axe_with_policy(target, timeout, TargetPolicy::PublicOnly).await
+}
+
+/// Runs `axe` against `target` within `timeout` after validating `policy` before spawn.
+pub async fn run_axe_with_policy(
+    target: &AuditTarget,
+    timeout: Duration,
+    policy: TargetPolicy,
+) -> CollectorOutcome<AxeEvidence> {
+    if let Err(err) = crate::collection::resolve_and_validate(target, policy).await {
+        return CollectorOutcome::Skipped {
+            reason: format!("target rejected by TargetPolicy before running axe: {err}"),
+        };
+    }
     let bin = std::env::var("NZW_AXE_BIN").unwrap_or_else(|_| "axe".to_owned());
     run_axe_with_bin(&bin, target, timeout).await
 }
@@ -219,6 +240,18 @@ mod tests {
 #[cfg(test)]
 mod unavailable_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn public_only_rejects_loopback_target_before_spawn() {
+        let target = AuditTarget::parse(
+            "http://127.0.0.1:8080/",
+            crate::domain::TargetPolicy::AllowPrivate,
+        )
+        .expect("valid target");
+        let outcome =
+            run_axe_with_policy(&target, Duration::from_secs(2), TargetPolicy::PublicOnly).await;
+        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+    }
 
     #[tokio::test]
     async fn missing_axe_binary_is_unavailable_and_serialises_tag() {

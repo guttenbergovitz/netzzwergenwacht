@@ -173,17 +173,27 @@ pub(super) fn rehydrate_page_outcome(
     cached: CachedPageEvidence,
 ) -> PageOutcome {
     let url = target.as_str().to_owned();
+    let links = cached
+        .links
+        .into_iter()
+        .filter(|link| super::in_crawl_scope(&target, link))
+        .collect();
+    let resources = cached
+        .resources
+        .into_iter()
+        .filter(|res| super::in_crawl_scope(&target, &res.url))
+        .collect();
     PageOutcome {
         final_target: Some(target.clone()),
         target,
         depth,
         status: PageCrawlStatus::ReusedEvidence,
         page_type: cached.page_type,
-        links: cached.links,
+        links,
         graph_input: cached.graph_input,
         report: cached.report,
         http_status: cached.http_status.or(Some(304)),
-        resources: cached.resources,
+        resources,
         external_resources: cached.external_resources,
         external_links: cached.external_links,
         browser_captured_at_unix_secs: cached.browser_captured_at_unix_secs,
@@ -268,13 +278,19 @@ pub(super) async fn acquire_page(
     }
     let mut snapshot =
         collection::collect_http_cached(&target, &per_page_budget, policy, &cache).await;
-    let should_render = match &snapshot.http {
-        CollectorOutcome::Captured { data } => {
-            let obs = DocumentObservations::from_html(&data.body_text);
-            should_render_page(schedule.strategy, &obs, &data.body_text)
-        }
+    let final_in_scope = match &snapshot.http {
+        CollectorOutcome::Captured { data } => AuditTarget::parse(&data.final_url, policy)
+            .is_ok_and(|resolved| super::in_crawl_scope(&target, &resolved)),
         _ => false,
     };
+    let should_render = final_in_scope
+        && match &snapshot.http {
+            CollectorOutcome::Captured { data } => {
+                let obs = DocumentObservations::from_html(&data.body_text);
+                should_render_page(schedule.strategy, &obs, &data.body_text)
+            }
+            _ => false,
+        };
     if should_render && remaining > RENDER_FLOOR {
         let render_target = match &snapshot.http {
             CollectorOutcome::Captured { data } => {
@@ -291,37 +307,50 @@ pub(super) async fn acquire_page(
     }
     let mut outcome =
         outcome_from_snapshot(target, depth, max_depth, in_sitemap, policy, &snapshot);
-    if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
-        &snapshot.browser
+    if final_in_scope
+        && let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
+            &snapshot.browser
     {
-        outcome.browser_captured_at_unix_secs = Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs()),
-        );
-        let base = outcome.final_target.as_ref().unwrap_or(&outcome.target);
-        let mut seen_links: HashSet<String> = outcome
-            .links
-            .iter()
-            .map(|l| l.as_str().to_owned())
-            .collect();
-        for link in extract_rendered_same_origin_links(base, data, policy) {
-            if seen_links.insert(link.as_str().to_owned()) {
-                outcome.links.push(link);
-            }
-        }
-        let mut seen_res: HashSet<String> = outcome
-            .resources
-            .iter()
-            .map(|r| r.url.as_str().to_owned())
-            .collect();
-        for res in extract_rendered_resources(base, data, policy) {
-            if seen_res.insert(res.url.as_str().to_owned()) {
-                outcome.resources.push(res);
-            }
-        }
+        merge_rendered_discoveries(&mut outcome, data, policy);
     }
     outcome
+}
+
+fn merge_rendered_discoveries(
+    outcome: &mut PageOutcome,
+    data: &crate::domain::BrowserEvidence,
+    policy: TargetPolicy,
+) {
+    outcome.browser_captured_at_unix_secs = Some(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    );
+    let base = outcome.final_target.as_ref().unwrap_or(&outcome.target);
+    let mut seen_links: HashSet<String> = outcome
+        .links
+        .iter()
+        .map(|l| l.as_str().to_owned())
+        .collect();
+    for link in extract_rendered_same_origin_links(base, data, policy) {
+        if super::in_crawl_scope(&outcome.target, &link)
+            && seen_links.insert(link.as_str().to_owned())
+        {
+            outcome.links.push(link);
+        }
+    }
+    let mut seen_res: HashSet<String> = outcome
+        .resources
+        .iter()
+        .map(|r| r.url.as_str().to_owned())
+        .collect();
+    for res in extract_rendered_resources(base, data, policy) {
+        if super::in_crawl_scope(&outcome.target, &res.url)
+            && seen_res.insert(res.url.as_str().to_owned())
+        {
+            outcome.resources.push(res);
+        }
+    }
 }
 
 pub(super) fn should_render_page(
@@ -466,8 +495,11 @@ pub(super) fn outcome_from_snapshot(
             };
             // Resources are only inventoried from a complete body: a truncated document would
             // produce a partial resource list that must not be presented as the page's full set.
-            let (page_resources, external_resources) =
-                resources::discover_page_resources(&effective_target, &observations, policy);
+            let (page_resources, external_resources) = if same_origin_as_requested {
+                resources::discover_page_resources(&effective_target, &observations, policy)
+            } else {
+                (Vec::new(), 0)
+            };
             let external_links = discover_external_links(&effective_target, &observations);
             (
                 PageCrawlStatus::Investigated,

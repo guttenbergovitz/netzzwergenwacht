@@ -3,7 +3,13 @@
 //! Invokes `testssl.sh` strictly against the single audited HTTPS origin (`host:port`,
 //! ADR 0006 origin scope) within an explicit timeout and restricted environment.
 //! Returns [`CollectorOutcome::Unavailable`] when `testssl.sh` is absent or the target
-//! scheme is not HTTPS.
+//! scheme is not HTTPS, and [`CollectorOutcome::Skipped`] when the target fails
+//! [`TargetPolicy`] pre-spawn validation.
+//!
+//! **Target policy boundary:** `testssl.sh` resolves DNS again when connecting, so
+//! `collection::resolve_and_validate` protects against configured private or
+//! loopback targets before spawn but cannot eliminate post-validation DNS rebinding
+//! inside the external shell script.
 
 use std::time::Duration;
 
@@ -11,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use url::Url;
 
-use crate::domain::CollectorOutcome;
+use crate::domain::{AuditTarget, CollectorOutcome, TargetPolicy};
 
 use super::{apply_restricted_environment, run_bounded_command};
 
@@ -65,7 +71,8 @@ struct RawTestsslEntry {
     finding: String,
 }
 
-/// Runs `testssl.sh` against the single audited HTTPS `target_url` within `timeout`.
+/// Runs `testssl.sh` against the single audited HTTPS `target_url` within `timeout`
+/// under [`TargetPolicy::PublicOnly`].
 ///
 /// Enforces ADR 0006 origin scope by restricting execution to `https` URLs and
 /// passing only `<host>:<port>` (no crawling or arbitrary network escalation).
@@ -75,6 +82,36 @@ pub async fn run_testssl_on_target(
     target_url: &Url,
     timeout: Duration,
 ) -> CollectorOutcome<TestsslEvidence> {
+    run_testssl_on_target_with_policy(target_url, timeout, TargetPolicy::PublicOnly).await
+}
+
+/// Runs `testssl.sh` against `target_url` after validating `policy` before spawn.
+pub async fn run_testssl_on_target_with_policy(
+    target_url: &Url,
+    timeout: Duration,
+    policy: TargetPolicy,
+) -> CollectorOutcome<TestsslEvidence> {
+    if target_url.scheme() != "https" {
+        return CollectorOutcome::Unavailable {
+            reason: format!(
+                "Target scheme `{}` is unsupported by testssl.sh (HTTPS required)",
+                target_url.scheme()
+            ),
+        };
+    }
+    let audit_target = match AuditTarget::parse(target_url.as_str(), policy) {
+        Ok(target) => target,
+        Err(err) => {
+            return CollectorOutcome::Skipped {
+                reason: format!("target rejected by TargetPolicy before running testssl.sh: {err}"),
+            };
+        }
+    };
+    if let Err(err) = crate::collection::resolve_and_validate(&audit_target, policy).await {
+        return CollectorOutcome::Skipped {
+            reason: format!("target rejected by TargetPolicy before running testssl.sh: {err}"),
+        };
+    }
     let bin = std::env::var("NZW_TESTSSL_BIN").unwrap_or_else(|_| "testssl.sh".to_owned());
     run_testssl_with_bin(&bin, target_url, timeout).await
 }
@@ -231,6 +268,18 @@ mod tests {
     fn rejects_empty_json_object_instead_of_captured_zeros() {
         let outcome = parse_testssl_outcome("example.com:443", "{}");
         assert!(matches!(outcome, CollectorOutcome::Failed { .. }));
+    }
+
+    #[tokio::test]
+    async fn public_only_rejects_loopback_https_target_before_spawn() {
+        let url = Url::parse("https://127.0.0.1:8443/").expect("valid URL");
+        let outcome = run_testssl_on_target_with_policy(
+            &url,
+            Duration::from_secs(2),
+            TargetPolicy::PublicOnly,
+        )
+        .await;
+        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
     }
 
     #[tokio::test]
