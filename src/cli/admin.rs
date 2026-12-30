@@ -9,6 +9,7 @@ use super::args::{
     ConfigAction, ConfigArgs, DoctorArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_OK, McpArgs,
     OutputFormat, ValidateArgs, target_policy,
 };
+use super::output::stdout_writeln;
 
 pub(crate) fn config_command(args: ConfigArgs) -> ExitCode {
     let ConfigArgs { action } = args;
@@ -23,24 +24,23 @@ pub(crate) fn config_command(args: ConfigArgs) -> ExitCode {
                     let effective = loaded.config.effective(&loaded.source);
                     match format {
                         OutputFormat::Json => match serde_json::to_string_pretty(&effective) {
-                            Ok(json) => println!("{json}"),
+                            Ok(json) => {
+                                let _ = stdout_writeln(&json);
+                            }
                             Err(err) => {
                                 eprintln!("failed to render configuration: {err}");
                                 return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
                             }
                         },
                         OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
-                            for line in effective.render_lines() {
-                                println!("{line}");
-                            }
+                            let _ = stdout_writeln(&effective.render_lines().join("\n"));
                         }
                         OutputFormat::Html => {
-                            println!(
-                                "{}",
-                                netzzwergenwacht::report_html::wrap_preformatted_html(
+                            let _ = stdout_writeln(
+                                &netzzwergenwacht::report_html::wrap_preformatted_html(
                                     "Effective Configuration",
                                     &effective.render_lines().join("\n"),
-                                )
+                                ),
                             );
                         }
                         OutputFormat::Sarif
@@ -71,25 +71,22 @@ pub(crate) fn doctor_command(args: DoctorArgs) -> ExitCode {
     let report = doctor::diagnose(&resolved, source.as_deref());
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&report) {
-            Ok(json) => println!("{json}"),
+            Ok(json) => {
+                let _ = stdout_writeln(&json);
+            }
             Err(err) => {
                 eprintln!("doctor error: {err}");
                 return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
             }
         },
         OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
-            for line in report.render_lines() {
-                println!("{line}");
-            }
+            let _ = stdout_writeln(&report.render_lines().join("\n"));
         }
         OutputFormat::Html => {
-            println!(
-                "{}",
-                netzzwergenwacht::report_html::wrap_preformatted_html(
-                    "Doctor Diagnostics",
-                    &report.render_lines().join("\n"),
-                )
-            );
+            let _ = stdout_writeln(&netzzwergenwacht::report_html::wrap_preformatted_html(
+                "Doctor Diagnostics",
+                &report.render_lines().join("\n"),
+            ));
         }
         OutputFormat::Sarif
         | OutputFormat::Junit
@@ -132,11 +129,11 @@ pub(crate) fn validate_command(args: ValidateArgs) -> ExitCode {
     let policy = target_policy(allow_private);
     match AuditTarget::parse(&url, policy) {
         Ok(target) => {
-            println!(
+            let _ = stdout_writeln(&format!(
                 "valid target: {} (host: {})",
                 target.as_str(),
                 target.host()
-            );
+            ));
             ExitCode::from(EXIT_OK)
         }
         Err(err) => {

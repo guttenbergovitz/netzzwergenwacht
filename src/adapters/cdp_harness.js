@@ -436,7 +436,7 @@ function removeProfile(dir) {
     await call('Page.addScriptToEvaluateOnNewDocument', {
       source: `window.__nzwCspViolations = [];
       window.addEventListener('securitypolicyviolation', (e) => { if (window.__nzwCspViolations.length < 50) window.__nzwCspViolations.push({ directive: e.violatedDirective || '', blocked_uri: e.blockedURI || '', source_file: e.sourceFile || null, line_number: e.lineNumber || null }); });
-      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, shiftCount: 0, shifts: [], errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, inpMs: null, interactionCount: 0, inpEventType: null, inpTarget: null, loafCount: 0, loafTotalBlockingMs: 0, maxLoafMs: 0, domNodesAtDcl: null, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false, eventTimingObserverInstalled: false, loafObserverInstalled: false };
+      window.__nzwPerf = { lcpMs: null, lcpRenderMs: null, lcpLoadMs: null, lcpSizePxSq: null, lcpElement: null, lcpUrl: null, clsMaxWindow: 0, clsWindowCount: 0, clsWindows: [], clsWindowsTruncated: false, shiftCount: 0, shifts: [], shiftsTruncated: false, errors: 0, longTaskCount: 0, longTaskTotalMs: 0, maxLongTaskMs: 0, inpMs: null, interactionCount: 0, inpEventType: null, inpTarget: null, loafCount: 0, loafTotalBlockingMs: 0, maxLoafMs: 0, domNodesAtDcl: null, lcpObserverInstalled: false, clsObserverInstalled: false, longTaskObserverInstalled: false, eventTimingObserverInstalled: false, loafObserverInstalled: false };
       window.addEventListener('DOMContentLoaded', () => { try { window.__nzwPerf.domNodesAtDcl = document.getElementsByTagName('*').length; } catch {} }, { once: true });
       window.addEventListener('error', () => { window.__nzwPerf.errors += 1; }, true);
       window.addEventListener('unhandledrejection', () => { window.__nzwPerf.errors += 1; });
@@ -473,11 +473,35 @@ function removeProfile(dir) {
             const value = Number(e.value || 0);
             window.__nzwPerf.shiftCount += 1;
             if (!currentWindow || (start - currentWindow.lastStartMs) >= 1000 || (start - currentWindow.firstStartMs) > 5000) {
-              currentWindow = { firstStartMs: start, lastStartMs: start, score: 0 };
+              currentWindow = {
+                window_index: window.__nzwPerf.clsWindowCount,
+                firstStartMs: start,
+                lastStartMs: start,
+                score: 0,
+                shiftCount: 0,
+              };
               window.__nzwPerf.clsWindowCount += 1;
+              if (window.__nzwPerf.clsWindows.length < 16) {
+                window.__nzwPerf.clsWindows.push({
+                  window_index: currentWindow.window_index,
+                  start_time_ms: start,
+                  end_time_ms: start,
+                  score: 0,
+                  shift_count: 0,
+                });
+              } else {
+                window.__nzwPerf.clsWindowsTruncated = true;
+              }
             }
             currentWindow.lastStartMs = start;
             currentWindow.score += value;
+            currentWindow.shiftCount += 1;
+            const retainedWin = window.__nzwPerf.clsWindows[currentWindow.window_index];
+            if (retainedWin) {
+              retainedWin.end_time_ms = start;
+              retainedWin.score = currentWindow.score;
+              retainedWin.shift_count = currentWindow.shiftCount;
+            }
             if (currentWindow.score > window.__nzwPerf.clsMaxWindow) {
               window.__nzwPerf.clsMaxWindow = currentWindow.score;
             }
@@ -491,6 +515,8 @@ function removeProfile(dir) {
                 tag: node && node.tagName ? node.tagName.toLowerCase() : null,
                 node_path: node && node.tagName ? nzwNodePath(node) : null,
               });
+            } else {
+              window.__nzwPerf.shiftsTruncated = true;
             }
           }
         }).observe({ type: 'layout-shift', buffered: true });
@@ -869,6 +895,9 @@ function removeProfile(dir) {
           cls_observer_installed: Boolean(p.clsObserverInstalled),
           long_task_observer_installed: Boolean(p.longTaskObserverInstalled),
           shift_regions: Array.isArray(p.shifts) ? p.shifts : [],
+          shifts_truncated: Boolean(p.shiftsTruncated),
+          cls_windows: Array.isArray(p.clsWindows) ? p.clsWindows : [],
+          cls_windows_truncated: Boolean(p.clsWindowsTruncated),
           runtime_error_count: p.errors,
           resource_entry_count: performance.getEntriesByType('resource').length,
           long_task_count: p.longTaskObserverInstalled ? p.longTaskCount : null,
@@ -1440,6 +1469,16 @@ function removeProfile(dir) {
       behObs.aria_invalid_count = Number(sensory.beh_extra?.aria_invalid_count ?? 0);
     }
 
+    const provenance = {
+      viewport: 'mobile (390x844), desktop (1280x720)',
+      throttling_profile: 'unthrottled',
+      origin: 'lab',
+      captured_at: new Date().toISOString(),
+    };
+    if (sensory.performance_attribution) {
+      sensory.performance_attribution.provenance = provenance;
+    }
+
     process.stdout.write(JSON.stringify({
       final_url: finalUrl,
       browser_version: browserVersion,
@@ -1488,12 +1527,7 @@ function removeProfile(dir) {
       link_graph: sensory.link_graph,
       visual_artifacts: sensory.visual_artifacts,
       service_worker: sensory.service_worker,
-      provenance: {
-        viewport: 'mobile (390x844), desktop (1280x720)',
-        throttling_profile: 'unthrottled',
-        origin: 'lab',
-        captured_at: new Date().toISOString(),
-      },
+      provenance,
     }));
   } finally {
     if (ws && ws.readyState === WebSocket.OPEN) ws.close();

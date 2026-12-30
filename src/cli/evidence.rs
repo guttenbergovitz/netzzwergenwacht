@@ -11,6 +11,7 @@ use super::args::{
     EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_INSUFFICIENT_EVIDENCE, EXIT_OK,
     EvidenceAction, EvidenceArgs, EvidenceFormat, EvidenceVerifyArgs,
 };
+use super::output::stdout_writeln;
 
 pub(crate) fn evidence_command(args: EvidenceArgs) -> ExitCode {
     match args.action {
@@ -41,7 +42,7 @@ fn verify_command(args: &EvidenceVerifyArgs) -> ExitCode {
             }
         },
     };
-    println!("{}", output.trim_end());
+    let _ = stdout_writeln(output.trim_end());
     ExitCode::from(exit_code(&report, args.require_external_digest))
 }
 

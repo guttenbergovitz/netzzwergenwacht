@@ -3,6 +3,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::domain::browser_observations::MeasurementProvenance;
 use crate::domain::functional_intelligence::ElementBoundingBox;
 use crate::domain::rendered_content::RenderedElementIdentity;
 
@@ -99,6 +100,21 @@ pub struct RenderBlockingChainSummary {
     pub unknown_blocking_resource_count: u32,
 }
 
+/// Retained CLS session window boundary and aggregate score (ADR 0019).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClsSessionWindowObs {
+    /// Zero-based CLS session window index.
+    pub window_index: u32,
+    /// Timestamp of the first qualifying shift in the window (ms from navigation start).
+    pub start_time_ms: u64,
+    /// Timestamp of the last qualifying shift in the window (ms from navigation start).
+    pub end_time_ms: u64,
+    /// Cumulative score of qualifying shifts in this window in thousandths (`1` = `0.001`).
+    pub score_milli: u32,
+    /// Number of qualifying shifts assigned to this window.
+    pub shift_count: u32,
+}
+
 /// Consolidated performance attribution evidence (LCP, CLS regions, blocking chain).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -111,8 +127,20 @@ pub struct PerformanceAttributionEvidence {
     pub total_cls_milli: Option<u32>,
     /// Bounded list of layout shift regions (capped at 16).
     pub cls_shift_regions: Vec<ClsShiftRegionObs>,
+    /// Whether more than 16 qualifying layout shifts occurred and `cls_shift_regions` was truncated.
+    #[serde(default)]
+    pub cls_shifts_truncated: bool,
+    /// Bounded list of CLS session window boundaries (capped at 16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cls_windows: Vec<ClsSessionWindowObs>,
+    /// Whether more than 16 CLS session windows occurred and `cls_windows` was truncated.
+    #[serde(default)]
+    pub cls_windows_truncated: bool,
     /// Render-blocking head critical path summary.
     pub render_blocking_chain: RenderBlockingChainSummary,
+    /// Laboratory measurement provenance (viewport, throttling profile, origin, capture time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<MeasurementProvenance>,
 }
 
 /// Image or media format classification.
@@ -249,4 +277,73 @@ pub struct MediaAndFontInventory {
     pub fonts_truncated: bool,
     /// Total font transfer bytes observed across network resources.
     pub total_font_transfer_bytes: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_performance_attribution_json_deserialises_with_defaults() {
+        let json = r#"{
+            "lcp_candidate": {
+                "tag": "h1",
+                "size_px_sq": 12000,
+                "above_the_fold": true
+            },
+            "total_cls_milli": 42,
+            "cls_shift_regions": []
+        }"#;
+        let attr: PerformanceAttributionEvidence =
+            serde_json::from_str(json).expect("legacy JSON must deserialise");
+        assert!(!attr.cls_shifts_truncated);
+        assert_eq!(attr.cls_windows, Vec::<ClsSessionWindowObs>::new());
+        assert!(!attr.cls_windows_truncated);
+        assert!(attr.provenance.is_none());
+        let lcp = attr.lcp_candidate.expect("lcp present");
+        assert_eq!(
+            lcp.candidate_source,
+            LcpCandidateSource::DomGeometryHeuristic
+        );
+        assert!(lcp.render_time_ms.is_none());
+    }
+
+    #[test]
+    fn performance_attribution_roundtrips_windows_truncation_and_provenance() {
+        let attr = PerformanceAttributionEvidence {
+            lcp_candidate: Some(LcpCandidateObs {
+                identity: None,
+                tag: "img".to_owned(),
+                candidate_source: LcpCandidateSource::PerformanceEntry,
+                render_time_ms: Some(420),
+                size_px_sq: 180_000,
+                bbox: ElementBoundingBox::default(),
+                resource_origin: Some("https://cdn.example.com".to_owned()),
+                resource_path: Some("/hero.webp".to_owned()),
+                above_the_fold: true,
+            }),
+            total_cls_milli: Some(150),
+            cls_shift_regions: Vec::new(),
+            cls_shifts_truncated: true,
+            cls_windows: vec![ClsSessionWindowObs {
+                window_index: 0,
+                start_time_ms: 100,
+                end_time_ms: 900,
+                score_milli: 150,
+                shift_count: 17,
+            }],
+            cls_windows_truncated: false,
+            render_blocking_chain: RenderBlockingChainSummary::default(),
+            provenance: Some(MeasurementProvenance {
+                viewport: Some("mobile (390x844), desktop (1280x720)".to_owned()),
+                throttling_profile: Some("unthrottled".to_owned()),
+                origin: Some("lab".to_owned()),
+                captured_at: Some("2026-12-30T10:00:00Z".to_owned()),
+            }),
+        };
+        let encoded = serde_json::to_string(&attr).expect("serialise");
+        let decoded: PerformanceAttributionEvidence =
+            serde_json::from_str(&encoded).expect("deserialise");
+        assert_eq!(decoded, attr);
+    }
 }
