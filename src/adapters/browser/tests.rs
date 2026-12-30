@@ -324,9 +324,19 @@ mod subresource_guard_tests {
                 const octalShorthand = await publicGuard.isForbiddenSubresourceUrl('http://0x7f.1/x');
                 out.hexAndShorthandBlocked = hexNav && shorthandLoopback && octalShorthand;
                 out.localNamesBlocked = (await publicGuard.isForbiddenSubresourceUrl('http://foo.localhost/a'))
-                    && (await publicGuard.isForbiddenSubresourceUrl('http://x.local/a'));
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://x.local/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://x.internal/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://x.corp/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://x.home.arpa/a'));
+                out.wsAndSpecialRangesBlocked = (await publicGuard.isForbiddenSubresourceUrl('ws://127.0.0.1:9000/s'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('wss://[::1]:9000/s'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://192.0.0.1/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('http://[2001:0000::1]/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('ftp://example.com/a'))
+                    && (await publicGuard.isForbiddenSubresourceUrl('file:///etc/passwd'));
                 out.dataUrlAllowed = !(await publicGuard.isForbiddenSubresourceUrl('data:text/plain,ok'));
                 out.literalDnsCallsZero = lookupCalls === beforeLiterals;
+                out.publicWsAllowed = !(await publicGuard.isForbiddenSubresourceUrl('wss://cdn.example/live'));
 
                 const privateGuard = box.makeGuard({{
                     sessionPolicy: 'allow_private',
@@ -348,6 +358,8 @@ mod subresource_guard_tests {
             "rebindingSecondBlocked",
             "hexAndShorthandBlocked",
             "localNamesBlocked",
+            "wsAndSpecialRangesBlocked",
+            "publicWsAllowed",
             "dataUrlAllowed",
             "literalDnsCallsZero",
             "allowPrivatePermits",
@@ -425,6 +437,217 @@ mod subresource_guard_tests {
             hits_b.load(Ordering::SeqCst),
             0,
             "public_only Fetch guard allowed Chromium to connect to hex-mapped loopback"
+        );
+    }
+
+    const SECONDARY_TARGET_MATRIX_JS: &str = r#"
+const fs = require("fs");
+const http = require("http");
+const os = require("os");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const harness = process.env.NZW_HARNESS_SRC;
+const guardSrc = harness.split("// BEGIN SUBRESOURCE IP GUARD")[1].split("// END SUBRESOURCE IP GUARD")[0];
+const createSubresourceGuard = new Function("dns", guardSrc + "\nreturn createSubresourceGuard;")(require("dns"));
+const chromeBin = [
+  process.env.NZW_CHROMIUM_BIN,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/opt/homebrew/bin/chromium",
+  "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
+].find((p) => p && fs.existsSync(p));
+if (!chromeBin) throw new Error("no Chromium/Chrome binary found");
+
+async function runCase(guardOn) {
+  const hits = {};
+  const srv = http.createServer((req, res) => {
+    const key = req.url.split("?")[0];
+    hits[key] = (hits[key] || 0) + 1;
+    if (key === "/redirect") {
+      res.writeHead(302, { Location: `http://127.0.0.1:${port}/redirect-target` });
+      return res.end();
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("ok");
+  });
+  srv.on("upgrade", (req, socket) => {
+    const key = req.url.split("?")[0];
+    hits[key] = (hits[key] || 0) + 1;
+    socket.destroy();
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const port = srv.address().port;
+
+  const workerCode = `fetch("http://127.0.0.1:${port}/worker"); new WebSocket("ws://127.0.0.1:${port}/worker-ws");`;
+  const html = `<!doctype html><html><body>
+    <img src="http://127.0.0.1:${port}/img">
+    <img src="http://127.0.0.1:${port}/redirect">
+    <iframe src="http://127.0.0.1:${port}/frame"></iframe>
+    <script>
+      try { window.open("http://127.0.0.1:${port}/popup"); } catch {}
+      try { new Worker(URL.createObjectURL(new Blob([${JSON.stringify(workerCode)}], { type: "application/javascript" }))); } catch {}
+      try { new WebSocket("ws://127.0.0.1:${port}/ws"); } catch {}
+    </script></body></html>`;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nzw-matrix-"));
+  const chrome = spawn(chromeBin, [
+    "--headless=new", "--disable-gpu", "--disable-dev-shm-usage",
+    "--disable-features=LocalNetworkAccessChecks,PrivateNetworkAccessRespectPreflightResults",
+    "--disable-popup-blocking",
+    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+    "--disable-background-networking", "--disable-component-update",
+    "--remote-debugging-port=0", `--user-data-dir=${dir}`, "about:blank",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let bws, pws;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let s = "";
+      chrome.stderr.on("data", (c) => {
+        s += c.toString();
+        const m = s.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) resolve(m[1]);
+      });
+      chrome.once("exit", (c) => reject(new Error("exit " + c)));
+    });
+    const base = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "");
+    const targets = await (await fetch(`${base}/json/list`)).json();
+    const page = targets.find((t) => t.type === "page") || targets[0];
+    const { isForbiddenSubresourceUrl } = createSubresourceGuard({
+      sessionPolicy: guardOn ? "public_only" : "allow_private",
+      lookup: async (h) => (await require("dns").promises.lookup(h, { all: true })).map((e) => e.address),
+    });
+
+    const mk = async (url, isPage) => {
+      const ws = new WebSocket(url);
+      await new Promise((r, j) => { ws.addEventListener("open", r, { once: true }); ws.addEventListener("error", j, { once: true }); });
+      let id = 1;
+      const pend = new Map();
+      const send = (method, params = {}, sessionId) => new Promise((r, j) => {
+        const i = id++;
+        pend.set(i, { r, j });
+        ws.send(JSON.stringify(sessionId ? { id: i, sessionId, method, params } : { id: i, method, params }));
+      });
+      const lockJs = `(() => {
+        const deny = (name) => {
+          try {
+            const Blocked = function () { throw new DOMException(name + " blocked under public_only policy", "SecurityError"); };
+            Object.defineProperty(globalThis, name, { value: Blocked, writable: false, configurable: false });
+          } catch {}
+        };
+        for (const name of ["WebSocket", "WebTransport", "RTCPeerConnection", "webkitRTCPeerConnection"]) deny(name);
+      })();`;
+      ws.addEventListener("message", async (ev) => {
+        const m = JSON.parse(ev.data);
+        if (m.id && pend.has(m.id)) {
+          const { r, j } = pend.get(m.id); pend.delete(m.id);
+          return m.error ? j(new Error(m.error.message)) : r(m.result);
+        }
+        if (m.method === "Target.attachedToTarget" && guardOn) {
+          const sid = m.params?.sessionId;
+          if (!sid) return;
+          try {
+            if (isPage || m.params?.targetInfo?.targetId !== page.id) {
+              try { await send("Page.addScriptToEvaluateOnNewDocument", { source: lockJs }, sid); } catch {}
+              try { await send("Runtime.evaluate", { expression: lockJs }, sid); } catch {}
+              try { await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, sid); } catch {}
+              try { await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid); } catch {}
+            }
+          } finally {
+            try { await send("Runtime.runIfWaitingForDebugger", {}, sid); } catch {}
+          }
+        }
+        if (m.method === "Fetch.requestPaused") {
+          const reqUrl = m.params?.request?.url || "";
+          if (reqUrl === "http://nzw-test.example/") {
+            await send("Fetch.fulfillRequest", {
+              requestId: m.params.requestId,
+              responseCode: 200,
+              responseHeaders: [{ name: "Content-Type", value: "text/html" }],
+              body: Buffer.from(html).toString("base64"),
+            }, m.sessionId);
+            return;
+          }
+          const blocked = guardOn ? await isForbiddenSubresourceUrl(reqUrl) : false;
+          const cmd = blocked
+            ? { method: "Fetch.failRequest", params: { requestId: m.params.requestId, errorReason: "BlockedByClient" } }
+            : { method: "Fetch.continueRequest", params: { requestId: m.params.requestId } };
+          ws.send(JSON.stringify(m.sessionId ? { id: id++, sessionId: m.sessionId, ...cmd } : { id: id++, ...cmd }));
+        }
+      });
+      return { ws, send, lockJs };
+    };
+
+    bws = await mk(wsUrl, false);
+    pws = await mk(page.webSocketDebuggerUrl, true);
+    await pws.send("Page.enable");
+    await pws.send("Network.enable");
+    await pws.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+    if (guardOn) {
+      await pws.send("Page.addScriptToEvaluateOnNewDocument", { source: pws.lockJs });
+      await pws.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+      await bws.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    }
+    await pws.send("Page.navigate", { url: "http://nzw-test.example/" });
+    await new Promise((r) => setTimeout(r, 2000));
+  } finally {
+    if (bws) bws.ws.close();
+    if (pws) pws.ws.close();
+    chrome.kill("SIGKILL");
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    srv.close();
+  }
+  return hits;
+}
+
+(async () => {
+  const control = await runCase(false);
+  const guarded = await runCase(true);
+  process.stdout.write(JSON.stringify({ control, guarded }));
+})().catch((err) => { console.error(err); process.exit(1); });
+"#;
+
+    #[tokio::test]
+    #[ignore = "requires local Chromium and Node.js"]
+    async fn cdp_fetch_guard_blocks_secondary_targets_and_websocket_under_public_only() {
+        let out = tokio::process::Command::new("node")
+            .arg("-e")
+            .arg(SECONDARY_TARGET_MATRIX_JS)
+            .env("NZW_HARNESS_SRC", include_str!("../cdp_harness.js"))
+            .output()
+            .await
+            .expect("run matrix test");
+        assert!(
+            out.status.success(),
+            "matrix script failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("parse matrix JSON");
+        let control = parsed["control"].as_object().expect("control object");
+        for vector in [
+            "/img",
+            "/redirect",
+            "/redirect-target",
+            "/frame",
+            "/popup",
+            "/worker",
+            "/ws",
+            "/worker-ws",
+        ] {
+            assert!(
+                control
+                    .get(vector)
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0)
+                    > 0,
+                "positive control missed vector `{vector}`: {parsed}"
+            );
+        }
+        let guarded = parsed["guarded"].as_object().expect("guarded object");
+        assert!(
+            guarded.is_empty(),
+            "public_only CDP guard leaked connections: {parsed}"
         );
     }
 }
