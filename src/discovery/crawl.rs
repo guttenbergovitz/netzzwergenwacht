@@ -102,6 +102,8 @@ struct CrawlRun<'a> {
     /// Set when the caller's cancellation signal fired; stops scheduling like a deadline does.
     cancelled_by_request: bool,
     aborted_in_flight: Vec<super::frontier::FrontierEntry>,
+    /// Origin-level random-URL soft-404 baseline collected once before page analysis.
+    soft_404_baseline: Option<Arc<crate::analysis::network::Soft404Baseline>>,
 }
 
 /// Frontier capacity for a crawl of at most `max_pages` pages.
@@ -201,6 +203,7 @@ impl<'a> CrawlRun<'a> {
             deadline_reached: false,
             cancelled_by_request: false,
             aborted_in_flight: Vec::new(),
+            soft_404_baseline: None,
         }
     }
 
@@ -448,6 +451,31 @@ impl<'a> CrawlRun<'a> {
                 }
             }
         }
+        if !self.cancelled_by_request {
+            let probe_budget = ExecutionBudget {
+                audit_timeout: self
+                    .exec_budget
+                    .audit_timeout
+                    .min(std::time::Duration::from_secs(20)),
+                http_timeout: self
+                    .exec_budget
+                    .http_timeout
+                    .min(std::time::Duration::from_secs(10)),
+                ..self.exec_budget
+            };
+            let cancel = self.cancel.clone();
+            let baseline = tokio::select! {
+                res = tokio::time::timeout_at(
+                    self.crawl_deadline,
+                    collection::probe_soft_404_baseline(&self.seed, self.policy, &probe_budget),
+                ) => res.ok().flatten(),
+                () = cancel.cancelled() => {
+                    self.cancelled_by_request = true;
+                    None
+                }
+            };
+            self.soft_404_baseline = baseline.map(Arc::new);
+        }
     }
 
     /// Time left before the crawl duration budget is spent.
@@ -498,6 +526,7 @@ impl<'a> CrawlRun<'a> {
             policy: self.policy,
             max_depth: self.crawl_budget.max_depth,
             strategy: self.strategy,
+            soft_404_baseline: self.soft_404_baseline.as_ref().map(Arc::clone),
         };
         let target_for_task = entry.target.clone();
         let depth_for_task = entry.depth;
@@ -1334,11 +1363,12 @@ impl<'a> CrawlRun<'a> {
         } else {
             tokio::time::timeout_at(
                 self.hard_deadline,
-                crate::collection::ProbeCollector::default().collect_origin_probes(
+                crate::collection::ProbeCollector::default().collect_origin_probes_with_baseline(
                     &self.seed,
                     self.policy,
                     &probe_budget,
                     &[],
+                    self.soft_404_baseline.as_deref().cloned(),
                 ),
             )
             .await

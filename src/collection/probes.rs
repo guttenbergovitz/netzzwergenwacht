@@ -157,11 +157,31 @@ impl ProbeCollector {
         budget: &ExecutionBudget,
         paths: &[&str],
     ) -> OriginProbes {
+        let soft_404_baseline = probe_soft_404_baseline(origin_target, policy, budget).await;
+        self.collect_origin_probes_with_baseline(
+            origin_target,
+            policy,
+            budget,
+            paths,
+            soft_404_baseline,
+        )
+        .await
+    }
+
+    /// Collects [`OriginProbes`] reusing a caller-supplied `soft_404_baseline` so crawls that
+    /// already probed before page analysis do not repeat the random-URL request.
+    pub async fn collect_origin_probes_with_baseline(
+        &self,
+        origin_target: &AuditTarget,
+        policy: TargetPolicy,
+        budget: &ExecutionBudget,
+        paths: &[&str],
+        soft_404_baseline: Option<crate::analysis::network::Soft404Baseline>,
+    ) -> OriginProbes {
         let origin = Url::parse(origin_target.as_str()).map_or_else(
             |_| origin_target.as_str().to_owned(),
             |u| u.origin().ascii_serialization(),
         );
-        let soft_404_baseline = probe_soft_404_baseline(origin_target, policy, budget).await;
 
         let effective_paths: &[&str] = if paths.is_empty() {
             DEFAULT_WELL_KNOWN_PROBE_PATHS

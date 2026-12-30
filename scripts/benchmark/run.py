@@ -234,6 +234,7 @@ class FixtureServer:
 
     def __init__(self) -> None:
         self.site: dict = {}
+        self.fallback = (404, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
         self.counters = Counters()
         server = self
 
@@ -243,8 +244,7 @@ class FixtureServer:
 
             def do_GET(self) -> None:  # noqa: N802 (stdlib name)
                 path = self.path.split("?", 1)[0]
-                status, headers, body = server.site.get(
-                    path, (404, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND))
+                status, headers, body = server.site.get(path, server.fallback)
                 etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
                 inm = self.headers.get("If-None-Match")
                 with server.counters.lock:
@@ -276,6 +276,10 @@ class FixtureServer:
 
     def serve(self, scenario: dict) -> None:
         self.site = build_site(scenario, self.base)
+        if scenario.get("catch_all_soft_404"):
+            self.fallback = (200, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
+        else:
+            self.fallback = (404, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
 
     def reset_counters(self) -> None:
         self.counters = Counters()
