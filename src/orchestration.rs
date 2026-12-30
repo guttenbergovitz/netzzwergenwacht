@@ -502,8 +502,11 @@ async fn run_scan_external_links(
         .flat_map(|d| d.external_links.iter().cloned())
         .collect();
     let ext_budget = ExecutionBudget {
-        audit_timeout: rem,
-        ..req.exec_budget
+        audit_timeout: rem.min(Duration::from_secs(30)),
+        http_timeout: req.exec_budget.http_timeout.min(Duration::from_secs(10)),
+        max_redirects: 3,
+        max_response_bytes: 8 * 1024,
+        max_concurrency: req.exec_budget.max_concurrency.clamp(1, 8),
     };
     if let Ok(checks) = timeout_at(
         deadline,

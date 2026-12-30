@@ -233,6 +233,16 @@ impl ProbeCollector {
         .await
         {
             Ok(Ok((http, _))) => {
+                let final_in_scope =
+                    AuditTarget::parse(&http.final_url, policy).is_ok_and(|final_target| {
+                        crate::discovery::is_canonical_origin_alias(origin_target, &final_target)
+                    });
+                if !final_in_scope {
+                    return CollectorOutcome::Skipped {
+                        reason: "well-known probe redirected cross-origin or downgraded scheme"
+                            .to_owned(),
+                    };
+                }
                 let content_type = http
                     .headers
                     .iter()
