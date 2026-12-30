@@ -85,6 +85,7 @@ fn summary() -> CrawlSummary {
         seed: target("https://example.org/"),
         page_validators: Vec::new(),
         recovery_errors: Vec::new(),
+        browser_sampling: None,
         pages: vec![
             DiscoveredPage {
                 url: target("https://example.org/"),

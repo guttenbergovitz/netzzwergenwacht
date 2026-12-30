@@ -342,6 +342,7 @@ fn crawl_with_page_and_graph_findings() -> crate::discovery::CrawlSummary {
         ],
         page_validators: Vec::new(),
         recovery_errors: Vec::new(),
+        browser_sampling: None,
     }
 }
 

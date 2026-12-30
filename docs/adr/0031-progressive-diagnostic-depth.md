@@ -82,3 +82,7 @@ sample of the application.
 - Probe safety policy from ADR 0018 applies to every selected page without exception.
 - `Coordination` with ADR 0027: the deep phase runs after the crawl frontier has produced enough
   evidence to stratify, not concurrently with discovery.
+
+## Status history
+
+- 2026-12-30 (`netzzwergenwacht-229`): added named `DiagnosticProfile` policies mapping `Reconnaissance`/`Standard`/`Deep`/`Investigation`/`Patrol` to explicit `CrawlBudget`, `browser_sample_limit`, and `FollowUpBudgetLimits`; upgraded `discovery::sample_browser_on_crawl` to separate stratified `SampleOrigin::Representative` sampling (by `PageType`, locale tag, and route family) from `SampleOrigin::AnomalyDriven` pages; attached `BrowserSamplingReport` to `CrawlSummary` recording `representative_sampled`, `anomaly_sampled`, `not_deeply_inspected` (including deadline-skipped candidates), `budget_exhausted`, and `can_derive_application_rate` guard; added `CaptureSessionIdentity` compatibility check (`locale`, `consent_context`, `authenticated`). Note: authenticated crawling and consent-state browser session reuse remain future work (`netzzwergenwacht-axq`).

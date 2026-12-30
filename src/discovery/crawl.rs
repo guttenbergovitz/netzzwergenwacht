@@ -27,7 +27,11 @@ use self::acquire::{
     CacheLookup, PageOutcome, PageSchedule, PriorPage, acquire_page, acquire_resources, origin_key,
     take_spawnable,
 };
-pub use self::sampling::sample_browser_on_crawl;
+pub use self::sampling::{
+    BrowserSamplePlan, BrowserSampleSelection, BrowserSamplingReport, CaptureSessionIdentity,
+    ConsentContext, DiagnosticProfile, ProfileBudget, SampleOrigin, sample_browser_on_crawl,
+    select_browser_sample_plan,
+};
 
 /// Upper bound on concurrent acquisitions against one host.
 ///
@@ -976,6 +980,7 @@ impl<'a> CrawlRun<'a> {
             page_diagnostics: self.page_diagnostics,
             page_validators: self.page_validators,
             recovery_errors: self.recovery_errors,
+            browser_sampling: None,
         }
     }
 

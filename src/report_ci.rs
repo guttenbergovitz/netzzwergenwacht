@@ -436,6 +436,7 @@ mod tests {
             page_diagnostics: Vec::new(),
             page_validators: Vec::new(),
             recovery_errors: Vec::new(),
+            browser_sampling: None,
         };
 
         let sitemap = render_scan_sitemap_xml(&summary);
@@ -498,6 +499,7 @@ mod tests {
             }],
             page_validators: Vec::new(),
             recovery_errors: Vec::new(),
+            browser_sampling: None,
         };
 
         let xml = render_scan_junit(&summary);
