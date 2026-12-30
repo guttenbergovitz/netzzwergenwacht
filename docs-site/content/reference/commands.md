@@ -47,6 +47,8 @@ Options:
           Run optional Level 2 `axe-core` subprocess adapter (`ZugänglichkeitsZwerg`)
       --auto-instruments
           Automatically select and run available diagnostic adapters (`browser`, `lighthouse`, `axe`, `vnu`, `testssl.sh`) based on target and budget
+      --user-agent-comparison
+          Opt in to bounded same-origin user-agent comparison re-fetches under the shared audit deadline (ADR 0035)
       --ai
           Run optional `KommandantZwerg` AI synthesis (requires `NZW_LLM_API_KEY`)
       --tui

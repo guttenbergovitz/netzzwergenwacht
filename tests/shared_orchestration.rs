@@ -162,6 +162,7 @@ async fn workbench_check_reaches_the_cli_check_findings() {
         requested_instruments: std::collections::BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     })
     .await;
     let workbench = Box::pin(execute_diagnostic_run(

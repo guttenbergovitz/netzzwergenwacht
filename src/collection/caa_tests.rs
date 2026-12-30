@@ -426,6 +426,25 @@ async fn probes_user_agent_profiles_for_blocking_and_cloaking() {
     assert!(results[2].cloaking_suspected);
 }
 
+#[test]
+fn per_profile_budget_never_exceeds_remaining_parent_budget() {
+    let parent = crate::domain::ExecutionBudget {
+        audit_timeout: std::time::Duration::from_secs(12),
+        http_timeout: std::time::Duration::from_secs(10),
+        ..crate::domain::ExecutionBudget::default()
+    };
+    let mut remaining = parent.audit_timeout;
+    let mut total = std::time::Duration::ZERO;
+    for remaining_profiles in (1..=4).rev() {
+        let sub = super::per_profile_budget(&parent, remaining, remaining_profiles);
+        assert!(sub.audit_timeout <= remaining);
+        assert!(sub.http_timeout <= sub.audit_timeout);
+        total += sub.audit_timeout;
+        remaining -= sub.audit_timeout;
+    }
+    assert!(total <= parent.audit_timeout);
+}
+
 #[tokio::test]
 async fn checks_external_links_within_cap_and_distinguishes_broken_from_403() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

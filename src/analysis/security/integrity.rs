@@ -10,6 +10,29 @@ use crate::domain::{
 
 use super::{RULE_INLINE_INJECTION_INDICATORS, RULE_UA_CLOAKING_INDICATOR};
 
+fn ua_no_divergence_status(
+    rule_id: RuleId,
+    comparisons: &[crate::domain::UserAgentComparison],
+    partial_warnings: Option<&[String]>,
+) -> CheckStatus {
+    if let Some(warnings) = partial_warnings {
+        let detail = if warnings.is_empty() {
+            "user-agent comparison was partial; uncaptured profiles cannot prove parity".to_owned()
+        } else {
+            warnings.join("; ")
+        };
+        CheckStatus::unavailable(rule_id, EvidenceLevel::Source, detail)
+    } else if comparisons.iter().any(|c| c.status_code.is_none()) {
+        CheckStatus::unavailable(
+            rule_id,
+            EvidenceLevel::Source,
+            "one or more user-agent profiles returned no HTTP status".to_owned(),
+        )
+    } else {
+        CheckStatus::passed(rule_id, EvidenceLevel::Source)
+    }
+}
+
 /// Evaluates bounded cross-UA response comparison captures (ADR 0035).
 ///
 /// Divergent responses are reported as evidence of cloaking-like behaviour,
@@ -20,8 +43,9 @@ pub(super) fn check_site_integrity_ua_divergence(
     checks: &mut Vec<CheckStatus>,
 ) {
     let rule_id = RuleId::new(RULE_UA_CLOAKING_INDICATOR);
-    let comparisons = match &snapshot.user_agent_comparisons {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+    let (comparisons, partial_warnings) = match &snapshot.user_agent_comparisons {
+        CollectorOutcome::Captured { data } => (data, None),
+        CollectorOutcome::Partial { data, warnings } => (data, Some(warnings.as_slice())),
         CollectorOutcome::Skipped { reason } => {
             checks.push(CheckStatus::skipped(
                 rule_id,
@@ -62,7 +86,11 @@ pub(super) fn check_site_integrity_ua_divergence(
         .filter(|c| c.cloaking_suspected)
         .collect();
     if divergent.is_empty() {
-        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
+        checks.push(ua_no_divergence_status(
+            rule_id,
+            comparisons,
+            partial_warnings,
+        ));
         return;
     }
 
