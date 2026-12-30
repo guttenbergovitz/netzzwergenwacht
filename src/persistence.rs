@@ -269,11 +269,15 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
         .flat_map(|a| a.findings.iter().map(|f| &f.fingerprint))
         .collect();
 
+    let baseline_evaluated_rules: HashSet<&str> = evaluated_rules(baseline);
+    let current_evaluated_rules: HashSet<&str> = evaluated_rules(current);
+
     let mut new_findings = Vec::new();
     let mut persisting_findings = Vec::new();
     let mut changed_findings = Vec::new();
     let mut worsened_findings = Vec::new();
     let mut improved_findings = Vec::new();
+    let mut unverified_findings = Vec::new();
     for analyser in &current.analysers {
         for finding in &analyser.findings {
             if let Some(prev) = baseline_by_fp.get(&finding.fingerprint) {
@@ -286,33 +290,24 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
                         improved_findings.push(finding.clone());
                     }
                 }
-            } else {
+            } else if baseline_evaluated_rules.contains(finding.rule_id.as_str()) {
                 new_findings.push(finding.clone());
+            } else {
+                // Rule was skipped, unavailable or absent in baseline: cannot prove this finding is new.
+                unverified_findings.push(finding.clone());
             }
         }
     }
 
-    let unverified_rules: HashSet<&str> = current
-        .analysers
-        .iter()
-        .flat_map(|a| a.checks.iter())
-        .filter_map(|check| match check {
-            crate::domain::CheckStatus::Skipped { rule_id, .. }
-            | crate::domain::CheckStatus::Unavailable { rule_id, .. } => Some(rule_id.as_str()),
-            crate::domain::CheckStatus::Passed { .. }
-            | crate::domain::CheckStatus::Failed { .. } => None,
-        })
-        .collect();
-
     let mut resolved_findings = Vec::new();
-    let mut unverified_findings = Vec::new();
     for analyser in &baseline.analysers {
         for finding in &analyser.findings {
             if !current_fps.contains(&finding.fingerprint) {
-                if unverified_rules.contains(finding.rule_id.as_str()) {
-                    unverified_findings.push(finding.clone());
-                } else {
+                if current_evaluated_rules.contains(finding.rule_id.as_str()) {
                     resolved_findings.push(finding.clone());
+                } else {
+                    // Rule was skipped, unavailable or absent in current: cannot prove resolution.
+                    unverified_findings.push(finding.clone());
                 }
             }
         }
@@ -346,6 +341,20 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
         reintroduced_findings: Vec::new(),
         summary,
     }
+}
+
+fn evaluated_rules(report: &AuditReport) -> HashSet<&str> {
+    report
+        .analysers
+        .iter()
+        .flat_map(|a| a.checks.iter())
+        .filter_map(|check| match check {
+            crate::domain::CheckStatus::Passed { rule_id, .. }
+            | crate::domain::CheckStatus::Failed { rule_id, .. } => Some(rule_id.as_str()),
+            crate::domain::CheckStatus::Skipped { .. }
+            | crate::domain::CheckStatus::Unavailable { .. } => None,
+        })
+        .collect()
 }
 
 fn cross_target_diff(baseline: &AuditReport, current: &AuditReport) -> RegressionReport {
@@ -500,17 +509,23 @@ pub struct ScanDiffReport {
     pub unchanged_pages_count: usize,
     /// Findings newly introduced in the current scan.
     pub new_findings: Vec<ScanFindingDiffEntry>,
-    /// Findings present in baseline that did not recur in the current scan.
+    /// Findings present in baseline that did not recur in the current scan on an inspected page.
     pub resolved_findings: Vec<ScanFindingDiffEntry>,
+    /// Findings whose status cannot be verified because the page was absent or not inspected in
+    /// the current scan.
+    #[serde(default)]
+    pub unverified_findings: Vec<ScanFindingDiffEntry>,
     /// Count of findings present in both scans.
     pub persisting_findings_count: usize,
 }
 
 impl ScanDiffReport {
-    /// Returns `true` when no new findings, removed pages, or status changes occurred.
+    /// Returns `true` when no new findings, unverified findings, removed pages, or status changes
+    /// occurred.
     #[must_use]
     pub fn is_clean_or_improved(&self) -> bool {
         self.new_findings.is_empty()
+            && self.unverified_findings.is_empty()
             && self.removed_pages.is_empty()
             && self.status_changed_pages.is_empty()
     }
@@ -561,44 +576,26 @@ pub fn diff_crawl_summaries(
         }
     }
 
-    let collect_findings = |summary: &crate::discovery::CrawlSummary| {
-        let mut map: BTreeMap<(String, String, String), ScanFindingDiffEntry> = BTreeMap::new();
-        for page in &summary.page_diagnostics {
-            for f in &page.findings {
-                let key = (page.url.clone(), f.rule_id.to_string(), f.title.clone());
-                map.insert(
-                    key,
-                    ScanFindingDiffEntry {
-                        url: page.url.clone(),
-                        rule_id: f.rule_id.to_string(),
-                        severity: f.severity,
-                        title: f.title.clone(),
-                    },
-                );
-            }
-        }
-        for analyser in &summary.graph_results {
-            for f in &analyser.findings {
-                let key = ("<graph>".to_owned(), f.rule_id.to_string(), f.title.clone());
-                map.insert(
-                    key,
-                    ScanFindingDiffEntry {
-                        url: "<graph>".to_owned(),
-                        rule_id: f.rule_id.to_string(),
-                        severity: f.severity,
-                        title: f.title.clone(),
-                    },
-                );
-            }
-        }
-        map
-    };
+    let base_findings = collect_crawl_findings(baseline);
+    let curr_findings = collect_crawl_findings(current);
 
-    let base_findings = collect_findings(baseline);
-    let curr_findings = collect_findings(current);
+    let curr_analysed_pages: HashSet<&str> = current
+        .page_diagnostics
+        .iter()
+        .filter(|p| {
+            matches!(
+                p.status,
+                crate::discovery::PageCrawlStatus::Investigated
+                    | crate::discovery::PageCrawlStatus::PartiallyInvestigated
+                    | crate::discovery::PageCrawlStatus::ReusedEvidence
+            )
+        })
+        .map(|p| p.url.as_str())
+        .collect();
 
     let mut new_findings = Vec::new();
     let mut resolved_findings = Vec::new();
+    let mut unverified_findings = Vec::new();
     let mut persisting_findings_count = 0usize;
 
     for (key, entry) in &curr_findings {
@@ -610,7 +607,11 @@ pub fn diff_crawl_summaries(
     }
     for (key, entry) in &base_findings {
         if !curr_findings.contains_key(key) {
-            resolved_findings.push(entry.clone());
+            if entry.url == "<graph>" || curr_analysed_pages.contains(entry.url.as_str()) {
+                resolved_findings.push(entry.clone());
+            } else {
+                unverified_findings.push(entry.clone());
+            }
         }
     }
 
@@ -623,8 +624,44 @@ pub fn diff_crawl_summaries(
         unchanged_pages_count,
         new_findings,
         resolved_findings,
+        unverified_findings,
         persisting_findings_count,
     }
+}
+
+fn collect_crawl_findings(
+    summary: &crate::discovery::CrawlSummary,
+) -> std::collections::BTreeMap<(String, String, String), ScanFindingDiffEntry> {
+    let mut map = std::collections::BTreeMap::new();
+    for page in &summary.page_diagnostics {
+        for f in &page.findings {
+            let key = (page.url.clone(), f.rule_id.to_string(), f.title.clone());
+            map.insert(
+                key,
+                ScanFindingDiffEntry {
+                    url: page.url.clone(),
+                    rule_id: f.rule_id.to_string(),
+                    severity: f.severity,
+                    title: f.title.clone(),
+                },
+            );
+        }
+    }
+    for analyser in &summary.graph_results {
+        for f in &analyser.findings {
+            let key = ("<graph>".to_owned(), f.rule_id.to_string(), f.title.clone());
+            map.insert(
+                key,
+                ScanFindingDiffEntry {
+                    url: "<graph>".to_owned(),
+                    rule_id: f.rule_id.to_string(),
+                    severity: f.severity,
+                    title: f.title.clone(),
+                },
+            );
+        }
+    }
+    map
 }
 
 #[cfg(test)]
@@ -977,8 +1014,88 @@ mod tests {
         assert_eq!(diff.persisting_findings_count, 1);
         assert_eq!(diff.new_findings.len(), 1);
         assert_eq!(diff.new_findings[0].rule_id, "netz.http.status");
-        assert_eq!(diff.resolved_findings.len(), 1);
-        assert_eq!(diff.resolved_findings[0].rule_id, "such.meta.description");
+        assert_eq!(diff.resolved_findings.len(), 0);
+        assert_eq!(diff.unverified_findings.len(), 1);
+        assert_eq!(diff.unverified_findings[0].rule_id, "such.meta.description");
         assert!(!diff.is_clean_or_improved());
+    }
+
+    #[test]
+    fn diff_reports_is_symmetric_for_skipped_and_missing_checks() {
+        let mut baseline = make_report(
+            "<!doctype html><html lang=\"en\"><head><title>Example</title></head><body><h1>Hi</h1></body></html>",
+            vec![],
+            1,
+        );
+        let mut current = baseline.clone();
+        current.captured_at_unix_secs = 2;
+
+        // Baseline skipped rule `r.one`; current evaluates and fails it -> unverified, not new.
+        baseline.analysers = vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Such,
+            findings: vec![],
+            checks: vec![crate::domain::CheckStatus::skipped(
+                "r.one",
+                crate::domain::EvidenceLevel::Source,
+                "not collected in baseline",
+            )],
+        }];
+        let mut f_one = Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: crate::domain::RuleId::new("r.one"),
+            category: crate::domain::FindingCategory::Seo,
+            evidence_level: crate::domain::EvidenceLevel::Source,
+            kind: crate::domain::FindingKind::Deterministic,
+            severity: crate::domain::Severity::Medium,
+            confidence: crate::domain::Confidence::High,
+            title: "Rule one".to_owned(),
+            summary: "Rule one summary".to_owned(),
+            evidence_refs: vec![],
+            remediation: None,
+        };
+        f_one.fingerprint = FindingFingerprint("fp-one".to_owned());
+        current.analysers = vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Such,
+            findings: vec![f_one],
+            checks: vec![crate::domain::CheckStatus::failed(
+                "r.one",
+                crate::domain::EvidenceLevel::Source,
+            )],
+        }];
+        let diff_new = diff_reports(&baseline, &current);
+        assert_eq!(diff_new.summary.new_count, 0);
+        assert_eq!(diff_new.summary.unverified_count, 1);
+
+        // Baseline fails `r.two`; current omits `r.two` entirely from checks -> unverified, not resolved.
+        let mut f_two = Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: crate::domain::RuleId::new("r.two"),
+            category: crate::domain::FindingCategory::Seo,
+            evidence_level: crate::domain::EvidenceLevel::Source,
+            kind: crate::domain::FindingKind::Deterministic,
+            severity: crate::domain::Severity::Medium,
+            confidence: crate::domain::Confidence::High,
+            title: "Rule two".to_owned(),
+            summary: "Rule two summary".to_owned(),
+            evidence_refs: vec![],
+            remediation: None,
+        };
+        f_two.fingerprint = FindingFingerprint("fp-two".to_owned());
+        baseline.analysers = vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Such,
+            findings: vec![f_two],
+            checks: vec![crate::domain::CheckStatus::failed(
+                "r.two",
+                crate::domain::EvidenceLevel::Source,
+            )],
+        }];
+        current.analysers = vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Such,
+            findings: vec![],
+            checks: vec![],
+        }];
+        let diff_resolved = diff_reports(&baseline, &current);
+        assert_eq!(diff_resolved.summary.resolved_count, 0);
+        assert_eq!(diff_resolved.summary.unverified_count, 1);
     }
 }

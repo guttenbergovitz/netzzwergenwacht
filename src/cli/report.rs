@@ -7,8 +7,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::args::{
-    AudienceArg, DiffArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, OutputFormat,
-    ReportArgs,
+    AudienceArg, DiffArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS,
+    EXIT_INSUFFICIENT_EVIDENCE, EXIT_OK, OutputFormat, ReportArgs,
 };
 use super::output::{
     print_diff_report, print_investigation_text, print_text_report, render_audit_ci_or_llm,
@@ -143,12 +143,21 @@ pub(crate) fn run_diff(
     };
 
     let diff = persistence::diff_reports(&baseline, &current);
-    // "No new findings" is only a pass when two complete audits of one target were compared.
+    // "No new findings" is only a pass when two complete audits of one target were compared
+    // and no deltas were left unverified.
     let not_compared = diff.not_comparable_reason.as_deref().or(
-        if matches!(baseline.http, CollectorOutcome::Failed { .. }) {
-            Some("the baseline audit failed to collect the target")
-        } else if matches!(current.http, CollectorOutcome::Failed { .. }) {
-            Some("the current audit failed to collect the target")
+        if !matches!(
+            baseline.http,
+            CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. }
+        ) {
+            Some("the baseline audit did not collect the target")
+        } else if !matches!(
+            current.http,
+            CollectorOutcome::Captured { .. } | CollectorOutcome::Partial { .. }
+        ) {
+            Some("the current audit did not collect the target")
+        } else if baseline.cancelled {
+            Some("the baseline audit was cancelled and is partial")
         } else if current.cancelled {
             Some("the current audit was cancelled and is partial")
         } else {
@@ -160,6 +169,8 @@ pub(crate) fn run_diff(
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
     } else if diff.summary.new_count > 0 {
         ExitCode::from(EXIT_FINDINGS)
+    } else if diff.summary.unverified_count > 0 {
+        ExitCode::from(EXIT_INSUFFICIENT_EVIDENCE)
     } else {
         ExitCode::from(EXIT_OK)
     };
