@@ -362,6 +362,7 @@ impl AppState {
         self.snapshot = None;
         self.audit_report = None;
         self.crawl_summary = None;
+        self.regression = None;
         self.system_metrics = SystemMetricsState {
             collector_statuses: initial_collector_statuses(),
             ..SystemMetricsState::default()
@@ -537,6 +538,24 @@ impl AppState {
     /// Computes a concise, honest quality verdict and rationale for `1:Overview`.
     #[must_use]
     pub fn quality_verdict_summary(&self) -> (&'static str, String) {
+        if self.lifecycle == RunLifecycleState::Failed {
+            return (
+                "ERROR",
+                "Run failed before producing an authoritative assessment.".to_owned(),
+            );
+        }
+        if matches!(
+            self.lifecycle,
+            RunLifecycleState::Cancelled
+                | RunLifecycleState::Cancelling
+                | RunLifecycleState::TerminationEscalated
+        ) {
+            return (
+                "CANCEL",
+                "Run was cancelled or terminated before completing.".to_owned(),
+            );
+        }
+
         if let Some(report) = &self.audit_report {
             let assessment = crate::analysis::assessment::assess_audit_report(report);
             let detail = if !assessment.blockers.is_empty() {
@@ -561,23 +580,6 @@ impl AppState {
             return (assessment.overall_verdict.badge(), detail);
         }
 
-        if self.lifecycle == RunLifecycleState::Failed {
-            return (
-                "ERROR",
-                "Run failed before producing an authoritative assessment.".to_owned(),
-            );
-        }
-        if matches!(
-            self.lifecycle,
-            RunLifecycleState::Cancelled
-                | RunLifecycleState::Cancelling
-                | RunLifecycleState::TerminationEscalated
-        ) {
-            return (
-                "CANCEL",
-                "Run was cancelled or terminated before completing.".to_owned(),
-            );
-        }
         if self.findings.is_empty() && self.target_rows.is_empty() {
             return ("NOT RUN", "No inspection has been executed yet.".to_owned());
         }
