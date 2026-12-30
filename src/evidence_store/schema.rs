@@ -51,7 +51,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 13] = [
+pub(super) const MIGRATIONS: [&str; 14] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -65,6 +65,7 @@ pub(super) const MIGRATIONS: [&str; 13] = [
     MIGRATION_V11,
     MIGRATION_V12,
     MIGRATION_V13,
+    MIGRATION_V14,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -327,5 +328,25 @@ CREATE TABLE IF NOT EXISTS crawl_checkpoints (
     frontier_json TEXT NOT NULL,
     visited_urls_json TEXT NOT NULL,
     updated_at_unix_secs INTEGER NOT NULL
+);
+";
+
+/// Schema v14 adds `staged_crawl_pages` so interrupted crawls can commit completed page
+/// evidence atomically in small batches and reconstruct prior pages without re-fetching them
+/// (`netzzwergenwacht-wi8`, ADR 0039).
+pub(super) const MIGRATION_V14: &str = "
+CREATE TABLE IF NOT EXISTS staged_crawl_pages (
+    application TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    depth INTEGER NOT NULL,
+    page_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    http_status INTEGER,
+    cached_page_json TEXT NOT NULL,
+    etag TEXT,
+    last_modified TEXT,
+    recorded_at_unix_secs INTEGER NOT NULL,
+    PRIMARY KEY (application, run_id, url)
 );
 ";

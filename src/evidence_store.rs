@@ -40,6 +40,7 @@ use turso::{Builder, Database};
 pub use self::checkpoint::CrawlCheckpoint;
 pub use self::checkpoint::CrawlCheckpointEntry;
 use self::checkpoint::CrawlCheckpointPayload;
+pub use self::checkpoint::StagedCrawlPage;
 use self::labels::{
     confidence_from_label, confidence_label, evidence_source_from_label, evidence_source_label,
     page_status_from_label, page_status_label, page_type_from_label, page_type_label,
@@ -63,7 +64,6 @@ pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
 
 mod cache;
-#[cfg(test)]
 pub(crate) use self::cache::parse_cached_page_for_application;
 mod read;
 mod write;
@@ -72,7 +72,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 13;
+pub const SCHEMA_VERSION: i64 = 14;
 
 /// Maximum number of simultaneous write connections.
 ///
