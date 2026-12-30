@@ -752,6 +752,7 @@ mod tests {
             page_resources: Vec::new(),
             page_validators: Vec::new(),
             recovery_errors: Vec::new(),
+            browser_sampling: None,
         };
 
         let current = CrawlSummary {
