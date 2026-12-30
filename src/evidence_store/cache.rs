@@ -2,7 +2,8 @@
 
 use super::{
     CrawlCheckpoint, CrawlCheckpointEntry, CrawlCheckpointPayload, EvidenceStore, MAX_READ_ROWS,
-    StoreError, StoredPage, bounded_limit,
+    StagedCrawlPage, StoreError, StoredPage, bounded_limit, count, page_status_from_label,
+    page_status_label, page_type_from_label, page_type_label, rollback,
 };
 
 impl EvidenceStore {
@@ -330,6 +331,199 @@ impl EvidenceStore {
             );
         }
         Ok((validators, cached))
+    }
+
+    /// Atomically persists a batch of completed crawl pages into `staged_crawl_pages`
+    /// (`netzzwergenwacht-wi8`, ADR 0039) so a subsequent restart can reconstruct them
+    /// without re-fetching from the network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the SQLite write fails after bounded retries.
+    pub async fn stage_crawl_pages(
+        &self,
+        application: &str,
+        run_id: &str,
+        pages: &[StagedCrawlPage],
+    ) -> Result<(), StoreError> {
+        if pages.is_empty() {
+            return Ok(());
+        }
+        let _slot = self
+            .write_slots
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Database("write slot unavailable".to_owned()))?;
+        let connection = self.database.connect()?;
+        let mut attempt = 0_u32;
+        loop {
+            attempt += 1;
+            let result = async {
+                connection.execute("BEGIN CONCURRENT", ()).await?;
+                let mut stmt = connection
+                    .prepare(
+                        "INSERT INTO staged_crawl_pages
+                         (application, run_id, url, depth, page_type, status, http_status,
+                          cached_page_json, etag, last_modified, recorded_at_unix_secs)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                         ON CONFLICT(application, run_id, url) DO UPDATE SET
+                           depth = excluded.depth,
+                           page_type = excluded.page_type,
+                           status = excluded.status,
+                           http_status = excluded.http_status,
+                           cached_page_json = excluded.cached_page_json,
+                           etag = excluded.etag,
+                           last_modified = excluded.last_modified,
+                           recorded_at_unix_secs = excluded.recorded_at_unix_secs",
+                    )
+                    .await?;
+                for page in pages {
+                    super::yield_point().await;
+                    stmt.execute((
+                        application,
+                        run_id,
+                        page.url.as_str(),
+                        count(page.depth),
+                        page_type_label(page.page_type),
+                        page_status_label(page.status),
+                        page.http_status.map(i64::from),
+                        page.cached_page_json.as_str(),
+                        page.etag.as_deref(),
+                        page.last_modified.as_deref(),
+                        page.recorded_at_unix_secs,
+                    ))
+                    .await?;
+                }
+                connection.execute("COMMIT", ()).await?;
+                Ok::<(), turso::Error>(())
+            }
+            .await;
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error)
+                    if super::is_retryable(&error) && attempt < super::MAX_WRITE_ATTEMPTS =>
+                {
+                    rollback(&connection).await;
+                    let backoff =
+                        std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                    tokio::time::sleep(backoff).await;
+                }
+                Err(error) if super::is_retryable(&error) => {
+                    rollback(&connection).await;
+                    return Err(StoreError::WriteConflict { attempts: attempt });
+                }
+                Err(error) => {
+                    rollback(&connection).await;
+                    return Err(StoreError::from(error));
+                }
+            }
+        }
+    }
+
+    /// Loads previously staged pages for `(application, run_id)` in URL order.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when querying the store fails.
+    pub async fn load_staged_pages(
+        &self,
+        application: &str,
+        run_id: &str,
+    ) -> Result<Vec<StagedCrawlPage>, StoreError> {
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT url, depth, page_type, status, http_status, cached_page_json,
+                        etag, last_modified, recorded_at_unix_secs
+                 FROM staged_crawl_pages
+                 WHERE application = ?1 AND run_id = ?2
+                 ORDER BY url",
+                (application, run_id),
+            )
+            .await?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await? {
+            let url = row.get::<String>(0)?;
+            let depth_raw = row.get::<i64>(1)?;
+            let page_type_raw = row.get::<String>(2)?;
+            let status_raw = row.get::<String>(3)?;
+            let http_status_raw = row.get::<Option<i64>>(4)?;
+            let cached_page_json = row.get::<String>(5)?;
+            let etag = row.get::<Option<String>>(6)?;
+            let last_modified = row.get::<Option<String>>(7)?;
+            let recorded_at_unix_secs = row.get::<i64>(8)?;
+            let Some(page_type) = page_type_from_label(&page_type_raw) else {
+                continue;
+            };
+            let Some(status) = page_status_from_label(&status_raw) else {
+                continue;
+            };
+            out.push(StagedCrawlPage {
+                url,
+                depth: usize::try_from(depth_raw).unwrap_or(0),
+                page_type,
+                status,
+                http_status: http_status_raw.and_then(|s| u16::try_from(s).ok()),
+                cached_page_json,
+                etag,
+                last_modified,
+                recorded_at_unix_secs,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Removes staged crawl rows for `application` (optionally scoped to one `run_id`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the SQLite delete fails.
+    pub async fn clear_staged_pages(
+        &self,
+        application: &str,
+        run_id: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let _slot = self
+            .write_slots
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Database("write slot unavailable".to_owned()))?;
+        let connection = self.database.connect()?;
+        let mut attempt = 0_u32;
+        loop {
+            attempt += 1;
+            let result =
+                match run_id {
+                    Some(id) => connection
+                        .execute(
+                            "DELETE FROM staged_crawl_pages WHERE application = ?1 AND run_id = ?2",
+                            (application, id),
+                        )
+                        .await,
+                    None => {
+                        connection
+                            .execute(
+                                "DELETE FROM staged_crawl_pages WHERE application = ?1",
+                                [application],
+                            )
+                            .await
+                    }
+                };
+            match result {
+                Ok(_) => return Ok(()),
+                Err(error)
+                    if super::is_retryable(&error) && attempt < super::MAX_WRITE_ATTEMPTS =>
+                {
+                    let backoff =
+                        std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                    tokio::time::sleep(backoff).await;
+                }
+                Err(error) if super::is_retryable(&error) => {
+                    return Err(StoreError::WriteConflict { attempts: attempt });
+                }
+                Err(error) => return Err(StoreError::from(error)),
+            }
+        }
     }
 }
 

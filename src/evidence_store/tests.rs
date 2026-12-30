@@ -1015,6 +1015,39 @@ async fn saves_loads_clears_checkpoints_and_queries_fresh_pages_for_incremental_
         None
     );
 
+    let staged = vec![super::StagedCrawlPage {
+        url: "https://example.org/".to_owned(),
+        depth: 0,
+        page_type: PageType::Homepage,
+        status: PageCrawlStatus::Investigated,
+        http_status: Some(200),
+        cached_page_json: "{}".to_owned(),
+        etag: Some("\"v1\"".to_owned()),
+        last_modified: None,
+        recorded_at_unix_secs: 1_700_000_000,
+    }];
+    store
+        .stage_crawl_pages("https://example.org/", "run-1", &staged)
+        .await
+        .expect("stage pages");
+    let reloaded = store
+        .load_staged_pages("https://example.org/", "run-1")
+        .await
+        .expect("load staged");
+    assert_eq!(reloaded, staged);
+    store
+        .clear_staged_pages("https://example.org/", Some("run-1"))
+        .await
+        .expect("clear staged");
+    assert_eq!(
+        store
+            .load_staged_pages("https://example.org/", "run-1")
+            .await
+            .expect("load cleared staged")
+            .len(),
+        0
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
