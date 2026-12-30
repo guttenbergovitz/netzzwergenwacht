@@ -462,7 +462,11 @@ async fn run_scan_testssl(
     let testssl_timeout = rem.min(Duration::from_secs(30));
     let Ok(outcome) = timeout_at(
         deadline,
-        crate::adapters::testssl::run_testssl_on_target(&parsed_url, testssl_timeout),
+        crate::adapters::testssl::run_testssl_on_target_with_policy(
+            &parsed_url,
+            testssl_timeout,
+            req.policy,
+        ),
     )
     .await
     else {
@@ -651,6 +655,30 @@ async fn collect_check_instruments(
         req.requested_instruments.contains(&inst) || plan.is_some_and(|p| p.is_selected(inst))
     };
 
+    // Never spawn external browser/CLI instruments when the target fails TargetPolicy validation.
+    if matches!(snapshot.http, CollectorOutcome::Failed { .. })
+        && let Err(err) = crate::collection::resolve_and_validate(&req.target, req.policy).await
+    {
+        let reason = format!("skipped because target was refused by policy: {err}");
+        if should_run(DiagnosticInstrument::Lighthouse) {
+            snapshot.lighthouse = CollectorOutcome::Skipped {
+                reason: reason.clone(),
+            };
+            sink.emit_collector_outcome(target_str, CollectorId::Lighthouse, &snapshot.lighthouse);
+        }
+        if should_run(DiagnosticInstrument::Browser) {
+            snapshot.browser = CollectorOutcome::Skipped {
+                reason: reason.clone(),
+            };
+            sink.emit_collector_outcome(target_str, CollectorId::Browser, &snapshot.browser);
+        }
+        if should_run(DiagnosticInstrument::Axe) {
+            snapshot.axe = CollectorOutcome::Skipped { reason };
+            sink.emit_collector_outcome(target_str, CollectorId::Axe, &snapshot.axe);
+        }
+        return;
+    }
+
     if should_run(DiagnosticInstrument::Lighthouse) {
         sink.emit_collection_started(target_str, CollectorId::Lighthouse);
         snapshot.lighthouse = run_bounded_adapter(deadline, cancel, |rem| {
@@ -670,7 +698,7 @@ async fn collect_check_instruments(
     if should_run(DiagnosticInstrument::Axe) {
         sink.emit_collection_started(target_str, CollectorId::Axe);
         snapshot.axe = run_bounded_adapter(deadline, cancel, |rem| {
-            crate::adapters::axe::run_axe(&req.target, rem)
+            crate::adapters::axe::run_axe_with_policy(&req.target, rem, req.policy)
         })
         .await;
         sink.emit_collector_outcome(target_str, CollectorId::Axe, &snapshot.axe);
@@ -856,7 +884,11 @@ async fn apply_check_vnu_and_testssl(
         && let Ok(testssl_outcome) = bounded(
             deadline,
             cancel,
-            crate::adapters::testssl::run_testssl_on_target(&parsed_url, rem),
+            crate::adapters::testssl::run_testssl_on_target_with_policy(
+                &parsed_url,
+                rem,
+                req.policy,
+            ),
         )
         .await
         && let Some(sec) = report
