@@ -217,12 +217,11 @@ async fn run_bounded_command_impl(
     let child_pid = child.id();
     let mut group_guard = ProcessGroupGuard { pgid: child_pid };
 
-    if let Some(payload) = stdin_payload
-        && let Some(mut stdin_pipe) = child.stdin.take()
-    {
-        let _ = stdin_pipe.write_all(payload).await;
-        let _ = stdin_pipe.shutdown().await;
-    }
+    let stdin_pipe = if stdin_payload.is_some() {
+        child.stdin.take()
+    } else {
+        None
+    };
 
     let (stdout_pipe, stderr_pipe) = take_output_pipes(&mut child, label)?;
 
@@ -231,7 +230,16 @@ async fn run_bounded_command_impl(
         let mut stderr_buf = Vec::new();
         let mut stdout_take = stdout_pipe.take((MAX_ADAPTER_OUTPUT_BYTES + 1) as u64);
         let mut stderr_take = stderr_pipe.take((MAX_ADAPTER_OUTPUT_BYTES + 1) as u64);
-        let (out_res, err_res, status_res) = tokio::join!(
+        // Write stdin concurrently with reading stdout/stderr under the same timeout so a
+        // stalled child cannot deadlock before the timeout starts.
+        let write_stdin = async {
+            if let (Some(payload), Some(mut pipe)) = (stdin_payload, stdin_pipe) {
+                let _ = pipe.write_all(payload).await;
+                let _ = pipe.shutdown().await;
+            }
+        };
+        let ((), out_res, err_res, status_res) = tokio::join!(
+            write_stdin,
             stdout_take.read_to_end(&mut stdout_buf),
             stderr_take.read_to_end(&mut stderr_buf),
             child.wait(),
@@ -259,24 +267,22 @@ async fn run_bounded_command_impl(
         } else {
             terminate_process_group(&mut child, child_pid).await;
             group_guard.disarm();
-            group_guard.disarm();
             return Err(AdapterError::TimedOut {
                 label: label.to_owned(),
                 timeout_ms: timeout.as_millis(),
             });
         };
 
+    // The child leader has already been reaped by `child.wait()`; disarm before any return
+    // so we never signal a potentially reused process group id.
+    group_guard.disarm();
+
     if stdout_buf.len() > MAX_ADAPTER_OUTPUT_BYTES {
-        terminate_process_group(&mut child, child_pid).await;
-        group_guard.disarm();
         return Err(AdapterError::OutputTooLarge {
             label: label.to_owned(),
             limit: MAX_ADAPTER_OUTPUT_BYTES,
         });
     }
-
-    // The child exited on its own; its group id may be reused from here on.
-    group_guard.disarm();
 
     if !status.success() {
         let stderr = String::from_utf8_lossy(&stderr_buf);
@@ -325,7 +331,7 @@ impl Drop for ProcessGroupGuard {
         if let Some(pgid) = self.pgid.take() {
             // ponytail: a blocking `kill` in `drop`, because `unsafe` (and so `libc::kill`) is
             // forbidden here. It returns in milliseconds; switch to `nix` if that ever matters.
-            let _ = std::process::Command::new("kill")
+            let _ = std::process::Command::new("/bin/kill")
                 .arg("-9")
                 .arg(format!("-{pgid}"))
                 .stdin(Stdio::null())
@@ -339,7 +345,7 @@ impl Drop for ProcessGroupGuard {
 async fn terminate_process_group(child: &mut tokio::process::Child, pid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pgid) = pid {
-        let _ = Command::new("kill")
+        let _ = Command::new("/bin/kill")
             .arg("-9")
             .arg(format!("-{pgid}"))
             .stdin(Stdio::null())
@@ -806,5 +812,24 @@ mod tests {
         assert!(plan_tight.is_selected(DiagnosticInstrument::Vnu));
         assert!(!plan_tight.is_selected(DiagnosticInstrument::Lighthouse));
         assert!(!plan_tight.is_selected(DiagnosticInstrument::Testssl));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stalled_stdin_times_out_instead_of_deadlocking() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 10"]);
+        let payload = vec![b'x'; 512 * 1024];
+        let res = run_bounded_command_with_stdin(
+            "stalled-stdin",
+            &mut cmd,
+            Duration::from_millis(200),
+            &payload,
+        )
+        .await;
+        assert!(
+            matches!(res, Err(AdapterError::TimedOut { .. })),
+            "expected TimedOut, got {res:?}"
+        );
     }
 }
