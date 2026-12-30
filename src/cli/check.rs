@@ -130,6 +130,8 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
         &policy_cfg,
         quality_profile.as_ref(),
         audit_deadline,
+        args.evidence_dir.as_deref(),
+        args.no_store,
     )
     .await;
 
@@ -169,6 +171,8 @@ async fn persist_default_check_store(
     policy_cfg: &PolicyConfig,
     quality_profile: Option<&netzzwergenwacht::analysis::profile::ApplicationQualityProfile>,
     audit_deadline: tokio::time::Instant,
+    evidence_dir: Option<&Path>,
+    no_store: bool,
 ) -> (
     config::PolicyEvaluation,
     analysis::assessment::QualityAssessment,
@@ -178,7 +182,10 @@ async fn persist_default_check_store(
     let mut eval = config::evaluate_policy(report, policy_cfg);
     let mut assessment =
         netzzwergenwacht::analysis::profile::assess_with_profile(report, quality_profile);
-    let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    if no_store {
+        return (eval, assessment);
+    }
+    let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(evidence_dir);
     let check_run_id = netzzwergenwacht::orchestration::unique_run_id("check");
     let persistence_deadline =
         audit_deadline.max(tokio::time::Instant::now() + Duration::from_millis(500));
