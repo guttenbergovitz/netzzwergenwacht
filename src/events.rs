@@ -521,6 +521,9 @@ struct SinkInner {
     next_sequence: AtomicU64,
     dropped_progress: AtomicU64,
     dropped_events: AtomicU64,
+    /// Headroom kept free of coalescable progress events so critical lifecycle
+    /// events cannot be starved out by progress bursts (ADR 0011, ADR 0021).
+    reserved_critical_slots: usize,
     tx: Option<mpsc::Sender<DiagnosticEvent>>,
 }
 
@@ -599,6 +602,11 @@ impl DiagnosticEventSink {
         capacity: usize,
     ) -> (Self, mpsc::Receiver<DiagnosticEvent>) {
         let cap = capacity.max(1);
+        let reserved_critical_slots = if cap >= 2 {
+            (cap / 4).clamp(1, 32).min(cap - 1)
+        } else {
+            0
+        };
         let (tx, rx) = mpsc::channel(cap);
         let sink = Self {
             inner: Arc::new(SinkInner {
@@ -607,6 +615,7 @@ impl DiagnosticEventSink {
                 next_sequence: AtomicU64::new(1),
                 dropped_progress: AtomicU64::new(0),
                 dropped_events: AtomicU64::new(0),
+                reserved_critical_slots,
                 tx: Some(tx),
             }),
         };
@@ -678,6 +687,7 @@ impl DiagnosticEventSink {
                 next_sequence: AtomicU64::new(1),
                 dropped_progress: AtomicU64::new(0),
                 dropped_events: AtomicU64::new(0),
+                reserved_critical_slots: 0,
                 tx: None,
             }),
         }
@@ -719,6 +729,14 @@ impl DiagnosticEventSink {
             return false;
         };
         let is_progress = payload.is_coalescable_progress();
+        if is_progress
+            && self.inner.reserved_critical_slots > 0
+            && tx.capacity() <= self.inner.reserved_critical_slots
+        {
+            self.inner.next_sequence.fetch_add(1, Ordering::Relaxed);
+            self.inner.dropped_progress.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
         let event = self.build_event(context, payload);
         match tx.try_send(event) {
             Ok(()) => true,
@@ -896,7 +914,8 @@ mod tests {
 
     #[test]
     fn bounded_sink_assigns_monotonic_sequences_and_tracks_dropped_progress() {
-        let (sink, mut rx) = DiagnosticEventSink::bounded("run-42", 2);
+        // Capacity 3 reserves 1 slot for critical events, leaving 2 slots for progress bursts.
+        let (sink, mut rx) = DiagnosticEventSink::bounded("run-42", 3);
 
         assert!(sink.emit(
             EventContext::new().with_target("https://example.org"),
@@ -915,7 +934,7 @@ mod tests {
             }
         ));
 
-        // Channel capacity (2) is now full. Next progress event must be dropped and counted.
+        // Only the 1 reserved critical slot remains; next progress event is dropped and counted.
         assert!(!sink.emit(
             EventContext::new().with_collector(CollectorId::Http),
             DiagnosticEventPayload::CollectionProgress {
@@ -985,5 +1004,41 @@ mod tests {
         let second = rx.try_recv().expect("second event");
         assert_eq!(second.sequence, 3);
         assert_eq!(second.dropped_events, 1);
+    }
+
+    #[test]
+    fn progress_bursts_cannot_starve_critical_lifecycle_events() {
+        let (sink, mut rx) = DiagnosticEventSink::bounded("run-burst", 8);
+        // Flood with 100 coalescable progress events (2 slots are reserved for critical events).
+        for i in 0..100 {
+            let _ = sink.emit(
+                EventContext::new(),
+                DiagnosticEventPayload::CollectionProgress {
+                    collector: CollectorId::Discovery,
+                    completed_units: i,
+                    total_units: Some(100),
+                    detail: "crawling".to_owned(),
+                },
+            );
+        }
+        assert!(sink.dropped_progress_count() > 0);
+        assert_eq!(sink.dropped_event_count(), 0);
+
+        // Critical terminal event still lands cleanly with zero critical drops.
+        assert!(sink.emit(
+            EventContext::new(),
+            DiagnosticEventPayload::RunCompleted {
+                summary: String::from("done"),
+            }
+        ));
+        assert_eq!(sink.dropped_event_count(), 0);
+
+        let mut saw_completed = false;
+        while let Ok(ev) = rx.try_recv() {
+            if matches!(ev.payload, DiagnosticEventPayload::RunCompleted { .. }) {
+                saw_completed = true;
+            }
+        }
+        assert!(saw_completed);
     }
 }
