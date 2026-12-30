@@ -127,6 +127,71 @@ fn resolve_embedder_config(
     Ok(cfg.embedder.base_url.is_some().then_some(cfg.embedder))
 }
 
+async fn run_baseline_without_model(
+    target: AuditTarget,
+    policy: netzzwergenwacht::domain::TargetPolicy,
+    format: OutputFormat,
+    reason: &str,
+) -> ExitCode {
+    let mut budget = netzzwergenwacht::domain::ExecutionBudget::default();
+    let run_deadline = netzzwergenwacht::orchestration::RunDeadline::start(budget.audit_timeout);
+    let deadline = run_deadline.absolute();
+    budget.audit_timeout = run_deadline.work_budget();
+    let mut report = netzzwergenwacht::orchestration::execute_check(
+        &netzzwergenwacht::orchestration::CheckExecutionRequest {
+            target,
+            budget,
+            policy,
+            caa_doh_endpoint: None,
+            requested_instruments: std::collections::BTreeSet::new(),
+            auto_instruments: false,
+            check_external: false,
+        },
+    )
+    .await;
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let run_id = netzzwergenwacht::orchestration::unique_run_id("investigate-baseline");
+    if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
+        &store_path,
+        &run_id,
+        &report,
+        None,
+        deadline,
+    )
+    .await
+    {
+        eprintln!("warning: baseline evidence was not retained: {err}");
+        report.store_error = Some(err.to_string());
+    }
+    let eval = netzzwergenwacht::config::evaluate_policy(
+        &report,
+        &netzzwergenwacht::config::PolicyConfig::default(),
+    );
+    let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(&report);
+    eprintln!(
+        "agentic investigation not completed: KommandantZwerg unavailable ({reason}); deterministic baseline retained below"
+    );
+    super::output::emit_audit_output(
+        &report,
+        &eval,
+        &assessment,
+        format,
+        None,
+        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR),
+    )
+}
+
+const fn is_supported_investigate_format(format: OutputFormat) -> bool {
+    matches!(
+        format,
+        OutputFormat::Json
+            | OutputFormat::Text
+            | OutputFormat::Markdown
+            | OutputFormat::Llm
+            | OutputFormat::Html
+    )
+}
+
 pub(crate) async fn run_investigate(
     url: &str,
     objective: String,
@@ -136,6 +201,12 @@ pub(crate) async fn run_investigate(
     show_events: bool,
     embedder: Option<&netzzwergenwacht::config::EmbedderConfig>,
 ) -> ExitCode {
+    if !is_supported_investigate_format(format) {
+        eprintln!(
+            "format `{format:?}` is not supported for `nzw investigate` (use text, json, markdown, llm or html)"
+        );
+        return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+    }
     let policy = target_policy(allow_private);
     let target = match AuditTarget::parse(url, policy) {
         Ok(t) => t,
@@ -147,8 +218,7 @@ pub(crate) async fn run_investigate(
     let llm = match netzzwergenwacht::intelligence::OpenAiCompatibleProvider::from_env() {
         Ok(p) => p,
         Err(err) => {
-            eprintln!("KommandantZwerg unavailable: {err}");
-            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+            return run_baseline_without_model(target, policy, format, &err.to_string()).await;
         }
     };
 
