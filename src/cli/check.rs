@@ -125,36 +125,13 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
     )
     .await;
 
-    // The verdicts shown to the operator are the ones stored with the run, so they are computed
-    // before the evidence is written.
-    let mut eval = config::evaluate_policy(&report, &policy_cfg);
-    let mut assessment =
-        netzzwergenwacht::analysis::profile::assess_with_profile(&report, quality_profile.as_ref());
-    let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
-    let check_run_id = netzzwergenwacht::orchestration::unique_run_id("check");
-    let persistence_deadline =
-        audit_deadline.max(tokio::time::Instant::now() + Duration::from_millis(500));
-    if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
-        &default_store,
-        &check_run_id,
-        &report,
-        Some(netzzwergenwacht::evidence_store::RunVerdicts {
-            assessment: &assessment,
-            acceptance: Some(&eval),
-        }),
-        persistence_deadline,
+    let (eval, assessment) = persist_default_check_store(
+        &mut report,
+        &policy_cfg,
+        quality_profile.as_ref(),
+        audit_deadline,
     )
-    .await
-    {
-        // Recorded on the report so JSON consumers see it and the policy gate fails on it. The
-        // run was not stored, so the verdicts are recomputed with the failure included.
-        report.store_error = Some(err.to_string());
-        eval = config::evaluate_policy(&report, &policy_cfg);
-        assessment = netzzwergenwacht::analysis::profile::assess_with_profile(
-            &report,
-            quality_profile.as_ref(),
-        );
-    }
+    .await;
 
     if let Some(history_path) = history
         && let Err(code) = persist_check_history(
@@ -176,7 +153,55 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
         report.ai_synthesis = run_optional_ai(&report).await;
     }
 
-    emit_audit_output(&report, &eval, &assessment, format, output, code)
+    emit_audit_output(
+        &report,
+        &eval,
+        &assessment,
+        format,
+        output,
+        code,
+        policy_cfg.fail_on_severity,
+    )
+}
+
+async fn persist_default_check_store(
+    report: &mut analysis::AuditReport,
+    policy_cfg: &PolicyConfig,
+    quality_profile: Option<&netzzwergenwacht::analysis::profile::ApplicationQualityProfile>,
+    audit_deadline: tokio::time::Instant,
+) -> (
+    config::PolicyEvaluation,
+    analysis::assessment::QualityAssessment,
+) {
+    // The verdicts shown to the operator are the ones stored with the run, so they are computed
+    // before the evidence is written.
+    let mut eval = config::evaluate_policy(report, policy_cfg);
+    let mut assessment =
+        netzzwergenwacht::analysis::profile::assess_with_profile(report, quality_profile);
+    let default_store = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let check_run_id = netzzwergenwacht::orchestration::unique_run_id("check");
+    let persistence_deadline =
+        audit_deadline.max(tokio::time::Instant::now() + Duration::from_millis(500));
+    if let Err(err) = netzzwergenwacht::orchestration::persist_audit_run(
+        &default_store,
+        &check_run_id,
+        report,
+        Some(netzzwergenwacht::evidence_store::RunVerdicts {
+            assessment: &assessment,
+            acceptance: Some(&eval),
+        }),
+        persistence_deadline,
+    )
+    .await
+    {
+        // Recorded on the report so JSON consumers see it and the policy gate fails on it. The
+        // run was not stored, so the verdicts are recomputed with the failure included.
+        report.store_error = Some(err.to_string());
+        eval = config::evaluate_policy(report, policy_cfg);
+        assessment =
+            netzzwergenwacht::analysis::profile::assess_with_profile(report, quality_profile);
+    }
+    (eval, assessment)
 }
 
 pub(crate) fn load_optional_profile(

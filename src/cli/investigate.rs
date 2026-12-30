@@ -178,6 +178,7 @@ async fn run_baseline_without_model(
         format,
         None,
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR),
+        None,
     )
 }
 
