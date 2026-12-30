@@ -158,6 +158,19 @@
         {"class": "image_missing_alt", "page": "/item-27"},
         {"class": "missing_h1", "page": "/item-44"}
       ]
+    },
+    {
+      "name": "minimal_error_page",
+      "purpose": "Minimal 404 response: accessibility title/lang still apply, non-indexable SEO metadata is skipped.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/gone"]},
+        "/gone": {"kind": "missing", "minimal": true}
+      },
+      "truth": [
+        {"class": "broken_internal_link"},
+        {"class": "missing_title", "page": "/gone"},
+        {"class": "missing_lang", "page": "/gone"}
+      ]
     }
   ]
 }
