@@ -29,18 +29,11 @@ tasks:
       - task --list
 
   setup:
-    desc: Prepare a fresh clone (dependency check, toolchain hints, local configuration)
+    desc: Prepare a fresh clone, build the workspace, and delegate checks to `nzw doctor`
     cmds:
-      - cmd: rustc --version
-        ignore_error: true
-      - cmd: cargo --version
-        ignore_error: true
-      - cmd: node --version
-        ignore_error: true
-      - echo "Building the workspace so the first run is fast…"
       - cargo fetch --locked
       - cargo build --locked
-      - echo "Run 'task doctor' to verify Chromium, Node.js, axe, Lighthouse and configuration."
+      - cargo run --quiet --locked -- doctor
 
   doctor:
     desc: Report which local instruments and configuration are available
@@ -73,6 +66,27 @@ tasks:
       vars: [URL]
     cmds:
       - cargo run --quiet --locked -- check {{.URL}}
+
+  check:target:
+    desc: Alias for `nzw check URL` (URL required, e.g. task check:target URL=https://example.org)
+    requires:
+      vars: [URL]
+    cmds:
+      - cargo run --quiet --locked -- check {{.URL}}
+
+  investigate:
+    desc: Run a reconnaissance-first investigation against URL (ADR 0026; model optional)
+    requires:
+      vars: [URL]
+    cmds:
+      - cargo run --quiet --locked -- investigate {{.URL}}
+
+  patrol:
+    desc: Run an autonomous patrol against URL (URL required; deterministic unless --ai configured)
+    requires:
+      vars: [URL]
+    cmds:
+      - cargo run --quiet --locked -- patrol {{.URL}}
 
   audit:html:
     desc: Run a single-page audit and write a self-contained HTML report (URL required; optional OUT=audit-report.html)
