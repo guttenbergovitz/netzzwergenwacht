@@ -243,3 +243,37 @@ fn flags_module_and_classic_executable_scripts_for_ax_rendering_dependency() {
     let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(ids.contains(&RULE_AX_RENDERING_DEP));
 }
+
+#[test]
+fn skips_indexability_metadata_on_http_error_responses_while_keeping_a11y_active() {
+    let html = "<html><body><h1>Not Found</h1></body></html>";
+    let (mut http, obs) = http_with_html(html);
+    http.status_code = 404;
+
+    let seo = analyse(&http, &obs);
+    for rule_id in [
+        RULE_TITLE,
+        RULE_DESCRIPTION,
+        RULE_CANONICAL,
+        RULE_CANONICAL_ABSOLUTE,
+        RULE_SOCIAL,
+        RULE_SOCIAL_IMAGE,
+    ] {
+        assert!(
+            seo.findings.iter().all(|f| f.rule_id.as_str() != rule_id),
+            "non-indexable 404 must not emit SEO finding for {rule_id}"
+        );
+        assert!(
+            seo.checks.iter().any(|c| matches!(
+                c,
+                CheckStatus::Skipped { rule_id: id, .. } if id.as_str() == rule_id
+            )),
+            "expected {rule_id} to be recorded as Skipped on 404"
+        );
+    }
+
+    let a11y = crate::analysis::accessibility::analyse(&obs);
+    let a11y_ids: Vec<&str> = a11y.findings.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(a11y_ids.contains(&"a11y.doc.title_presence"));
+    assert!(a11y_ids.contains(&"a11y.doc.lang"));
+}
