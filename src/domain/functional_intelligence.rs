@@ -353,28 +353,32 @@ pub struct InteractionTraceStep {
     /// Effective role of the element receiving focus or activation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_role: Option<String>,
-    /// Whether any observable application state changed as a result of this step.
+    /// Whether any observable application state differed within the observation window following this step.
     #[serde(default)]
     pub state_changed: bool,
     /// Whether keyboard focus moved to a new element.
     pub focus_changed: bool,
-    /// Whether expanded control count or state changed as a result of the action.
+    /// Whether expanded control count or state differed within the observation window.
     pub expanded_changed: bool,
-    /// Whether active dialog count changed as a result of the action.
+    /// Whether active dialog count differed within the observation window.
     pub dialog_changed: bool,
-    /// Whether the structural fingerprint changed after the action.
+    /// Whether the structural fingerprint differed after the observation window.
     #[serde(default)]
     pub dom_fingerprint_changed: bool,
     /// Runtime errors counted during the observation window of the step.
     ///
-    /// A count difference observed across the window, not proof that the action
-    /// caused the errors.
-    pub runtime_errors_observed_in_window: u32,
+    /// `None` when no valid observation window or error counter was available.
+    /// A count difference observed across the window is an association, not proof
+    /// that the action caused the errors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_errors_observed_in_window: Option<u32>,
     /// Network requests counted during the observation window of the step.
     ///
-    /// A count difference observed across the window, not proof that the action
-    /// issued the requests.
-    pub requests_observed_in_window: u32,
+    /// `None` when no valid observation window was available.
+    /// A count difference observed across the window is an association, not proof
+    /// that the action issued the requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requests_observed_in_window: Option<u32>,
     /// Page time origin (milliseconds) at which the observation window opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation_started_ms: Option<u64>,

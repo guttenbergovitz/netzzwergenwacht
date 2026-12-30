@@ -21,7 +21,7 @@ pub(crate) fn render_stored_patrol(
     raw: &str,
     format: OutputFormat,
     role: netzzwergenwacht::investigation::RolePerspective,
-) {
+) -> ExitCode {
     match format {
         OutputFormat::Json => println!("{raw}"),
         OutputFormat::Markdown | OutputFormat::Llm => {
@@ -54,9 +54,13 @@ pub(crate) fn render_stored_patrol(
         | OutputFormat::Github
         | OutputFormat::Sitemap
         | OutputFormat::Llms => {
-            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+            eprintln!(
+                "format `{format:?}` is not supported for stored patrol reports (use text, json, markdown, llm or html)"
+            );
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }
+    ExitCode::from(EXIT_OK)
 }
 
 pub(crate) fn render_portfolio_patrol(
@@ -108,7 +112,10 @@ pub(crate) fn render_portfolio_patrol(
         | OutputFormat::Github
         | OutputFormat::Sitemap
         | OutputFormat::Llms => {
-            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+            eprintln!(
+                "format `{format:?}` is not supported for portfolio patrol reports (use text, json, markdown, llm or html)"
+            );
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }
     if portfolio.succeeded_count < portfolio.total_applications {
@@ -173,9 +180,10 @@ pub(crate) fn render_patrol(
     report: &netzzwergenwacht::patrol::PatrolReport,
     format: OutputFormat,
     audience: AudienceArg,
-) -> Result<String, serde_json::Error> {
+) -> Result<String, String> {
     Ok(match format {
-        OutputFormat::Json => serde_json::to_string_pretty(report)?,
+        OutputFormat::Json => serde_json::to_string_pretty(report)
+            .map_err(|err| format!("failed to serialise patrol report: {err}"))?,
         OutputFormat::Markdown | OutputFormat::Llm => {
             netzzwergenwacht::patrol::render_patrol_markdown(report, audience.into())
         }
@@ -208,7 +216,11 @@ pub(crate) fn render_patrol(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => netzzwergenwacht::report_sarif::empty_sarif(),
+        | OutputFormat::Llms => {
+            return Err(format!(
+                "format `{format:?}` is not supported for `nzw patrol` (use text, json, markdown, llm or html)"
+            ));
+        }
     })
 }
 

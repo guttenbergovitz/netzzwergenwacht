@@ -242,18 +242,17 @@ pub(crate) async fn run_optional_ai(
 }
 
 pub(crate) fn load_optional_config(path: Option<&Path>) -> Result<AppConfig, ExitCode> {
-    let Some(path) = path else {
-        return Ok(AppConfig::default());
+    let discovery = config::ConfigDiscovery {
+        explicit: path.map(Path::to_path_buf),
+        ..config::ConfigDiscovery::from_process()
     };
-    let cfg = AppConfig::from_toml_file(path).map_err(|err| {
-        eprintln!("failed to load config {}: {err}", path.display());
-        ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
-    })?;
-    if let Err(err) = cfg.validate() {
-        eprintln!("invalid config {}: {err}", path.display());
-        return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
-    }
-    Ok(cfg)
+    discovery
+        .resolve()
+        .map(|loaded| loaded.config)
+        .map_err(|err| {
+            eprintln!("invalid configuration: {err}");
+            ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+        })
 }
 
 pub(crate) fn merge_policy(

@@ -208,7 +208,10 @@ pub(crate) async fn run_investigate(
         | OutputFormat::Github
         | OutputFormat::Sitemap
         | OutputFormat::Llms => {
-            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+            eprintln!(
+                "format `{format:?}` is not supported for `nzw investigate` (use text, json, markdown, llm or html)"
+            );
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }
     // An investigation whose evidence was lost cannot vouch for its conclusion.

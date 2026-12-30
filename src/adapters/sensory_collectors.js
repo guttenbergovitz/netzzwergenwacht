@@ -1012,15 +1012,18 @@ async function collectInPageSensoryBundle() {
     else if (item.functional_kind === 'form') scenarioSet.add('form_entry');
   }
 
-  // Execute real bounded read-only UI toggle probes (accordions/details/tabs) and restore state
+  // Execute real bounded read-only UI toggle probes only when explicitly opted in
+  // (ADR 0018: passive observation is the default).
+  const allowInteractiveProbes = Boolean(window.__nzwAllowInteractiveProbes);
   const interactionSteps = [];
   const PROBE_WINDOW_MS = 250;
-  for (let i = 0; i < readOnlyToggleCandidates.length; i += 1) {
+  for (let i = 0; allowInteractiveProbes && i < readOnlyToggleCandidates.length; i += 1) {
     const cand = readOnlyToggleCandidates[i];
     const before = readStateMetrics();
     const beforeStructure = structureSignature().signature;
     const beforeResources = performance.getEntriesByType('resource').length;
-    const beforeErrors = Number(window.__nzwPerf?.errors || 0);
+    const hasErrorCounter = typeof window.__nzwPerf?.errors === 'number';
+    const beforeErrors = hasErrorCounter ? Number(window.__nzwPerf.errors) : null;
     const actionKind = 'disclosure_toggle';
     const observationStartedMs = Math.round(performance.now());
     let termination = 'window_elapsed';
@@ -1039,7 +1042,9 @@ async function collectInPageSensoryBundle() {
     const after = readStateMetrics();
     const afterStructure = structureSignature().signature;
     const afterResources = performance.getEntriesByType('resource').length;
-    const afterErrors = Number(window.__nzwPerf?.errors || 0);
+    const afterHasErrorCounter = typeof window.__nzwPerf?.errors === 'number';
+    const afterErrors = afterHasErrorCounter ? Number(window.__nzwPerf.errors) : null;
+    const windowValid = termination !== 'action_threw';
     const focusChanged = after.activeTag !== before.activeTag || after.activeRole !== before.activeRole;
     const expandedChanged = after.expandedControls !== before.expandedControls;
     const dialogChanged = after.openDialogs !== before.openDialogs;
@@ -1056,10 +1061,16 @@ async function collectInPageSensoryBundle() {
       expanded_changed: expandedChanged,
       dialog_changed: dialogChanged,
       dom_fingerprint_changed: sigChanged,
-      runtime_errors_observed_in_window: Math.max(0, afterErrors - beforeErrors),
-      requests_observed_in_window: Math.max(0, afterResources - beforeResources),
+      // Never coerce an invalid observation window or missing counter to 0 (ADR 0016, ADR 0018).
+      runtime_errors_observed_in_window:
+        windowValid && beforeErrors !== null && afterErrors !== null
+          ? Math.max(0, afterErrors - beforeErrors)
+          : null,
+      requests_observed_in_window: windowValid
+        ? Math.max(0, afterResources - beforeResources)
+        : null,
       observation_started_ms: observationStartedMs,
-      observation_window_ms: observedWindowMs,
+      observation_window_ms: windowValid ? observedWindowMs : null,
       window_termination: termination,
       restoration_attempted: false,
       restoration_succeeded: null,
