@@ -194,7 +194,9 @@ pub async fn execute_scan_observed(
     };
     let bounded_exec_budget = ExecutionBudget {
         audit_timeout: crawl_cap,
-        http_timeout: req.exec_budget.http_timeout.min(crawl_cap),
+        // Keep the caller's per-request `http_timeout` unclamped so `CrawlRun::drive`
+        // remains the single owner of `crawl_deadline`; otherwise a per-request timeout
+        // races the audit deadline and can turn a timed-out seed into `Unreachable`.
         ..req.exec_budget
     };
     // The crawl bounds itself: acquisition stops at its own deadline and checkpoint I/O at

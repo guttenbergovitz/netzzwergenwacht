@@ -1860,7 +1860,7 @@ async fn record_then_cancel(
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    let mut write = Box::pin(store.record_crawl(CrawlRecord {
+    let mut write = std::pin::pin!(store.record_crawl(CrawlRecord {
         run_id,
         application: "https://example.org",
         summary: crawl,

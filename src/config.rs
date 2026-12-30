@@ -598,7 +598,8 @@ pub fn evaluate_crawl_policy_at(
         ));
     }
 
-    if summary.coverage.analysed_urls == 0 && summary.coverage.failed_urls > 0 {
+    if summary.coverage.analysed_urls == 0 && summary.coverage.failed_urls > 0 && !deadline_exceeded
+    {
         execution_error = true;
         violations.push("seed acquisition failed; zero pages analysed".to_owned());
     }
