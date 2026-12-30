@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use clap::Parser;
 
 use cli::args::{Cli, Command};
-use cli::{admin, batch, check, evidence, investigate, patrol, probe, report, scan, tui};
+use cli::{admin, auth, batch, check, evidence, investigate, patrol, probe, report, scan, tui};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -18,6 +18,7 @@ async fn main() -> ExitCode {
 
     let command = async {
         match Cli::parse().command {
+            Command::Auth(args) => auth::auth_command(args),
             Command::Config(args) => admin::config_command(args),
             Command::Doctor(args) => admin::doctor_command(args),
             Command::Scan(args) => scan::scan_command(args).await,
