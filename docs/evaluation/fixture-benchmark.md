@@ -94,3 +94,31 @@ faster than its cold run (0.56 s against 0.76 s).
   should run on error responses is tracked separately.
 - The first harness counted only failed SquirrelScan checks and missed its warnings, which
   understated its recall. Warnings now count, mapped per check.
+
+## Harder fixture extension (2026-12-30, partial `netzzwergenwacht-b9p`)
+
+Added four harder scenarios to `scripts/benchmark/scenarios.json` (`scripts/benchmark/run.py` now
+supports `generate_pages`, per-scenario `max_pages`, `canonical_to`, `noindex`, `gzip_css` > 64 KiB
+and `gzip_js`):
+
+- `near_threshold`: titles of 9, 29 and 30 characters (exposing threshold differences: nzw flags
+  only the 9-char title below its 10–60 range; stricter tools flag 29 vs 30).
+- `canonical_conflict`: cross-page canonical loop (`/a -> /b -> /a`) plus `noindex` + canonical
+  conflict on `/c`.
+- `compressed_assets`: valid gzip-compressed CSS (> 64 KiB) and gzip-compressed JS module
+  (false-positive guard for truncated compressed subresources).
+- `large_50_pages`: 52-page mixed-signal site (depth 1–3, `max_pages: 60`) with 3 seeded defects
+  among 49 clean pages.
+
+Measured on `nzw 0.5.0-alpha.1` (`dad19e9`, macOS 27.0.1 arm64, 1 rep, `--tools nzw`):
+
+| Scenario | Status | TP | FP | FN | Cold wall | RSS | Requests |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `near_threshold` | ok | 1 | 0 | 0 | 0.07 s | 28.1 MiB | 13 |
+| `canonical_conflict` | ok | 2 | 0 | 0 | 0.04 s | 28.2 MiB | 13 |
+| `compressed_assets` | ok | 0 | 0 | 0 | 0.04 s | 27.7 MiB | 12 |
+| `large_50_pages` | ok | 3 | 0 | 0 | 0.07 s | 38.8 MiB | 61 |
+
+Competitor tools (SquirrelScan rules for the new classes, SiteOne Crawler adapter) and a
+catch-all `soft_404` scenario were not run in this slice; `netzzwergenwacht-b9p` stays open until
+cross-tool runs are recorded.

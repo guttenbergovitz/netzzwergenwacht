@@ -26,6 +26,7 @@ Standard library only. Usage: python3 scripts/benchmark/run.py [--reps N] [--too
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import http.server
 import json
@@ -83,12 +84,19 @@ def page_html(path: str, spec: dict, base: str) -> str:
     if not spec.get("no_title"):
         head.append(f"<title>{title}</title>")
     if not spec.get("no_description"):
-        head.append(
-            f'<meta name="description" content="Everything about the {name} section of the '
-            f'example store, written to give every visitor a clear, complete and genuinely '
-            f'useful summary of it.">'
+        desc = spec.get(
+            "description",
+            f"Everything about the {name} section of the example store, written to give every "
+            f"visitor a clear, complete and genuinely useful summary of it.",
         )
-    head.append(f'<link rel="canonical" href="{base}{path.lstrip("/")}">')
+        head.append(f'<meta name="description" content="{desc}">')
+    if spec.get("noindex"):
+        head.append('<meta name="robots" content="noindex">')
+    canonical_href = f"{base}{spec['canonical_to'].lstrip('/')}" if "canonical_to" in spec else f"{base}{path.lstrip('/')}"
+    head.append(f'<link rel="canonical" href="{canonical_href}">')
+    if spec.get("assets"):
+        head.append('<link rel="stylesheet" href="/assets/large.css">')
+        head.append('<script type="module" src="/assets/app.js"></script>')
     body = []
     if not spec.get("no_h1"):
         body.append(f"<h1>{name.capitalize()} section</h1>")
@@ -140,12 +148,38 @@ TINY_PNG = bytes.fromhex(
 )
 
 
+def build_large_css() -> bytes:
+    """Valid CSS > 64 KiB for testing truncated compressed subresource handling."""
+    rules = [
+        f".card-v{i} {{ color: #111111; margin: 0.5rem; padding: 0.5rem; border: 1px solid #ddd; }}\n"
+        for i in range(950)
+    ]
+    return "".join(rules).encode("utf-8")
+
+
 def build_site(scenario: dict, base: str) -> dict[str, tuple[int, dict, bytes]]:
     site: dict[str, tuple[int, dict, bytes]] = {
         "/robots.txt": (200, {"Content-Type": "text/plain"}, b"User-agent: *\nAllow: /\n"),
         "/logo.png": (200, {"Content-Type": "image/png"}, TINY_PNG),
     }
-    for path, spec in scenario["routes"].items():
+    routes = dict(scenario["routes"])
+    if scenario.get("generate_pages"):
+        count = int(scenario["generate_pages"])
+        home_links = list(routes.get("/", {}).get("links", []))
+        for idx in range(1, count + 1):
+            p = f"/item-{idx:02d}"
+            if p not in routes:
+                routes[p] = {"kind": "page"}
+            if idx <= 10 and p not in home_links:
+                home_links.append(p)
+        # Chain remaining pages across depth 2-3 so crawlers walk a 50+ page graph.
+        for idx in range(11, count + 1):
+            parent = f"/item-{(idx - 1) // 5:02d}"
+            if parent in routes:
+                routes[parent].setdefault("links", []).append(f"/item-{idx:02d}")
+        if "/" in routes:
+            routes["/"]["links"] = home_links
+    for path, spec in routes.items():
         kind = spec["kind"]
         if kind == "page":
             html = page_html(path, spec, base).encode()
@@ -157,6 +191,25 @@ def build_site(scenario: dict, base: str) -> dict[str, tuple[int, dict, bytes]]:
             site[path] = (301, {"Location": spec["to"]}, b"")
         elif kind == "missing":
             site[path] = (404, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
+        elif kind == "soft_404":
+            site[path] = (200, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
+        elif kind == "gzip_css":
+            compressed = gzip.compress(build_large_css())
+            site[path] = (
+                200,
+                {"Content-Type": "text/css; charset=utf-8", "Content-Encoding": "gzip"},
+                compressed,
+            )
+        elif kind == "gzip_js":
+            js = b"export const version = '1.0.0';\nexport function ready() { return true; }\n"
+            site[path] = (
+                200,
+                {
+                    "Content-Type": "application/javascript; charset=utf-8",
+                    "Content-Encoding": "gzip",
+                },
+                gzip.compress(js),
+            )
     return site
 
 
@@ -275,8 +328,9 @@ class Nzw(Tool):
 
     def command(self, url: str, work: Path, scenario: dict, phase: str) -> list[str]:
         strategy = "rendered" if scenario.get("requires_rendering") else "http"
+        max_pages = str(scenario.get("max_pages", 20))
         return [str(self.binary), "scan", url, "--allow-private", "--no-auto-instruments",
-                "--strategy", strategy, "--max-pages", "20", "--max-depth", "3",
+                "--strategy", strategy, "--max-pages", max_pages, "--max-depth", "3",
                 "--format", "json", "--evidence-dir", str(work / "evidence")]
 
     def rules_by_page(self, output: bytes, base: str) -> set[tuple[str, str | None]]:

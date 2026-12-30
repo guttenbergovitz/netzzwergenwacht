@@ -86,6 +86,24 @@
         "content/duplicate-title#duplicate-title",
         "core/title-unique#title-unique"
       ]
+    },
+    "suboptimal_title_length": {
+      "scope": "page",
+      "nzw": [
+        "such.meta.title"
+      ]
+    },
+    "canonical_loop": {
+      "scope": "site",
+      "nzw": [
+        "graph.seo.canonical_chain_or_loop"
+      ]
+    },
+    "noindex_canonical_conflict": {
+      "scope": "page",
+      "nzw": [
+        "such.indexability.noindex_canonical_conflict"
+      ]
     }
   }
 }
