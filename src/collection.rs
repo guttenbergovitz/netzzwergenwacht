@@ -469,8 +469,25 @@ pub async fn collect_http_with_user_agent_profile(
     .await
 }
 
-/// Fetches `target` across `profiles` and compares responses against the first profile
-/// (typically [`UserAgentProfile::DesktopBrowser`]) to detect agent blocking and cloaking.
+/// Divides `remaining` evenly across `remaining_profiles` so probing never multiplies
+/// the parent [`ExecutionBudget`] across profiles.
+fn per_profile_budget(
+    parent: &ExecutionBudget,
+    remaining: std::time::Duration,
+    remaining_profiles: usize,
+) -> ExecutionBudget {
+    let divisor = u32::try_from(remaining_profiles.max(1)).unwrap_or(u32::MAX);
+    let share = remaining / divisor;
+    ExecutionBudget {
+        http_timeout: parent.http_timeout.min(share),
+        audit_timeout: share,
+        ..*parent
+    }
+}
+
+/// Fetches `target` across `profiles` under one shared deadline derived from `budget`
+/// and compares responses against the first profile (typically
+/// [`UserAgentProfile::DesktopBrowser`]) to detect agent blocking and cloaking-like divergence.
 pub async fn probe_user_agent_profiles(
     target: &AuditTarget,
     budget: &ExecutionBudget,
@@ -481,15 +498,27 @@ pub async fn probe_user_agent_profiles(
         return Vec::new();
     }
 
+    let deadline = tokio::time::Instant::now() + budget.audit_timeout;
     let mut snapshots = Vec::with_capacity(profiles.len());
-    for &profile in profiles {
-        let snap = collect_http_with_user_agent_profile(target, budget, policy, profile).await;
-        snapshots.push((profile, snap));
+    for (idx, &profile) in profiles.iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            snapshots.push((profile, None));
+            continue;
+        }
+        let sub_budget = per_profile_budget(budget, remaining, profiles.len() - idx);
+        let snap = collect_http_with_user_agent_profile(target, &sub_budget, policy, profile).await;
+        snapshots.push((profile, Some(snap)));
     }
 
-    let baseline_http = snapshots.first().and_then(|(_, s)| match &s.http {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => Some(data),
-        _ => None,
+    let baseline_http = snapshots.first().and_then(|(_, opt)| {
+        let snap = opt.as_ref()?;
+        match &snap.http {
+            CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
+                Some(data)
+            }
+            _ => None,
+        }
     });
     let baseline_simhash = baseline_http.and_then(|h| {
         let obs = crate::analysis::document::DocumentObservations::from_html(&h.body_text);
@@ -499,7 +528,17 @@ pub async fn probe_user_agent_profiles(
     snapshots
         .iter()
         .enumerate()
-        .map(|(idx, (profile, snap))| {
+        .map(|(idx, (profile, opt))| {
+            let Some(snap) = opt.as_ref() else {
+                return UserAgentComparison {
+                    profile: *profile,
+                    status_code: None,
+                    body_bytes: 0,
+                    main_simhash: None,
+                    blocked_or_refused: false,
+                    cloaking_suspected: false,
+                };
+            };
             let (CollectorOutcome::Captured { data: http }
             | CollectorOutcome::Partial { data: http, .. }) = &snap.http
             else {
@@ -538,6 +577,42 @@ pub async fn probe_user_agent_profiles(
             }
         })
         .collect()
+}
+
+/// Runs [`probe_user_agent_profiles`] and translates completeness into a [`CollectorOutcome`].
+///
+/// Missing profiles never collapse to "zero differences": total absence reports
+/// [`CollectorOutcome::Skipped`], and partial captures report [`CollectorOutcome::Partial`].
+pub async fn probe_user_agent_profiles_outcome(
+    target: &AuditTarget,
+    budget: &ExecutionBudget,
+    policy: TargetPolicy,
+    profiles: &[UserAgentProfile],
+) -> CollectorOutcome<Vec<UserAgentComparison>> {
+    if profiles.is_empty() {
+        return CollectorOutcome::Skipped {
+            reason: "no user-agent comparison profiles configured".to_owned(),
+        };
+    }
+    let results = probe_user_agent_profiles(target, budget, policy, profiles).await;
+    let captured = results.iter().filter(|r| r.status_code.is_some()).count();
+    let total = results.len();
+    if captured == 0 {
+        CollectorOutcome::Skipped {
+            reason: "no user-agent profile responses were captured within the shared budget"
+                .to_owned(),
+        }
+    } else if captured < total {
+        CollectorOutcome::Partial {
+            data: results,
+            warnings: vec![format!(
+                "{} of {total} user-agent profiles were not captured within the shared budget",
+                total - captured
+            )],
+        }
+    } else {
+        CollectorOutcome::Captured { data: results }
+    }
 }
 
 /// Result of checking a single opt-in external link target.

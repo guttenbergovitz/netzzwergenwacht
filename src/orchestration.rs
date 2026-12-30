@@ -75,6 +75,14 @@ pub struct ScanExecutionResult {
     pub audit_deadline: Instant,
 }
 
+/// Bounded default profile set used when `--user-agent-comparison` is enabled (ADR 0035).
+pub const DEFAULT_USER_AGENT_COMPARISON_PROFILES: &[crate::domain::UserAgentProfile] = &[
+    crate::domain::UserAgentProfile::DesktopBrowser,
+    crate::domain::UserAgentProfile::MobileBrowser,
+    crate::domain::UserAgentProfile::SearchCrawler,
+    crate::domain::UserAgentProfile::AiAgent,
+];
+
 /// Shared request contract for a single-target deep audit (`nzw check`).
 #[derive(Debug, Clone)]
 pub struct CheckExecutionRequest {
@@ -92,6 +100,8 @@ pub struct CheckExecutionRequest {
     pub auto_instruments: bool,
     /// Whether to verify third-party external anchor links found in the document.
     pub check_external: bool,
+    /// Whether to run opt-in bounded user-agent comparison fetches (ADR 0035).
+    pub user_agent_comparison: bool,
 }
 
 fn remaining_until(deadline: Instant) -> Option<Duration> {
@@ -629,6 +639,8 @@ pub async fn execute_check_observed(
     };
 
     snapshot.external_links = collect_check_external_links(req, &snapshot, deadline, cancel).await;
+    snapshot.user_agent_comparisons =
+        collect_check_user_agent_comparisons(req, deadline, cancel).await;
 
     let mut report =
         analysis::run_all_with_events_and_probes(&snapshot, origin_probes.as_ref(), sink);
@@ -788,6 +800,44 @@ where
         .unwrap_or_else(|why| CollectorOutcome::Skipped {
             reason: why.reason().to_owned(),
         })
+}
+
+async fn collect_check_user_agent_comparisons(
+    req: &CheckExecutionRequest,
+    deadline: Instant,
+    cancel: &CancellationSignal,
+) -> CollectorOutcome<Vec<crate::domain::UserAgentComparison>> {
+    if !req.user_agent_comparison {
+        return CollectorOutcome::Skipped {
+            reason:
+                "user-agent comparison disabled by default (opt in with --user-agent-comparison)"
+                    .to_owned(),
+        };
+    }
+    let Some(rem) = remaining_until(deadline) else {
+        return CollectorOutcome::Skipped {
+            reason: DEADLINE_REASON.to_owned(),
+        };
+    };
+    let shared_budget = ExecutionBudget {
+        http_timeout: req.budget.http_timeout.min(rem),
+        audit_timeout: rem,
+        ..req.budget
+    };
+    bounded(
+        deadline,
+        cancel,
+        collection::probe_user_agent_profiles_outcome(
+            &req.target,
+            &shared_budget,
+            req.policy,
+            DEFAULT_USER_AGENT_COMPARISON_PROFILES,
+        ),
+    )
+    .await
+    .unwrap_or_else(|why| CollectorOutcome::Skipped {
+        reason: why.reason().to_owned(),
+    })
 }
 
 async fn collect_check_external_links(

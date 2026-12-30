@@ -249,6 +249,9 @@ pub(crate) struct CheckArgs {
     /// Automatically select and run available diagnostic adapters (`browser`, `lighthouse`, `axe`, `vnu`, `testssl.sh`) based on target and budget.
     #[arg(long)]
     pub(crate) auto_instruments: bool,
+    /// Opt in to bounded same-origin user-agent comparison re-fetches under the shared audit deadline (ADR 0035).
+    #[arg(long)]
+    pub(crate) user_agent_comparison: bool,
     /// Run optional `KommandantZwerg` AI synthesis (requires `NZW_LLM_API_KEY`).
     #[arg(long)]
     pub(crate) ai: bool,

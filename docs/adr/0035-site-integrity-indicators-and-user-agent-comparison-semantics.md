@@ -41,3 +41,7 @@ Cloaking and injection checks stay defensible: every claim traces to an
 observed indicator, and cross-UA fetches are budgeted evidence collection, not
 special-casing. The trade-off is bounded recall — passive indicators miss
 sophisticated injection — which the reports must state rather than paper over.
+
+## Status history
+
+- 2026-12-30 (`netzzwergenwacht-a7v.6.2`): wired `collection::probe_user_agent_profiles_outcome` into `orchestration::execute_check_observed` behind the explicit opt-in `--user-agent-comparison` flag on `nzw check` (default `false`, preserving passive low-cost audits with an explicit `Skipped` reason naming the opt-in). Uses four declared profiles (`DesktopBrowser`, `MobileBrowser`, `SearchCrawler`, `AiAgent`) under one shared `RunDeadline` slice, dividing remaining time across remaining profiles (`per_profile_budget`) rather than granting the full `audit_timeout` to each fetch. Incomplete captures report `CollectorOutcome::Partial` (or `Skipped` when none succeed), never zero divergence.

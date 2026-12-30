@@ -146,6 +146,7 @@ async fn run_baseline_without_model(
             requested_instruments: std::collections::BTreeSet::new(),
             auto_instruments: false,
             check_external: false,
+            user_agent_comparison: false,
         },
     )
     .await;

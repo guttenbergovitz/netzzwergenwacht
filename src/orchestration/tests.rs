@@ -544,6 +544,7 @@ async fn observed_check_reports_collectors_and_analysis_through_events() {
         requested_instruments: BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     };
     let execution = execute_check_observed(&req, &sink, &CancellationSignal::never()).await;
     drop(sink);
@@ -735,6 +736,7 @@ async fn cancelling_a_check_stops_it_promptly_and_marks_the_evidence_skipped() {
         requested_instruments: std::collections::BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     };
     let started = std::time::Instant::now();
     let execution = execute_check_observed(
@@ -773,6 +775,7 @@ async fn an_uncancelled_check_reports_that_it_was_not_cancelled() {
         requested_instruments: std::collections::BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     };
     let execution = execute_check_observed(
         &req,
@@ -1230,6 +1233,7 @@ async fn a_cancelled_check_keeps_a_partial_report_marked_cancelled() {
         requested_instruments: BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     };
     let execution =
         execute_check_observed(&req, &crate::events::DiagnosticEventSink::noop(), &signal).await;
@@ -1251,4 +1255,88 @@ async fn a_cancelled_check_keeps_a_partial_report_marked_cancelled() {
             .passed,
         "a cancelled partial report must never pass acceptance"
     );
+}
+
+#[tokio::test]
+async fn opt_in_user_agent_comparison_captures_divergence_and_emits_finding() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buf = [0u8; 4096];
+            let n = socket.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
+            let body = if req.contains("gptbot") || req.contains("googlebot") {
+                "<!doctype html><html><body><main><p>Alternative crawler payload with completely different words about unrelated widgets, catalogues, maritime shipping schedules, ceramic pottery kilns, alpine botanical gardens, timber bridges, astronomical observatories, vintage typewriters, bicycle repair workshops, orchard harvests and regional railway timetables.</p></main></body></html>"
+            } else {
+                "<!doctype html><html><body><main><h1>Human Browser View</h1><p>Original storefront copy intended solely for interactive desktop visitors exploring seasonal apparel, leather footwear, tailored knitwear, woollen overcoats, minimalist wristwatches, canvas rucksacks, cotton scarves and artisan home furnishings.</p></main></body></html>"
+            };
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        }
+    });
+
+    let base_req = CheckExecutionRequest {
+        target: AuditTarget::parse(&format!("http://{addr}/"), TargetPolicy::AllowPrivate).unwrap(),
+        budget: ExecutionBudget {
+            audit_timeout: Duration::from_secs(5),
+            http_timeout: Duration::from_secs(2),
+            max_redirects: 2,
+            max_response_bytes: 64 * 1024,
+            max_concurrency: 2,
+        },
+        policy: TargetPolicy::AllowPrivate,
+        caa_doh_endpoint: None,
+        requested_instruments: BTreeSet::new(),
+        auto_instruments: false,
+        check_external: false,
+        user_agent_comparison: false,
+    };
+
+    let default_exec = execute_check_observed(
+        &base_req,
+        &crate::events::DiagnosticEventSink::noop(),
+        &CancellationSignal::never(),
+    )
+    .await;
+    assert!(
+        matches!(
+            &default_exec.snapshot.user_agent_comparisons,
+            CollectorOutcome::Skipped { reason } if reason.contains("--user-agent-comparison")
+        ),
+        "default run must keep explicit Skipped reason naming opt-in, got {:?}",
+        default_exec.snapshot.user_agent_comparisons
+    );
+
+    let opted_in_req = CheckExecutionRequest {
+        user_agent_comparison: true,
+        ..base_req
+    };
+    let exec = execute_check_observed(
+        &opted_in_req,
+        &crate::events::DiagnosticEventSink::noop(),
+        &CancellationSignal::never(),
+    )
+    .await;
+    match &exec.snapshot.user_agent_comparisons {
+        CollectorOutcome::Captured { data } => {
+            assert_eq!(data.len(), DEFAULT_USER_AGENT_COMPARISON_PROFILES.len());
+            assert!(
+                data.iter().any(|c| c.cloaking_suspected),
+                "expected divergent UA response to flag cloaking_suspected: {data:?}"
+            );
+        }
+        other => panic!("expected Captured user_agent_comparisons, got {other:?}"),
+    }
+    let has_ua_finding = exec
+        .report
+        .analysers
+        .iter()
+        .flat_map(|a| &a.findings)
+        .any(|f| f.title == "Responses differ across declared user-agent profiles");
+    assert!(has_ua_finding, "expected ADR 0035 UA divergence finding");
 }

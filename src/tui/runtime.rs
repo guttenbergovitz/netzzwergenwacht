@@ -1140,6 +1140,7 @@ async fn run_deterministic_check(
             requested_instruments,
             auto_instruments: false,
             check_external: false,
+            user_agent_comparison: false,
         },
         sink,
         &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
