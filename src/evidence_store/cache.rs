@@ -1,5 +1,7 @@
 //! Crawl checkpoints, known pages and page validators.
 
+use std::path::{Path, PathBuf};
+
 use super::{
     CrawlCheckpoint, CrawlCheckpointEntry, CrawlCheckpointPayload, EvidenceStore, MAX_READ_ROWS,
     StagedCrawlPage, StoreError, StoredPage, bounded_limit, count, page_status_from_label,
@@ -333,13 +335,17 @@ impl EvidenceStore {
         Ok((validators, cached))
     }
 
-    /// Atomically persists a batch of completed crawl pages into `staged_crawl_pages`
-    /// (`netzzwergenwacht-wi8`, ADR 0039) so a subsequent restart can reconstruct them
-    /// without re-fetching from the network.
+    /// Atomically persists a batch of completed crawl pages for durable recovery
+    /// (`netzzwergenwacht-wi8`, `netzzwergenwacht-1hn`, ADR 0039).
+    ///
+    /// File-backed stores append to a disposable owner-only JSONL file under
+    /// `<evidence_dir>/.staging/` and call `sync_data()` per batch, avoiding Turso MVCC
+    /// write amplification and file bloat when staging rows are removed after finalisation.
+    /// In-memory stores (no file path) fall back to the `staged_crawl_pages` table.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] when the SQLite write fails after bounded retries.
+    /// Returns [`StoreError`] when staging I/O or fallback SQLite writes fail.
     pub async fn stage_crawl_pages(
         &self,
         application: &str,
@@ -348,6 +354,22 @@ impl EvidenceStore {
     ) -> Result<(), StoreError> {
         if pages.is_empty() {
             return Ok(());
+        }
+        if let Some(db_path) = self.path.as_deref() {
+            let staging_file = staging_file_path(db_path, application, run_id);
+            let mut buf = Vec::with_capacity(pages.len().saturating_mul(256));
+            for page in pages {
+                serde_json::to_writer(&mut buf, page).map_err(|error| {
+                    StoreError::Database(format!("failed to serialise staged page: {error}"))
+                })?;
+                buf.push(b'\n');
+            }
+            return tokio::task::spawn_blocking(move || append_staging_bytes(&staging_file, &buf))
+                .await
+                .map_err(|error| StoreError::Database(format!("staging task failed: {error}")))?
+                .map_err(|error| {
+                    StoreError::Path(format!("failed to stage crawl pages: {error}"))
+                });
         }
         let _slot = self
             .write_slots
@@ -422,14 +444,26 @@ impl EvidenceStore {
 
     /// Loads previously staged pages for `(application, run_id)` in URL order.
     ///
+    /// Incomplete trailing JSONL lines left by a mid-write `SIGKILL` are ignored so
+    /// un-committed pages are safely re-acquired from the network (ADR 0039).
+    ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] when querying the store fails.
+    /// Returns [`StoreError`] when reading staged data fails.
     pub async fn load_staged_pages(
         &self,
         application: &str,
         run_id: &str,
     ) -> Result<Vec<StagedCrawlPage>, StoreError> {
+        if let Some(db_path) = self.path.as_deref() {
+            let staging_file = staging_file_path(db_path, application, run_id);
+            return tokio::task::spawn_blocking(move || read_staging_pages(&staging_file))
+                .await
+                .map_err(|error| StoreError::Database(format!("staging load failed: {error}")))?
+                .map_err(|error| {
+                    StoreError::Path(format!("failed to read staged pages: {error}"))
+                });
+        }
         let connection = self.database.connect()?;
         let mut rows = connection
             .query(
@@ -473,16 +507,28 @@ impl EvidenceStore {
         Ok(out)
     }
 
-    /// Removes staged crawl rows for `application` (optionally scoped to one `run_id`).
+    /// Removes staged crawl data for `application` (optionally scoped to one `run_id`),
+    /// immediately reclaiming disk space on file-backed stores.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError`] when the SQLite delete fails.
+    /// Returns [`StoreError`] when removing staged data fails.
     pub async fn clear_staged_pages(
         &self,
         application: &str,
         run_id: Option<&str>,
     ) -> Result<(), StoreError> {
+        if let Some(db_path) = self.path.as_deref() {
+            let dir = staging_dir(db_path);
+            let prefix = format!("{:016x}-", fnv1a_hash(application));
+            let exact = run_id.map(|id| staging_file_path(db_path, application, id));
+            return tokio::task::spawn_blocking(move || {
+                remove_staging_files(&dir, &prefix, exact.as_deref())
+            })
+            .await
+            .map_err(|error| StoreError::Database(format!("staging cleanup failed: {error}")))?
+            .map_err(|error| StoreError::Path(format!("failed to clear staged pages: {error}")));
+        }
         let _slot = self
             .write_slots
             .acquire()
@@ -525,6 +571,103 @@ impl EvidenceStore {
             }
         }
     }
+}
+
+fn fnv1a_hash(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in input.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn staging_dir(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(".staging")
+}
+
+fn staging_file_path(db_path: &Path, application: &str, run_id: &str) -> PathBuf {
+    staging_dir(db_path).join(format!(
+        "{:016x}-{:016x}.jsonl",
+        fnv1a_hash(application),
+        fnv1a_hash(run_id)
+    ))
+}
+
+fn append_staging_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    if let Some(parent) = path.parent() {
+        crate::persistence::ensure_private_dir(parent)?;
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_data()?;
+    Ok(())
+}
+
+fn read_staging_pages(path: &Path) -> std::io::Result<Vec<StagedCrawlPage>> {
+    use std::io::{BufRead as _, BufReader};
+
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(err),
+    };
+    let mut by_url = std::collections::BTreeMap::new();
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else {
+            // Stop at a torn trailing sequence caused by a hard kill mid-write.
+            break;
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Ok(page) = serde_json::from_str::<StagedCrawlPage>(&line) {
+            by_url.insert(page.url.clone(), page);
+        }
+    }
+    Ok(by_url.into_values().collect())
+}
+
+fn remove_staging_files(dir: &Path, prefix: &str, exact: Option<&Path>) -> std::io::Result<()> {
+    if let Some(file) = exact {
+        match std::fs::remove_file(file) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        return Ok(());
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        if let Some(s) = name.to_str()
+            && s.starts_with(prefix)
+            && Path::new(s)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
 }
 
 /// Parses a persisted [`crate::discovery::CachedPageEvidence`] JSON row.
