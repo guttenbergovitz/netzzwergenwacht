@@ -291,19 +291,11 @@ fn rust_version_check() -> DoctorCheck {
 }
 
 fn chromium_check() -> DoctorCheck {
+    let allow_unsafe = std::env::var("NZW_ALLOW_UNSAFE_BROWSER_SANDBOX").as_deref() == Ok("1");
     let candidates = chromium_candidates();
     for candidate in &candidates {
         if is_executable(candidate) {
-            return DoctorCheck {
-                id: "chromium",
-                name: "Chromium browser",
-                status: DoctorStatus::Ready,
-                detail: format!(
-                    "found {} (executable path present; launch not probed)",
-                    candidate.display()
-                ),
-                hint: String::new(),
-            };
+            return chromium_ready_check(candidate, allow_unsafe);
         }
     }
     DoctorCheck {
@@ -316,6 +308,33 @@ fn chromium_check() -> DoctorCheck {
         ),
         hint: "install Chrome/Chromium or set NZW_CHROMIUM_BIN to its binary; required for browser-backed collectors"
             .to_owned(),
+    }
+}
+
+fn chromium_ready_check(candidate: &Path, allow_unsafe_sandbox: bool) -> DoctorCheck {
+    if allow_unsafe_sandbox {
+        DoctorCheck {
+            id: "chromium",
+            name: "Chromium browser",
+            status: DoctorStatus::Ready,
+            detail: format!(
+                "found {} (executable path present; launch not probed; WARNING: NZW_ALLOW_UNSAFE_BROWSER_SANDBOX=1 disables the Chromium sandbox)",
+                candidate.display()
+            ),
+            hint: "unset NZW_ALLOW_UNSAFE_BROWSER_SANDBOX outside containerised CI; prefer running Chromium with its sandbox enabled"
+                .to_owned(),
+        }
+    } else {
+        DoctorCheck {
+            id: "chromium",
+            name: "Chromium browser",
+            status: DoctorStatus::Ready,
+            detail: format!(
+                "found {} (executable path present; launch not probed)",
+                candidate.display()
+            ),
+            hint: String::new(),
+        }
     }
 }
 
@@ -709,5 +728,23 @@ mod tests {
             .find(|c| c.id == "terminal")
             .expect("terminal check");
         assert!(!terminal.status.is_blocking());
+    }
+
+    #[test]
+    fn chromium_check_warns_when_unsafe_sandbox_env_is_set() {
+        let safe = chromium_ready_check(Path::new("/usr/bin/chromium"), false);
+        assert_eq!(safe.status, DoctorStatus::Ready);
+        assert!(!safe.detail.contains("WARNING"));
+        assert_eq!(safe.hint, "");
+
+        let unsafe_chk = chromium_ready_check(Path::new("/usr/bin/chromium"), true);
+        assert_eq!(unsafe_chk.status, DoctorStatus::Ready);
+        assert!(unsafe_chk.detail.contains("WARNING"));
+        assert!(
+            unsafe_chk
+                .detail
+                .contains("NZW_ALLOW_UNSAFE_BROWSER_SANDBOX=1")
+        );
+        assert_ne!(unsafe_chk.hint, "");
     }
 }
