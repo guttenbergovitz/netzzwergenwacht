@@ -420,7 +420,8 @@ impl LoopAcquisition {
             "observation": obs.detail_json,
         })
         .to_string();
-        let _ = evaluate_hypothesis(
+        let rem_input = env.ctx.ledger.remaining_input_tokens();
+        let outcome = evaluate_hypothesis(
             FollowUpEvidence {
                 new_results: &[],
                 tool_succeeded: true,
@@ -431,9 +432,13 @@ impl LoopAcquisition {
             env.kommandant,
             env.budget,
             eval_rem,
+            rem_input,
             env.envelope,
         )
         .await;
+        if let Ok((_, prompt_bytes)) = outcome {
+            env.ctx.ledger.record_input_bytes(prompt_bytes);
+        }
         env.ctx.boundary_spoof_attempts = env.envelope.spoof_attempts();
         env.ctx.hypotheses.push(hyp);
         env.ctx.state = InvestigationState::Investigating;
