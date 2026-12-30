@@ -506,12 +506,16 @@ fn performance_attribution() -> PerformanceAttributionEvidence {
         }),
         total_cls_milli: Some(0),
         cls_shift_regions: Vec::new(),
+        cls_shifts_truncated: false,
+        cls_windows: Vec::new(),
+        cls_windows_truncated: false,
         render_blocking_chain: RenderBlockingChainSummary {
             blocking_head_scripts: 1,
             blocking_head_stylesheets: 1,
             confirmed_blocking_transfer_bytes: Some(512),
             ..RenderBlockingChainSummary::default()
         },
+        provenance: None,
     }
 }
 

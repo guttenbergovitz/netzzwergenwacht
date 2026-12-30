@@ -394,14 +394,23 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
         .lcp_candidate
         .as_ref()
         .expect("expected an observed LCP candidate");
-    assert_eq!(
-        lcp.candidate_source,
-        LcpCandidateSource::DomGeometryHeuristic,
-        "a DOM geometry candidate must be labelled as heuristic"
-    );
+    match lcp.candidate_source {
+        LcpCandidateSource::PerformanceEntry => {
+            assert!(
+                lcp.render_time_ms.is_some(),
+                "a measured largest-contentful-paint entry must retain measured timing"
+            );
+        }
+        LcpCandidateSource::DomGeometryHeuristic => {
+            assert!(
+                lcp.render_time_ms.is_none(),
+                "a geometry heuristic must never inherit measured LCP timing"
+            );
+        }
+    }
     assert!(
-        lcp.render_time_ms.is_none(),
-        "a geometry heuristic must never inherit measured LCP timing"
+        perf_attr.provenance.is_some(),
+        "performance_attribution must carry laboratory provenance"
     );
     let runtime = evidence
         .performance

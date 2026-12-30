@@ -1623,6 +1623,7 @@ function assembleSensoryInventories(params, sha256HexFn) {
     cookiesEnumerated,
     loadTimedOut,
     pendingRequestsCount,
+    provenance,
   } = params;
 
   const hashIdentity = (idObj) => {
@@ -1856,26 +1857,85 @@ function assembleSensoryInventories(params, sha256HexFn) {
   };
 
   // Performance attribution
-  const lcp = bundle.performance_dom?.lcp_candidate || null;
-  if (lcp) {
+  let lcp = null;
+  const hasMeasuredLcp =
+    perfObs?.lcp_observer_installed === true &&
+    typeof perfObs?.lcp_ms === 'number' &&
+    Number.isFinite(perfObs.lcp_ms) &&
+    perfObs.lcp_ms >= 0;
+  if (hasMeasuredLcp) {
+    const rawElem = typeof perfObs.lcp_element === 'string' ? perfObs.lcp_element : '';
+    const tag = rawElem.split('#')[0].trim().toLowerCase().slice(0, 32) || 'unknown';
+    let resourceOrigin = null;
+    let resourcePath = null;
+    if (typeof perfObs.lcp_url === 'string' && perfObs.lcp_url.length > 0) {
+      try {
+        const parsedUrl = new URL(perfObs.lcp_url, finalUrl || undefined);
+        resourceOrigin = parsedUrl.origin && parsedUrl.origin !== 'null' ? parsedUrl.origin : null;
+        resourcePath = parsedUrl.pathname ? parsedUrl.pathname.slice(0, 256) : null;
+      } catch {}
+    }
+    const measuredRender =
+      typeof perfObs.lcp_render_ms === 'number' &&
+      Number.isFinite(perfObs.lcp_render_ms) &&
+      perfObs.lcp_render_ms >= 0
+        ? Math.round(perfObs.lcp_render_ms)
+        : Math.round(perfObs.lcp_ms);
+    lcp = {
+      identity: null,
+      tag,
+      candidate_source: 'performance_entry',
+      render_time_ms: measuredRender,
+      size_px_sq:
+        typeof perfObs.lcp_size_px_sq === 'number' &&
+        Number.isFinite(perfObs.lcp_size_px_sq) &&
+        perfObs.lcp_size_px_sq >= 0
+          ? Math.round(perfObs.lcp_size_px_sq)
+          : 0,
+      bbox: { x: 0, y: 0, width: 0, height: 0 },
+      resource_origin: resourceOrigin,
+      resource_path: resourcePath,
+      above_the_fold: true,
+    };
+  } else if (bundle.performance_dom?.lcp_candidate) {
+    lcp = bundle.performance_dom.lcp_candidate;
     if (lcp.identity) hashIdentity(lcp.identity);
     // A geometry-derived candidate must never inherit measured LCP timing.
     lcp.candidate_source = 'dom_geometry_heuristic';
     lcp.render_time_ms = null;
   }
-  const shiftRegions = Array.isArray(perfObs?.shift_regions)
-    ? perfObs.shift_regions.slice(0, 16).map((s, idx) => ({
-        shift_index: idx,
-        score_milli: Math.max(0, Math.round(Number(s.value || 0) * 1000)),
-        start_time_ms: Math.max(0, Math.round(Number(s.start_time || 0))),
-        window_index:
-          typeof s.window_index === 'number' && Number.isInteger(s.window_index) && s.window_index >= 0
-            ? s.window_index
-            : null,
-        primary_node_identity: null,
-        primary_node_tag: s.tag ? String(s.tag).slice(0, 32) : null,
-      }))
-    : [];
+  const rawShiftRegions = Array.isArray(perfObs?.shift_regions) ? perfObs.shift_regions : [];
+  const shiftRegions = rawShiftRegions.slice(0, 16).map((s, idx) => ({
+    shift_index: idx,
+    score_milli: Math.max(0, Math.round(Number(s.value || 0) * 1000)),
+    start_time_ms: Math.max(0, Math.round(Number(s.start_time || 0))),
+    window_index:
+      typeof s.window_index === 'number' && Number.isInteger(s.window_index) && s.window_index >= 0
+        ? s.window_index
+        : null,
+    primary_node_identity: null,
+    primary_node_tag: s.tag ? String(s.tag).slice(0, 32) : null,
+  }));
+  const clsShiftsTruncated =
+    Boolean(perfObs?.shifts_truncated) ||
+    rawShiftRegions.length > shiftRegions.length ||
+    (typeof perfObs?.layout_shift_count === 'number' &&
+      perfObs.layout_shift_count > shiftRegions.length);
+  const rawClsWindows = Array.isArray(perfObs?.cls_windows) ? perfObs.cls_windows : [];
+  const clsWindows = rawClsWindows.slice(0, 16).map((w, idx) => ({
+    window_index:
+      typeof w.window_index === 'number' && Number.isInteger(w.window_index) && w.window_index >= 0
+        ? w.window_index
+        : idx,
+    start_time_ms: Math.max(0, Math.round(Number(w.start_time_ms || 0))),
+    end_time_ms: Math.max(0, Math.round(Number(w.end_time_ms || 0))),
+    score_milli: Math.max(0, Math.round(Number(w.score || 0) * 1000)),
+    shift_count: Math.max(0, Math.round(Number(w.shift_count || 0))),
+  }));
+  const clsWindowsTruncated =
+    Boolean(perfObs?.cls_windows_truncated) ||
+    rawClsWindows.length > clsWindows.length ||
+    (typeof perfObs?.cls_window_count === 'number' && perfObs.cls_window_count > clsWindows.length);
   const totalClsMilli =
     typeof perfObs?.cls_thousandths === 'number'
       ? Math.max(0, Math.round(perfObs.cls_thousandths))
@@ -1909,6 +1969,9 @@ function assembleSensoryInventories(params, sha256HexFn) {
     lcp_candidate: lcp,
     total_cls_milli: totalClsMilli,
     cls_shift_regions: shiftRegions,
+    cls_shifts_truncated: clsShiftsTruncated,
+    cls_windows: clsWindows,
+    cls_windows_truncated: clsWindowsTruncated,
     render_blocking_chain: {
       blocking_head_scripts: Number(bundle.performance_dom?.blocking_head_scripts || 0),
       blocking_head_stylesheets: Number(bundle.performance_dom?.blocking_head_stylesheets || 0),
@@ -1924,6 +1987,7 @@ function assembleSensoryInventories(params, sha256HexFn) {
       potential_blocking_transfer_bytes: bytesForClass('potential'),
       unknown_blocking_resource_count: unknownBlockingResourceCount,
     },
+    provenance: provenance || null,
   };
 
   // Media and fonts

@@ -552,10 +552,15 @@ pub(super) fn build_performance_and_media_lines(
             )));
         }
         out.push(Line::from(format!(
-            " CLSTotal={} ({} shift regions) | Render-blocking head: {} scripts, {} stylesheets | deferred/async: {} | confirmed bytes: {}",
+            " CLSTotal={} ({} shift regions{}) | Render-blocking head: {} scripts, {} stylesheets | deferred/async: {} | confirmed bytes: {}",
             attr.total_cls_milli
                 .map_or_else(|| "unobserved".to_owned(), |v| format!("{v}‰")),
             attr.cls_shift_regions.len(),
+            if attr.cls_shifts_truncated {
+                ", truncated"
+            } else {
+                ""
+            },
             attr.render_blocking_chain.blocking_head_scripts,
             attr.render_blocking_chain.blocking_head_stylesheets,
             attr.render_blocking_chain.deferred_or_async_script_count,
