@@ -506,6 +506,7 @@ async fn handle_tool_call(
                     requested_instruments: std::collections::BTreeSet::new(),
                     auto_instruments: false,
                     check_external: false,
+                    user_agent_comparison: false,
                 })
                 .await;
             // The assessment every other interface shows for this report, so a truncated response

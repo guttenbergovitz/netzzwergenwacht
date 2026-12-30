@@ -573,6 +573,7 @@ async fn check_equivalence(path: &str) {
         requested_instruments: std::collections::BTreeSet::new(),
         auto_instruments: false,
         check_external: false,
+        user_agent_comparison: false,
     })
     .await;
     let assessment = assess_audit_report(&report);

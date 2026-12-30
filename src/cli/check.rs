@@ -121,6 +121,7 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
             requested_instruments: adapters.requested,
             auto_instruments: adapters.auto_instruments,
             check_external: policy_cfg.external_link_checks,
+            user_agent_comparison: args.user_agent_comparison,
         },
     )
     .await;

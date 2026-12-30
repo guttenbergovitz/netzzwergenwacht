@@ -626,6 +626,40 @@ fn site_integrity_ua_divergence_respects_honesty_contract() {
         .expect("expected UA divergence finding");
     assert!(finding.summary.contains("not proof of intent"));
     assert!(!finding.summary.to_ascii_lowercase().contains("compromised"));
+
+    let mut partial_clean = snapshot_with_headers("https://example.com/", vec![]);
+    partial_clean.user_agent_comparisons = CollectorOutcome::Partial {
+        data: vec![
+            crate::domain::UserAgentComparison {
+                profile: crate::domain::UserAgentProfile::DesktopBrowser,
+                status_code: Some(200),
+                body_bytes: 512,
+                main_simhash: Some(42),
+                blocked_or_refused: false,
+                cloaking_suspected: false,
+            },
+            crate::domain::UserAgentComparison {
+                profile: crate::domain::UserAgentProfile::SearchCrawler,
+                status_code: None,
+                body_bytes: 0,
+                main_simhash: None,
+                blocked_or_refused: false,
+                cloaking_suspected: false,
+            },
+        ],
+        warnings: vec!["1 of 2 user-agent profiles were not captured".to_owned()],
+    };
+    let res_partial = analyse(&partial_clean);
+    assert!(res_partial.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Unavailable { rule_id, reason, .. }
+            if rule_id.as_str() == RULE_UA_CLOAKING_INDICATOR
+                && reason.contains("1 of 2 user-agent profiles")
+    )));
+    assert!(!res_partial.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_UA_CLOAKING_INDICATOR
+    )));
 }
 
 #[test]

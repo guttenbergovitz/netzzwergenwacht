@@ -811,6 +811,7 @@ impl LocalWorkbench {
             requested_instruments: std::collections::BTreeSet::new(),
             auto_instruments: false,
             check_external: false,
+            user_agent_comparison: false,
         };
         let (sink, mut diagnostic) = diagnostic_event_channel(RunId::new(run.as_str()));
         let forward = events.clone();
