@@ -63,6 +63,8 @@ pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
 
 mod cache;
+#[cfg(test)]
+pub(crate) use self::cache::parse_cached_page_for_application;
 mod read;
 mod write;
 
@@ -580,10 +582,14 @@ async fn insert_page_validators(
                 continue;
             }
         }
-        let cached_json = v
-            .cached_page
-            .as_ref()
-            .and_then(|page| serde_json::to_string(page).ok());
+        let cached_json = if let Some(raw) = v.preencoded_cached_page_json.as_deref() {
+            Some(std::borrow::Cow::Borrowed(raw))
+        } else {
+            v.cached_page
+                .as_ref()
+                .and_then(|page| serde_json::to_string(page).ok())
+                .map(std::borrow::Cow::Owned)
+        };
         stmt_page_validators
             .execute((
                 application,

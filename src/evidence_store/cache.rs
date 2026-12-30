@@ -339,7 +339,7 @@ impl EvidenceStore {
 /// input. Local cache rows written by an explicit `--allow-private` crawl may legitimately
 /// contain loopback or private targets; only when `application` itself requires `AllowPrivate`
 /// do we re-parse `links` and `report.target` under `AllowPrivate`.
-fn parse_cached_page_for_application(
+pub(crate) fn parse_cached_page_for_application(
     application: &str,
     json: &str,
 ) -> Option<crate::discovery::CachedPageEvidence> {

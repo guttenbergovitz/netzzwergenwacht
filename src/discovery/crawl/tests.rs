@@ -789,6 +789,11 @@ async fn cold_and_warm_scans_rehydrate_links_resources_and_findings_on_304() {
         );
         if let Some(cached) = &val.cached_page {
             prior_cache.insert(val.url.clone(), cached.clone());
+        } else if let Some(raw) = &val.preencoded_cached_page_json
+            && let Some(cached) =
+                crate::evidence_store::parse_cached_page_for_application(&val.url, raw)
+        {
+            prior_cache.insert(val.url.clone(), cached);
         }
     }
 

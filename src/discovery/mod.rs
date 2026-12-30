@@ -669,6 +669,11 @@ pub struct PageValidator {
     /// Prior crawl evidence for this URL, used to rehydrate `304 Not Modified` responses.
     #[serde(default, skip_serializing)]
     pub cached_page: Option<CachedPageEvidence>,
+    /// Pre-serialised compact JSON representation of `cached_page`, built as each page finishes
+    /// so the crawler does not keep millions of heap-allocated `CheckStatus` structs alive until
+    /// persistence (`netzzwergenwacht-1mo`).
+    #[serde(default, skip_serializing)]
+    pub preencoded_cached_page_json: Option<String>,
     /// `true` when this page revalidated unchanged via `304 Not Modified`, allowing the
     /// store to refresh timestamps/validators without re-serialising or rewriting
     /// `cached_page_json` (`netzzwergenwacht-1mo`).
@@ -1016,34 +1021,11 @@ pub fn classify_page(url: &AuditTarget, obs: &DocumentObservations) -> PageType 
     classify_page_with_confidence(url, obs).page_type
 }
 
-/// Clusters findings recurring across 2 or more pages into [`SystemicIssue`]s.
-#[must_use]
-pub fn cluster_systemic_issues(
-    page_reports: &[(AuditTarget, PageType, impl std::borrow::Borrow<AuditReport>)],
-) -> Vec<SystemicIssue> {
-    type ClusterOccurrences<'a> = Vec<(&'a str, PageType, Severity, DwarfId, &'a str)>;
-    let mut by_rule: BTreeMap<(String, Severity), ClusterOccurrences<'_>> = BTreeMap::new();
-    for (target, page_type, report) in page_reports {
-        let report: &AuditReport = report.borrow();
-        let mut seen_rules_on_page = std::collections::BTreeSet::new();
-        for analyser in &report.analysers {
-            for finding in &analyser.findings {
-                if seen_rules_on_page.insert((finding.rule_id.as_str(), finding.severity)) {
-                    by_rule
-                        .entry((finding.rule_id.to_string(), finding.severity))
-                        .or_default()
-                        .push((
-                            target.as_str(),
-                            *page_type,
-                            finding.severity,
-                            analyser.dwarf_id,
-                            finding.title.as_str(),
-                        ));
-                }
-            }
-        }
-    }
+type ClusterOccurrences<'a> = Vec<(&'a str, PageType, Severity, DwarfId, &'a str)>;
 
+fn build_systemic_clusters(
+    by_rule: BTreeMap<(String, Severity), ClusterOccurrences<'_>>,
+) -> Vec<SystemicIssue> {
     let mut clusters = Vec::new();
     for ((rule_id, _), occurrences) in by_rule {
         if occurrences.len() < 2 {
@@ -1084,15 +1066,15 @@ pub fn cluster_systemic_issues(
         } else {
             SystemicClassification::RepeatedRuleOccurrence
         };
+        let summary =
+            format!("{first_title} — recurred across {count} distinct pages ({classification:?}).");
         clusters.push(SystemicIssue {
             id: format!("SYS-{}", clusters.len() + 1),
-            rule_id: RuleId::new(rule_id.clone()),
+            rule_id: RuleId::new(rule_id),
             affected_urls,
             affected_page_types,
             classification,
-            summary: format!(
-                "{first_title} — recurred across {count} distinct pages ({classification:?})."
-            ),
+            summary,
             recurrence_confidence: if count >= 3 {
                 Confidence::High
             } else {
@@ -1109,6 +1091,90 @@ pub fn cluster_systemic_issues(
         });
     }
     clusters
+}
+
+/// Clusters findings recurring across 2 or more pages into [`SystemicIssue`]s.
+#[must_use]
+pub fn cluster_systemic_issues(
+    page_reports: &[(AuditTarget, PageType, impl std::borrow::Borrow<AuditReport>)],
+) -> Vec<SystemicIssue> {
+    let mut by_rule: BTreeMap<(String, Severity), ClusterOccurrences<'_>> = BTreeMap::new();
+    for (target, page_type, report) in page_reports {
+        let report: &AuditReport = report.borrow();
+        let mut seen_rules_on_page = std::collections::BTreeSet::new();
+        for analyser in &report.analysers {
+            for finding in &analyser.findings {
+                if seen_rules_on_page.insert((finding.rule_id.as_str(), finding.severity)) {
+                    by_rule
+                        .entry((finding.rule_id.to_string(), finding.severity))
+                        .or_default()
+                        .push((
+                            target.as_str(),
+                            *page_type,
+                            finding.severity,
+                            analyser.dwarf_id,
+                            finding.title.as_str(),
+                        ));
+                }
+            }
+        }
+    }
+    build_systemic_clusters(by_rule)
+}
+
+/// Clusters recurring findings from already-extracted [`PageDiagnostics`] without retaining
+/// full per-page [`AuditReport`]s in memory (`netzzwergenwacht-1mo`).
+#[must_use]
+pub(crate) fn cluster_systemic_issues_from_diagnostics(
+    page_diagnostics: &[PageDiagnostics],
+) -> Vec<SystemicIssue> {
+    let mut by_rule: BTreeMap<(String, Severity), ClusterOccurrences<'_>> = BTreeMap::new();
+    for diag in page_diagnostics {
+        let mut seen_rules_on_page = std::collections::BTreeSet::new();
+        for finding in &diag.findings {
+            if seen_rules_on_page.insert((finding.rule_id.as_str(), finding.severity)) {
+                by_rule
+                    .entry((finding.rule_id.to_string(), finding.severity))
+                    .or_default()
+                    .push((
+                        diag.url.as_str(),
+                        diag.page_type,
+                        finding.severity,
+                        finding.dwarf_id,
+                        finding.title.as_str(),
+                    ));
+            }
+        }
+    }
+    build_systemic_clusters(by_rule)
+}
+
+/// Accumulates one analyser's check and finding counts into `totals`.
+pub(crate) fn accumulate_analyser_totals(
+    totals: &mut BTreeMap<DwarfId, DwarfAnalysisTotal>,
+    analyser: &crate::domain::AnalyserResult,
+) {
+    let entry = totals
+        .entry(analyser.dwarf_id)
+        .or_insert(DwarfAnalysisTotal {
+            dwarf_id: analyser.dwarf_id,
+            checks_evaluated: 0,
+            checks_passed: 0,
+            checks_failed: 0,
+            checks_skipped: 0,
+            checks_unavailable: 0,
+            findings_count: 0,
+        });
+    entry.checks_evaluated += analyser.checks.len();
+    entry.findings_count += analyser.findings.len();
+    for check in &analyser.checks {
+        match check {
+            CheckStatus::Passed { .. } => entry.checks_passed += 1,
+            CheckStatus::Failed { .. } => entry.checks_failed += 1,
+            CheckStatus::Skipped { .. } => entry.checks_skipped += 1,
+            CheckStatus::Unavailable { .. } => entry.checks_unavailable += 1,
+        }
+    }
 }
 
 /// Attributes failed shared subresources (`ResourceStatus::Failed`) referenced by
@@ -1202,37 +1268,14 @@ pub fn aggregate_analysis_totals_with_graph(
     graph_results: &[crate::domain::AnalyserResult],
 ) -> Vec<DwarfAnalysisTotal> {
     let mut totals: BTreeMap<DwarfId, DwarfAnalysisTotal> = BTreeMap::new();
-    let mut accumulate = |analyser: &crate::domain::AnalyserResult| {
-        let entry = totals
-            .entry(analyser.dwarf_id)
-            .or_insert(DwarfAnalysisTotal {
-                dwarf_id: analyser.dwarf_id,
-                checks_evaluated: 0,
-                checks_passed: 0,
-                checks_failed: 0,
-                checks_skipped: 0,
-                checks_unavailable: 0,
-                findings_count: 0,
-            });
-        entry.checks_evaluated += analyser.checks.len();
-        entry.findings_count += analyser.findings.len();
-        for check in &analyser.checks {
-            match check {
-                CheckStatus::Passed { .. } => entry.checks_passed += 1,
-                CheckStatus::Failed { .. } => entry.checks_failed += 1,
-                CheckStatus::Skipped { .. } => entry.checks_skipped += 1,
-                CheckStatus::Unavailable { .. } => entry.checks_unavailable += 1,
-            }
-        }
-    };
     for (_, _, report) in page_reports {
         let report: &AuditReport = report.borrow();
         for analyser in &report.analysers {
-            accumulate(analyser);
+            accumulate_analyser_totals(&mut totals, analyser);
         }
     }
     for analyser in graph_results {
-        accumulate(analyser);
+        accumulate_analyser_totals(&mut totals, analyser);
     }
     totals.into_values().collect()
 }
