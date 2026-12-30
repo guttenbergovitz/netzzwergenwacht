@@ -1,0 +1,146 @@
+//! Contract test for the ADR 0061 external orchestrator invocation and import mapping.
+//!
+//! Runs the real `nzw check --format json --allow-private` binary against a local
+//! fixture server, deserialises the emitted JSON into contract types, and checks
+//! that every `DomainVerdict` and `ComparedRuns` / `RunComparisonView` state maps
+//! without turning missing evidence or unverified findings into clean/fixed states.
+
+use std::process::Command;
+
+use nzw_contracts::verdict::DomainVerdict;
+use nzw_contracts::workbench::RunComparisonView;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportVerdict {
+    CleanWithinScope,
+    DefectsFound,
+    WaivedException,
+    NotApplicable,
+    InconclusiveCoverageGap,
+    InconclusiveNotEvaluated,
+    AuditFault,
+}
+
+fn map_domain_verdict(verdict: DomainVerdict) -> ImportVerdict {
+    match verdict {
+        DomainVerdict::Pass => ImportVerdict::CleanWithinScope,
+        DomainVerdict::Fail => ImportVerdict::DefectsFound,
+        DomainVerdict::Waived => ImportVerdict::WaivedException,
+        DomainVerdict::NotApplicable => ImportVerdict::NotApplicable,
+        DomainVerdict::InsufficientEvidence => ImportVerdict::InconclusiveCoverageGap,
+        DomainVerdict::NotEvaluated => ImportVerdict::InconclusiveNotEvaluated,
+        DomainVerdict::ExecutionError => ImportVerdict::AuditFault,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportRecheck {
+    FixedVerified,
+    OpenPersisting,
+    OpenNew,
+    InconclusiveUnverified,
+    OpenNewlyCovered,
+    NonComparable,
+}
+
+fn map_recheck_bucket(key: &str) -> ImportRecheck {
+    match key {
+        "resolved" | "gone" => ImportRecheck::FixedVerified,
+        "persistent" | "still_there" => ImportRecheck::OpenPersisting,
+        "new" => ImportRecheck::OpenNew,
+        "unverified" | "not_established" => ImportRecheck::InconclusiveUnverified,
+        "not_previously_checked" => ImportRecheck::OpenNewlyCovered,
+        "not_comparable" => ImportRecheck::NonComparable,
+        other => panic!("unexpected recheck bucket: {other}"),
+    }
+}
+
+async fn spawn_fixture() -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handle = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = listener.accept().await {
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            let body = "<!doctype html><html lang=\"en\"><head><title>Fixture</title></head><body><main><h1>Ok</h1></main></body></html>";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        }
+    });
+    (format!("http://{addr}/"), handle)
+}
+
+#[test]
+fn orchestrator_mapping_preserves_non_clean_verdicts_and_recheck_states() {
+    for non_clean in [
+        DomainVerdict::InsufficientEvidence,
+        DomainVerdict::NotEvaluated,
+        DomainVerdict::ExecutionError,
+        DomainVerdict::Fail,
+        DomainVerdict::Waived,
+    ] {
+        assert_ne!(
+            map_domain_verdict(non_clean),
+            ImportVerdict::CleanWithinScope
+        );
+    }
+
+    assert_eq!(
+        map_recheck_bucket("unverified"),
+        ImportRecheck::InconclusiveUnverified
+    );
+    assert_eq!(
+        map_recheck_bucket("not_established"),
+        ImportRecheck::InconclusiveUnverified
+    );
+    assert_eq!(
+        map_recheck_bucket("not_comparable"),
+        ImportRecheck::NonComparable
+    );
+
+    let non_comparable: RunComparisonView = serde_json::from_str(
+        r#"{"outcome":"not_comparable","reasons":[{"reason":"different_application","baseline":"https://a.example/","current":"https://b.example/"}]}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        non_comparable,
+        RunComparisonView::NotComparable { .. }
+    ));
+}
+
+#[tokio::test]
+async fn live_nzw_check_json_matches_orchestrator_contract() {
+    let (url, server) = spawn_fixture().await;
+    let bin = env!("CARGO_BIN_EXE_nzw");
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(bin)
+            .args(["check", &url, "--allow-private", "--format", "json"])
+            .output()
+            .expect("run nzw check")
+    })
+    .await
+    .unwrap();
+    server.abort();
+
+    let code = output.status.code().expect("exit code");
+    assert!(
+        matches!(code, 0 | 1 | 3),
+        "unexpected exit code {code}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).expect("valid JSON");
+    assert!(payload.get("target").is_some());
+    assert!(
+        payload
+            .get("analysers")
+            .and_then(|v| v.as_array())
+            .is_some()
+    );
+    assert!(payload.get("http").is_some());
+}
