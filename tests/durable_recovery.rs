@@ -44,22 +44,35 @@ impl Drop for TestDirectory {
     }
 }
 
-async fn spawn_recovery_fixture() -> (std::net::SocketAddr, JoinHandle<()>) {
+async fn spawn_recovery_fixture() -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    JoinHandle<()>,
+) {
     spawn_fixture_with_latency(Duration::ZERO).await
 }
 
 /// Serves the fixture site; `latency` slows every response so a test can interrupt a crawl
 /// while it is still running.
-async fn spawn_fixture_with_latency(latency: Duration) -> (std::net::SocketAddr, JoinHandle<()>) {
+async fn spawn_fixture_with_latency(
+    latency: Duration,
+) -> (
+    std::net::SocketAddr,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fixture");
     let address = listener.local_addr().expect("fixture address");
+    let page_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&page_requests);
     let server = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
                 return;
             };
+            let counter = std::sync::Arc::clone(&counter);
             tokio::spawn(async move {
                 let mut buffer = [0_u8; 8192];
                 let read = socket.read(&mut buffer).await.unwrap_or(0);
@@ -70,6 +83,9 @@ async fn spawn_fixture_with_latency(latency: Duration) -> (std::net::SocketAddr,
                     .next()
                     .and_then(|line| line.split_whitespace().nth(1))
                     .unwrap_or("/");
+                if path == "/" || path.starts_with("/page/") {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
 
                 let body = if path == "/robots.txt" {
                     "User-agent: *\nAllow: /\n".to_owned()
@@ -102,7 +118,7 @@ async fn spawn_fixture_with_latency(latency: Duration) -> (std::net::SocketAddr,
             });
         }
     });
-    (address, server)
+    (address, page_requests, server)
 }
 
 fn scan_process(target: &str, evidence_dir: &Path, max_pages: usize) -> Command {
@@ -187,7 +203,7 @@ async fn canonical_pages_and_findings(
 
 #[tokio::test]
 async fn process_restart_reacquires_evidence_for_the_uninterrupted_audit() {
-    let (address, server) = spawn_recovery_fixture().await;
+    let (address, page_requests, server) = spawn_recovery_fixture().await;
     let target = format!("http://{address}/");
     let directory = TestDirectory::new();
     let baseline_dir = directory.path().join("baseline");
@@ -220,7 +236,13 @@ async fn process_restart_reacquires_evidence_for_the_uninterrupted_audit() {
     );
     drop(store);
 
+    page_requests.store(0, std::sync::atomic::Ordering::SeqCst);
     run_scan(&target, &recovery_dir, 120).await;
+    let resumed_page_requests = page_requests.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        resumed_page_requests < 101,
+        "resumed scan must reconstruct staged pages instead of re-fetching all 101 (fetched {resumed_page_requests})"
+    );
 
     let baseline_store_path =
         netzzwergenwacht::orchestration::default_evidence_db_path(Some(&baseline_dir));
@@ -255,7 +277,8 @@ async fn process_restart_reacquires_evidence_for_the_uninterrupted_audit() {
 /// the test asserts the process was still alive when it was killed.
 #[tokio::test]
 async fn forced_kill_mid_crawl_does_not_change_the_recovered_result() {
-    let (address, server) = spawn_fixture_with_latency(Duration::from_millis(40)).await;
+    let (address, _page_requests, server) =
+        spawn_fixture_with_latency(Duration::from_millis(40)).await;
     let target = format!("http://{address}/");
     let directory = TestDirectory::new();
     let baseline_dir = directory.path().join("baseline");

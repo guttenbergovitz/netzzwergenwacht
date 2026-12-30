@@ -1063,11 +1063,13 @@ pub async fn persist_crawl_run_if_not_cancelled(
         // Recovery state is removed only after the completed run is durable. A failure to
         // clear it is safe to ignore: the next scan resumes from a stale frontier and
         // re-acquires, which costs time but loses nothing.
-        if summary.coverage.complete
-            && !summary.budget_exhausted
-            && let Err(error) = store.clear_checkpoint(application).await
-        {
-            tracing::warn!(%error, application, "completed crawl recorded but its checkpoint was not cleared");
+        if summary.coverage.complete && !summary.budget_exhausted {
+            if let Err(error) = store.clear_checkpoint(application).await {
+                tracing::warn!(%error, application, "completed crawl recorded but its checkpoint was not cleared");
+            }
+            if let Err(error) = store.clear_staged_pages(application, None).await {
+                tracing::warn!(%error, application, "completed crawl recorded but staged pages were not cleared");
+            }
         }
         Ok(())
     };

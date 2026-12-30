@@ -29,6 +29,9 @@ pub use self::sampling::{
     select_browser_sample_plan,
 };
 
+/// Maximum pages buffered in memory before committing a staging batch (`netzzwergenwacht-wi8`).
+const STAGE_BATCH_SIZE: usize = 16;
+
 /// Upper bound on concurrent acquisitions against one host.
 ///
 /// The global limit still applies. This bound exists so that a single-origin audit stays polite
@@ -52,7 +55,6 @@ struct CrawlRun<'a> {
     observer: super::CrawlObserver<'a>,
     cancel: crate::cancellation::CancellationSignal,
     store: Option<&'a crate::evidence_store::EvidenceStore>,
-    run_id: Option<&'a str>,
     started: Instant,
     crawl_deadline: tokio::time::Instant,
     /// Last moment any crawl work, including checkpoint I/O after acquisition stopped, may run.
@@ -76,6 +78,9 @@ struct CrawlRun<'a> {
     analysis_totals: std::collections::BTreeMap<crate::brigade::DwarfId, super::DwarfAnalysisTotal>,
     page_diagnostics: Vec<super::PageDiagnostics>,
     page_validators: Vec<super::PageValidator>,
+    staged_run_id: String,
+    stage_buffer: Vec<crate::evidence_store::StagedCrawlPage>,
+    restored_staged: usize,
     recovery_errors: Vec<String>,
     graph_inputs: Vec<GraphPageInput>,
     in_flight: JoinSet<PageOutcome>,
@@ -153,7 +158,6 @@ impl<'a> CrawlRun<'a> {
             observer,
             cancel,
             store,
-            run_id,
             started,
             crawl_deadline: tokio::time::Instant::from_std(started) + crawl_budget.max_duration,
             hard_deadline: tokio::time::Instant::from_std(started)
@@ -174,6 +178,9 @@ impl<'a> CrawlRun<'a> {
             analysis_totals: std::collections::BTreeMap::new(),
             page_diagnostics: Vec::new(),
             page_validators: Vec::new(),
+            staged_run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
+            stage_buffer: Vec::new(),
+            restored_staged: 0,
             recovery_errors: Vec::new(),
             graph_inputs: Vec::new(),
             in_flight: JoinSet::new(),
@@ -225,8 +232,13 @@ impl<'a> CrawlRun<'a> {
             None => None,
         };
         if let Some(checkpoint) = restored_checkpoint {
-            // Checkpoint visitation does not prove that diagnostic evidence was committed
-            // for the active run, so restored URLs remain eligible for acquisition.
+            self.staged_run_id.clone_from(&checkpoint.run_id);
+            if let Some(evidence_store) = self.store {
+                self.restore_staged_pages(evidence_store, &checkpoint.run_id)
+                    .await;
+            }
+            // Restored URLs not present in `staged_crawl_pages` remain eligible for acquisition
+            // (ADR 0039 safety-first reacquisition).
             let entries = if checkpoint.frontier_entries.is_empty() {
                 checkpoint
                     .frontier_urls
@@ -260,6 +272,101 @@ impl<'a> CrawlRun<'a> {
                     let _ = self.frontier.enqueue(target, entry.depth, entry.source);
                 }
             }
+        }
+    }
+
+    /// Reconstructs completed pages from `staged_crawl_pages` for `(seed, run_id)` so a
+    /// resumed crawl skips re-fetching them (`netzzwergenwacht-wi8`).
+    async fn restore_staged_pages(
+        &mut self,
+        evidence_store: &crate::evidence_store::EvidenceStore,
+        run_id: &str,
+    ) {
+        let loaded = tokio::time::timeout_at(
+            self.hard_deadline,
+            evidence_store.load_staged_pages(self.seed.as_str(), run_id),
+        )
+        .await
+        .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut));
+        let staged_pages = match loaded {
+            Ok(pages) => pages,
+            Err(error) => {
+                self.record_recovery_error(format!(
+                    "failed to load staged crawl pages; reacquiring: {error}"
+                ));
+                return;
+            }
+        };
+        let expected_fp = super::compute_cache_fingerprint(
+            self.policy,
+            self.strategy,
+            self.crawl_budget.max_depth,
+            self.exec_budget.max_response_bytes,
+        );
+        for staged in staged_pages {
+            if self.pages.len() >= self.crawl_budget.max_pages {
+                break;
+            }
+            let Ok(target) = AuditTarget::parse(&staged.url, self.policy) else {
+                continue;
+            };
+            if !in_crawl_scope(&self.seed, &target) {
+                continue;
+            }
+            let Some(cached) = crate::evidence_store::parse_cached_page_for_application(
+                self.seed.as_str(),
+                &staged.cached_page_json,
+            ) else {
+                continue;
+            };
+            if cached.rules_version != super::CACHE_RULES_VERSION
+                || cached.config_fingerprint != expected_fp
+            {
+                continue;
+            }
+            self.frontier.mark_seen(&target);
+            self.frontier.mark_completed(target.as_str());
+            self.seen_final_urls.insert(target.as_str().to_owned());
+            self.queue_links(cached.links, staged.depth + 1);
+            self.queue_resources(&target, cached.resources);
+            self.external_resources = self
+                .external_resources
+                .saturating_add(cached.external_resources);
+            if let Some(input) = cached.graph_input {
+                self.graph_inputs.push(input);
+            }
+            let mut diag = super::PageDiagnostics::from_report(
+                target.as_str(),
+                staged.http_status,
+                staged.page_type,
+                PageCrawlStatus::ReusedEvidence,
+                cached.report.as_deref(),
+            );
+            diag.external_links = cached.external_links;
+            self.page_diagnostics.push(diag);
+            if let Some(report) = cached.report {
+                for analyser in &report.analysers {
+                    super::accumulate_analyser_totals(&mut self.analysis_totals, analyser);
+                }
+            }
+            if staged.etag.is_some() || staged.last_modified.is_some() {
+                self.page_validators.push(super::PageValidator {
+                    url: staged.url,
+                    etag: staged.etag,
+                    last_modified: staged.last_modified,
+                    cached_page: None,
+                    preencoded_cached_page_json: Some(staged.cached_page_json),
+                    preserve_cached_page: false,
+                });
+            }
+            self.pages.push(DiscoveredPage {
+                url: target,
+                page_type: staged.page_type,
+                depth: staged.depth,
+                status: PageCrawlStatus::ReusedEvidence,
+            });
+            self.analysed_pages = self.analysed_pages.saturating_add(1);
+            self.restored_staged = self.restored_staged.saturating_add(1);
         }
     }
 
@@ -437,7 +544,7 @@ impl<'a> CrawlRun<'a> {
         while !self.deadline_reached
             && !self.cancelled_by_request
             && self.in_flight.len() < self.effective_limit
-            && self.fetched < self.crawl_budget.max_pages
+            && self.fetched.saturating_add(self.restored_staged) < self.crawl_budget.max_pages
         {
             if !self.wait_out_backoff().await {
                 break;
@@ -593,46 +700,84 @@ impl<'a> CrawlRun<'a> {
         }
     }
 
-    /// Stores the page's HTTP validators, with cached evidence when the page was analysed.
+    /// Stores the page's HTTP validators and stages completed page evidence for durable
+    /// recovery when a store is attached (`netzzwergenwacht-wi8`).
     fn record_validator(&mut self, outcome: &mut PageOutcome) {
+        let should_encode = matches!(
+            outcome.status,
+            PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
+        );
+        let stage_enabled = self.store.is_some() && should_encode;
+        let encoded_json = if should_encode && (outcome.validator.is_some() || stage_enabled) {
+            let cached = super::CachedPageEvidence {
+                rules_version: super::CACHE_RULES_VERSION,
+                config_fingerprint: super::compute_cache_fingerprint(
+                    self.policy,
+                    self.strategy,
+                    self.crawl_budget.max_depth,
+                    self.exec_budget.max_response_bytes,
+                ),
+                browser_captured_at_unix_secs: outcome.browser_captured_at_unix_secs,
+                page_type: outcome.page_type,
+                links: outcome.links.clone(),
+                resources: outcome.resources.clone(),
+                external_resources: outcome.external_resources,
+                graph_input: outcome.graph_input.clone(),
+                report: outcome.report.clone(),
+                http_status: outcome.http_status,
+                external_links: outcome.external_links.clone(),
+            };
+            serde_json::to_string(&cached).ok()
+        } else {
+            None
+        };
+
         if let Some(mut val) = outcome.validator.take() {
             if outcome.status == PageCrawlStatus::ReusedEvidence {
                 // Revalidated unchanged via 304: keep the existing cached_page_json row
                 // intact instead of cloning and rewriting ~38 KiB per page.
                 val.cached_page = None;
                 val.preserve_cached_page = true;
-            } else if matches!(
-                outcome.status,
-                PageCrawlStatus::Investigated | PageCrawlStatus::PartiallyInvestigated
-            ) {
-                let cached = super::CachedPageEvidence {
-                    rules_version: super::CACHE_RULES_VERSION,
-                    config_fingerprint: super::compute_cache_fingerprint(
-                        self.policy,
-                        self.strategy,
-                        self.crawl_budget.max_depth,
-                        self.exec_budget.max_response_bytes,
-                    ),
-                    browser_captured_at_unix_secs: outcome.browser_captured_at_unix_secs,
-                    page_type: outcome.page_type,
-                    links: outcome.links.clone(),
-                    resources: outcome.resources.clone(),
-                    external_resources: outcome.external_resources,
-                    graph_input: outcome.graph_input.clone(),
-                    report: outcome.report.clone(),
-                    http_status: outcome.http_status,
-                    external_links: outcome.external_links.clone(),
-                };
-                // Pre-encode compact JSON immediately so we do not hold millions of
-                // heap-allocated `CheckStatus` structs alive until the write transaction.
-                if let Ok(json) = serde_json::to_string(&cached) {
-                    val.preencoded_cached_page_json = Some(json);
-                    val.cached_page = None;
+            } else if should_encode {
+                if stage_enabled && let Some(json) = encoded_json {
+                    val.preencoded_cached_page_json = Some(json.clone());
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+                    self.stage_buffer
+                        .push(crate::evidence_store::StagedCrawlPage {
+                            url: outcome.target.as_str().to_owned(),
+                            depth: outcome.depth,
+                            page_type: outcome.page_type,
+                            status: outcome.status,
+                            http_status: outcome.http_status,
+                            cached_page_json: json,
+                            etag: val.etag.clone(),
+                            last_modified: val.last_modified.clone(),
+                            recorded_at_unix_secs: now,
+                        });
                 } else {
-                    val.cached_page = Some(cached);
+                    val.preencoded_cached_page_json = encoded_json;
                 }
+                val.cached_page = None;
             }
             self.page_validators.push(val);
+        } else if stage_enabled && let Some(json) = encoded_json {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            self.stage_buffer
+                .push(crate::evidence_store::StagedCrawlPage {
+                    url: outcome.target.as_str().to_owned(),
+                    depth: outcome.depth,
+                    page_type: outcome.page_type,
+                    status: outcome.status,
+                    http_status: outcome.http_status,
+                    cached_page_json: json,
+                    etag: None,
+                    last_modified: None,
+                    recorded_at_unix_secs: now,
+                });
         }
     }
 
@@ -804,14 +949,39 @@ impl<'a> CrawlRun<'a> {
         .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut))
     }
 
-    /// Saves a progress checkpoint every tenth completed page.
+    /// Flushes buffered staged crawl pages to the store inside the hard deadline.
+    async fn flush_staged_pages(&mut self) {
+        if self.stage_buffer.is_empty() {
+            return;
+        }
+        let Some(evidence_store) = self.store else {
+            self.stage_buffer.clear();
+            return;
+        };
+        let batch = std::mem::take(&mut self.stage_buffer);
+        let result = tokio::time::timeout_at(
+            self.hard_deadline,
+            evidence_store.stage_crawl_pages(self.seed.as_str(), &self.staged_run_id, &batch),
+        )
+        .await
+        .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut));
+        if let Err(error) = result {
+            self.record_recovery_error(format!("failed to stage crawl pages: {error}"));
+        }
+    }
+
+    /// Saves a progress checkpoint every tenth completed page (and flushes staged batches).
     async fn checkpoint_progress(&mut self) {
+        if self.stage_buffer.len() >= STAGE_BATCH_SIZE {
+            self.flush_staged_pages().await;
+        }
         if let Some(evidence_store) = self.store
             && self.pages.len().is_multiple_of(10)
         {
+            self.flush_staged_pages().await;
             let cp = crate::evidence_store::CrawlCheckpoint {
                 application: self.seed.as_str().to_owned(),
-                run_id: self.run_id.unwrap_or("scan-in-progress").to_owned(),
+                run_id: self.staged_run_id.clone(),
                 frontier_urls: self.frontier.queued_urls(),
                 frontier_entries: self
                     .frontier
@@ -849,6 +1019,7 @@ impl<'a> CrawlRun<'a> {
     /// Persists remaining work when the crawl stopped early; a clean finish keeps the previous
     /// checkpoint until the caller has recorded the final result.
     async fn persist_final_checkpoint(&mut self) {
+        self.flush_staged_pages().await;
         if let Some(evidence_store) = self.store {
             let mut remaining_frontier = self.frontier.queued_urls();
             for entry in &self.pending {
@@ -888,7 +1059,7 @@ impl<'a> CrawlRun<'a> {
                 }));
                 let cp = crate::evidence_store::CrawlCheckpoint {
                     application: self.seed.as_str().to_owned(),
-                    run_id: self.run_id.unwrap_or("scan-interrupted").to_owned(),
+                    run_id: self.staged_run_id.clone(),
                     frontier_urls: remaining_frontier,
                     frontier_entries,
                     in_flight_entries: self

@@ -26,3 +26,7 @@ The alternatives are to treat the frontier checkpoint as the source of truth, or
 - Recovery may repeat acquisition when reconstructive evidence is unavailable, but must not silently omit prior evidence. The current safety-first implementation re-acquires visited pages; this is correct but not yet efficient durable recovery.
 - Deadline and persistence failures may produce partial or error outcomes even when useful observations exist; those observations remain inspectable.
 - P0 acceptance requires process-level interruption/restart comparison against an uninterrupted run, including forced termination windows and semantic evidence comparison. The current page-bound restart test is an intermediate regression guard, not full proof. A unit test of checkpoint serialisation is insufficient.
+
+## Status history
+
+- 2026-12-30 (`netzzwergenwacht-wi8`): added `MIGRATION_V14` (`staged_crawl_pages`, `SCHEMA_VERSION = 14`) and `stage_crawl_pages`/`load_staged_pages`/`clear_staged_pages`. Crawls commit completed pages in short atomic batches (`STAGE_BATCH_SIZE = 16`) before updating progress/final checkpoints; resumed runs reconstruct matching staged pages (`rules_version` and `config_fingerprint`) without re-fetching them while un-staged in-flight URLs are re-acquired safely. Finalisation clears checkpoint and staged rows only after `record_crawl` commits.
