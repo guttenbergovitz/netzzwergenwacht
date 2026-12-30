@@ -282,6 +282,27 @@ pub(crate) fn render_scan(
     })
 }
 
+/// Writes `text` followed by a newline to stdout.
+///
+/// Treats [`std::io::ErrorKind::BrokenPipe`] as a benign early close and returns `false`
+/// so callers stop writing instead of panicking with exit code `101`.
+pub(crate) fn stdout_writeln(text: &str) -> bool {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    match out
+        .write_all(text.as_bytes())
+        .and_then(|()| out.write_all(b"\n"))
+        .and_then(|()| out.flush())
+    {
+        Ok(()) => true,
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => false,
+        Err(err) => {
+            let _ = writeln!(std::io::stderr(), "failed to write stdout: {err}");
+            false
+        }
+    }
+}
+
 pub(crate) fn write_output_or_stdout(output: Option<&Path>, content: &str) -> Result<(), ExitCode> {
     if let Some(path) = output {
         if let Some(parent) = path.parent()
@@ -298,7 +319,7 @@ pub(crate) fn write_output_or_stdout(output: Option<&Path>, content: &str) -> Re
         eprintln!("wrote report to {}", path.display());
         Ok(())
     } else {
-        println!("{content}");
+        let _ = stdout_writeln(content);
         Ok(())
     }
 }
@@ -542,31 +563,39 @@ pub(crate) fn print_text_report(
     eval: &PolicyEvaluation,
     assessment: &netzzwergenwacht::analysis::assessment::QualityAssessment,
 ) {
-    println!("NETZZWERGENWACHT");
-    println!("Die Zwergenbrigade\n");
-    println!("Target: {}", report.target.as_str());
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "NETZZWERGENWACHT");
+    let _ = writeln!(out, "Die Zwergenbrigade\n");
+    let _ = writeln!(out, "Target: {}", report.target.as_str());
 
     if let CollectorOutcome::Failed { error } = &report.http {
-        println!("Collection: FAILED ({error})");
+        let _ = writeln!(out, "Collection: FAILED ({error})");
     } else if let CollectorOutcome::Partial { warnings, .. } = &report.http {
-        println!("Collection: PARTIAL ({})", warnings.join("; "));
+        let _ = writeln!(out, "Collection: PARTIAL ({})", warnings.join("; "));
     }
 
-    println!();
+    out.push('\n');
     for analyser in &report.analysers {
         let profile = brigade::profile(analyser.dwarf_id);
         let (badge, headline) = summarise_analyser(report, analyser);
-        println!("[{:<20}]  {:<4}  {}", profile.display_name, badge, headline);
+        let _ = writeln!(
+            out,
+            "[{:<20}]  {:<4}  {}",
+            profile.display_name, badge, headline
+        );
     }
 
-    println!(
+    let _ = writeln!(
+        out,
         "\nChecks: {} passed, {} failed, {} skipped, {} unavailable",
         report.summary.passed_checks,
         report.summary.failed_checks,
         report.summary.skipped_checks,
         report.summary.unavailable_checks,
     );
-    println!(
+    let _ = writeln!(
+        out,
         "Findings: {} critical, {} high, {} medium, {} low, {} info",
         report.summary.critical_findings,
         report.summary.high_findings,
@@ -575,12 +604,17 @@ pub(crate) fn print_text_report(
         report.summary.info_findings,
     );
     if !eval.passed {
-        println!("Policy Gate: FAILED ({})", eval.violations.join("; "));
+        let _ = writeln!(out, "Policy Gate: FAILED ({})", eval.violations.join("; "));
     }
-    println!("Quality Assessment: {}", assessment.overall_verdict.badge());
+    let _ = writeln!(
+        out,
+        "Quality Assessment: {}",
+        assessment.overall_verdict.badge()
+    );
     for dom in &assessment.domains {
         if dom.verdict != netzzwergenwacht::analysis::assessment::DomainVerdict::NotApplicable {
-            println!(
+            let _ = writeln!(
+                out,
                 "  - {:<20} {:<6} {}",
                 dom.domain.label(),
                 dom.verdict.badge(),
@@ -589,9 +623,9 @@ pub(crate) fn print_text_report(
         }
     }
     if !assessment.fix_first.is_empty() {
-        println!();
+        out.push('\n');
         for line in format_fix_first_table(&assessment.fix_first) {
-            println!("{line}");
+            let _ = writeln!(out, "{line}");
         }
     }
 
@@ -600,9 +634,10 @@ pub(crate) fn print_text_report(
             continue;
         }
         let profile = brigade::profile(analyser.dwarf_id);
-        println!("\n[{}]", profile.display_name);
+        let _ = writeln!(out, "\n[{}]", profile.display_name);
         for finding in &analyser.findings {
-            println!(
+            let _ = writeln!(
+                out,
                 "  - [{:?}] ({}) {}",
                 finding.severity,
                 finding.rule_id.as_str(),
@@ -611,13 +646,14 @@ pub(crate) fn print_text_report(
             if finding.severity >= Severity::High
                 && let Some(fix) = &finding.remediation
             {
-                println!("      Fix: {fix}");
+                let _ = writeln!(out, "      Fix: {fix}");
             }
         }
     }
 
-    println!("\nThe dwarfs have spoken. Evidence attached.\n");
-    println!("{MOTTO}");
+    let _ = writeln!(out, "\nThe dwarfs have spoken. Evidence attached.\n");
+    let _ = write!(out, "{MOTTO}");
+    let _ = stdout_writeln(&out);
 }
 
 pub(crate) fn summarise_analyser(
