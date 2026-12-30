@@ -546,7 +546,25 @@ pub fn analyse_graph_with_site_evidence(
     origin_probes: Option<&crate::collection::OriginProbes>,
 ) -> Vec<AnalyserResult> {
     if graph.pages.is_empty() {
-        return Vec::new();
+        let mut grouped: BTreeMap<DwarfId, Vec<CheckStatus>> = BTreeMap::new();
+        for rule in SiteRuleRegistry::with_default_rules().rules {
+            grouped
+                .entry(rule.dwarf())
+                .or_default()
+                .push(CheckStatus::unavailable(
+                    rule.id(),
+                    EvidenceLevel::Source,
+                    "no pages observed in application graph".to_owned(),
+                ));
+        }
+        return grouped
+            .into_iter()
+            .map(|(dwarf_id, checks)| AnalyserResult {
+                dwarf_id,
+                findings: Vec::new(),
+                checks,
+            })
+            .collect();
     }
     let table = PageFeaturesTable::from_graph(graph);
     let ctx = SiteRuleContext {

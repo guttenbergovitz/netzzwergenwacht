@@ -260,6 +260,94 @@ fn compute_bfs_click_depth(
     depths
 }
 
+/// All graph-level rule identifiers emitted across `Netz`, `Such`, `Struktur` and `Inhalts`.
+pub const ALL_GRAPH_RULES: &[&str] = &[
+    RULE_BROKEN_INTERNAL_LINKS,
+    RULE_LINKS_TO_REDIRECTS,
+    RULE_LINKS_TO_NON_INDEXABLE,
+    RULE_BROKEN_ANCHORS,
+    RULE_ORPHAN_CANDIDATES,
+    RULE_CANONICAL_GRAPH,
+    RULE_HREFLANG_RECIPROCITY,
+    RULE_HREFLANG_TARGETS,
+    RULE_DUPLICATE_METADATA,
+    RULE_ENTITY_CONFLICTS,
+    RULE_DANGLING_ENTITIES,
+    RULE_DEEP_CRAWL_DEPTH,
+    RULE_SITEMAP_NON_INDEXABLE,
+    RULE_EXCESSIVE_INTERNAL_REDIRECTS,
+    RULE_CRAWL_TRAP_CANDIDATE,
+    RULE_SHARED_FAILED_DEPENDENCY,
+    RULE_THIRD_PARTY_CONCENTRATION,
+    RULE_TRAILING_SLASH_INCONSISTENCY,
+    RULE_HTTP_HTTPS_MIXED_PAGES,
+    RULE_HEAVY_SHARED_ASSET,
+    RULE_NEAR_DUPLICATE_SIMHASH,
+    RULE_EXACT_DUPLICATE_CONTENT,
+];
+
+fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
+    let netz_rules = [
+        RULE_BROKEN_INTERNAL_LINKS,
+        RULE_LINKS_TO_REDIRECTS,
+        RULE_ORPHAN_CANDIDATES,
+        RULE_DEEP_CRAWL_DEPTH,
+        RULE_EXCESSIVE_INTERNAL_REDIRECTS,
+        RULE_CRAWL_TRAP_CANDIDATE,
+        RULE_SHARED_FAILED_DEPENDENCY,
+        RULE_THIRD_PARTY_CONCENTRATION,
+        RULE_HEAVY_SHARED_ASSET,
+    ];
+    let such_rules = [
+        RULE_LINKS_TO_NON_INDEXABLE,
+        RULE_CANONICAL_GRAPH,
+        RULE_HREFLANG_RECIPROCITY,
+        RULE_HREFLANG_TARGETS,
+        RULE_ENTITY_CONFLICTS,
+        RULE_DANGLING_ENTITIES,
+        RULE_SITEMAP_NON_INDEXABLE,
+        RULE_TRAILING_SLASH_INCONSISTENCY,
+        RULE_HTTP_HTTPS_MIXED_PAGES,
+    ];
+    let str_rules = [RULE_BROKEN_ANCHORS];
+    let inh_rules = [
+        RULE_DUPLICATE_METADATA,
+        RULE_NEAR_DUPLICATE_SIMHASH,
+        RULE_EXACT_DUPLICATE_CONTENT,
+    ];
+    let make = |dwarf_id, rules: &[&'static str]| AnalyserResult {
+        dwarf_id,
+        findings: Vec::new(),
+        checks: rules
+            .iter()
+            .map(|r| {
+                crate::domain::CheckStatus::unavailable(
+                    *r,
+                    crate::domain::EvidenceLevel::Source,
+                    reason.to_owned(),
+                )
+            })
+            .collect(),
+    };
+    vec![
+        make(DwarfId::Netz, &netz_rules),
+        make(DwarfId::Such, &such_rules),
+        make(DwarfId::Struktur, &str_rules),
+        make(DwarfId::Inhalts, &inh_rules),
+    ]
+}
+
+fn merge_site_results(results: &mut Vec<AnalyserResult>, site_results: Vec<AnalyserResult>) {
+    for mut site_res in site_results {
+        if let Some(existing) = results.iter_mut().find(|r| r.dwarf_id == site_res.dwarf_id) {
+            existing.findings.append(&mut site_res.findings);
+            existing.checks.append(&mut site_res.checks);
+        } else {
+            results.push(site_res);
+        }
+    }
+}
+
 /// Evaluates all Application Graph rules across `graph`, grouped by responsible dwarf.
 #[must_use]
 pub fn analyse(graph: &ApplicationGraph) -> Vec<AnalyserResult> {
@@ -285,7 +373,17 @@ pub fn analyse_with_site_evidence(
     let mut inh_checks = Vec::new();
 
     if graph.pages.is_empty() {
-        return Vec::new();
+        let mut results = unavailable_graph_results("no pages observed in application graph");
+        merge_site_results(
+            &mut results,
+            crate::analysis::site_rules::analyse_graph_with_site_evidence(
+                graph,
+                robots_evidence,
+                sitemap_evidences,
+                origin_probes,
+            ),
+        );
+        return results;
     }
 
     check_broken_internal_links(graph, &mut netz_findings, &mut netz_checks);
@@ -332,19 +430,15 @@ pub fn analyse_with_site_evidence(
         },
     ];
 
-    for mut site_res in crate::analysis::site_rules::analyse_graph_with_site_evidence(
-        graph,
-        robots_evidence,
-        sitemap_evidences,
-        origin_probes,
-    ) {
-        if let Some(existing) = results.iter_mut().find(|r| r.dwarf_id == site_res.dwarf_id) {
-            existing.findings.append(&mut site_res.findings);
-            existing.checks.append(&mut site_res.checks);
-        } else {
-            results.push(site_res);
-        }
-    }
+    merge_site_results(
+        &mut results,
+        crate::analysis::site_rules::analyse_graph_with_site_evidence(
+            graph,
+            robots_evidence,
+            sitemap_evidences,
+            origin_probes,
+        ),
+    );
 
     results
 }

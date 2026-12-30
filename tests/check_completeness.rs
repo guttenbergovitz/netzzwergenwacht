@@ -126,3 +126,28 @@ fn visual_and_performance_emit_every_declared_rule_across_snapshot_matrix() {
         );
     }
 }
+
+#[test]
+fn empty_application_graph_emits_unavailable_checks_for_all_graph_and_site_rules() {
+    use netzzwergenwacht::analysis::{graph, site_rules};
+
+    let empty = graph::ApplicationGraph::from_pages(&[], false);
+    let results = graph::analyse(&empty);
+    let checks: Vec<CheckStatus> = results.into_iter().flat_map(|r| r.checks).collect();
+    let ids = emitted_rule_ids(&checks);
+
+    let missing_graph: Vec<&&str> = graph::ALL_GRAPH_RULES
+        .iter()
+        .filter(|id| !ids.contains(*id))
+        .collect();
+    assert_eq!(missing_graph, Vec::<&&str>::new());
+
+    let site_ids = site_rules::SiteRuleRegistry::with_default_rules().rule_ids();
+    let missing_site: Vec<&&str> = site_ids.iter().filter(|id| !ids.contains(*id)).collect();
+    assert_eq!(missing_site, Vec::<&&str>::new());
+    assert!(
+        checks
+            .iter()
+            .all(|c| matches!(c, CheckStatus::Unavailable { .. }))
+    );
+}
