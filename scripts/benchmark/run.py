@@ -141,6 +141,7 @@ NOT_FOUND = (
     b'<p>The page does not exist. <a href="/">Return to the home page</a>.</p>'
     b"</main></body></html>"
 )
+MINIMAL_NOT_FOUND = b"<!doctype html><html><body><h1>Not Found</h1></body></html>"
 
 TINY_PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -190,7 +191,8 @@ def build_site(scenario: dict, base: str) -> dict[str, tuple[int, dict, bytes]]:
         elif kind == "redirect":
             site[path] = (301, {"Location": spec["to"]}, b"")
         elif kind == "missing":
-            site[path] = (404, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
+            body = MINIMAL_NOT_FOUND if spec.get("minimal") else NOT_FOUND
+            site[path] = (404, {"Content-Type": "text/html; charset=utf-8"}, body)
         elif kind == "soft_404":
             site[path] = (200, {"Content-Type": "text/html; charset=utf-8"}, NOT_FOUND)
         elif kind == "gzip_css":

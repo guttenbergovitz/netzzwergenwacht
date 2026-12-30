@@ -63,25 +63,36 @@ pub const ALL_RULES: &[&str] = &[
 ];
 
 /// Evaluates search metadata and indexability signals over `http` and `obs`.
+///
+/// On HTTP error responses (`status_code >= 400`), indexability metadata rules
+/// that assume an indexable document (`such.meta.title`, `such.meta.description`,
+/// `such.meta.canonical`, `such.meta.canonical_absolute`, `such.social.metadata`,
+/// and `such.social.missing_preview_image`) are recorded as `Skipped` rather than
+/// `Failed` or `Passed`. User-facing `<title>` and `lang` checks stay active in
+/// `ZugänglichkeitsZwerg` (`a11y.doc.title_presence`, `a11y.doc.lang`).
 #[must_use]
 pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResult {
     let mut findings = Vec::new();
     let mut checks = Vec::new();
 
-    check_title(obs, &mut findings, &mut checks);
-    check_description(obs, &mut findings, &mut checks);
-    check_canonical(obs, &mut findings, &mut checks);
+    if http.status_code >= 400 {
+        skip_non_indexable_metadata(http.status_code, &mut checks);
+    } else {
+        check_title(obs, &mut findings, &mut checks);
+        check_description(obs, &mut findings, &mut checks);
+        check_canonical(obs, &mut findings, &mut checks);
+        check_canonical_absolute(obs, &mut findings, &mut checks);
+        check_social_meta(obs, &mut findings, &mut checks);
+        check_social_preview_image(obs, &mut findings, &mut checks);
+    }
     check_robots(http, obs, &mut findings, &mut checks);
     check_h1(obs, &mut findings, &mut checks);
     check_hreflang(obs, &mut findings, &mut checks);
     check_json_ld(obs, &mut findings, &mut checks);
     schema::analyse_into(obs, &mut findings, &mut checks);
-    check_social_meta(obs, &mut findings, &mut checks);
     check_url_hygiene(http, &mut findings, &mut checks);
-    check_canonical_absolute(obs, &mut findings, &mut checks);
     check_feed_autodiscovery(obs, &mut findings, &mut checks);
     check_hreflang_self_reference(http, obs, &mut findings, &mut checks);
-    check_social_preview_image(obs, &mut findings, &mut checks);
     check_multiple_titles_and_canonicals(obs, &mut findings, &mut checks);
     check_ax_rendering_dependency(http, obs, &mut findings, &mut checks);
     check_noindex_canonical_conflict_and_schema(http, obs, &mut findings, &mut checks);
@@ -93,6 +104,30 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
         dwarf_id: DwarfId::Such,
         findings,
         checks,
+    }
+}
+
+fn skip_non_indexable_metadata(status_code: u16, checks: &mut Vec<CheckStatus>) {
+    checks.push(CheckStatus::skipped(
+        RULE_TITLE,
+        EvidenceLevel::Source,
+        format!(
+            "HTTP error response ({status_code}) is non-indexable; user-facing <title> presence is checked by a11y.doc.title_presence"
+        ),
+    ));
+    let reason = format!("HTTP error response ({status_code}) is non-indexable");
+    for rule_id in [
+        RULE_DESCRIPTION,
+        RULE_CANONICAL,
+        RULE_CANONICAL_ABSOLUTE,
+        RULE_SOCIAL,
+        RULE_SOCIAL_IMAGE,
+    ] {
+        checks.push(CheckStatus::skipped(
+            rule_id,
+            EvidenceLevel::Source,
+            reason.clone(),
+        ));
     }
 }
 

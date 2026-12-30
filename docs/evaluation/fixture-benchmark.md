@@ -90,8 +90,12 @@ faster than its cold run (0.56 s against 0.76 s).
 - `nzw scan --no-auto-instruments --strategy rendered` silently crawled HTTP-only, so the SPA
   scenario first scored a false negative. An explicit `--strategy` now always applies.
 - With a minimal 404 page, nzw reported a missing title, description and `lang` on the error
-  response itself. The fixture now serves a well-formed 404 page. Whether page metadata rules
-  should run on error responses is tracked separately.
+  response itself. Decided in `netzzwergenwacht-lxf`: `SuchZwerg` skips non-indexable SEO metadata
+  (`such.meta.title`, `such.meta.description`, `such.meta.canonical`, `such.meta.canonical_absolute`,
+  `such.social.metadata`, `such.social.missing_preview_image`) on HTTP `>= 400` responses with an
+  explicit `Skipped` status, while `ZugänglichkeitsZwerg` keeps checking user-facing `<title>` and
+  `lang` (`a11y.doc.title_presence`, `a11y.doc.lang`). Verified by the `minimal_error_page`
+  scenario.
 - The first harness counted only failed SquirrelScan checks and missed its warnings, which
   understated its recall. Warnings now count, mapped per check.
 
