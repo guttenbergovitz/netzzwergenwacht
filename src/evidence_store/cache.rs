@@ -276,9 +276,7 @@ impl EvidenceStore {
         };
         Ok(row
             .get::<Option<String>>(0)?
-            .and_then(|json| {
-                serde_json::from_str::<crate::discovery::CachedPageEvidence>(&json).ok()
-            })
+            .and_then(|json| parse_cached_page_for_application(application, &json))
             .filter(|page| page.rules_version == crate::discovery::CACHE_RULES_VERSION))
     }
 
@@ -318,8 +316,7 @@ impl EvidenceStore {
             let last_modified = row.get::<Option<String>>(2)?;
             let cached_json = row.get::<Option<String>>(3)?;
             if let Some(json) = cached_json
-                && let Ok(page) =
-                    serde_json::from_str::<crate::discovery::CachedPageEvidence>(&json)
+                && let Some(page) = parse_cached_page_for_application(application, &json)
                 && page.rules_version == crate::discovery::CACHE_RULES_VERSION
             {
                 cached.insert(url.clone(), page);
@@ -334,4 +331,65 @@ impl EvidenceStore {
         }
         Ok((validators, cached))
     }
+}
+
+/// Parses a persisted [`crate::discovery::CachedPageEvidence`] JSON row.
+///
+/// Global [`crate::domain::AuditTarget`] deserialisation enforces `PublicOnly` for untrusted
+/// input. Local cache rows written by an explicit `--allow-private` crawl may legitimately
+/// contain loopback or private targets; only when `application` itself requires `AllowPrivate`
+/// do we re-parse `links` and `report.target` under `AllowPrivate`.
+fn parse_cached_page_for_application(
+    application: &str,
+    json: &str,
+) -> Option<crate::discovery::CachedPageEvidence> {
+    use crate::domain::{AuditTarget, TargetPolicy};
+
+    if let Ok(page) = serde_json::from_str::<crate::discovery::CachedPageEvidence>(json) {
+        return Some(page);
+    }
+    if AuditTarget::parse(application, TargetPolicy::PublicOnly).is_ok()
+        || AuditTarget::parse(application, TargetPolicy::AllowPrivate).is_err()
+    {
+        return None;
+    }
+
+    let mut value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let sentinel = serde_json::json!({ "url": "https://cache-reload.example.org/" });
+
+    let mut real_links = Vec::new();
+    if let Some(links) = value
+        .get_mut("links")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for item in links.iter_mut() {
+            let url = item.get("url").and_then(serde_json::Value::as_str)?;
+            real_links.push(AuditTarget::parse(url, TargetPolicy::AllowPrivate).ok()?);
+            *item = sentinel.clone();
+        }
+    }
+
+    let mut real_resources = Vec::new();
+    if let Some(resources) = value
+        .get_mut("resources")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for item in resources.iter_mut() {
+            let target_field = item.get_mut("url")?;
+            let url = target_field
+                .get("url")
+                .and_then(serde_json::Value::as_str)?;
+            real_resources.push(AuditTarget::parse(url, TargetPolicy::AllowPrivate).ok()?);
+            *target_field = sentinel.clone();
+        }
+    }
+
+    let mut page: crate::discovery::CachedPageEvidence = serde_json::from_value(value).ok()?;
+    if !real_links.is_empty() {
+        page.links = real_links;
+    }
+    for (res, real_url) in page.resources.iter_mut().zip(real_resources) {
+        res.url = real_url;
+    }
+    Some(page)
 }

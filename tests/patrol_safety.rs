@@ -417,11 +417,26 @@ async fn patrol_specialist_keeps_page_titles_out_of_system_prompt_and_frames_use
             "page-derived text leaked into specialist system prompt: {}",
             systems[i]
         );
-        assert!(users[i].contains("<untrusted_audit_evidence>"));
+        // ADR 0052 replaced static `<untrusted_audit_evidence>` tags with per-run
+        // nonce-framed `<evidence-{token}>...</evidence-{token}>` delimiters.
+        assert!(
+            users[i].contains("<evidence-") && users[i].contains("</evidence-"),
+            "specialist user message must be wrapped in a nonce-framed envelope: {}",
+            users[i]
+        );
         assert_eq!(
-            users[i].matches("</untrusted_audit_evidence>").count(),
+            users[i].matches("<evidence-").count(),
             1,
-            "specialist user message must be wrapped in exactly one envelope"
+            "specialist user message must have exactly one opening envelope"
+        );
+        assert_eq!(
+            users[i].matches("</evidence-").count(),
+            1,
+            "specialist user message must have exactly one closing envelope"
+        );
+        assert!(
+            !users[i].contains("</untrusted_audit_evidence>"),
+            "legacy static closer must not appear"
         );
     }
 }
