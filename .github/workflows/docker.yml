@@ -111,6 +111,8 @@ jobs:
         env:
           NZW_IMAGE: netzzwergenwacht
           NZW_TAG: full
+          # Scoped explicitly to this containerised CI verification job (ADR 0006, ADR 0025).
+          NZW_ALLOW_UNSAFE_BROWSER_SANDBOX: "1"
         run: |
           mkdir -p .nzw
           chmod 0777 .nzw

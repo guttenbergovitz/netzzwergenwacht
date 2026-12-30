@@ -114,8 +114,9 @@ RUN apt-get update && \
     apt-get purge -y --auto-remove git gnupg && \
     rm -rf /var/lib/apt/lists/* /root/.npm /tmp/*
 
-# Wrap `@axe-core/cli` so it automatically uses the system `chromedriver` and
-# passes `--no-sandbox` when `NZW_ALLOW_UNSAFE_BROWSER_SANDBOX=1` inside containers.
+# Wrap `@axe-core/cli` so it automatically uses the system `chromedriver`.
+# The Chromium sandbox stays enabled by default; `--no-sandbox` is passed only
+# when the caller explicitly sets `NZW_ALLOW_UNSAFE_BROWSER_SANDBOX=1` (ADR 0006).
 COPY docker/nzw-axe-wrapper.sh /usr/local/bin/nzw-axe-wrapper
 RUN chmod +x /usr/local/bin/nzw-axe-wrapper
 
@@ -123,7 +124,6 @@ ENV NZW_CHROMIUM_BIN=/usr/bin/chromium \
     CHROME_PATH=/usr/bin/chromium \
     NZW_AXE_BIN=/usr/local/bin/nzw-axe-wrapper \
     NZW_VNU_BIN=/usr/local/bin/vnu \
-    NZW_TESTSSL_BIN=/usr/local/bin/testssl.sh \
-    NZW_ALLOW_UNSAFE_BROWSER_SANDBOX=1
+    NZW_TESTSSL_BIN=/usr/local/bin/testssl.sh
 
 USER nzw:nzw
