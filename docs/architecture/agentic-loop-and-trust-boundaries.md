@@ -38,7 +38,7 @@ All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057
 
 - Wiring `LineageGraph` write-through into `EvidenceStore` during live investigation runs and surfacing `NarrativeFreshness` stale badges in TUI/Workbench (ADRs 0054, 0057).
 - Wiring `export_bundle_atomic` into Workbench export actions and `EvidenceStore` snapshot packagers (ADR 0059).
-- Labelled corpus benchmark harness and shadow-mode autonomy metrics over `Zwergenprüfstand` (`netzzwergenwacht-yi2.12`).
+- Expanding the labelled corpus benchmark harness (`src/benchmark.rs`, `tests/benchmark_harness.rs`) beyond synthetic localhost fixtures to real-world empirical validation studies.
 - Exposing optional loopback HTTP embedder configuration in TOML and CLI (ADR 0060).
 - External orchestrator invocation guide and contract test (ADR 0061).
 
