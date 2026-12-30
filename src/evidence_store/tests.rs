@@ -1109,6 +1109,24 @@ async fn staged_jsonl_sets_private_permissions_tolerates_torn_tail_and_clears() 
         .await
         .expect("load ignoring torn tail");
     assert_eq!(recovered, staged);
+
+    // An interior corrupt line (followed by a valid line) must fail loudly rather than
+    // silently dropping staged evidence.
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(entry.path())
+        .unwrap();
+    writeln!(f).unwrap();
+    writeln!(f, "{}", serde_json::to_string(&staged[0]).unwrap()).unwrap();
+    drop(f);
+    assert!(
+        store
+            .load_staged_pages("https://example.org/", "run-torn")
+            .await
+            .is_err(),
+        "corrupt interior JSONL line must return an error"
+    );
+
     store
         .clear_staged_pages("https://example.org/", None)
         .await

@@ -204,6 +204,9 @@ pub async fn execute_scan_observed(
     // in an outer timeout, which would drop everything collected so far.
     // ponytail: post-acquisition analysis is CPU work bounded by `max_pages`, not by the clock;
     // if profiling shows it can overrun the headroom, give it an explicit time slice.
+    let staged_run_id = checkpoint_store
+        .is_some()
+        .then(|| crate::scan_report::scan_run_id(&req.target));
     let mut summary = crawl({
         let request = CrawlRequest::new(
             req.target.clone(),
@@ -215,9 +218,9 @@ pub async fn execute_scan_observed(
         .with_strategy(req.strategy)
         .with_observer(observer)
         .with_cancellation(cancel.clone());
-        match checkpoint_store.as_ref() {
-            Some(store) => request.with_checkpoint(store, None),
-            None => request,
+        match (checkpoint_store.as_ref(), staged_run_id.as_deref()) {
+            (Some(store), Some(run_id)) => request.with_checkpoint(store, Some(run_id)),
+            _ => request,
         }
     })
     .await;

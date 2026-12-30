@@ -167,6 +167,16 @@ macOS 27.0.1 arm64, 8 CPUs, every score identical across all 3 repetitions):
 | `SquirrelScan 0.0.191` | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 14 of 15 (`spa_rendered_link` unverified: cloud rendering only) |
 | `SiteOne Crawler` | — | — | — | — | — | — | unverified (binary not found on `PATH`) |
 
+> **Denominator note:** Do not quote the headline F1 figures above head-to-head because they use
+> different denominators (`nzw` scores 15 scenarios and 13 classes; `SquirrelScan` scores 14
+> scenarios and the 11 classes with verified mappings — `spa_rendered_link`, `canonical_loop` and
+> `noindex_canonical_conflict` are excluded for SquirrelScan). Over the **comparable subset** (14
+> shared scenarios, 11 shared classes at `75d8a0c`):
+>
+> - `nzw 0.5.0-alpha.1`: TP `20` / FP `2` / FN `0` (precision `0.91`, recall `1.00`, F1 `0.95`; FP `2`
+>   fixed by `netzzwergenwacht-1df` on `1aa89fe`, yielding `20/0/0` in those classes)
+> - `SquirrelScan 0.0.191`: TP `18` / FP `1` / FN `2` (precision `0.95`, recall `0.90`, F1 `0.92`)
+
 | Scenario | `nzw` (TP/FP/FN, wall, RSS, req) | `SquirrelScan` (TP/FP/FN, wall, RSS, req) |
 | --- | --- | --- |
 | `clean` | 0/0/0, 0.04 s, 27.7 MiB, 12 | 0/0/0, 0.46 s, 204.3 MiB, 39 |

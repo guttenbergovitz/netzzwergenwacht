@@ -259,7 +259,8 @@ fn detects_soft_404_only_with_confirmed_random_url_baseline() {
             .any(|f| f.rule_id.as_str() == RULE_SOFT_ERROR)
     );
 
-    // 3. Unconfirmed baseline (e.g. confirmation returned 404) does not trigger.
+    // 3. Unconfirmed baseline (e.g. confirmation returned 404) does not trigger AND must be
+    // reported as Unavailable, never Passed.
     let mut unconfirmed = confirmed_baseline;
     unconfirmed.confirmation_status = Some(404);
     let res_unconfirmed = analyse_with_baseline(&snap, Some(&obs), Some(&unconfirmed));
@@ -269,6 +270,26 @@ fn detects_soft_404_only_with_confirmed_random_url_baseline() {
             .iter()
             .any(|f| f.rule_id.as_str() == RULE_SOFT_ERROR)
     );
+    assert!(res_unconfirmed.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_SOFT_ERROR
+    )));
+
+    // 4. Random probe genuinely returning 404 confirms non-catch-all origin -> Passed.
+    let not_found_baseline = Soft404Baseline {
+        probe_url: "https://example.com/__nzw-soft404-probe-9f4c2a7e1b".to_owned(),
+        probe_status: 404,
+        probe_simhash: None,
+        probe_body_bytes: 0,
+        confirmation_url: None,
+        confirmation_status: None,
+        confirmation_simhash: None,
+    };
+    let res_clean_origin = analyse_with_baseline(&snap, Some(&obs), Some(&not_found_baseline));
+    assert!(res_clean_origin.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_SOFT_ERROR
+    )));
 }
 
 #[test]
