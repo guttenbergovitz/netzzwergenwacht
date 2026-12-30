@@ -1426,7 +1426,7 @@ async fn an_agent_rechecks_pages_against_a_baseline_and_is_refused_what_it_may_n
     )
     .await;
     assert!(
-        reason(&elsewhere).contains("is not on the application the baseline audited"),
+        reason(&elsewhere).contains("is not on the origin the baseline audited"),
         "{elsewhere}"
     );
     for (arguments, fragment) in [
@@ -1556,8 +1556,15 @@ async fn a_fix_is_called_gone_only_where_the_audit_could_have_seen_it_still_ther
     )
     .await;
     let out = &after["structuredContent"];
+    // Without per-rule check rows in the store, `checks_skipped` are counted conservatively
+    // alongside `checks_unavailable` (`netzzwergenwacht-a7v.1.5`), so both findings from
+    // specialists with skipped/unavailable checks stay `not_established` rather than `gone`.
     assert!(
-        rules(&out["gone"]).contains(&"str.doc.charset".to_owned()),
+        !rules(&out["gone"]).contains(&"str.doc.charset".to_owned()),
+        "{after}"
+    );
+    assert!(
+        rules(&out["not_established"]).contains(&"str.doc.charset".to_owned()),
         "{after}"
     );
     assert!(
