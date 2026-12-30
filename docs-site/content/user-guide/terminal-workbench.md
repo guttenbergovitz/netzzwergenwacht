@@ -30,10 +30,11 @@ everything a run needs:
 | Credential (session only) | Provider key, displayed as asterisks and never persisted |
 | Browser / Axe / Lighthouse | Level 2 instruments for this run |
 | Discover models | Queries the provider's advertised model list and fills the Model row |
-| Test connection | Probes the provider with the entered route and reports the outcome |
+| Test reachability (free) | Runs a non-billable catalogue check (`GET /models` or `/api/tags`) to verify endpoint reachability, authentication and model advertisement |
+| Test model invocation (billable tokens!) | Sends an explicit minimal completion (max 16 tokens; may incur API cost) and reports `invocation succeeded (billable)` on success |
 | Start | Begins the run |
 
-`Enter` activates the focused row, `Tab`/`Up`/`Down` move, `Space` or `Left`/`Right` toggle or cycle.
+`Enter` activates the focused row, `Tab`/`Up`/`Down` move, `Space` or `Left`/`Right` toggle or cycle. Pressing `Esc` while a reachability or invocation test is in flight cancels the probe (`cancelled`) and discards any late reply before a second `Esc` closes the launcher.
 A model is optional for deterministic audits and required for `investigate`: starting an agentic
 mission without a coordinator model reports an explicit error rather than silently substituting
 another provider.
