@@ -1112,6 +1112,15 @@ fn step_index(current: usize, len: usize, delta: isize) -> usize {
 }
 
 fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
+    if let Some(active) = state.active_run_id.as_deref() {
+        if active != event.run_id.as_str() {
+            // Stale events from an earlier or cancelled run must never mutate the active run.
+            return;
+        }
+    } else {
+        state.active_run_id = Some(event.run_id.0.clone());
+    }
+
     state.system_metrics.total_events_received += 1;
     state.system_metrics.dropped_progress_events = event.dropped_progress_events;
     state.system_metrics.dropped_events = event.dropped_events;
@@ -1120,7 +1129,6 @@ fn reduce_diagnostic_event(state: &mut AppState, event: DiagnosticEvent) {
         state.system_metrics.sequence_gap_events += event.sequence - expected_sequence;
     }
     state.system_metrics.last_event_sequence = event.sequence;
-    state.active_run_id = Some(event.run_id.0);
 
     match event.payload {
         payload @ (DiagnosticEventPayload::RunStarted { .. }
