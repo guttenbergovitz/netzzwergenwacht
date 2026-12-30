@@ -492,6 +492,14 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 - Not yet implemented: initiator stack frames, INP and full Event Timing, long animation frames,
   main-thread breakdowns, media binary inspection, PDF reports, multi-engine browser coverage and
   historical query surfaces beyond the patrol catalogue.
+- External Level 2 instrument subprocesses (`axe`, `lighthouse`) validate the initial target host
+  and address before spawning, and Lighthouse blocks selected internal hostnames (`localhost`,
+  `*.local`, `*.internal`, `*.home.arpa`, `*.corp`) plus non-proxied WebRTC UDP, **but their
+  internal browsers are not routed through a DNS-pinning egress proxy**. Under
+  `TargetPolicy::PublicOnly`, a malicious or misconfigured audited page may still instruct `axe`
+  or `lighthouse` to fetch a literal private IP address or a hostname resolving to one unless
+  isolated by an OS or container egress firewall. `testssl.sh` pins its connection to the validated
+  IP address via `--ip`.
 
 ## Direction and roadmap
 

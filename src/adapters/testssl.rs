@@ -107,19 +107,43 @@ pub async fn run_testssl_on_target_with_policy(
             };
         }
     };
-    if let Err(err) = crate::collection::resolve_and_validate(&audit_target, policy).await {
-        return CollectorOutcome::Skipped {
-            reason: format!("target rejected by TargetPolicy before running testssl.sh: {err}"),
-        };
-    }
+    let addrs = match crate::collection::resolve_and_validate(&audit_target, policy).await {
+        Ok(addrs) => addrs,
+        Err(err) => {
+            return CollectorOutcome::Skipped {
+                reason: format!("target rejected by TargetPolicy before running testssl.sh: {err}"),
+            };
+        }
+    };
+    let pinned_ip = addrs.first().map(std::net::SocketAddr::ip);
     let bin = std::env::var("NZW_TESTSSL_BIN").unwrap_or_else(|_| "testssl.sh".to_owned());
-    run_testssl_with_bin(&bin, target_url, timeout).await
+    run_testssl_with_bin(&bin, target_url, timeout, pinned_ip).await
+}
+
+fn build_testssl_args(target: &str, pinned_ip: Option<std::net::IpAddr>) -> Vec<String> {
+    let mut args = vec![
+        "--quiet".to_owned(),
+        "--color".to_owned(),
+        "0".to_owned(),
+        "--warnings".to_owned(),
+        "batch".to_owned(),
+        "--jsonfile".to_owned(),
+        "-".to_owned(),
+    ];
+    // Pin connection to the validated IP to avoid a second DNS resolution (TOCTOU / rebinding).
+    if let Some(ip) = pinned_ip {
+        args.push("--ip".to_owned());
+        args.push(ip.to_string());
+    }
+    args.push(target.to_owned());
+    args
 }
 
 async fn run_testssl_with_bin(
     bin: &str,
     target_url: &Url,
     timeout: Duration,
+    pinned_ip: Option<std::net::IpAddr>,
 ) -> CollectorOutcome<TestsslEvidence> {
     if target_url.scheme() != "https" {
         return CollectorOutcome::Unavailable {
@@ -149,16 +173,7 @@ async fn run_testssl_with_bin(
     }
 
     let mut cmd = Command::new(bin);
-    cmd.args([
-        "--quiet",
-        "--color",
-        "0",
-        "--warnings",
-        "batch",
-        "--jsonfile",
-        "-",
-        &target,
-    ]);
+    cmd.args(build_testssl_args(&target, pinned_ip));
     apply_restricted_environment(&mut cmd);
 
     let raw = match run_bounded_command("testssl.sh", &mut cmd, timeout).await {
@@ -250,6 +265,17 @@ mod tests {
     }
 
     #[test]
+    fn build_testssl_args_pins_validated_ip_when_provided() {
+        let ip: std::net::IpAddr = "93.184.216.34".parse().unwrap();
+        let args = build_testssl_args("example.com:443", Some(ip));
+        assert!(args.windows(2).any(|w| w == ["--ip", "93.184.216.34"]));
+        assert_eq!(args.last().map(String::as_str), Some("example.com:443"));
+
+        let unpinned = build_testssl_args("example.com:443", None);
+        assert!(!unpinned.iter().any(|a| a == "--ip"));
+    }
+
+    #[test]
     fn parses_wrapped_scan_result_format() {
         let raw = r#"{"scanResult": [
             {"id": "SSLv3", "severity": "CRITICAL", "finding": "offered"},
@@ -296,6 +322,7 @@ mod tests {
             "/nonexistent/nzw-missing-testssl-bin",
             &url,
             Duration::from_secs(2),
+            None,
         )
         .await;
         assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
