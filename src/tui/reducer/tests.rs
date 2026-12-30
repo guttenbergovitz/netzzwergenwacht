@@ -601,6 +601,88 @@ fn stale_events_from_another_run_id_are_ignored() {
 }
 
 #[test]
+fn w1_w2_lifecycle_reset_and_pre_validation_preserve_honest_state() {
+    let mut state = plain_state();
+    state.target_url = String::from("https://previous.example/");
+    state.active_run_id = Some(String::from("run-a"));
+    state.lifecycle = RunLifecycleState::Completed;
+    state.audit_report = Some(crate::analysis::AuditReport {
+        schema_version: crate::analysis::REPORT_SCHEMA_VERSION.to_owned(),
+        target: crate::domain::AuditTarget::parse(
+            "https://previous.example/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .unwrap(),
+        captured_at_unix_secs: 1,
+        http: crate::domain::CollectorOutcome::Skipped {
+            reason: String::from("test"),
+        },
+        level2_collectors: Vec::new(),
+        rendered_history: None,
+        analysers: Vec::new(),
+        summary: crate::analysis::AuditSummary::default(),
+        ai_synthesis: None,
+        store_error: None,
+        cancelled: false,
+    });
+    state.regression = Some(crate::persistence::RegressionReport {
+        baseline_target: String::from("https://previous.example/"),
+        current_target: String::from("https://previous.example/"),
+        baseline_captured_at_unix_secs: 1,
+        current_captured_at_unix_secs: 2,
+        not_comparable_reason: None,
+        rendered_text: None,
+        new_findings: Vec::new(),
+        persisting_findings: Vec::new(),
+        resolved_findings: Vec::new(),
+        unverified_findings: Vec::new(),
+        changed_findings: Vec::new(),
+        worsened_findings: Vec::new(),
+        improved_findings: Vec::new(),
+        reintroduced_findings: Vec::new(),
+        summary: crate::persistence::RegressionSummary::default(),
+    });
+
+    // W2: Invalid model for agentic investigation must NOT wipe run A.
+    state.launcher.open = true;
+    state.launcher.mode = crate::events::DiagnosticRunMode::AgenticInvestigation;
+    state.launcher.target_input = String::from("https://next.example/");
+    state.launcher.model_input.clear();
+    let effects = reduce(&mut state, AppAction::User(UserAction::Activate));
+    assert_eq!(effects.len(), 0);
+    assert!(state.launcher.open);
+    assert_eq!(state.target_url, "https://previous.example/");
+    assert_eq!(state.lifecycle, RunLifecycleState::Completed);
+    assert!(state.audit_report.is_some());
+    assert!(state.regression.is_some());
+
+    // W1: Failed or cancelled lifecycle outranks an attached audit report.
+    state.lifecycle = RunLifecycleState::Failed;
+    assert_eq!(state.quality_verdict_summary().0, "ERROR");
+    state.lifecycle = RunLifecycleState::Cancelled;
+    assert_eq!(state.quality_verdict_summary().0, "CANCEL");
+
+    // W1/W2: A new RunStarted after a terminal run adopts run B and clears prior artefacts/regression.
+    let started = crate::events::DiagnosticEvent {
+        run_id: crate::events::RunId::new("run-b"),
+        sequence: 1,
+        elapsed_ms: 0,
+        dropped_progress_events: 0,
+        dropped_events: 0,
+        context: crate::events::EventContext::new(),
+        payload: crate::events::DiagnosticEventPayload::RunStarted {
+            mode: crate::events::DiagnosticRunMode::DeterministicCheck,
+            target: String::from("https://next.example/"),
+        },
+    };
+    reduce(&mut state, AppAction::Diagnostic(Box::new(started)));
+    assert_eq!(state.active_run_id.as_deref(), Some("run-b"));
+    assert_eq!(state.target_url, "https://next.example/");
+    assert!(state.audit_report.is_none());
+    assert!(state.regression.is_none());
+}
+
+#[test]
 fn billable_invocation_test_emits_test_invocation_effect() {
     let mut state = AppState {
         launcher: crate::tui::state::LauncherState {
