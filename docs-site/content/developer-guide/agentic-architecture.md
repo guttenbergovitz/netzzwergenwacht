@@ -26,6 +26,6 @@ NetzZwergenWacht uses `rig-core` (`0.47.2`) strictly inside the boundary set by 
 
 ## Remaining integration follow-ups
 
-All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057`, `0059`, `0062`, `0063`) are `Accepted` with core modules implemented on `develop`. Remaining follow-ups wire live store/UI surfaces (stale narrative badges, lineage write-through, Workbench bundle export), TOML/CLI loopback embedder settings (ADR 0060), the orchestrator contract guide (ADR 0061), and the labelled corpus benchmark harness over `Zwergenprüfstand`.
+All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057`, `0059`, `0062`, `0063`) are `Accepted` with core modules implemented on `develop`, and the offline labelled benchmark harness (`src/benchmark.rs`) covers synthetic `Zwergenprüfstand` fixtures with shadow-mode proposal logging. Remaining follow-ups wire live store/UI surfaces (stale narrative badges, lineage write-through, Workbench bundle export), TOML/CLI loopback embedder settings (ADR 0060), and the orchestrator contract guide (ADR 0061).
 
 The companion file [`docs/architecture/agentic-loop-and-trust-boundaries.md`](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/architecture/agentic-loop-and-trust-boundaries.md) tracks the exact active trust-boundary gaps in code.
