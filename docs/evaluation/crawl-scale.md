@@ -174,3 +174,22 @@ leaves free MVCC pages in the database file rather than shrinking it. Reusing `s
 rows directly as the final `page_validators` cache (or a separate temp staging DB file) would
 remove that double write.
 
+## Follow-up: disposable JSONL staging (2026-12-30, `1hn`)
+
+Replaced file-backed `staged_crawl_pages` writes with a disposable owner-only JSONL file under
+`<evidence_dir>/.staging/` (`sync_data()` per batch, `unlink` on cleanup, SQLite fallback kept for
+in-memory stores) and aligned `STAGE_BATCH_SIZE` and `checkpoint_progress` at `64` pages (avoiding
+1,000 `fsync`s on a 10,000-page crawl). Measured at `7e95a53` (`scripts/benchmark/scale.py --sizes
+100,1000,10000 --reps 1`):
+
+| Pages | Cold wall | CPU | Peak RSS | Pages/s | Store (after cleanup) | Persist | Warm wall (`304`) | Resumed after kill |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.19 s | 0.17 s | 58 MiB | 538 | 4.3 MiB | 78 ms | 0.18 s (`99`) | 0.13 s |
+| 1,000 | 1.53 s | 1.67 s | 314 MiB | 654 | 41.7 MiB | 967 ms | 1.47 s (`999`) | 1.31 s |
+| 10,000 | 19.63 s | 20.04 s | 2,321 MiB | 509 | 416.3 MiB | 15,008 ms | 16.32 s (`9,999`) | 16.57 s |
+
+Compared with SQLite staging (`7a78815`) on 10,000 pages: store size dropped from **673.8 MiB back
+to 416.3 MiB (-257.5 MiB, zero MVCC bloat)**, cold wall fell from **25.29 s to 19.63 s (-22.4%,
+faster than the 22.87 s baseline)**, warm wall fell from **22.04 s to 16.32 s (-26.0%)**, and
+resumed recovery stayed fast at **16.57 s** (1,000-page persistence fell below 1 s at **967 ms**).
+
