@@ -4,7 +4,7 @@
 //! bounded site-scan tools over line-delimited JSON-RPC on `stdin`/`stdout`.
 
 use std::io::{BufRead as _, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -44,13 +44,69 @@ struct JsonRpcError {
     message: String,
 }
 
+/// Maximum accepted JSON-RPC line length in bytes (256 KiB).
+pub const MAX_MCP_LINE_BYTES: usize = 256 * 1024;
+
+/// Default maximum JSON-RPC requests accepted per stdio session.
+pub const DEFAULT_MAX_REQUESTS_PER_SESSION: usize = 256;
+
+/// Default maximum live network audit/scan tool calls per stdio session.
+pub const DEFAULT_MAX_LIVE_SCANS_PER_SESSION: usize = 8;
+
+/// Per-session request and live-scan rate limits protecting the MCP stdio loop.
+#[derive(Debug, Clone, Default)]
+pub struct McpSessionBudget {
+    requests: usize,
+    live_scans: usize,
+    max_requests: usize,
+    max_live_scans: usize,
+}
+
+impl McpSessionBudget {
+    /// Creates a bounded session budget with explicit request and live-scan caps.
+    #[must_use]
+    pub const fn new(max_requests: usize, max_live_scans: usize) -> Self {
+        Self {
+            requests: 0,
+            live_scans: 0,
+            max_requests,
+            max_live_scans,
+        }
+    }
+
+    /// Creates a budget using the conservative defaults.
+    #[must_use]
+    pub const fn standard() -> Self {
+        Self::new(
+            DEFAULT_MAX_REQUESTS_PER_SESSION,
+            DEFAULT_MAX_LIVE_SCANS_PER_SESSION,
+        )
+    }
+
+    fn record_request(&mut self) -> Result<(), &'static str> {
+        if self.requests >= self.max_requests {
+            return Err("MCP session request budget exhausted");
+        }
+        self.requests += 1;
+        Ok(())
+    }
+
+    fn record_live_scan(&mut self) -> Result<(), &'static str> {
+        if self.live_scans >= self.max_live_scans {
+            return Err("MCP session live audit/scan budget exhausted");
+        }
+        self.live_scans += 1;
+        Ok(())
+    }
+}
+
 /// What the operator fixed when the server started. A tool call cannot change either setting.
 #[derive(Debug, Clone)]
 pub struct McpOptions {
     /// Whether loopback and private network targets may be audited.
     pub allow_private: bool,
-    /// The directory holding `evidence.db`, which the tools that read through the Workbench
-    /// service use. The older store tools still take a `db_path` argument.
+    /// The fixed directory holding `evidence.db`. Store tools reject any `db_path` that
+    /// resolves outside this directory and open databases read-only without migrations.
     pub evidence_dir: PathBuf,
 }
 
@@ -87,15 +143,56 @@ fn negotiated_version(params: &Value) -> &'static str {
 /// Returns an `io::Error` if reading from `stdin` or writing to `stdout` fails.
 pub async fn run_stdio_server(options: McpOptions) -> std::io::Result<()> {
     let stdin = std::io::stdin();
+    let mut reader = stdin.lock();
     let mut stdout = std::io::stdout().lock();
+    let mut budget = McpSessionBudget::standard();
+    let mut buf = Vec::new();
 
-    for line in stdin.lock().lines() {
-        let line = line?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    loop {
+        buf.clear();
+        let mut too_large = false;
+        loop {
+            let available = reader.fill_buf()?;
+            if available.is_empty() {
+                break;
+            }
+            if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+                let slice = &available[..nl];
+                if !too_large && buf.len().saturating_add(slice.len()) <= MAX_MCP_LINE_BYTES {
+                    buf.extend_from_slice(slice);
+                } else {
+                    too_large = true;
+                }
+                reader.consume(nl + 1);
+                break;
+            }
+            let len = available.len();
+            if !too_large && buf.len().saturating_add(len) <= MAX_MCP_LINE_BYTES {
+                buf.extend_from_slice(available);
+            } else {
+                too_large = true;
+            }
+            reader.consume(len);
         }
-        if let Some(reply) = handle_mcp_request_line_with(trimmed, &options).await {
+        if buf.is_empty() && !too_large {
+            break;
+        }
+        let reply = if too_large {
+            serde_json::to_string(&err_response(
+                Value::Null,
+                -32600,
+                format!("JSON-RPC line exceeds maximum {MAX_MCP_LINE_BYTES} bytes"),
+            ))
+            .ok()
+        } else {
+            let line = String::from_utf8_lossy(&buf);
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            handle_mcp_request_line_bounded(trimmed, &options, &mut budget).await
+        };
+        if let Some(reply) = reply {
             stdout.write_all(reply.as_bytes())?;
             stdout.write_all(b"\n")?;
             stdout.flush()?;
@@ -116,6 +213,27 @@ pub async fn handle_mcp_request_line(line: &str, allow_private: bool) -> Option<
 
 /// Processes a single JSON-RPC 2.0 request line under the server's fixed options.
 pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> Option<String> {
+    let mut budget = McpSessionBudget::standard();
+    handle_mcp_request_line_bounded(line, options, &mut budget).await
+}
+
+/// Processes a single JSON-RPC 2.0 request line with explicit line-size and session bounds.
+pub async fn handle_mcp_request_line_bounded(
+    line: &str,
+    options: &McpOptions,
+    budget: &mut McpSessionBudget,
+) -> Option<String> {
+    if line.len() > MAX_MCP_LINE_BYTES {
+        return serde_json::to_string(&err_response(
+            Value::Null,
+            -32600,
+            format!("JSON-RPC line exceeds maximum {MAX_MCP_LINE_BYTES} bytes"),
+        ))
+        .ok();
+    }
+    if let Err(msg) = budget.record_request() {
+        return serde_json::to_string(&err_response(Value::Null, -32000, msg.to_owned())).ok();
+    }
     let req: JsonRpcRequest = match serde_json::from_str(line) {
         Ok(req) => req,
         Err(err) => {
@@ -162,7 +280,7 @@ pub async fn handle_mcp_request_line_with(line: &str, options: &McpOptions) -> O
         ),
         "ping" => ok_response(id, json!({})),
         "tools/list" => ok_response(id, json!({ "tools": mcp_tool_definitions() })),
-        "tools/call" => handle_tool_call(id, &req.params, options).await,
+        "tools/call" => handle_tool_call(id, &req.params, options, budget).await,
         method if resources::is_resource_method(method) => {
             resources::handle(id, method, &req.params, options).await
         }
@@ -200,7 +318,7 @@ fn mcp_live_tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "nzw_validate_url",
-            "description": "Validate a target URL against NetzZwergenWacht SSRF and target policies without performing network I/O.",
+            "description": "Validate a target URL against NetzZwergenWacht SSRF and target policies [read-only, no network, no store writes].",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -211,7 +329,7 @@ fn mcp_live_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "nzw_audit_url",
-            "description": "Run a bounded deterministic audit on a single URL and return prioritised LLM fix prompts.",
+            "description": "Run a bounded deterministic audit on a single URL and return prioritised LLM fix prompts [target network requests, no store writes].",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -222,7 +340,7 @@ fn mcp_live_tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "nzw_scan_site",
-            "description": "Run a bounded same-origin site scan and return grouped fix prompts.",
+            "description": "Run a bounded same-origin site scan and return grouped fix prompts [target network requests, no store writes].",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -240,7 +358,7 @@ fn mcp_store_tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "nzw_list_runs",
-            "description": "List recent persisted crawl/audit runs from the local EvidenceStore.",
+            "description": "List recent persisted crawl/audit runs from the configured EvidenceStore [read-only, confined to configured evidence_dir].",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -330,27 +448,30 @@ fn tool_error_response(id: Value, message: &str) -> JsonRpcResponse {
     )
 }
 
-async fn handle_tool_call(id: Value, params: &Value, options: &McpOptions) -> JsonRpcResponse {
+async fn handle_tool_call(
+    id: Value,
+    params: &Value,
+    options: &McpOptions,
+    budget: &mut McpSessionBudget,
+) -> JsonRpcResponse {
     let allow_private = options.allow_private;
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return err_response(id, -32602, "Missing tool `name`".to_owned());
     };
     let args = params.get("arguments").unwrap_or(&Value::Null);
 
+    if matches!(name, "nzw_audit_url" | "nzw_scan_site" | "nzw_recheck")
+        && let Err(msg) = budget.record_live_scan()
+    {
+        return err_response(id, -32000, msg.to_owned());
+    }
+
     if agent::is_agent_tool(name) {
         return agent::call(id, name, args, options).await;
     }
 
-    if matches!(
-        name,
-        "nzw_list_runs"
-            | "nzw_query_findings"
-            | "nzw_query_pages"
-            | "nzw_query_resources"
-            | "nzw_query_systemic_issues"
-            | "nzw_query_graph_results"
-    ) {
-        return handle_store_tool_call(id, name, args).await;
+    if is_store_tool(name) {
+        return handle_store_tool_call(id, name, args, options).await;
     }
 
     let policy = if allow_private {
@@ -439,16 +560,45 @@ async fn handle_tool_call(id: Value, params: &Value, options: &McpOptions) -> Js
     }
 }
 
-async fn handle_store_tool_call(id: Value, name: &str, args: &Value) -> JsonRpcResponse {
-    let db_path = args
-        .get("db_path")
-        .and_then(Value::as_str)
-        .unwrap_or(".nzw/evidence/evidence.db");
-    let path = Path::new(db_path);
-    if !path.exists() {
-        return tool_error_response(id, &format!("evidence database not found: {db_path}"));
+fn is_store_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "nzw_list_runs"
+            | "nzw_query_findings"
+            | "nzw_query_pages"
+            | "nzw_query_resources"
+            | "nzw_query_systemic_issues"
+            | "nzw_query_graph_results"
+    )
+}
+
+async fn handle_store_tool_call(
+    id: Value,
+    name: &str,
+    args: &Value,
+    options: &McpOptions,
+) -> JsonRpcResponse {
+    let default_db = options.evidence_dir.join("evidence.db");
+    let candidate = match args.get("db_path").and_then(Value::as_str) {
+        Some(raw) => PathBuf::from(raw),
+        None => default_db,
+    };
+    let Ok(canonical_root) = std::fs::canonicalize(&options.evidence_dir) else {
+        return tool_error_response(id, "configured evidence directory does not exist");
+    };
+    let Ok(canonical_db) = std::fs::canonicalize(&candidate) else {
+        return tool_error_response(
+            id,
+            "evidence database not found inside configured evidence directory",
+        );
+    };
+    if !canonical_db.starts_with(&canonical_root) {
+        return tool_error_response(
+            id,
+            "db_path rejected: must resolve inside the configured evidence_dir",
+        );
     }
-    let store = match EvidenceStore::open(path).await {
+    let store = match EvidenceStore::open_read_only(&canonical_db).await {
         Ok(store) => store,
         Err(err) => return tool_error_response(id, &format!("failed to open store: {err}")),
     };
@@ -670,7 +820,11 @@ mod tests {
                 "arguments": { "db_path": db_path.to_string_lossy() }
             }
         });
-        let reply = handle_mcp_request_line(&req.to_string(), false)
+        let options = McpOptions {
+            allow_private: false,
+            evidence_dir: dir.clone(),
+        };
+        let reply = handle_mcp_request_line_with(&req.to_string(), &options)
             .await
             .expect("runs reply");
         assert!(reply.contains("\"content\""), "unexpected reply: {reply}");
@@ -692,5 +846,62 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_db_path_outside_evidence_dir_oversized_lines_and_exhausted_budget() {
+        let root = std::env::temp_dir().join(format!("nzw-mcp-confine-{}", std::process::id()));
+        let allowed = root.join("allowed");
+        let outside = root.join("outside");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&allowed).expect("mkdir allowed");
+        std::fs::create_dir_all(&outside).expect("mkdir outside");
+        let outside_db = outside.join("evidence.db");
+        let store = EvidenceStore::open(&outside_db)
+            .await
+            .expect("open outside");
+        drop(store);
+
+        let options = McpOptions {
+            allow_private: false,
+            evidence_dir: allowed,
+        };
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "nzw_list_runs",
+                "arguments": { "db_path": outside_db.to_string_lossy() }
+            }
+        });
+        let reply = handle_mcp_request_line_with(&req.to_string(), &options)
+            .await
+            .expect("confined reply");
+        assert!(reply.contains("db_path rejected"));
+
+        let oversized = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"{}\"}}",
+            "x".repeat(MAX_MCP_LINE_BYTES + 16)
+        );
+        let err_reply = handle_mcp_request_line_with(&oversized, &options)
+            .await
+            .expect("oversized reply");
+        assert!(err_reply.contains("-32600"));
+
+        let mut tiny_budget = McpSessionBudget::new(1, 0);
+        let list_req = r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#;
+        assert!(
+            handle_mcp_request_line_bounded(list_req, &options, &mut tiny_budget)
+                .await
+                .is_some()
+        );
+        let exhausted = handle_mcp_request_line_bounded(list_req, &options, &mut tiny_budget)
+            .await
+            .expect("budget error reply");
+        assert!(exhausted.contains("-32000"));
+        assert!(exhausted.contains("budget exhausted"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
