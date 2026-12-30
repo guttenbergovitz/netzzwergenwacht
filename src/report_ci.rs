@@ -7,9 +7,23 @@ use crate::analysis::AuditReport;
 use crate::discovery::{CrawlSummary, PageCrawlStatus};
 use crate::domain::{CheckStatus, Finding, Severity};
 
-/// Renders a single-URL [`AuditReport`] as `JUnit` XML.
+/// Renders a single-URL [`AuditReport`] as `JUnit` XML without policy filtering.
 #[must_use]
 pub fn render_audit_junit(report: &AuditReport) -> String {
+    render_audit_junit_with_policy(report, None, &[])
+}
+
+/// Renders a single-URL [`AuditReport`] as `JUnit` XML aligned with the policy gate.
+///
+/// Failed checks whose findings are all waived or strictly below `fail_on_severity`
+/// are emitted as `<skipped/>` rather than `<failure/>`, so a passing gate (`exit 0`)
+/// produces `failures="0"` in CI.
+#[must_use]
+pub fn render_audit_junit_with_policy(
+    report: &AuditReport,
+    fail_on_severity: Option<Severity>,
+    waived_fingerprints: &[&str],
+) -> String {
     let mut tests = 0usize;
     let mut failures = 0usize;
     let mut skipped = 0usize;
@@ -29,19 +43,41 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
                     );
                 }
                 CheckStatus::Failed { rule_id, .. } => {
-                    failures += 1;
-                    let msg = analyser
+                    let matching: Vec<&Finding> = analyser
                         .findings
                         .iter()
-                        .find(|f| f.rule_id == *rule_id)
-                        .map_or("check failed", |f| f.title.as_str());
-                    let _ = writeln!(
-                        cases,
-                        "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"failure\"/>\n    </testcase>",
-                        xml_escape(dwarf),
-                        xml_escape(rule_id.as_str()),
-                        xml_escape(msg)
-                    );
+                        .filter(|f| f.rule_id == *rule_id)
+                        .collect();
+                    let blocking = matching.iter().copied().find(|f| {
+                        !waived_fingerprints.contains(&f.fingerprint.0.as_str())
+                            && fail_on_severity.is_none_or(|min| f.severity >= min)
+                    });
+                    if let Some(finding) = blocking {
+                        failures += 1;
+                        let _ = writeln!(
+                            cases,
+                            "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"failure\"/>\n    </testcase>",
+                            xml_escape(dwarf),
+                            xml_escape(rule_id.as_str()),
+                            xml_escape(&finding.title)
+                        );
+                    } else if matching.is_empty() && fail_on_severity.is_none() {
+                        failures += 1;
+                        let _ = writeln!(
+                            cases,
+                            "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"check failed\" type=\"failure\"/>\n    </testcase>",
+                            xml_escape(dwarf),
+                            xml_escape(rule_id.as_str())
+                        );
+                    } else {
+                        skipped += 1;
+                        let _ = writeln!(
+                            cases,
+                            "    <testcase classname=\"{}\" name=\"{}\">\n      <skipped message=\"waived or below --fail-on threshold\"/>\n    </testcase>",
+                            xml_escape(dwarf),
+                            xml_escape(rule_id.as_str())
+                        );
+                    }
                 }
                 CheckStatus::Skipped {
                     rule_id, reason, ..
@@ -68,50 +104,101 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
     )
 }
 
-/// Renders a [`CrawlSummary`] as `JUnit` XML (systemic clusters, graph and page findings).
+/// Renders a [`CrawlSummary`] as `JUnit` XML without policy filtering.
 #[must_use]
 pub fn render_scan_junit(summary: &CrawlSummary) -> String {
+    render_scan_junit_with_policy(summary, None, &[])
+}
+
+fn write_junit_finding_case(
+    cases: &mut String,
+    classname: &str,
+    rule_id: &str,
+    summary: &str,
+    severity: Severity,
+    blocking: bool,
+) -> (usize, usize) {
+    if blocking {
+        let _ = writeln!(
+            cases,
+            "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
+            xml_escape(classname),
+            xml_escape(rule_id),
+            xml_escape(summary),
+            xml_escape(&format!("{severity:?}"))
+        );
+        (1, 0)
+    } else {
+        let _ = writeln!(
+            cases,
+            "    <testcase classname=\"{}\" name=\"{}\">\n      <skipped message=\"waived or below --fail-on threshold\"/>\n    </testcase>",
+            xml_escape(classname),
+            xml_escape(rule_id)
+        );
+        (0, 1)
+    }
+}
+
+/// Renders a [`CrawlSummary`] as `JUnit` XML aligned with the policy gate.
+///
+/// Findings that are waived or strictly below `fail_on_severity` are emitted as
+/// `<skipped/>` rather than `<failure/>`.
+#[must_use]
+pub fn render_scan_junit_with_policy(
+    summary: &CrawlSummary,
+    fail_on_severity: Option<Severity>,
+    waived_fingerprints: &[&str],
+) -> String {
     let mut tests = 0usize;
     let mut failures = 0usize;
     let mut skipped = 0usize;
     let mut cases = String::new();
+    let is_blocking = |severity: Severity, fingerprint: Option<&str>| {
+        let waived = fingerprint.is_some_and(|fp| waived_fingerprints.contains(&fp));
+        !waived && fail_on_severity.is_none_or(|min| severity >= min)
+    };
 
     for issue in &summary.systemic_issues {
         tests += 1;
-        failures += 1;
-        let _ = writeln!(
-            cases,
-            "    <testcase classname=\"systemic\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
-            xml_escape(issue.rule_id.as_str()),
-            xml_escape(&issue.summary),
-            xml_escape(&format!("{:?}", issue.severity))
+        let (f, s) = write_junit_finding_case(
+            &mut cases,
+            "systemic",
+            issue.rule_id.as_str(),
+            &issue.summary,
+            issue.severity,
+            is_blocking(issue.severity, None),
         );
+        failures += f;
+        skipped += s;
     }
     for analyser in &summary.graph_results {
         for finding in &analyser.findings {
             tests += 1;
-            failures += 1;
-            let _ = writeln!(
-                cases,
-                "    <testcase classname=\"graph\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
-                xml_escape(finding.rule_id.as_str()),
-                xml_escape(&finding.title),
-                xml_escape(&format!("{:?}", finding.severity))
+            let (f, s) = write_junit_finding_case(
+                &mut cases,
+                "graph",
+                finding.rule_id.as_str(),
+                &finding.title,
+                finding.severity,
+                is_blocking(finding.severity, Some(finding.fingerprint.0.as_str())),
             );
+            failures += f;
+            skipped += s;
         }
     }
     for page in &summary.page_diagnostics {
         for finding in &page.findings {
             tests += 1;
-            failures += 1;
-            let _ = writeln!(
-                cases,
-                "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
-                xml_escape(&page.url),
-                xml_escape(finding.rule_id.as_str()),
-                xml_escape(&finding.title),
-                xml_escape(&format!("{:?}", finding.severity))
+            let (f, s) = write_junit_finding_case(
+                &mut cases,
+                &page.url,
+                finding.rule_id.as_str(),
+                &finding.title,
+                finding.severity,
+                is_blocking(finding.severity, Some(finding.fingerprint.0.as_str())),
             );
+            failures += f;
+            skipped += s;
         }
         let not_evaluated = page.checks_skipped.saturating_add(page.checks_unavailable);
         if not_evaluated > 0 {
@@ -417,5 +504,16 @@ mod tests {
         assert!(xml.contains("tests=\"2\" failures=\"1\" skipped=\"1\""));
         assert!(xml.contains("name=\"sec.headers.hsts\""));
         assert!(xml.contains("1 skipped, 2 unavailable check(s)"));
+
+        let filtered = render_scan_junit_with_policy(&summary, Some(Severity::Critical), &[]);
+        assert!(filtered.contains("failures=\"0\""));
+        assert!(filtered.contains("<skipped message=\"waived or below --fail-on threshold\"/>"));
+
+        let fp = summary.page_diagnostics[0].findings[0]
+            .fingerprint
+            .0
+            .as_str();
+        let waived = render_scan_junit_with_policy(&summary, Some(Severity::Low), &[fp]);
+        assert!(waived.contains("failures=\"0\""));
     }
 }

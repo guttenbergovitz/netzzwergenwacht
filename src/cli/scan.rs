@@ -105,7 +105,7 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
         store_error,
         timings,
     };
-    let rendered = match render_scan(&report, &summary, args.format) {
+    let rendered = match render_scan(&report, &summary, args.format, policy_cfg.fail_on_severity) {
         Ok(rendered) => rendered,
         Err(err) => {
             eprintln!("scan error: {err}");

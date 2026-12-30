@@ -74,7 +74,7 @@ nzw scan https://staging.example.com --max-pages 50 --fail-on high -f sarif > nz
 nzw scan https://staging.example.com --max-pages 50 --fail-on high -f junit > nzw.xml
 ```
 
-The JUnit report lists findings as failures whatever `--fail-on` says. A pipeline that reads the file can show red while the command exits with `0`.
+In `JUnit` output, findings that are waived or below `--fail-on` are emitted as `<skipped/>` rather than `<failure/>`, so the XML agrees with the policy gate exit code.
 
 ## Thresholds and waivers in a file
 
