@@ -79,6 +79,8 @@ Prefer `rtk` (Rust Token Killer) as a command prefix (for example `rtk cargo tes
 
 Follow **Git Flow** for branching (`main`, `develop`, `feature/*`, `release/*`, `hotfix/*`) as defined in `docs/conventions.md`. Follow **Conventional Commits** in `en-GB`. Keep commits atomic and never commit secrets or files from `.specs/`.
 
+**Beads (`refs/dolt/data`) is public on this repository:** never record secrets, API keys, credentials, session tokens, private target URLs, raw customer data, or contents from `.specs/` in `bd create`, `update`, `comments`, `close`, or `remember`. Never run `bd dolt push` unless the user explicitly asks for Dolt remote sync.
+
 Never add AI/LLM attribution to commits: no `Co-Authored-By` trailers for AI tools, no "Generated with" footers, no tool advertising in commit messages, PR descriptions, or code comments. Commits are authored by the human developer.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:46cd31e7 -->
