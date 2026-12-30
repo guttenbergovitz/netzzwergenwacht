@@ -52,11 +52,23 @@ const SUBPROCESS_ENV_ALLOW_LIST: &[&str] = &[
 /// including API keys and session credentials — is absent rather than merely
 /// unmentioned.
 fn apply_restricted_environment(cmd: &mut Command) {
+    let explicit: Vec<(&'static str, std::ffi::OsString)> = cmd
+        .as_std()
+        .get_envs()
+        .filter_map(|(key, val)| {
+            let key_str = key.to_str()?;
+            let &allowed = SUBPROCESS_ENV_ALLOW_LIST.iter().find(|&&n| n == key_str)?;
+            Some((allowed, val?.to_os_string()))
+        })
+        .collect();
     cmd.env_clear();
     for name in SUBPROCESS_ENV_ALLOW_LIST {
         if let Ok(value) = std::env::var(name) {
             cmd.env(name, value);
         }
+    }
+    for (name, value) in explicit {
+        cmd.env(name, value);
     }
 }
 

@@ -37,7 +37,20 @@ pub async fn run_browser_with_policy(
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
 ) -> CollectorOutcome<BrowserEvidence> {
-    run_browser_with_program("node", target, timeout, policy).await
+    run_browser_with_program("node", target, timeout, policy, false).await
+}
+
+/// Runs a headless Chromium CDP session with interactive probes explicitly enabled
+/// (`NZW_ALLOW_INTERACTIVE_PROBES=1`, for example to click a cookie banner reject button).
+///
+/// Passive audits must use [`run_browser_with_policy`], which leaves interactive probes disabled
+/// unless the operator sets `NZW_ALLOW_INTERACTIVE_PROBES=1` in the environment.
+pub async fn run_browser_with_interactive_probes(
+    target: &AuditTarget,
+    timeout: Duration,
+    policy: crate::domain::TargetPolicy,
+) -> CollectorOutcome<BrowserEvidence> {
+    run_browser_with_program("node", target, timeout, policy, true).await
 }
 
 async fn run_browser_with_program(
@@ -45,6 +58,7 @@ async fn run_browser_with_program(
     target: &AuditTarget,
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
+    interactive_probes: bool,
 ) -> CollectorOutcome<BrowserEvidence> {
     let policy_env = match policy {
         crate::domain::TargetPolicy::PublicOnly => "public_only",
@@ -56,6 +70,9 @@ async fn run_browser_with_program(
         .arg(target.as_str())
         .arg(load_timeout_ms.to_string())
         .arg(policy_env);
+    if interactive_probes {
+        cmd.env("NZW_ALLOW_INTERACTIVE_PROBES", "1");
+    }
 
     let stdout = match run_bounded_command_with_stdin(
         "browser",
@@ -232,6 +249,7 @@ mod unavailable_tests {
             &target,
             Duration::from_secs(2),
             crate::domain::TargetPolicy::PublicOnly,
+            false,
         )
         .await;
         assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
