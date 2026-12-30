@@ -203,3 +203,18 @@ Workloads still differ (SquirrelScan evaluates ~259 rules and makes more request
 timing and RSS numbers describe each tool doing its own work on loopback fixtures, not a
 like-for-like speed claim. `netzzwergenwacht-b9p` stays open until SiteOne Crawler is available or
 explicitly descoped.
+
+#### Follow-up: `such.meta.title_length` split (2026-12-30, `netzzwergenwacht-1df`)
+
+Split `<title>` length heuristics into a distinct rule ID `such.meta.title_length` (separate from
+missing `<title>` presence `such.meta.title`; `CACHE_RULES_VERSION = 3`, 299 registered rules) and
+remapped `suboptimal_title_length` → `such.meta.title_length` in `scripts/benchmark/classes.json`.
+Re-running the affected scenarios (`--tools nzw --scenarios seo_metadata,warm_revalidation,near_threshold --reps 1`):
+
+| Scenario | Status | TP | FP | FN | Cold wall | RSS | Requests | Warm `304` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `seo_metadata` | ok | 3 | 0 | 0 | 0.08 s | 28.1 MiB | 13 | — |
+| `warm_revalidation` | ok | 3 | 0 | 0 | 0.04 s | 28.1 MiB | 13 | 3 |
+| `near_threshold` | ok | 1 | 0 | 0 | 0.04 s | 27.9 MiB | 13 | — |
+
+*(The earlier `75d8a0c` cross-tool table above is kept unmodified as recorded history.)*
