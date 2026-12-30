@@ -241,6 +241,7 @@ fn small_budget() -> BudgetT {
         max_llm_turns: 10,
         max_duration: Duration::from_secs(120),
         max_tokens: 1000,
+        max_input_tokens: None,
         followup_limits: Some(tiny_followup_limits()),
     }
 }

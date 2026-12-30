@@ -65,6 +65,9 @@ pub(crate) async fn run_patrol_cmd(args: &PatrolArgs) -> ExitCode {
             backend,
         )
         .await;
+        for warning in &portfolio.warnings {
+            eprintln!("warning: {warning}");
+        }
         return render_portfolio_patrol(&portfolio, format);
     }
 

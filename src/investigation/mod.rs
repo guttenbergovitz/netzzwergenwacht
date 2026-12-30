@@ -500,7 +500,8 @@ async fn run_investigation_inner(
                 },
             ) => res,
         } {
-            Ok(d) => {
+            Ok((d, prompt_bytes)) => {
+                ctx.ledger.record_input_bytes(prompt_bytes);
                 ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 d
             }
@@ -745,7 +746,7 @@ async fn run_investigation_inner(
                             &mut ctx,
                             &initial_report,
                             specialist,
-                            tool_rem,
+                            started,
                             Arc::clone(&backend),
                             policy,
                             &envelope,
@@ -922,10 +923,12 @@ async fn run_investigation_inner(
                 kommandant,
                 budget,
                 eval_rem,
+                ctx.ledger.remaining_input_tokens(),
                 &envelope,
             ) => res,
         } {
-            Ok(c) => {
+            Ok((c, prompt_bytes)) => {
+                ctx.ledger.record_input_bytes(prompt_bytes);
                 ctx.boundary_spoof_attempts = envelope.spoof_attempts();
                 if hypothesis.status != HypothesisStatus::Inconclusive
                     || final_conclusion.is_empty()
@@ -996,7 +999,7 @@ async fn consult_specialist_during_investigation(
     ctx: &mut InvestigationContext,
     initial_report: &AuditReport,
     llm: &dyn LlmProvider,
-    timeout: Duration,
+    started: Instant,
     backend: Arc<dyn DiagnosticBackend>,
     policy: TargetPolicy,
     envelope: &crate::intelligence::NonceEnvelope,
@@ -1064,10 +1067,28 @@ async fn consult_specialist_during_investigation(
     );
     ctx.boundary_spoof_attempts = envelope.spoof_attempts();
 
+    let prompt_bytes = contract.system_prompt.len() + evidence_context.len();
+    let llm_rem = match ctx.ledger.try_consume_llm_with_input(started, prompt_bytes) {
+        Ok(rem) => rem,
+        Err(why) => {
+            ctx.tool_trace.push(ToolInvocationRecord {
+                tool_id: format!("consult_specialist:{dwarf_id:?}"),
+                acquisition_intent_id: None,
+                dwarf_id,
+                authorised: false,
+                succeeded: false,
+                summary: format!("specialist consultation blocked: {why}"),
+                via_search: false,
+                retrieved_rank: None,
+            });
+            return (false, Vec::new());
+        }
+    };
+
     let llm_budget = LlmBudget {
-        max_tokens: 512,
+        max_tokens: 512.min(ctx.ledger.budget.max_tokens),
         max_requests: 1,
-        timeout,
+        timeout: llm_rem,
     };
 
     match llm
@@ -1085,15 +1106,40 @@ async fn consult_specialist_during_investigation(
 
             let mut tool_results = Vec::new();
 
-            // Execute tool if specialist requested one.
+            // Execute tool if specialist requested one and budget remains.
             if let Some(ref tool_id) = structured.requested_tool
                 && let Some(ref mut snapshot) = ctx.snapshot
             {
+                let Ok(spec_tool_rem) = ctx.ledger.try_consume_tool(started) else {
+                    ctx.tool_trace.push(ToolInvocationRecord {
+                        tool_id: tool_id.clone(),
+                        acquisition_intent_id: None,
+                        dwarf_id,
+                        authorised: false,
+                        succeeded: false,
+                        summary: "specialist tool skipped: investigation budget exhausted"
+                            .to_owned(),
+                        via_search: false,
+                        retrieved_rank: None,
+                    });
+                    let contribution = SpecialistContribution {
+                        dwarf_id,
+                        focus: question.to_owned(),
+                        observations: structured.confirmed_observations,
+                        uncertainty: structured.remaining_uncertainty,
+                    };
+                    ctx.specialists.push(contribution);
+                    ctx.events.push(InvestigationEvent::SpecialistActivated {
+                        dwarf_id,
+                        focus: question.to_owned(),
+                    });
+                    return (true, Vec::new());
+                };
                 let (tool_ok, tool_outputs) = run_specialist_tool_on_snapshot(
                     tool_id,
                     &ctx.target,
                     policy,
-                    timeout,
+                    spec_tool_rem,
                     backend,
                     snapshot,
                 )

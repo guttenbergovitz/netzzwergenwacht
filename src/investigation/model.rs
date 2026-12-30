@@ -46,6 +46,9 @@ pub enum InvestigationState {
     Failed,
 }
 
+/// Default total estimated input-token cap per investigation when unspecified (C-08/09).
+pub const DEFAULT_MAX_INPUT_TOKENS: u32 = 65_536;
+
 /// Resource bounds governing an agentic investigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvestigationBudget {
@@ -57,9 +60,23 @@ pub struct InvestigationBudget {
     pub max_duration: Duration,
     /// Per-turn completion token limit.
     pub max_tokens: u32,
+    /// Optional total estimated input-token cap across all LLM turns (defaults to `65_536`).
+    #[serde(default)]
+    pub max_input_tokens: Option<u32>,
     /// Optional explicit follow-up budget caps (ADR 0055); defaults derive from total budget.
     #[serde(default)]
     pub followup_limits: Option<super::acquisition::FollowUpBudgetLimits>,
+}
+
+impl InvestigationBudget {
+    /// Effective total estimated input-token cap for this investigation.
+    #[must_use]
+    pub const fn effective_max_input_tokens(self) -> u64 {
+        match self.max_input_tokens {
+            Some(cap) => cap as u64,
+            None => DEFAULT_MAX_INPUT_TOKENS as u64,
+        }
+    }
 }
 
 /// Runtime budget ledger enforced outside the LLM.
@@ -69,8 +86,12 @@ pub struct BudgetLedger {
     pub budget: InvestigationBudget,
     /// Tool invocations consumed so far.
     pub tool_calls_used: usize,
-    /// LLM turns consumed so far.
+    /// LLM turns consumed so far (including specialist consultations).
     pub llm_turns_used: usize,
+    /// Cumulative estimated prompt/input tokens consumed so far (`bytes.div_ceil(4)` when
+    /// provider usage counts are unavailable).
+    #[serde(default)]
+    pub input_tokens_used: u64,
 }
 
 /// Which investigation budget ran out.
@@ -85,6 +106,9 @@ pub(super) enum BudgetExhausted {
     /// LLM turn allowance spent.
     #[error("investigation max_llm_turns budget exhausted")]
     LlmTurns,
+    /// Estimated input-token allowance spent.
+    #[error("investigation max_input_tokens budget exhausted")]
+    InputTokens,
 }
 
 /// Why one LLM-assisted investigation step failed.
@@ -101,6 +125,9 @@ pub(super) enum StepError {
         /// Parser error.
         source: serde_json::Error,
     },
+    /// A hard budget bound prevented sending the model request.
+    #[error("{0}")]
+    Budget(#[from] BudgetExhausted),
 }
 
 /// Evaluation outcome of a [`DiagnosticHypothesis`].
@@ -455,6 +482,7 @@ impl Default for InvestigationBudget {
             max_llm_turns: 6,
             max_duration: Duration::from_secs(90),
             max_tokens: 4_096,
+            max_input_tokens: None,
             followup_limits: None,
         }
     }
@@ -468,7 +496,23 @@ impl BudgetLedger {
             budget,
             tool_calls_used: 0,
             llm_turns_used: 0,
+            input_tokens_used: 0,
         }
+    }
+
+    /// Conservative UTF-8 byte-based token estimate (`ceil(bytes / 4)`) used when provider
+    /// usage counts are unavailable.
+    #[must_use]
+    pub fn estimate_tokens(input_bytes: usize) -> u64 {
+        u64::try_from(input_bytes.div_ceil(4)).unwrap_or(u64::MAX)
+    }
+
+    /// Remaining estimated input tokens before hitting `max_input_tokens`.
+    #[must_use]
+    pub const fn remaining_input_tokens(&self) -> u64 {
+        self.budget
+            .effective_max_input_tokens()
+            .saturating_sub(self.input_tokens_used)
     }
 
     pub(super) fn remaining_duration(&self, started: Instant) -> Duration {
@@ -494,6 +538,14 @@ impl BudgetLedger {
         &mut self,
         started: Instant,
     ) -> Result<Duration, BudgetExhausted> {
+        self.try_consume_llm_with_input(started, 0)
+    }
+
+    pub(super) fn try_consume_llm_with_input(
+        &mut self,
+        started: Instant,
+        input_bytes: usize,
+    ) -> Result<Duration, BudgetExhausted> {
         let rem = self.remaining_duration(started);
         if rem.is_zero() {
             return Err(BudgetExhausted::Duration);
@@ -501,7 +553,17 @@ impl BudgetLedger {
         if self.llm_turns_used >= self.budget.max_llm_turns {
             return Err(BudgetExhausted::LlmTurns);
         }
+        let est = Self::estimate_tokens(input_bytes);
+        if self.input_tokens_used.saturating_add(est) > self.budget.effective_max_input_tokens() {
+            return Err(BudgetExhausted::InputTokens);
+        }
         self.llm_turns_used += 1;
+        self.input_tokens_used = self.input_tokens_used.saturating_add(est);
         Ok(rem)
+    }
+
+    pub(super) fn record_input_bytes(&mut self, input_bytes: usize) {
+        let est = Self::estimate_tokens(input_bytes);
+        self.input_tokens_used = self.input_tokens_used.saturating_add(est);
     }
 }
