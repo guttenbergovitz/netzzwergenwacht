@@ -224,3 +224,35 @@ fn findings_sort_orders_severity_and_confidence_descending() {
     state.refresh_visible_findings();
     assert_eq!(state.visible_finding_indices, vec![2, 1, 0]);
 }
+
+#[test]
+fn quality_verdict_never_falls_back_to_pass_and_brigade_avoids_false_done() {
+    let mut state = AppState::default();
+    state.target_rows.push(TargetSurfaceRow {
+        display_url: String::from("https://example.org/"),
+        discovery_source: String::from("seed"),
+        depth: 0,
+        page_type: String::from("html"),
+        state: TargetInspectionState::Failed,
+        http_status: None,
+        evidence_summary: String::from("none"),
+        findings_count: Some(0),
+    });
+    assert_eq!(state.quality_verdict_summary().0, "ERROR");
+
+    state.target_rows[0].state = TargetInspectionState::Completed;
+    assert_eq!(state.quality_verdict_summary().0, "INSUFF");
+
+    assert_eq!(
+        super::brigade_status_for_counts(0, 0, 0, 0, 0),
+        OperationalStatus::Unavailable
+    );
+    assert_eq!(
+        super::brigade_status_for_counts(4, 0, 0, 2, 2),
+        OperationalStatus::Unavailable
+    );
+    assert_eq!(
+        super::brigade_status_for_counts(4, 2, 0, 0, 2),
+        OperationalStatus::Partial
+    );
+}

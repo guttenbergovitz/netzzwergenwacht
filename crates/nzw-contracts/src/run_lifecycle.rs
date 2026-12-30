@@ -79,7 +79,9 @@ impl RunLifecycleState {
             LifecycleEvent::Failed => Self::Failed,
             LifecycleEvent::PartiallyCompleted => Self::Partial,
             LifecycleEvent::Finished { degraded } => match self {
-                Self::Failed | Self::Cancelled => self,
+                Self::Failed | Self::Cancelled | Self::Cancelling | Self::TerminationEscalated => {
+                    self
+                }
                 _ if degraded => Self::Partial,
                 _ => Self::Completed,
             },
@@ -180,13 +182,21 @@ mod tests {
         for degraded in [false, true] {
             assert_eq!(StateFailed.on(Finished { degraded }), StateFailed);
             assert_eq!(StateCancelled.on(Finished { degraded }), StateCancelled);
+            assert_eq!(Cancelling.on(Finished { degraded }), Cancelling);
+            assert_eq!(
+                TerminationEscalated.on(Finished { degraded }),
+                TerminationEscalated
+            );
         }
     }
 
     #[test]
     fn delivered_results_complete_or_degrade_every_other_state() {
         for state in ALL {
-            if matches!(state, StateFailed | StateCancelled) {
+            if matches!(
+                state,
+                StateFailed | StateCancelled | Cancelling | TerminationEscalated
+            ) {
                 continue;
             }
             assert_eq!(state.on(Finished { degraded: false }), Completed);

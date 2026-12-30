@@ -141,7 +141,8 @@ fn overview_shows_blockers_gate_and_activity() {
 #[test]
 fn empty_overview_is_honest_about_missing_data() {
     let text = overview_text(160, 50, false);
-    assert!(text.contains("Release Gate: CLEAR within observed scope"));
+    assert!(text.contains("Release Gate: NOT CLEAR (NOT RUN)"));
+    assert!(text.contains("Checks: 0 evaluated"));
     assert!(text.contains("No diagnostic events recorded yet"));
     assert!(text.contains("Scope: Single-target inspection"));
 }
