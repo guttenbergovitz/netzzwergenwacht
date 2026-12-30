@@ -260,12 +260,35 @@ fn level2_collector_statuses(snapshot: &EvidenceSnapshot) -> Vec<Level2Collector
     .collect()
 }
 
+/// Runs all deterministic Zwerg analysers against `snapshot` with an optional
+/// confirmed soft-404 baseline while avoiding construction of a full `OriginProbes`.
+#[must_use]
+pub(crate) fn run_all_with_soft_404_baseline(
+    snapshot: &EvidenceSnapshot,
+    soft_404_baseline: Option<&network::Soft404Baseline>,
+) -> AuditReport {
+    run_all_with_events_and_baseline(
+        snapshot,
+        soft_404_baseline,
+        &crate::events::DiagnosticEventSink::noop(),
+    )
+}
+
 /// Runs all deterministic Zwerg analysers against `snapshot` with optional
 /// [`crate::collection::OriginProbes`] while emitting lifecycle and finding events to `sink`.
 #[must_use]
 pub fn run_all_with_events_and_probes(
     snapshot: &EvidenceSnapshot,
     origin_probes: Option<&crate::collection::OriginProbes>,
+    sink: &crate::events::DiagnosticEventSink,
+) -> AuditReport {
+    let soft_404_baseline = origin_probes.and_then(|probes| probes.soft_404_baseline.as_ref());
+    run_all_with_events_and_baseline(snapshot, soft_404_baseline, sink)
+}
+
+fn run_all_with_events_and_baseline(
+    snapshot: &EvidenceSnapshot,
+    soft_404_baseline: Option<&network::Soft404Baseline>,
     sink: &crate::events::DiagnosticEventSink,
 ) -> AuditReport {
     let mut analysers = Vec::new();
@@ -275,8 +298,6 @@ pub fn run_all_with_events_and_probes(
         let result = emit_analysis(sink, target_url, dwarf, f);
         analysers.push(result);
     };
-
-    let soft_404_baseline = origin_probes.and_then(|probes| probes.soft_404_baseline.as_ref());
 
     match extract_complete_html(snapshot) {
         Ok((http, obs)) => {

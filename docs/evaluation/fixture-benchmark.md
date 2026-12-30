@@ -123,6 +123,23 @@ Measured on `nzw 0.5.0-alpha.1` (`dad19e9`, macOS 27.0.1 arm64, 1 rep, `--tools 
 | `compressed_assets` | ok | 0 | 0 | 0 | 0.04 s | 27.7 MiB | 12 |
 | `large_50_pages` | ok | 3 | 0 | 0 | 0.07 s | 38.8 MiB | 61 |
 
-Competitor tools (SquirrelScan rules for the new classes, SiteOne Crawler adapter) and a
-catch-all `soft_404` scenario were not run in this slice; `netzzwergenwacht-b9p` stays open until
-cross-tool runs are recorded.
+Competitor tools (SquirrelScan rules for the new classes, SiteOne Crawler adapter) were not run in
+this slice; `netzzwergenwacht-b9p` stays open until cross-tool runs are recorded.
+
+### Catch-all `soft_404` extension and crawl baseline fix (2026-12-30, partial `netzzwergenwacht-b9p`)
+
+Added the `soft_404` scenario (`catch_all_soft_404: true` in `scripts/benchmark/run.py`, mapping
+`soft_404` → `netz.http.soft_error` in `scripts/benchmark/classes.json`). The initial run caught a
+real product gap in `nzw scan`: `CrawlRun` collected `soft_404_baseline` only at the end in
+`analyse_graph`, so per-page `analyse_for_crawl` never received it and scored `TP 0 / FP 0 / FN 1`
+(13 requests, 0.07 s).
+
+After probing `soft_404_baseline` once in `CrawlRun::prepare()`, threading it into `PageSchedule`,
+and reusing it via `ProbeCollector::collect_origin_probes_with_baseline` (zero extra HTTP
+requests), re-running `nzw 0.5.0-alpha.1` (1 rep, `--tools nzw`):
+
+| Scenario | Status | TP | FP | FN | Cold wall | RSS | Requests |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `clean` | ok | 0 | 0 | 0 | 0.08 s | 27.3 MiB | 12 |
+| `broken_links` | ok | 1 | 0 | 0 | 0.04 s | 27.3 MiB | 12 |
+| `soft_404` | ok | 1 | 0 | 0 | 0.04 s | 27.4 MiB | 13 |
