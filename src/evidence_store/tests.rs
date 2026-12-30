@@ -1052,6 +1052,71 @@ async fn saves_loads_clears_checkpoints_and_queries_fresh_pages_for_incremental_
 }
 
 #[tokio::test]
+async fn staged_jsonl_sets_private_permissions_tolerates_torn_tail_and_clears() {
+    use std::io::Write as _;
+
+    let path = store_path("staging-jsonl");
+    let store = EvidenceStore::open(&path).await.expect("open");
+    let staged = vec![super::StagedCrawlPage {
+        url: "https://example.org/".to_owned(),
+        depth: 0,
+        page_type: PageType::Homepage,
+        status: PageCrawlStatus::Investigated,
+        http_status: Some(200),
+        cached_page_json: "{}".to_owned(),
+        etag: Some("\"v1\"".to_owned()),
+        last_modified: None,
+        recorded_at_unix_secs: 1_700_000_000,
+    }];
+    store
+        .stage_crawl_pages("https://example.org/", "run-torn", &staged)
+        .await
+        .expect("stage before torn line");
+    let staging_dir = path.parent().expect("parent").join(".staging");
+    let entry = std::fs::read_dir(&staging_dir)
+        .expect("read .staging")
+        .next()
+        .expect("staging file")
+        .expect("dir entry");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            std::fs::metadata(&staging_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(entry.path())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .open(entry.path())
+        .unwrap();
+    write!(f, "{{\"url\":\"https://example.org/truncated").unwrap();
+    drop(f);
+    let recovered = store
+        .load_staged_pages("https://example.org/", "run-torn")
+        .await
+        .expect("load ignoring torn tail");
+    assert_eq!(recovered, staged);
+    store
+        .clear_staged_pages("https://example.org/", None)
+        .await
+        .expect("clear all staged for app");
+    assert!(!entry.path().exists());
+}
+
+#[tokio::test]
 async fn page_validators_round_trip_for_conditional_recrawl() {
     let store = EvidenceStore::open(&store_path("validators"))
         .await

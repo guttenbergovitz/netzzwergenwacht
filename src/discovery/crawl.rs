@@ -29,8 +29,9 @@ pub use self::sampling::{
     select_browser_sample_plan,
 };
 
-/// Maximum pages buffered in memory before committing a staging batch (`netzzwergenwacht-wi8`).
-const STAGE_BATCH_SIZE: usize = 16;
+/// Maximum pages buffered in memory before committing a staging batch and checkpoint
+/// (`netzzwergenwacht-wi8`, `netzzwergenwacht-1hn`).
+const STAGE_BATCH_SIZE: usize = 64;
 
 /// Upper bound on concurrent acquisitions against one host.
 ///
@@ -970,13 +971,10 @@ impl<'a> CrawlRun<'a> {
         }
     }
 
-    /// Saves a progress checkpoint every tenth completed page (and flushes staged batches).
+    /// Saves a progress checkpoint and flushes staged batches every `STAGE_BATCH_SIZE` pages.
     async fn checkpoint_progress(&mut self) {
-        if self.stage_buffer.len() >= STAGE_BATCH_SIZE {
-            self.flush_staged_pages().await;
-        }
         if let Some(evidence_store) = self.store
-            && self.pages.len().is_multiple_of(10)
+            && self.stage_buffer.len() >= STAGE_BATCH_SIZE
         {
             self.flush_staged_pages().await;
             let cp = crate::evidence_store::CrawlCheckpoint {
