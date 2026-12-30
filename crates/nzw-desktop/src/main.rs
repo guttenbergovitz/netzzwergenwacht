@@ -308,6 +308,50 @@ fn workbench() -> LocalWorkbench {
     })
 }
 
+fn use_history_model(
+    workbench: &LocalWorkbench,
+    refresh: Signal<u32>,
+    opened: Signal<Option<RunRef>>,
+    compared: Signal<Option<(RunRef, RunRef)>>,
+    chosen: Signal<Option<RunRef>>,
+) -> HistoryModel {
+    let history_reader = workbench.clone();
+    let history = use_resource(move || {
+        let _ = refresh();
+        let workbench = history_reader.clone();
+        async move { workbench.runs(HISTORY_RUNS).await }
+    });
+    let opened_reader = workbench.clone();
+    let opened_detail = use_resource(move || {
+        let _ = refresh();
+        let run = opened();
+        let workbench = opened_reader.clone();
+        async move {
+            match run {
+                Some(run) => workbench.run(&run).await,
+                None => Ok(None),
+            }
+        }
+    });
+    let compare_reader = workbench.clone();
+    let comparison = use_resource(move || {
+        let pair = compared();
+        let workbench = compare_reader.clone();
+        async move {
+            match pair {
+                Some((baseline, current)) => workbench.compare(&baseline, &current).await,
+                None => Ok(None),
+            }
+        }
+    });
+    HistoryModel {
+        runs: history_state(history.read().as_ref()),
+        opened: opened_state(opened().as_ref(), opened_detail.read().as_ref()),
+        comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
+        chosen: chosen(),
+    }
+}
+
 fn app() -> Element {
     let workbench = use_context::<LocalWorkbench>();
     let mut progress = use_signal(AuditProgress::new);
@@ -357,36 +401,7 @@ fn app() -> Element {
         let workbench = tools_reader.clone();
         async move { workbench.tools().await }
     });
-
-    let history_reader = workbench.clone();
-    let history = use_resource(move || {
-        let _ = refresh();
-        let workbench = history_reader.clone();
-        async move { workbench.runs(HISTORY_RUNS).await }
-    });
-    let opened_reader = workbench.clone();
-    let opened_detail = use_resource(move || {
-        let _ = refresh();
-        let run = opened();
-        let workbench = opened_reader.clone();
-        async move {
-            match run {
-                Some(run) => workbench.run(&run).await,
-                None => Ok(None),
-            }
-        }
-    });
-    let compare_reader = workbench.clone();
-    let comparison = use_resource(move || {
-        let pair = compared();
-        let workbench = compare_reader.clone();
-        async move {
-            match pair {
-                Some((baseline, current)) => workbench.compare(&baseline, &current).await,
-                None => Ok(None),
-            }
-        }
-    });
+    let history = use_history_model(&workbench, refresh, opened, compared, chosen);
 
     let exporter = workbench.clone();
     let starter = workbench.clone();
@@ -396,15 +411,10 @@ fn app() -> Element {
             overview: overview_state(overview.read().as_ref()),
             findings: findings_state(findings.read().as_ref(), chosen().is_some()),
             summary: summary_state(summary.read().as_ref(), chosen().is_some()),
-            brigade: brigade.clone(),
+            brigade,
             trend: trend_state(trend.read().as_ref(), chosen().is_some()),
             tools: tools_state(tools.read().as_ref()),
-            history: HistoryModel {
-                runs: history_state(history.read().as_ref()),
-                opened: opened_state(opened().as_ref(), opened_detail.read().as_ref()),
-                comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
-                chosen: chosen(),
-            },
+            history,
             onopen: move |run| opened.set(Some(run)),
             oncompare: move |pair| compared.set(Some(pair)),
             onchoose: move |run| chosen.set(Some(run)),
@@ -669,7 +679,12 @@ mod tests {
         let file = prepare_export(&workbench, &request(run))
             .await
             .expect("a file for a recorded run");
-        assert!(file.findings > 0 && file.file_name.ends_with(".csv"));
+        assert!(
+            file.findings > 0
+                && std::path::Path::new(&file.file_name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
+        );
         let gone = prepare_export(&workbench, &request(RunRef("absent".to_owned())))
             .await
             .expect_err("no file for a missing run");
