@@ -474,6 +474,22 @@ fn outcome_precedence_is_error_then_fail_then_insufficient_evidence() {
 }
 
 #[test]
+fn zero_page_deadline_yields_insufficient_evidence_while_seed_failure_errors() {
+    let policy = PolicyConfig::default();
+    let mut summary = crawl_with_page_and_graph_findings();
+    summary.page_diagnostics.clear();
+    summary.graph_results.clear();
+    summary.coverage.analysed_urls = 0;
+    summary.coverage.failed_urls = 1;
+
+    let failed_seed = evaluate_crawl_policy_at(&summary, &policy, false, None, 0);
+    assert_eq!(failed_seed.outcome, AcceptanceOutcome::Error);
+
+    let timed_out = evaluate_crawl_policy_at(&summary, &policy, true, None, 0);
+    assert_eq!(timed_out.outcome, AcceptanceOutcome::InsufficientEvidence);
+}
+
+#[test]
 fn a_cancelled_report_never_passes_acceptance() {
     let target = AuditTarget::parse("http://example.org/", TargetPolicy::PublicOnly).unwrap();
     let snap = EvidenceSnapshot {
