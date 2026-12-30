@@ -133,7 +133,7 @@ pub fn diagnose(
     config: &Result<AppConfig, ConfigError>,
     source_label: Option<&str>,
 ) -> DoctorReport {
-    let mut checks = vec![rust_version_check()];
+    let mut checks = vec![binary_build_check(), rust_version_check(), terminal_check()];
     checks.extend(instrument_checks());
     checks.push(config_check(config, source_label));
     checks.push(model_check(config));
@@ -231,13 +231,62 @@ fn optional_binary_check(
     }
 }
 
-fn rust_version_check() -> DoctorCheck {
+fn binary_build_check() -> DoctorCheck {
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
     DoctorCheck {
-        id: "rust",
-        name: "Rust toolchain",
+        id: "nzw",
+        name: "NetzZwergenWacht binary",
         status: DoctorStatus::Ready,
-        detail: format!("compiled with Rust {}", env!("CARGO_PKG_RUST_VERSION")),
+        detail: format!("version {} ({profile} build)", env!("CARGO_PKG_VERSION")),
         hint: String::new(),
+    }
+}
+
+fn terminal_check() -> DoctorCheck {
+    use std::io::IsTerminal;
+    let is_tty = std::io::stdout().is_terminal();
+    let term = std::env::var("TERM").unwrap_or_else(|_| "unset".to_owned());
+    DoctorCheck {
+        id: "terminal",
+        name: "Terminal capabilities",
+        status: DoctorStatus::Optional,
+        detail: format!("stdout_tty={is_tty}, TERM={term}"),
+        hint: if is_tty {
+            String::new()
+        } else {
+            "non-interactive stdout detected; use structured CLI formats rather than `nzw tui`"
+                .to_owned()
+        },
+    }
+}
+
+fn rust_version_check() -> DoctorCheck {
+    let required = env!("CARGO_PKG_RUST_VERSION");
+    match std::process::Command::new("rustc")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            let measured = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            DoctorCheck {
+                id: "rust",
+                name: "Rust toolchain",
+                status: DoctorStatus::Ready,
+                detail: format!("required Rust >= {required}; measured: {measured}"),
+                hint: String::new(),
+            }
+        }
+        _ => DoctorCheck {
+            id: "rust",
+            name: "Rust toolchain",
+            status: DoctorStatus::Optional,
+            detail: format!("required Rust >= {required}; compiler version not measured"),
+            hint: "install rustc only when building from source".to_owned(),
+        },
     }
 }
 
@@ -249,7 +298,10 @@ fn chromium_check() -> DoctorCheck {
                 id: "chromium",
                 name: "Chromium browser",
                 status: DoctorStatus::Ready,
-                detail: format!("found {}", candidate.display()),
+                detail: format!(
+                    "found {} (executable path present; launch not probed)",
+                    candidate.display()
+                ),
                 hint: String::new(),
             };
         }
@@ -619,5 +671,43 @@ mod tests {
         let rendered = report.render_lines().join("\n");
         assert_eq!(report.blocking_count, 0);
         assert!(!rendered.contains("sk-"));
+    }
+
+    #[test]
+    fn doctor_labels_msrv_binary_profile_and_chromium_presence_honestly() {
+        let report = diagnose(&Ok(AppConfig::default()), Some("built-in defaults"));
+        let rust = report
+            .checks
+            .iter()
+            .find(|c| c.id == "rust")
+            .expect("rust check");
+        assert!(
+            rust.detail.contains(&format!(
+                "required Rust >= {}",
+                env!("CARGO_PKG_RUST_VERSION")
+            )),
+            "{}",
+            rust.detail
+        );
+        let nzw = report
+            .checks
+            .iter()
+            .find(|c| c.id == "nzw")
+            .expect("nzw check");
+        assert!(nzw.detail.contains(env!("CARGO_PKG_VERSION")));
+        let chromium = report
+            .checks
+            .iter()
+            .find(|c| c.id == "chromium")
+            .expect("chromium check");
+        if chromium.status == DoctorStatus::Ready {
+            assert!(chromium.detail.contains("launch not probed"));
+        }
+        let terminal = report
+            .checks
+            .iter()
+            .find(|c| c.id == "terminal")
+            .expect("terminal check");
+        assert!(!terminal.status.is_blocking());
     }
 }

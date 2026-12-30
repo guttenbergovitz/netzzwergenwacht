@@ -32,6 +32,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 - Added `--evidence-dir <PATH>` and `--no-store` (mutually exclusive) to `nzw check` (`netzzwergenwacht-i2g`, `src/cli/args.rs`, `src/cli/check.rs`, `docs-site/content/reference/commands.md`) so CI workspaces can relocate the evidence store or skip recording entirely.
 
 ### Changed
+- Made `nzw doctor` and `Taskfile.yml` honest and aligned with ADR 0025 (`netzzwergenwacht-our.5`, `src/doctor.rs`, `Taskfile.yml`): `doctor` now separates manifest MSRV (`required Rust >= ...`) from measured `rustc --version` (marking unmeasured rather than fabricating `Ready`), adds `nzw` version/build-profile and non-blocking `terminal` checks, and labels Chromium check as executable-path presence (`launch not probed`). `task setup` now delegates environment reporting to `nzw doctor`, and `Taskfile.yml` adds `check:target`, `investigate` and `patrol` convenience tasks.
 - Aligned `nzw investigate` with ADR 0026 Option A (`netzzwergenwacht-our.4`, `src/cli/investigate.rs`, `README.md`): when no LLM model is configured, `nzw investigate` runs and retains the deterministic collection/analysis baseline first, renders it in the requested format, prints an explicit `agentic investigation not completed` message to stderr, and exits `2` without fabricating an investigation. Unsupported output formats are rejected before any network call.
 
 ### Fixed
