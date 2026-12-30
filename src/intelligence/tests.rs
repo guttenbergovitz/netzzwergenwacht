@@ -435,7 +435,10 @@ mod http_roundtrip_tests {
 
     use crate::config::{ModelSpec, ProviderKind};
     use crate::credentials::{CredentialSource, ResolvedCredential, SessionSecret};
-    use crate::intelligence::{LlmBudget, LlmProvider, RigCompletionProvider};
+    use crate::intelligence::{
+        ConnectionOutcome, LlmBudget, LlmProvider, RigCompletionProvider, classify_rig_error,
+        probe_connection, test_model_invocation,
+    };
 
     async fn spawn_mock_server(mode: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -478,6 +481,20 @@ mod http_roundtrip_tests {
                             "401 Unauthorized",
                             "{\"error\":{\"message\":\"bad key sk-test-REFLECTED-999 here\"}}"
                                 .to_owned(),
+                        )
+                    } else if mode == "models_ok" && raw.starts_with("GET /v1/models ") {
+                        ("200 OK", "{\"data\":[{\"id\":\"mock-model\"}]}".to_owned())
+                    } else if mode == "models_empty" && raw.starts_with("GET /v1/models ") {
+                        ("200 OK", "{\"data\":[]}".to_owned())
+                    } else if mode == "models_401" && raw.starts_with("GET /v1/models ") {
+                        (
+                            "401 Unauthorized",
+                            "{\"error\":{\"message\":\"bad key\"}}".to_owned(),
+                        )
+                    } else if mode == "models_404" && raw.starts_with("GET /v1/models ") {
+                        (
+                            "404 Not Found",
+                            "{\"error\":{\"message\":\"not found\"}}".to_owned(),
                         )
                     } else if buf.windows(12).any(|w| w == b"/api/chat")
                         || raw.contains("POST /api/chat")
@@ -597,6 +614,159 @@ mod http_roundtrip_tests {
             reqs[0].starts_with("POST /api/chat "),
             "expected native Ollama path, got: {}",
             reqs[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_connection_uses_non_billable_models_endpoint_and_checks_availability() {
+        let (base, requests) = spawn_mock_server("models_ok").await;
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new("sk-test-probe-12345").unwrap(),
+            source: CredentialSource::Session,
+        };
+        let advertised = ModelSpec {
+            provider: ProviderKind::OpenAi,
+            model: "mock-model".to_owned(),
+            base_url: Some(format!("{base}/v1")),
+            api_key_env: None,
+        };
+        assert_eq!(
+            probe_connection(&advertised, &resolved).await,
+            ConnectionOutcome::Reachable
+        );
+
+        let missing = ModelSpec {
+            model: "missing-model".to_owned(),
+            ..advertised
+        };
+        assert_eq!(
+            probe_connection(&missing, &resolved).await,
+            ConnectionOutcome::ModelUnavailable
+        );
+
+        let reqs = requests.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert!(reqs.iter().all(|r| r.starts_with("GET /v1/models ")));
+        assert!(reqs.iter().all(|r| !r.contains("/chat/completions")));
+    }
+
+    #[tokio::test]
+    async fn probe_connection_maps_empty_catalogue_and_http_errors_honestly() {
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new("sk-test-probe-12345").unwrap(),
+            source: CredentialSource::Session,
+        };
+
+        let (empty_base, _) = spawn_mock_server("models_empty").await;
+        let empty_spec = ModelSpec {
+            provider: ProviderKind::OpenAi,
+            model: "mock-model".to_owned(),
+            base_url: Some(format!("{empty_base}/v1")),
+            api_key_env: None,
+        };
+        assert_eq!(
+            probe_connection(&empty_spec, &resolved).await,
+            ConnectionOutcome::Reachable
+        );
+
+        let (auth_base, _) = spawn_mock_server("models_401").await;
+        let auth_spec = ModelSpec {
+            base_url: Some(format!("{auth_base}/v1")),
+            ..empty_spec.clone()
+        };
+        assert_eq!(
+            probe_connection(&auth_spec, &resolved).await,
+            ConnectionOutcome::AuthenticationRejected
+        );
+
+        let (missing_base, _) = spawn_mock_server("models_404").await;
+        let missing_spec = ModelSpec {
+            base_url: Some(format!("{missing_base}/v1")),
+            ..empty_spec
+        };
+        assert_eq!(
+            probe_connection(&missing_spec, &resolved).await,
+            ConnectionOutcome::ModelUnavailable
+        );
+    }
+
+    #[tokio::test]
+    async fn test_model_invocation_reports_invocation_succeeded_not_reachable() {
+        let (base, requests) = spawn_mock_server("ok").await;
+        let resolved = ResolvedCredential {
+            secret: SessionSecret::new("sk-test-invoke-12345").unwrap(),
+            source: CredentialSource::Session,
+        };
+        let spec = ModelSpec {
+            provider: ProviderKind::OpenAi,
+            model: "mock-model".to_owned(),
+            base_url: Some(format!("{base}/v1")),
+            api_key_env: None,
+        };
+        assert_eq!(
+            test_model_invocation(&spec, &resolved).await,
+            ConnectionOutcome::InvocationSucceeded
+        );
+        let reqs = requests.lock().unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert!(reqs[0].starts_with("POST /v1/chat/completions "));
+    }
+
+    #[test]
+    fn connection_outcome_preserves_structured_http_status_after_redaction() {
+        let secret = "sk-secret-value-9876";
+        for (status, expected) in [
+            (
+                reqwest::StatusCode::UNAUTHORIZED,
+                ConnectionOutcome::AuthenticationRejected,
+            ),
+            (
+                reqwest::StatusCode::FORBIDDEN,
+                ConnectionOutcome::AuthenticationRejected,
+            ),
+            (
+                reqwest::StatusCode::NOT_FOUND,
+                ConnectionOutcome::ModelUnavailable,
+            ),
+            (
+                reqwest::StatusCode::TOO_MANY_REQUESTS,
+                ConnectionOutcome::RateLimited,
+            ),
+            (
+                reqwest::StatusCode::GATEWAY_TIMEOUT,
+                ConnectionOutcome::TimedOut,
+            ),
+        ] {
+            let rig_err = rig_core::error::ProviderError::from_http_response(
+                status,
+                format!("echoed {secret}"),
+            );
+            let classified = classify_rig_error(rig_err).redacting_api_key(Some(secret));
+            assert_eq!(
+                ConnectionOutcome::from_provider_error(&classified),
+                expected,
+                "status {status}"
+            );
+        }
+
+        let server_rig_err = rig_core::error::ProviderError::from_http_response(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("model backend exploded for {secret}"),
+        );
+        let server_err = classify_rig_error(server_rig_err).redacting_api_key(Some(secret));
+        let outcome = ConnectionOutcome::from_provider_error(&server_err);
+        assert!(
+            matches!(outcome, ConnectionOutcome::ProviderError(ref msg) if msg.contains("HTTP 500") && msg.contains("[REDACTED]") && !msg.contains(secret)),
+            "expected redacted HTTP 500 ProviderError (not ModelUnavailable), got {outcome:?}"
+        );
+
+        assert!(matches!(
+            ConnectionOutcome::from_error("invalid model temperature parameter"),
+            ConnectionOutcome::ProviderError(_)
+        ));
+        assert_eq!(
+            ConnectionOutcome::from_error("model_not_found: gpt-does-not-exist"),
+            ConnectionOutcome::ModelUnavailable
         );
     }
 }

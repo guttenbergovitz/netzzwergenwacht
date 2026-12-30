@@ -64,7 +64,7 @@ reports, queries and the workbench keep them different.
 ```bash
 git clone https://github.com/guttenbergovitz/netzzwergenwacht.git
 cd netzzwergenwacht
-task setup      # fetch and build the crate, print toolchain versions
+task setup      # fetch dependencies, build the crate (checks live in `task doctor`)
 task doctor     # report which instruments and configuration are available
 task tui        # launch the Zwergenleitstand workbench
 task desktop    # open the desktop Workbench (early alpha)
@@ -341,8 +341,10 @@ model = "your-security-model-id"
 ```
 
 Resolution order is per-dwarf table, then role table, then `models.default`. In the workbench,
-`Discover models` queries the provider's advertised model list and `Test connection` proves the
-route before a mission starts; credentials entered there live only in the session store. Inspect the
+`Discover models` queries the provider's advertised model list, `Test reachability (free)` checks
+endpoint reachability, authentication and model advertisement without billing tokens, and
+`Test model invocation (billable tokens!)` sends an explicit minimal completion (max 16 tokens)
+before a mission starts; credentials entered there live only in the session store. Inspect the
 resolved routing without starting a run:
 
 ```bash

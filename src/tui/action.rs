@@ -159,13 +159,22 @@ pub enum AppEffect {
     StartRun(RunLaunchSpec),
     /// Signal the active cancellation token to stop the running diagnostic task.
     CancelActiveRun,
-    /// Probe the configured provider with the given credential.
+    /// Run a non-billable reachability/authentication check against the configured provider.
     TestConnection {
-        /// Provider and model to probe.
+        /// Provider and model to check.
         spec: crate::config::ModelSpec,
         /// Credential to use, or `None` when the provider needs none.
         credential: Option<crate::credentials::SessionSecret>,
     },
+    /// Send an explicit, billable minimal completion to the configured provider.
+    TestInvocation {
+        /// Provider and model to invoke.
+        spec: crate::config::ModelSpec,
+        /// Credential to use, or `None` when the provider needs none.
+        credential: Option<crate::credentials::SessionSecret>,
+    },
+    /// Cancel any in-flight connection or invocation test.
+    CancelConnectionTest,
     /// Ask the configured provider which models it advertises.
     DiscoverModels {
         /// Provider and endpoint to query.

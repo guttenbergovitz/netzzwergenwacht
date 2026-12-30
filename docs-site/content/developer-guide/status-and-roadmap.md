@@ -4,7 +4,7 @@ description = "Honest overview of what works today, what is alpha or unverified,
 weight = 2
 +++
 
-NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic auditing engine, evidence model and CLI/TUI/MCP surfaces are well developed, the first wave of bounded agentic mechanics is implemented on `develop`, and **empirical validation against a corpus of real applications has not been carried out yet**.
+NetzZwergenWacht is in **pre-release (`0.5.0-alpha.1`)**. Its deterministic auditing engine, evidence model and CLI/TUI/MCP surfaces are well developed, the first wave of bounded agentic mechanics is implemented on `develop`, and **empirical validation against a corpus of real applications has not been carried out yet**.
 
 ## Maturity matrix
 
@@ -22,7 +22,7 @@ NetzZwergenWacht is in **pre-release (`0.4.1-alpha.1`)**. Its deterministic audi
 | Cooperative cancellation for `investigate` and `patrol` | Implemented | `run_investigation_cancellable` and `run_patrol_with_router_cancellable` stop promptly on `CancellationSignal`, cancel pending L3 approvals and leave patrol memory intact |
 | Loopback HTTP embedder TOML/CLI config | Deferred | Engine API exists (ADR 0060); default runs use offline feature-hash ranking |
 | Empirical validation corpus | Not attempted | No published precision, recall or false-positive benchmarks on real applications yet |
-| Deep browser/telemetry extras | Deferred | Request initiator top stack frame, full Event Timing/INP, LoAF, main-thread trace breakdowns, multi-state CMP consent matrix, media binary inspection, multi-engine browser coverage |
+| Deep browser/telemetry extras | Deferred | Request initiator top stack frame, main-thread trace breakdowns, multi-state CMP consent matrix, media binary inspection, multi-engine browser coverage (INP/Event Timing, LoAF and JS heap/DOM runtime analysers are implemented in `src/analysis/performance/runtime.rs` and report `Unavailable` when snapshots omit those observations) |
 
 ## Direction and phased plan
 
