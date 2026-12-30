@@ -11,8 +11,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::args::{
-    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, InvestigateArgs,
-    OutputFormat, VerifyArgs, target_policy,
+    AudienceArg, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK, EmbedderApiArg,
+    InvestigateArgs, OutputFormat, VerifyArgs, target_policy,
 };
 use super::output::{print_investigation_text, write_output_or_stdout};
 use super::tui::{load_tui_config, run_tui_cmd};
@@ -102,6 +102,31 @@ pub(crate) async fn run_verify(
     }
 }
 
+fn resolve_embedder_config(
+    config_path: Option<&Path>,
+    embedder_url: Option<String>,
+    embedder_model: Option<String>,
+    embedder_api: Option<EmbedderApiArg>,
+) -> Result<Option<netzzwergenwacht::config::EmbedderConfig>, String> {
+    let mut cfg = if let Some(path) = config_path {
+        netzzwergenwacht::config::AppConfig::from_toml_file(path)
+            .map_err(|err| format!("failed to load config {}: {err}", path.display()))?
+    } else {
+        netzzwergenwacht::config::AppConfig::default()
+    };
+    if let Some(url) = embedder_url {
+        cfg.embedder.base_url = Some(url);
+    }
+    if let Some(model) = embedder_model {
+        cfg.embedder.model = Some(model);
+    }
+    if let Some(api) = embedder_api {
+        cfg.embedder.api = api.into();
+    }
+    cfg.validate().map_err(|err| err.to_string())?;
+    Ok(cfg.embedder.base_url.is_some().then_some(cfg.embedder))
+}
+
 pub(crate) async fn run_investigate(
     url: &str,
     objective: String,
@@ -109,6 +134,7 @@ pub(crate) async fn run_investigate(
     format: OutputFormat,
     audience: AudienceArg,
     show_events: bool,
+    embedder: Option<&netzzwergenwacht::config::EmbedderConfig>,
 ) -> ExitCode {
     let policy = target_policy(allow_private);
     let target = match AuditTarget::parse(url, policy) {
@@ -133,8 +159,8 @@ pub(crate) async fn run_investigate(
     let run_deadline = netzzwergenwacht::orchestration::RunDeadline::start(budget.max_duration);
     let deadline = run_deadline.absolute();
     budget.max_duration = run_deadline.work_budget();
-    let mut report = netzzwergenwacht::investigation::run_investigation(
-        target, objective, policy, budget, backend, &llm,
+    let mut report = netzzwergenwacht::investigation::run_investigation_with_embedder(
+        target, objective, policy, budget, backend, &llm, embedder,
     )
     .await;
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
@@ -217,6 +243,9 @@ pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
         events,
         tui: use_tui,
         config,
+        embedder_url,
+        embedder_model,
+        embedder_api,
     } = args;
     if use_tui {
         let Some(loaded) = load_tui_config(config) else {
@@ -238,6 +267,18 @@ pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
         };
         return run_tui_cmd(options).await;
     }
+    let embedder = match resolve_embedder_config(
+        config.as_deref(),
+        embedder_url,
+        embedder_model,
+        embedder_api,
+    ) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("invalid configuration: {err}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
+    };
     Box::pin(run_investigate(
         &url,
         objective,
@@ -245,6 +286,7 @@ pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
         format,
         audience,
         events,
+        embedder.as_ref(),
     ))
     .await
 }

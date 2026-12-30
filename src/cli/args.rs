@@ -434,9 +434,33 @@ pub(crate) struct InvestigateArgs {
     /// Launch the interactive Zwergenleitstand TUI workbench for this investigation.
     #[arg(long)]
     pub(crate) tui: bool,
-    /// Path to a TOML configuration file (TUI mode only).
+    /// Path to a TOML configuration file (optional in CLI and TUI modes).
     #[arg(long)]
     pub(crate) config: Option<PathBuf>,
+    /// Optional loopback-only HTTP embedder base URL for the tool catalogue (ADR 0060).
+    #[arg(long)]
+    pub(crate) embedder_url: Option<String>,
+    /// Model identifier for `--embedder-url`.
+    #[arg(long)]
+    pub(crate) embedder_model: Option<String>,
+    /// Wire API for `--embedder-url` (`ollama` or `openai-compatible`).
+    #[arg(long, value_enum)]
+    pub(crate) embedder_api: Option<EmbedderApiArg>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum EmbedderApiArg {
+    Ollama,
+    OpenAiCompatible,
+}
+
+impl From<EmbedderApiArg> for netzzwergenwacht::config::EmbedderApiKind {
+    fn from(value: EmbedderApiArg) -> Self {
+        match value {
+            EmbedderApiArg::Ollama => Self::Ollama,
+            EmbedderApiArg::OpenAiCompatible => Self::OpenAiCompatible,
+        }
+    }
 }
 
 #[derive(Debug, clap::Args)]

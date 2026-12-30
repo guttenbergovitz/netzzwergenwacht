@@ -241,14 +241,28 @@ Arguments:
   <URL>  Target HTTP or HTTPS URL to investigate
 
 Options:
-      --objective <OBJECTIVE>  Stakeholder objective guiding the investigation [default: "Assess overall web quality and release readiness"]
-      --allow-private          Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>        Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
-      --audience <AUDIENCE>    Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
-      --events                 Include chronological `InvestigationEvent` trace in text output
-      --tui                    Launch the interactive Zwergenleitstand TUI workbench for this investigation
-      --config <CONFIG>        Path to a TOML configuration file (TUI mode only)
-  -h, --help                   Print help
+      --objective <OBJECTIVE>
+          Stakeholder objective guiding the investigation [default: "Assess overall web quality and release readiness"]
+      --allow-private
+          Allow loopback and private network targets (for local testing only)
+  -f, --format <FORMAT>
+          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+      --audience <AUDIENCE>
+          Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
+      --events
+          Include chronological `InvestigationEvent` trace in text output
+      --tui
+          Launch the interactive Zwergenleitstand TUI workbench for this investigation
+      --config <CONFIG>
+          Path to a TOML configuration file (optional in CLI and TUI modes)
+      --embedder-url <EMBEDDER_URL>
+          Optional loopback-only HTTP embedder base URL for the tool catalogue (ADR 0060)
+      --embedder-model <EMBEDDER_MODEL>
+          Model identifier for `--embedder-url`
+      --embedder-api <EMBEDDER_API>
+          Wire API for `--embedder-url` (`ollama` or `openai-compatible`) [possible values: ollama, open-ai-compatible]
+  -h, --help
+          Print help
 ```
 
 ## nzw verify

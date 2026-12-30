@@ -82,7 +82,53 @@ impl LoopCatalogueState {
         policy: TargetPolicy,
         backend: Arc<dyn DiagnosticBackend>,
     ) -> Self {
-        let catalogue = Arc::new(ToolCatalogue::builtin());
+        Self::from_catalogue(Arc::new(ToolCatalogue::builtin()), target, policy, backend)
+    }
+
+    /// Builds loop catalogue state using an optional loopback HTTP embedder (ADR 0060).
+    ///
+    /// When `embedder.base_url` is unset, behaves identically to [`Self::new`]. When a
+    /// configured loopback endpoint is unreachable or times out, falls back cleanly to the
+    /// offline feature-hash index (`fallback_ranking: true`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::catalogue::ToolCatalogueError::InvalidEmbedderConfig`] when
+    /// `embedder` specifies a non-loopback or malformed URL.
+    pub async fn new_with_embedder(
+        target: &AuditTarget,
+        policy: TargetPolicy,
+        backend: Arc<dyn DiagnosticBackend>,
+        embedder: Option<&crate::config::EmbedderConfig>,
+    ) -> Result<Self, super::catalogue::ToolCatalogueError> {
+        let Some(cfg) = embedder else {
+            return Ok(Self::new(target, policy, backend));
+        };
+        let Some(base_url) = cfg.base_url.as_deref() else {
+            return Ok(Self::new(target, policy, backend));
+        };
+        let model = cfg.model.as_deref().map_or("", str::trim);
+        if model.is_empty() {
+            return Err(super::catalogue::ToolCatalogueError::InvalidEmbedderConfig(
+                "embedder model must be set and non-empty when base_url is configured".to_owned(),
+            ));
+        }
+        let catalogue =
+            ToolCatalogue::build_with_loopback_embedder(base_url, model, cfg.api.into()).await?;
+        Ok(Self::from_catalogue(
+            Arc::new(catalogue),
+            target,
+            policy,
+            backend,
+        ))
+    }
+
+    fn from_catalogue(
+        catalogue: Arc<ToolCatalogue>,
+        target: &AuditTarget,
+        policy: TargetPolicy,
+        backend: Arc<dyn DiagnosticBackend>,
+    ) -> Self {
         let instruments = ToolRunContext::detect_instruments_with(&|k| std::env::var(k).ok());
         let shared = ToolCatalogue::shared_config(target, policy, backend, instruments);
         let mut availability = ToolCatalogue::availability_from_shared(&shared);
@@ -252,5 +298,65 @@ fn refused_outcome(summary: String, observation_json: String) -> DiscoveryOutcom
         kind: DiscoveryKind::Refused,
         summary,
         observation_json,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{EmbedderApiKind, EmbedderConfig};
+    use crate::investigation::LiveDiagnosticBackend;
+
+    #[tokio::test]
+    async fn embedder_config_rejects_public_host_and_falls_back_when_loopback_unreachable() {
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let backend: Arc<dyn DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
+
+        let public = EmbedderConfig {
+            base_url: Some("https://api.openai.com".to_owned()),
+            model: Some("text-embedding-3-small".to_owned()),
+            api: EmbedderApiKind::OpenAiCompatible,
+        };
+        let err = LoopCatalogueState::new_with_embedder(
+            &target,
+            TargetPolicy::PublicOnly,
+            Arc::clone(&backend),
+            Some(&public),
+        )
+        .await;
+        assert!(matches!(
+            err,
+            Err(super::super::catalogue::ToolCatalogueError::InvalidEmbedderConfig(_))
+        ));
+
+        let unreachable = EmbedderConfig {
+            base_url: Some("http://127.0.0.1:1".to_owned()),
+            model: Some("nomic-embed-text".to_owned()),
+            api: EmbedderApiKind::Ollama,
+        };
+        let state = LoopCatalogueState::new_with_embedder(
+            &target,
+            TargetPolicy::PublicOnly,
+            backend,
+            Some(&unreachable),
+        )
+        .await
+        .expect("unreachable loopback embedder falls back to offline index");
+        assert!(state.catalogue.entries().len() >= 40);
+        let search_out = state
+            .catalogue
+            .search(
+                &super::super::catalogue::SearchToolsArgs {
+                    query: "security headers tls".to_owned(),
+                    domain: None,
+                    safety_tier: None,
+                    top_k: Some(3),
+                    include_schemas: Some(false),
+                },
+                &state.availability,
+            )
+            .await
+            .expect("fallback search works offline");
+        assert!(search_out.fallback_ranking);
     }
 }
