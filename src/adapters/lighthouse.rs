@@ -2,6 +2,13 @@
 //!
 //! Invokes the `lighthouse` CLI in headless mode with an explicit timeout and
 //! parses its JSON report into typed [`LighthouseMetrics`].
+//!
+//! **Target policy boundary:** before spawning `lighthouse`, the target host is
+//! resolved and validated with `collection::resolve_and_validate`, and
+//! `PublicOnly` passes `--host-resolver-rules` blocking `localhost`, `*.localhost`,
+//! `*.local`, `*.internal` and `*.home.arpa`. Subresources fetched inside
+//! Lighthouse's Chromium process are not routed through an egress proxy with
+//! DNS pinning.
 
 use std::time::Duration;
 
@@ -18,8 +25,9 @@ use crate::domain::{
 pub fn build_lighthouse_chrome_flags(policy: TargetPolicy, allow_unsafe_sandbox: bool) -> String {
     let mut chrome_flags = "--headless --disable-gpu".to_owned();
     if matches!(policy, TargetPolicy::PublicOnly) {
-        chrome_flags
-            .push_str(" --host-resolver-rules=\"MAP localhost ~NOTFOUND, MAP *.local ~NOTFOUND\"");
+        chrome_flags.push_str(
+            " --host-resolver-rules=\"MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, MAP *.local ~NOTFOUND, MAP *.internal ~NOTFOUND, MAP *.home.arpa ~NOTFOUND\"",
+        );
     }
     if allow_unsafe_sandbox {
         chrome_flags.push_str(" --no-sandbox");
@@ -44,6 +52,11 @@ pub async fn run_lighthouse_with_policy(
     timeout: Duration,
     policy: TargetPolicy,
 ) -> CollectorOutcome<LighthouseMetrics> {
+    if let Err(err) = crate::collection::resolve_and_validate(target, policy).await {
+        return CollectorOutcome::Skipped {
+            reason: format!("target rejected by TargetPolicy before running lighthouse: {err}"),
+        };
+    }
     run_lighthouse_with_bin("lighthouse", target, timeout, policy).await
 }
 
@@ -270,6 +283,21 @@ mod tests {
 #[cfg(test)]
 mod unavailable_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn public_only_rejects_loopback_target_and_blocks_internal_suffixes() {
+        let flags = build_lighthouse_chrome_flags(TargetPolicy::PublicOnly, false);
+        assert!(flags.contains("*.localhost ~NOTFOUND"));
+        assert!(flags.contains("*.internal ~NOTFOUND"));
+        assert!(flags.contains("*.home.arpa ~NOTFOUND"));
+
+        let target = AuditTarget::parse("http://127.0.0.1:8080/", TargetPolicy::AllowPrivate)
+            .expect("valid target");
+        let outcome =
+            run_lighthouse_with_policy(&target, Duration::from_secs(2), TargetPolicy::PublicOnly)
+                .await;
+        assert!(matches!(outcome, CollectorOutcome::Skipped { .. }));
+    }
 
     #[tokio::test]
     async fn missing_lighthouse_binary_is_unavailable_not_failed() {
