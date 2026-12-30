@@ -116,7 +116,8 @@ pub struct Level2CollectorStatus {
 pub struct AuditReport {
     /// Version of this JSON contract.
     pub schema_version: String,
-    /// Validated audit target.
+    /// Validated audit target captured when the report was generated.
+    #[serde(deserialize_with = "crate::domain::deserialize_recorded_target")]
     pub target: AuditTarget,
     /// Snapshot capture timestamp in Unix seconds.
     pub captured_at_unix_secs: u64,

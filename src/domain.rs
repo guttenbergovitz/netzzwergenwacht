@@ -122,6 +122,20 @@ impl<'de> Deserialize<'de> for AuditTarget {
     }
 }
 
+/// Deserialises an [`AuditTarget`] embedded in an already-recorded historical artefact
+/// (such as [`crate::analysis::AuditReport`]).
+///
+/// Offline records written by an explicit `--allow-private` run legitimately contain
+/// loopback or private targets; live network code must always revalidate against the
+/// active [`TargetPolicy`].
+pub(crate) fn deserialize_recorded_target<'de, D>(deserializer: D) -> Result<AuditTarget, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = RawAuditTarget::deserialize(deserializer)?;
+    AuditTarget::parse(&raw.url, TargetPolicy::AllowPrivate).map_err(serde::de::Error::custom)
+}
+
 impl AuditTarget {
     /// Parses and validates an external HTTP(S) target URL under `policy`.
     ///
