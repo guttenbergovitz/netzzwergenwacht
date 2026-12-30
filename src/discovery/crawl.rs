@@ -240,12 +240,22 @@ impl<'a> CrawlRun<'a> {
                     .collect::<Vec<_>>()
             };
             for (raw_url, depth, source) in entries {
-                if let Ok(target) = AuditTarget::parse(raw_url, self.policy) {
+                if depth > self.crawl_budget.max_depth {
+                    continue;
+                }
+                if let Ok(target) = AuditTarget::parse(raw_url, self.policy)
+                    && in_crawl_scope(&self.seed, &target)
+                {
                     let _ = self.frontier.enqueue(target, depth, source);
                 }
             }
             for entry in checkpoint.in_flight_entries {
-                if let Ok(target) = AuditTarget::parse(&entry.url, self.policy) {
+                if entry.depth > self.crawl_budget.max_depth {
+                    continue;
+                }
+                if let Ok(target) = AuditTarget::parse(&entry.url, self.policy)
+                    && in_crawl_scope(&self.seed, &target)
+                {
                     let _ = self.frontier.enqueue(target, entry.depth, entry.source);
                 }
             }
@@ -616,7 +626,13 @@ impl<'a> CrawlRun<'a> {
 
     /// Queues same-origin links discovered at `depth`, flagging an exhausted queue bound.
     fn queue_links(&mut self, links: Vec<AuditTarget>, depth: usize) {
+        if depth > self.crawl_budget.max_depth {
+            return;
+        }
         for link in links {
+            if !in_crawl_scope(&self.seed, &link) {
+                continue;
+            }
             match self
                 .frontier
                 .enqueue(link.clone(), depth, DiscoverySource::Link)
@@ -636,7 +652,13 @@ impl<'a> CrawlRun<'a> {
 
     /// Records the resources a page references; each shared resource is fetched once later.
     fn queue_resources(&mut self, page: &AuditTarget, references: Vec<ResourceRef>) {
+        if !in_crawl_scope(&self.seed, page) {
+            return;
+        }
         for reference in references {
+            if !in_crawl_scope(&self.seed, &reference.url) {
+                continue;
+            }
             self.page_resources.push(resources::PageResourceEdge {
                 page_url: page.as_str().to_owned(),
                 resource_url: reference.url.as_str().to_owned(),
@@ -1156,6 +1178,15 @@ impl<'a> CrawlRun<'a> {
         crate::analysis::populate_fingerprints(self.seed.as_str(), &mut graph_results);
         graph_results
     }
+}
+
+/// Single same-origin crawl scope gate enforcing ADR 0006 identity rules.
+///
+/// Allows exact origin matches and canonical aliases (`apex <-> www` and
+/// `http -> https` upgrades via [`super::is_canonical_origin_alias`]); blocks
+/// cross-origin hosts, port changes and `https -> http` downgrades.
+pub(super) fn in_crawl_scope(seed: &AuditTarget, candidate: &AuditTarget) -> bool {
+    super::is_canonical_origin_alias(seed, candidate)
 }
 
 #[cfg(test)]
