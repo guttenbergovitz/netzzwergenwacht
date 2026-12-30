@@ -48,6 +48,8 @@ pub(crate) enum Command {
     Investigate(InvestigateArgs),
     /// Re-audit a target and verify whether baseline findings are resolved or unverified.
     Verify(VerifyArgs),
+    /// Inspect and verify exported evidence bundles offline.
+    Evidence(EvidenceArgs),
     /// Run an autonomous recurring web quality patrol requiring only a target URL or `--targets`.
     Patrol(PatrolArgs),
     /// Test whether one identity can read a resource of another (active, needs a probe file).
@@ -453,6 +455,40 @@ pub(crate) struct VerifyArgs {
     /// Optional file path to write the rendered verification report.
     #[arg(short, long)]
     pub(crate) output: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct EvidenceArgs {
+    /// Evidence bundle action to perform.
+    #[command(subcommand)]
+    pub(crate) action: EvidenceAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum EvidenceAction {
+    /// Verify an exported evidence bundle offline without extracting it.
+    Verify(EvidenceVerifyArgs),
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum EvidenceFormat {
+    Text,
+    Json,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct EvidenceVerifyArgs {
+    /// Path to the evidence bundle ZIP archive.
+    pub(crate) bundle: PathBuf,
+    /// Expected lowercase or uppercase SHA-256 hex digest of the whole bundle file.
+    #[arg(long)]
+    pub(crate) sha256: Option<String>,
+    /// Exit with code 3 when no `--sha256` external digest is supplied.
+    #[arg(long)]
+    pub(crate) require_external_digest: bool,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = EvidenceFormat::Text)]
+    pub(crate) format: EvidenceFormat,
 }
 
 #[derive(Debug, clap::Args)]

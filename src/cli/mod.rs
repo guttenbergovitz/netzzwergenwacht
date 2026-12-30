@@ -7,6 +7,7 @@ pub(crate) mod admin;
 pub(crate) mod args;
 pub(crate) mod batch;
 pub(crate) mod check;
+pub(crate) mod evidence;
 pub(crate) mod exit;
 pub(crate) mod investigate;
 pub(crate) mod output;
