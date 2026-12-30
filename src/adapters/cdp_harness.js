@@ -74,10 +74,20 @@ function removeProfile(dir) {
 
 (async () => {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nzw-chrome-'));
+  const downloadDir = path.join(userDataDir, 'downloads');
+  fs.mkdirSync(downloadDir, { recursive: true });
   const chromeArgs = [
     '--headless=new',
     '--disable-gpu',
     '--disable-dev-shm-usage',
+    '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--disable-background-networking',
+    '--disable-component-update',
+    '--disable-extensions',
+    '--disable-sync',
+    '--disable-default-apps',
+    '--metrics-recording-only',
+    '--no-first-run',
     '--remote-debugging-port=0',
     `--user-data-dir=${userDataDir}`,
     'about:blank',
@@ -88,6 +98,7 @@ function removeProfile(dir) {
   const chrome = spawn(findBrowser(), chromeArgs, { stdio: ['ignore', 'ignore', 'pipe'] });
 
   let ws;
+  let guardBrowserWs;
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('Chromium DevTools startup timed out')), 10000);
@@ -358,6 +369,7 @@ function removeProfile(dir) {
       || o[0] === 127
       || o[0] === 10
       || (o[0] === 172 && o[1] >= 16 && o[1] <= 31)
+      || (o[0] === 192 && o[1] === 0 && o[2] === 0)
       || (o[0] === 192 && o[1] === 168)
       || (o[0] === 169 && o[1] === 254)
       || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)
@@ -379,6 +391,7 @@ function removeProfile(dir) {
         if ((s[0] & 0xffc0) === 0xfec0) return true; // site-local fec0::/10
         if (s[0] === 0x0064 && s[1] === 0xff9b && s[2] === 0 && s[3] === 0 && s[4] === 0 && s[5] === 0) return true;
         if (s[0] === 0x0064 && s[1] === 0xff9b && s[2] === 1) return true; // local-use NAT64 /48
+        if (s[0] === 0x2001 && s[1] === 0x0000) return true; // Teredo 2001::/32
         if (s[0] === 0x2002) return true; // 6to4
         return false;
       }
@@ -390,10 +403,20 @@ function removeProfile(dir) {
         if (policy !== 'public_only') return false;
         try {
           const u = new URL(raw);
-          if (u.protocol !== 'http:' && u.protocol !== 'https:') return false; // allow data:/blob:
+          if (u.protocol === 'data:' || u.protocol === 'blob:' || u.protocol === 'about:') return false;
+          if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'ws:' && u.protocol !== 'wss:') {
+            return true;
+          }
           const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
           if (!h) return true;
-          if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+          if (
+            h === 'localhost'
+            || h.endsWith('.localhost')
+            || h.endsWith('.local')
+            || h.endsWith('.internal')
+            || h.endsWith('.corp')
+            || h.endsWith('.home.arpa')
+          ) return true;
           if (h.includes(':') || parseIpv4Octets(h)) return isForbiddenIpLiteral(h);
           let addrs;
           try {
@@ -422,6 +445,13 @@ function removeProfile(dir) {
     await call('Page.enable');
     await call('Runtime.enable');
     await call('Network.enable');
+    try {
+      await call('Browser.setDownloadBehavior', { behavior: 'deny', downloadPath: downloadDir });
+    } catch {
+      try {
+        await call('Page.setDownloadBehavior', { behavior: 'deny', downloadPath: downloadDir });
+      } catch {}
+    }
     try {
       await call('Profiler.enable');
       await call('Profiler.setSamplingInterval', { interval: 1000 });
@@ -569,7 +599,121 @@ function removeProfile(dir) {
       } catch {}`,
     });
     if (sessionPolicy === 'public_only') {
+      // Chromium's Fetch domain does not intercept ws:/wss: upgrades (it rejects
+      // resourceType:'WebSocket') and Network.setBlockedURLs did not block ws: in live testing.
+      // Lock down WebSocket, WebTransport and WebRTC APIs inside every attached realm under
+      // public_only before page/worker scripts execute.
+      const socketLockSource = `(() => {
+        const deny = (name) => {
+          try {
+            const Blocked = function () {
+              throw new DOMException(name + ' blocked under public_only policy', 'SecurityError');
+            };
+            Object.defineProperty(globalThis, name, {
+              value: Blocked,
+              writable: false,
+              configurable: false,
+            });
+          } catch {}
+        };
+        for (const name of ['WebSocket', 'WebTransport', 'RTCPeerConnection', 'webkitRTCPeerConnection']) {
+          deny(name);
+        }
+      })();`;
+      const armSecondarySession = async (sendFn, sid) => {
+        try {
+          try { await sendFn('Page.addScriptToEvaluateOnNewDocument', { source: socketLockSource }, sid); } catch {}
+          try { await sendFn('Runtime.evaluate', { expression: socketLockSource }, sid); } catch {}
+          try { await sendFn('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sid); } catch {}
+          try {
+            await sendFn('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sid);
+          } catch {}
+        } finally {
+          try { await sendFn('Runtime.runIfWaitingForDebugger', {}, sid); } catch {}
+        }
+      };
+
+      await call('Page.addScriptToEvaluateOnNewDocument', { source: socketLockSource });
       await call('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+      // Arm page-level auto-attach so in-process dedicated blob: Workers are locked before running.
+      ws.addEventListener('message', async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.method === 'Target.attachedToTarget' && msg.params?.sessionId) {
+          const sid = msg.params.sessionId;
+          await armSecondarySession(
+            (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+              const id = nextId++;
+              pending.set(id, { resolve, reject });
+              const payload = sessionId ? { id, sessionId, method, params } : { id, method, params };
+              ws.send(JSON.stringify(payload));
+            }),
+            sid,
+          );
+        } else if (msg.method === 'Fetch.requestPaused' && msg.sessionId) {
+          const reqUrl = msg.params?.request?.url || '';
+          const blocked = await isForbiddenSubresourceUrl(reqUrl);
+          const cmd = blocked
+            ? { method: 'Fetch.failRequest', params: { requestId: msg.params.requestId, errorReason: 'BlockedByClient' } }
+            : { method: 'Fetch.continueRequest', params: { requestId: msg.params.requestId } };
+          ws.send(JSON.stringify({ id: nextId++, sessionId: msg.sessionId, ...cmd }));
+        }
+      });
+      await call('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+      });
+
+      // Arm browser-level auto-attach for popups, OOPIFs, shared workers and service workers.
+      // Residual cross-process DNS-to-connect TOCTOU window still requires a local egress proxy
+      // or resolver pinning decision.
+      guardBrowserWs = new WebSocket(wsUrl);
+      await new Promise((resolve, reject) => {
+        guardBrowserWs.addEventListener('open', resolve, { once: true });
+        guardBrowserWs.addEventListener('error', () => reject(new Error('CDP browser guard WebSocket error')), { once: true });
+      });
+      let guardNextId = 1;
+      const guardPending = new Map();
+      const guardCall = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+        const id = guardNextId++;
+        guardPending.set(id, { resolve, reject });
+        const payload = sessionId ? { id, sessionId, method, params } : { id, method, params };
+        guardBrowserWs.send(JSON.stringify(payload));
+      });
+      guardBrowserWs.addEventListener('message', async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.id && guardPending.has(msg.id)) {
+          const { resolve, reject } = guardPending.get(msg.id);
+          guardPending.delete(msg.id);
+          if (msg.error) reject(new Error(msg.error.message || 'CDP guard error'));
+          else resolve(msg.result);
+          return;
+        }
+        if (msg.method === 'Target.attachedToTarget') {
+          const sid = msg.params?.sessionId;
+          const tInfo = msg.params?.targetInfo;
+          if (!sid) return;
+          if (tInfo?.targetId !== pageTarget.targetId) {
+            await armSecondarySession(guardCall, sid);
+          } else {
+            try {
+              await guardCall('Runtime.runIfWaitingForDebugger', {}, sid);
+            } catch {}
+          }
+        } else if (msg.method === 'Fetch.requestPaused' && msg.sessionId) {
+          const reqUrl = msg.params?.request?.url || '';
+          const blocked = await isForbiddenSubresourceUrl(reqUrl);
+          const cmd = blocked
+            ? { method: 'Fetch.failRequest', params: { requestId: msg.params.requestId, errorReason: 'BlockedByClient' } }
+            : { method: 'Fetch.continueRequest', params: { requestId: msg.params.requestId } };
+          guardBrowserWs.send(JSON.stringify({ id: guardNextId++, sessionId: msg.sessionId, ...cmd }));
+        }
+      });
+      await guardCall('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: true,
+        flatten: true,
+      });
     }
 
     let loadTimedOut = false;
@@ -1530,6 +1674,7 @@ function removeProfile(dir) {
       provenance,
     }));
   } finally {
+    if (guardBrowserWs && guardBrowserWs.readyState === WebSocket.OPEN) guardBrowserWs.close();
     if (ws && ws.readyState === WebSocket.OPEN) ws.close();
     chrome.kill('SIGKILL');
     removeProfile(userDataDir);
