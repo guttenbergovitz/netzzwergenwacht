@@ -193,3 +193,37 @@ to 416.3 MiB (-257.5 MiB, zero MVCC bloat)**, cold wall fell from **25.29 s to 1
 faster than the 22.87 s baseline)**, warm wall fell from **22.04 s to 16.32 s (-26.0%)**, and
 resumed recovery stayed fast at **16.57 s** (1,000-page persistence fell below 1 s at **967 ms**).
 
+## Follow-up: batched `page_validators` writes and zero-clone scan report (2026-12-30, `1mo`)
+
+Two changes cut peak memory sharply while keeping the immutable run evidence (`runs`, `pages`,
+`page_findings`, `finding_evidence`, `resources`, `page_resources`, `systemic_issues`,
+`graph_results`, `dwarf_totals`, `verdicts`) atomic inside one `BEGIN CONCURRENT` transaction:
+
+1. Moved warm-scan cache writes (`page_validators`) into bounded post-commit transactions of
+   `VALIDATOR_BATCH_SIZE = 256` rows (`src/evidence_store/write.rs`, `src/evidence_store.rs`),
+   preventing Turso's MVCC skip list from holding thousands of ~38 KiB cached JSON blobs in one
+   transaction.
+2. Moved `page_diagnostics`, `resources`, `systemic_issues` and `graph_results` out of
+   `CrawlSummary` into `ScanReport` via `build_scan_report` (`src/cli/scan.rs`) when the requested
+   output format (`json`, `text`, `markdown`, `html`, `sarif`) does not read them from `summary`.
+
+Measured on `bb27d6a` working tree (`scripts/benchmark/scale.py --sizes 100,1000,10000 --reps 1`):
+
+| Pages | Cold wall | CPU | Peak RSS | Pages/s | Store | Persist | Warm wall (`304`) | Resumed after kill |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 0.18 s | 0.18 s | 58 MiB | 552 | 4.3 MiB | 79 ms | 0.20 s (`99`) | 0.14 s |
+| 1,000 | 1.56 s | 1.69 s | 196 MiB | 642 | 41.7 MiB | 1,003 ms | 1.57 s (`999`) | 1.33 s |
+| 10,000 | 19.58 s | 19.75 s | 1,490 MiB | 511 | 416.2 MiB | 14,981 ms | 17.38 s (`9,999`) | 17.41 s |
+
+Compared with `7e95a53` (`1hn`):
+
+- **1,000 pages Peak RSS:** `314 MiB` → **`196 MiB`** (**-118 MiB / -37.6%**)
+- **10,000 pages Peak RSS:** `2,321 MiB` → **`1,490 MiB`** (**-831 MiB / -35.8%**, and
+  **-1,070 MiB / -41.8%** below the `2,560 MiB` `53932b0` baseline)
+- Cold throughput slightly improved (**511 pages/s** vs 509) with identical store size
+  (**416.2 MiB**).
+
+Further RSS reductions (for example, streaming `preencoded_cached_page_json` directly from the
+disposable JSONL staging file instead of keeping `page_validators` JSON in RAM during the crawl)
+were not pursued in this slice.
+

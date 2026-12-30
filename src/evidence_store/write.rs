@@ -1,11 +1,14 @@
 //! Write path: one recorded run and its observations.
 
 use super::{
-    CrawlRecord, EvidenceStore, WriteFailure, classify, confidence_label, count, epoch,
-    evidence_source_label, flag, insert_graph_results, insert_page_validators, page_status_label,
-    page_type_label, resource_kind_label, resource_status_label, robots_label, rollback,
-    severity_label, systemic_label,
+    CrawlRecord, EvidenceStore, MAX_WRITE_ATTEMPTS, StoreError, WriteFailure, classify,
+    confidence_label, count, epoch, evidence_source_label, flag, insert_graph_results,
+    insert_page_validators, page_status_label, page_type_label, resource_kind_label,
+    resource_status_label, robots_label, rollback, severity_label, systemic_label,
 };
+
+/// Maximum `page_validators` rows committed per cache transaction after the atomic run commit.
+const VALIDATOR_BATCH_SIZE: usize = 256;
 
 impl EvidenceStore {
     pub(super) async fn write_once(
@@ -54,6 +57,92 @@ impl EvidenceStore {
                 Err(classify(error))
             }
         }
+    }
+
+    /// Commits warm-scan `page_validators` rows in bounded transactions after the atomic run
+    /// commit. If cancellation fires between batches, remaining cache rows are skipped while the
+    /// already-committed run remains intact and readable.
+    pub(super) async fn write_page_validators_batched(
+        &self,
+        connection: &turso::Connection,
+        application: &str,
+        validators: &[crate::discovery::PageValidator],
+        recorded_at_unix_secs: i64,
+        cancel: Option<&crate::cancellation::CancellationSignal>,
+    ) -> Result<(), StoreError> {
+        for chunk in validators.chunks(VALIDATOR_BATCH_SIZE) {
+            if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+                tracing::warn!(
+                    application,
+                    "cancellation signalled after run commit; skipping remaining page_validators cache batches"
+                );
+                return Ok(());
+            }
+            let mut attempt = 0;
+            loop {
+                attempt += 1;
+                match connection.execute("BEGIN CONCURRENT", ()).await {
+                    Ok(_) => {}
+                    Err(error) => match classify(error) {
+                        WriteFailure::Retryable if attempt < MAX_WRITE_ATTEMPTS => {
+                            let backoff =
+                                std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                            tokio::time::sleep(backoff).await;
+                            continue;
+                        }
+                        WriteFailure::Retryable => {
+                            return Err(StoreError::WriteConflict { attempts: attempt });
+                        }
+                        WriteFailure::Permanent(err) => return Err(err),
+                        WriteFailure::Cancelled => return Ok(()),
+                        WriteFailure::DuplicateRun => {
+                            return Err(StoreError::Database(
+                                "unexpected duplicate run during page_validators write".to_owned(),
+                            ));
+                        }
+                    },
+                }
+                let batch_res =
+                    insert_page_validators(connection, application, chunk, recorded_at_unix_secs)
+                        .await;
+                let commit_res = match batch_res {
+                    Ok(()) => connection
+                        .execute("COMMIT", ())
+                        .await
+                        .map(|_| ())
+                        .map_err(classify),
+                    Err(failure) => Err(failure),
+                };
+                match commit_res {
+                    Ok(()) => break,
+                    Err(WriteFailure::Retryable) if attempt < MAX_WRITE_ATTEMPTS => {
+                        rollback(connection).await;
+                        let backoff =
+                            std::time::Duration::from_millis(u64::from(1u32 << attempt.min(5)));
+                        tokio::time::sleep(backoff).await;
+                    }
+                    Err(WriteFailure::Retryable) => {
+                        rollback(connection).await;
+                        return Err(StoreError::WriteConflict { attempts: attempt });
+                    }
+                    Err(WriteFailure::Permanent(err)) => {
+                        rollback(connection).await;
+                        return Err(err);
+                    }
+                    Err(WriteFailure::Cancelled) => {
+                        rollback(connection).await;
+                        return Ok(());
+                    }
+                    Err(WriteFailure::DuplicateRun) => {
+                        rollback(connection).await;
+                        return Err(StoreError::Database(
+                            "unexpected duplicate run during page_validators write".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn insert_run(
@@ -176,13 +265,6 @@ impl EvidenceStore {
         }
 
         insert_graph_results(connection, record.run_id, &record.summary.graph_results).await?;
-        insert_page_validators(
-            connection,
-            record.application,
-            &record.summary.page_validators,
-            epoch(record.recorded_at_unix_secs),
-        )
-        .await?;
 
         let mut stmt_page_resources = connection
             .prepare(
