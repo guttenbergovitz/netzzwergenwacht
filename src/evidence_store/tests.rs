@@ -1907,3 +1907,25 @@ async fn cancelled_write_rolls_back_and_commits_zero_run_rows() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn reopening_current_schema_store_reapplies_mvcc_journal_mode() {
+    let path = store_path("reopen-mvcc");
+    let store = EvidenceStore::open(&path).await.expect("initial open");
+    drop(store);
+
+    let reopened = EvidenceStore::open(&path).await.expect("reopen");
+    let conn = reopened.database.connect().expect("conn");
+    let mut rows = conn
+        .query("PRAGMA journal_mode", ())
+        .await
+        .expect("pragma query");
+    let mode = rows
+        .next()
+        .await
+        .expect("next")
+        .expect("row")
+        .get::<String>(0)
+        .expect("string");
+    assert_eq!(mode.to_ascii_lowercase(), "mvcc");
+}

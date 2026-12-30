@@ -815,7 +815,16 @@ impl<'a> CrawlRun<'a> {
                         },
                     )
                     .collect(),
-                in_flight_entries: Vec::new(),
+                in_flight_entries: self
+                    .pending
+                    .iter()
+                    .chain(self.aborted_in_flight.iter())
+                    .map(|entry| crate::evidence_store::CrawlCheckpointEntry {
+                        url: entry.target.as_str().to_owned(),
+                        depth: entry.depth,
+                        source: entry.source,
+                    })
+                    .collect(),
                 visited_urls: self.frontier.completed_urls(),
                 updated_at_unix_secs: std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

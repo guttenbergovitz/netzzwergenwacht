@@ -590,6 +590,14 @@ pub fn evaluate_crawl_policy_at(
         violations.push(format!("evidence persistence failed: {err}"));
     }
 
+    if !summary.recovery_errors.is_empty() {
+        execution_error = true;
+        violations.push(format!(
+            "crawl checkpoint/recovery error(s): {}",
+            summary.recovery_errors.join("; ")
+        ));
+    }
+
     if summary.coverage.analysed_urls == 0 && summary.coverage.failed_urls > 0 {
         execution_error = true;
         violations.push("seed acquisition failed; zero pages analysed".to_owned());

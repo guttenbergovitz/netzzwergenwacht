@@ -15,10 +15,9 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
             supported: SCHEMA_VERSION,
         });
     }
-    if found == SCHEMA_VERSION {
-        return Ok(());
-    }
 
+    // Apply journal and foreign-key pragmas on every open path, including already-current
+    // databases, so reopened stores always run in MVCC mode (ADR 0033).
     let mut mode = connection
         .query("PRAGMA journal_mode = 'mvcc'", ())
         .await
@@ -28,6 +27,10 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
         .execute("PRAGMA foreign_keys = ON", ())
         .await
         .map_err(StoreError::from)?;
+
+    if found == SCHEMA_VERSION {
+        return Ok(());
+    }
     let mut version = found;
     let mut batch = String::from("BEGIN;\n");
     for (index, migration) in MIGRATIONS.iter().enumerate() {
@@ -48,7 +51,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 12] = [
+pub(super) const MIGRATIONS: [&str; 13] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -61,6 +64,7 @@ pub(super) const MIGRATIONS: [&str; 12] = [
     MIGRATION_V10,
     MIGRATION_V11,
     MIGRATION_V12,
+    MIGRATION_V13,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -312,4 +316,16 @@ CREATE TABLE IF NOT EXISTS lineage_edges (
     PRIMARY KEY (from_node_id, to_node_id, kind)
 );
 CREATE INDEX IF NOT EXISTS lineage_edges_by_target ON lineage_edges(to_node_id, kind);
+";
+
+/// Moves `crawl_checkpoints` into versioned migrations so checkpoint writes never execute
+/// DDL on the hot path (ADR 0039).
+pub(super) const MIGRATION_V13: &str = "
+CREATE TABLE IF NOT EXISTS crawl_checkpoints (
+    application TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    frontier_json TEXT NOT NULL,
+    visited_urls_json TEXT NOT NULL,
+    updated_at_unix_secs INTEGER NOT NULL
+);
 ";

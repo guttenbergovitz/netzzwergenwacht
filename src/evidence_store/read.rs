@@ -733,8 +733,8 @@ impl EvidenceStore {
         let connection = self.database.connect()?;
         let mut rows = connection
             .query(
-                "SELECT payload_json FROM graph_results WHERE run_id = ?1 ORDER BY dwarf_id ASC",
-                [run_id],
+                "SELECT payload_json FROM graph_results WHERE run_id = ?1 ORDER BY dwarf_id ASC LIMIT ?2",
+                (run_id, count(super::MAX_READ_ROWS)),
             )
             .await?;
 
