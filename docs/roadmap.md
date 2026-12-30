@@ -72,16 +72,16 @@ The following are **not implemented**. They remain candidates for a later operat
 
 - Request initiator top stack frame, queueing/download phase split, WebSocket/SSE/frame lifecycle, SPA route transitions.
 - CMP identity, multi-scenario consent matrix (`fresh`, `reject_all`, `accept_all`, `withdrawal`), vendor tracking classification.
-- Event Timing/INP, Long Animation Frames, main-thread trace breakdown, JS heap/DOM growth, cold/warm cache comparison, repeated-run distributions.
+- Main-thread trace breakdown, cold/warm cache comparison, repeated-run distributions. *(INP/Event Timing, Long Animation Frames and JS heap/DOM runtime analysers are implemented in `src/analysis/performance/runtime.rs`, reporting `Unavailable` whenever the browser snapshot lacks those observations.)*
 - CSS rule/design-token inventory; bounded media binary inspection (EXIF, perceptual hashes, SVG complexity); PDF/document intelligence.
 - Multi-engine browser compatibility; field performance telemetry (CrUX/RUM).
 - Historical queries (`compare_observations`, `query_historical_evidence`, `find_similar_pages`, `find_similar_components`, `request_additional_measurement`).
-- Full certificate chain, OCSP/CT verification, negotiated TLS version/cipher from the browser, `testssl.sh` adapter, per-agent `robots.txt` modelling.
+- Full certificate chain, OCSP/CT verification, negotiated TLS version/cipher from the browser, per-agent `robots.txt` modelling.
 
 ## Next Horizons
 
 1. **Empirical validation**: real application audits, comparative analysis against Lighthouse/axe-core, and effectiveness studies — a separate operation, deliberately not started here.
-2. **External Instrument Integrations**: optional `testssl.sh` TLS protocol/cipher enumeration and Nu HTML Checker (`vnu`) conformance adapter behind `CollectorOutcome`.
+2. **External Instrument Integrations (adapters implemented; optional host binaries)**: optional `testssl.sh` TLS protocol/cipher enumeration (`src/adapters/testssl.rs`) and Nu HTML Checker (`vnu`) conformance adapter (`src/adapters/vnu.rs`) are implemented behind `CollectorOutcome` and degrade honestly to `Unavailable` when the binaries are absent.
 3. **Interaction safety depth**: network-restricted behavioural probes with explicit authorisation policies, plus multi-state consent observation.
 4. **Historical evidence**: longitudinal comparison across observation families with explicit compatibility rules for differing coverage and fingerprint contracts.
 5. **Agentic trust, verification and feedback (`Accepted`, core implemented)**: per-run nonce framing ([ADR 0052](adr/0052-nonce-framed-untrusted-model-input.md)), deterministic hypothesis evidence gating ([ADR 0053](adr/0053-deterministic-hypothesis-evidence-gate.md)), evidence-version-bound reports core ([ADR 0054](adr/0054-evidence-version-bound-reports.md)), probe lineage graph core and schema ([ADR 0057](adr/0057-probe-lineage-graph-over-immutable-snapshots.md)), exportable evidence bundle core and offline `nzw evidence verify` ([ADR 0059](adr/0059-exportable-evidence-manifest-and-offline-verifier.md)), shadow-mode operational lessons core ([ADR 0062](adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room verification core ([ADR 0063](adr/0063-clean-room-verification-for-findings-and-probes.md)) are `Accepted` and implemented. See [agentic-loop-and-trust-boundaries.md](architecture/agentic-loop-and-trust-boundaries.md).

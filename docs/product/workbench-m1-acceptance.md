@@ -5,7 +5,7 @@ decision 7). Nothing in the repository has been empirically validated against re
 (`docs/roadmap.md`), and automated accessibility checks never prove WCAG or European Accessibility
 Act conformance.
 
-Recorded on 2026-12-10 at `develop` with `rustc 1.100.0` on macOS. Everything below says
+Recorded on 2026-12-10 at `develop` (original record did not pin a commit SHA) with `rustc 1.100.0` on macOS. Everything below says
 whether a claim was checked by an automated test, by a dry run of the commands, or not checked.
 
 ## What milestone 1 shows
