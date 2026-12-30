@@ -408,8 +408,8 @@ pub(crate) fn populate_fingerprints(page_scope: &str, analysers: &mut [AnalyserR
         // `str.tech.inventory`, one per detected technology) would collide on that
         // key, so the stable finding title disambiguates the observations.
         let multi_instance: Vec<bool> = {
-            let mut rule_counts: std::collections::HashMap<&str, usize> =
-                std::collections::HashMap::new();
+            let mut rule_counts: std::collections::BTreeMap<&str, usize> =
+                std::collections::BTreeMap::new();
             for finding in &analyser.findings {
                 *rule_counts.entry(finding.rule_id.as_str()).or_default() += 1;
             }

@@ -1236,14 +1236,16 @@ fn check_link_density_and_repeated_headings(
         }
     }
 
-    let mut counts = std::collections::HashMap::new();
+    let mut counts = std::collections::BTreeMap::new();
     for h in &obs.headings {
         let norm = h.text.trim().to_ascii_lowercase();
         if norm.len() >= 6 {
             *counts.entry(norm).or_insert(0usize) += 1;
         }
     }
-    let repeated: Vec<(String, usize)> = counts.into_iter().filter(|(_, c)| *c >= 3).collect();
+    let mut repeated: Vec<(String, usize)> = counts.into_iter().filter(|(_, c)| *c >= 3).collect();
+    // Order deterministically: highest repetition count first, then heading text ascending.
+    repeated.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     if repeated.is_empty() {
         checks.push(CheckStatus::passed(
             RULE_REPEATED_HEADINGS,

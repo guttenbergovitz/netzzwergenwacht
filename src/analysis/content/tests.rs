@@ -204,6 +204,33 @@ fn flags_language_mismatch_link_density_and_repeated_headings() {
 }
 
 #[test]
+fn repeated_headings_summary_is_deterministic_across_insertion_orders() {
+    let html_a = "<html><body>\
+        <h2>Zebra card</h2><h2>Zebra card</h2><h2>Zebra card</h2>\
+        <h2>Alpha card</h2><h2>Alpha card</h2><h2>Alpha card</h2>\
+    </body></html>";
+    let html_b = "<html><body>\
+        <h2>Alpha card</h2><h2>Alpha card</h2><h2>Alpha card</h2>\
+        <h2>Zebra card</h2><h2>Zebra card</h2><h2>Zebra card</h2>\
+    </body></html>";
+    let (http_a, obs_a) = http_with_body(html_a, Vec::new());
+    let (http_b, obs_b) = http_with_body(html_b, Vec::new());
+    let finding_a = analyse(&http_a, &obs_a)
+        .findings
+        .into_iter()
+        .find(|f| f.rule_id.as_str() == RULE_REPEATED_HEADINGS)
+        .expect("repeated headings finding");
+    let finding_b = analyse(&http_b, &obs_b)
+        .findings
+        .into_iter()
+        .find(|f| f.rule_id.as_str() == RULE_REPEATED_HEADINGS)
+        .expect("repeated headings finding");
+    assert_eq!(finding_a.title, finding_b.title);
+    assert_eq!(finding_a.summary, finding_b.summary);
+    assert!(finding_a.summary.contains("alpha card"));
+}
+
+#[test]
 fn flags_unlinked_international_phone_numbers() {
     let html = "<html><body><p>Call us at +48 123 456 789 today.</p></body></html>";
     let (http, obs) = http_with_body(html, Vec::new());
