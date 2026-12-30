@@ -557,6 +557,19 @@ pub async fn fetch_robots_with_evidence(
     let snapshot = collection::collect_http(&target, budget, policy).await;
     match &snapshot.http {
         CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => {
+            let same_origin = AuditTarget::parse(&data.final_url, policy)
+                .is_ok_and(|final_target| super::is_canonical_origin_alias(seed, &final_target));
+            if !same_origin {
+                return (
+                    RobotsOutcome::Unavailable,
+                    RobotsRules::default(),
+                    RobotsEvidence {
+                        outcome: RobotsOutcome::Unavailable,
+                        status_code: Some(data.status_code),
+                        ..RobotsEvidence::default()
+                    },
+                );
+            }
             match data.status_code {
                 200..=299 => {
                     let effective_base =

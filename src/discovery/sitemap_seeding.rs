@@ -184,6 +184,11 @@ pub(super) async fn collect_child_sitemaps(
         if !(200..=299).contains(&data.status_code) {
             continue;
         }
+        let final_in_scope = AuditTarget::parse(&data.final_url, policy)
+            .is_ok_and(|final_target| is_canonical_origin_alias(seed, &final_target));
+        if !final_in_scope {
+            continue;
+        }
         let effective_base = effective_canonical_base(seed, &data.final_url, policy);
         evidences.push(sitemap::SitemapEvidence::parse(
             &data.body_text,
