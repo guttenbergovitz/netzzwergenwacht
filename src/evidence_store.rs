@@ -311,7 +311,7 @@ impl EvidenceStore {
         loop {
             attempt += 1;
             match self.write_once(&connection, record, cancel).await {
-                Ok(()) => return Ok(()),
+                Ok(()) => break,
                 Err(WriteFailure::Cancelled) => return Err(StoreError::Cancelled),
                 Err(WriteFailure::DuplicateRun) => {
                     return Err(StoreError::DuplicateRun {
@@ -328,6 +328,18 @@ impl EvidenceStore {
                 Err(WriteFailure::Permanent(error)) => return Err(error),
             }
         }
+        // `page_validators` is a warm-scan cache, not part of the immutable run evidence graph.
+        // Writing it in small transactions after the atomic run commit keeps Turso's MVCC skip
+        // list bounded instead of buffering thousands of ~38 KiB cached JSON blobs in one
+        // transaction (`netzzwergenwacht-1mo`).
+        self.write_page_validators_batched(
+            &connection,
+            record.application,
+            &record.summary.page_validators,
+            epoch(record.recorded_at_unix_secs),
+            cancel,
+        )
+        .await
     }
 
     /// Persists a single-target [`crate::analysis::AuditReport`] as a one-page
