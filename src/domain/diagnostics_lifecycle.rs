@@ -168,4 +168,7 @@ pub struct TlsAndCaaDiagnostics {
     /// Explicit outcome of the DNS CAA lookup, including failure and policy states.
     #[serde(default)]
     pub caa_lookup_outcome: crate::domain::CaaLookupOutcome,
+    /// Configured DNS-over-HTTPS endpoint used for the CAA lookup, when attempted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caa_doh_endpoint: Option<String>,
 }

@@ -639,3 +639,49 @@ fn embedder_config_defaults_offline_accepts_loopback_and_rejects_public_or_missi
             .contains("embedder.model")
     );
 }
+
+#[test]
+fn working_directory_config_cannot_silently_enable_allow_private() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("nzw-cwd-ssrf-{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("nzw.toml");
+    std::fs::write(&path, "[policy]\nallow_private = true\n").unwrap();
+
+    let cwd_discovery = ConfigDiscovery {
+        explicit: None,
+        environment: None,
+        working_directory: dir.clone(),
+        user_config: None,
+    };
+    assert!(
+        cwd_discovery
+            .resolve()
+            .unwrap_err()
+            .to_string()
+            .contains("policy.allow_private")
+    );
+
+    let explicit_discovery = ConfigDiscovery {
+        explicit: Some(path),
+        environment: None,
+        working_directory: dir.clone(),
+        user_config: None,
+    };
+    assert!(explicit_discovery.resolve().is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn budget_validation_enforces_response_size_upper_ceiling() {
+    let mut cfg = AppConfig::default();
+    cfg.budget.max_response_bytes = Some(crate::domain::ExecutionBudget::MAX_RESPONSE_BYTES + 1);
+    let err = cfg.validate().unwrap_err().to_string();
+    assert!(err.contains("budget.max_response_bytes"));
+
+    cfg.budget.max_response_bytes = Some(crate::domain::ExecutionBudget::MAX_RESPONSE_BYTES);
+    assert!(cfg.validate().is_ok());
+}

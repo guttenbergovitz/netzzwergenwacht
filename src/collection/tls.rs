@@ -9,7 +9,44 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 use x509_parser::prelude::{FromDer, X509Certificate};
 
-use super::{USER_AGENT, caa_outcome_for_dns_status, probe_tls_handshake, strip_ipv6_brackets};
+use super::{
+    CollectionError, USER_AGENT, caa_outcome_for_dns_status, probe_tls_handshake,
+    resolve_and_validate, strip_ipv6_brackets,
+};
+
+async fn build_pinned_doh_client(
+    endpoint: &str,
+    remaining: std::time::Duration,
+) -> Result<reqwest::Client, CaaLookupOutcome> {
+    let doh_target = AuditTarget::parse(endpoint, crate::domain::TargetPolicy::PublicOnly)
+        .map_err(|_| CaaLookupOutcome::PolicyBlocked)?;
+    let pinned_addrs = match tokio::time::timeout(
+        remaining.min(std::time::Duration::from_secs(3)),
+        resolve_and_validate(&doh_target, crate::domain::TargetPolicy::PublicOnly),
+    )
+    .await
+    {
+        Ok(Ok(addrs)) => addrs,
+        Ok(Err(CollectionError::ForbiddenAddress { .. })) => {
+            return Err(CaaLookupOutcome::PolicyBlocked);
+        }
+        Ok(Err(CollectionError::DnsLookup { source, .. }))
+            if source.kind() == std::io::ErrorKind::TimedOut =>
+        {
+            return Err(CaaLookupOutcome::Timeout);
+        }
+        Ok(Err(_)) => return Err(CaaLookupOutcome::ServerFailure),
+        Err(_) => return Err(CaaLookupOutcome::Timeout),
+    };
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(strip_ipv6_brackets(doh_target.host()), &pinned_addrs)
+        .timeout(remaining.min(std::time::Duration::from_secs(3)))
+        .user_agent(USER_AGENT)
+        .build()
+        .map_err(|_| CaaLookupOutcome::Unsupported)
+}
 
 pub(super) async fn lookup_dns_caa_records(
     endpoint: Option<&str>,
@@ -26,7 +63,16 @@ pub(super) async fn lookup_dns_caa_records(
     if lower.is_empty() {
         return (Vec::new(), CaaLookupOutcome::Unsupported);
     }
-    if ["localhost", "local", "invalid"].iter().any(|suffix| {
+    if [
+        "localhost",
+        "local",
+        "invalid",
+        "internal",
+        "corp",
+        "home.arpa",
+    ]
+    .iter()
+    .any(|suffix| {
         lower == *suffix
             || lower
                 .strip_suffix(suffix)
@@ -43,40 +89,53 @@ pub(super) async fn lookup_dns_caa_records(
     if url.scheme() != "https" {
         return (Vec::new(), CaaLookupOutcome::Unsupported);
     }
+    let client = match build_pinned_doh_client(endpoint, remaining).await {
+        Ok(client) => client,
+        Err(outcome) => return (Vec::new(), outcome),
+    };
     url.query_pairs_mut()
         .append_pair("name", &lower)
         .append_pair("type", "CAA");
-    let Ok(client) = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(remaining.min(std::time::Duration::from_secs(3)))
-        .user_agent(USER_AGENT)
-        .build()
-    else {
-        return (Vec::new(), CaaLookupOutcome::Unsupported);
-    };
 
     let query = async {
-        let response = client
+        let mut response = match client
             .get(url)
             .header("Accept", "application/dns-json")
             .send()
             .await
-            .ok()?;
+        {
+            Ok(resp) => resp,
+            Err(err) if err.is_timeout() => return Err(CaaLookupOutcome::Timeout),
+            Err(_) => return Err(CaaLookupOutcome::ServerFailure),
+        };
         if !response.status().is_success() {
-            return None;
+            return Err(CaaLookupOutcome::InvalidResponse);
         }
-        let body = response.bytes().await.ok()?;
-        if body.len() > 64 * 1024 {
-            return None;
+        let mut body = Vec::new();
+        while let Some(chunk) = match response.chunk().await {
+            Ok(c) => c,
+            Err(err) if err.is_timeout() => return Err(CaaLookupOutcome::Timeout),
+            Err(_) => return Err(CaaLookupOutcome::ServerFailure),
+        } {
+            if body.len().saturating_add(chunk.len()) > 64 * 1024 {
+                return Err(CaaLookupOutcome::InvalidResponse);
+            }
+            body.extend_from_slice(&chunk);
         }
-        let value: serde_json::Value = serde_json::from_slice(&body).ok()?;
-        Some(value)
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .map_err(|_| CaaLookupOutcome::InvalidResponse)
     };
 
-    let Some(body) = tokio::time::timeout(remaining, query).await.ok().flatten() else {
-        return (Vec::new(), CaaLookupOutcome::Timeout);
+    let body = match tokio::time::timeout(remaining, query).await {
+        Ok(Ok(value)) => value,
+        Ok(Err(outcome)) => return (Vec::new(), outcome),
+        Err(_) => return (Vec::new(), CaaLookupOutcome::Timeout),
     };
 
+    parse_caa_answers(&body)
+}
+
+fn parse_caa_answers(body: &serde_json::Value) -> (Vec<String>, CaaLookupOutcome) {
     let outcome =
         caa_outcome_for_dns_status(body.get("Status").and_then(serde_json::Value::as_u64));
     if !matches!(outcome, CaaLookupOutcome::NoRecordsObserved) {
@@ -143,6 +202,7 @@ pub fn hydrate_browser_tls_and_caa(snapshot: &mut EvidenceSnapshot) {
         caa_records: tls.caa_records.clone(),
         caa_query_succeeded: tls.caa_query_succeeded,
         caa_lookup_outcome: tls.caa_lookup_outcome,
+        caa_doh_endpoint: tls.caa_doh_endpoint.clone(),
     };
     if let CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } =
         &mut snapshot.browser
@@ -267,6 +327,7 @@ pub(super) fn extract_tls_evidence(
                     caa_records: Vec::new(),
                     caa_query_succeeded: false,
                     caa_lookup_outcome: CaaLookupOutcome::NotAttempted,
+                    caa_doh_endpoint: None,
                     protocol_version: None,
                     negotiated_cipher: None,
                     dns_elapsed_ms: None,

@@ -1013,8 +1013,15 @@ impl ConfigDiscovery {
         }
         let local = self.working_directory.join("nzw.toml");
         if local.is_file() {
+            let config = load_validated(&local)?;
+            if config.policy.allow_private {
+                return Err(ConfigError::validation(
+                    "policy.allow_private",
+                    "working-directory nzw.toml may not silently enable allow_private; pass --allow-private or --config explicitly",
+                ));
+            }
             return Ok(LoadedConfig {
-                config: load_validated(&local)?,
+                config,
                 source: ConfigSource::WorkingDirectory(local),
             });
         }
@@ -1262,6 +1269,83 @@ fn validate_model_spec(field: &str, spec: &ModelSpec) -> Result<(), ConfigError>
     Ok(())
 }
 
+fn validate_budget(budget: &BudgetConfig) -> Result<(), ConfigError> {
+    if budget.audit_timeout_secs == Some(0) {
+        return Err(ConfigError::validation(
+            "budget.audit_timeout_secs",
+            "must be at least 1 second",
+        ));
+    }
+    if let Some(secs) = budget.audit_timeout_secs
+        && secs > ExecutionBudget::MAX_AUDIT_TIMEOUT_SECS
+    {
+        return Err(ConfigError::validation(
+            "budget.audit_timeout_secs",
+            format!(
+                "must not exceed {} seconds",
+                ExecutionBudget::MAX_AUDIT_TIMEOUT_SECS
+            ),
+        ));
+    }
+    if budget.http_timeout_secs == Some(0) {
+        return Err(ConfigError::validation(
+            "budget.http_timeout_secs",
+            "must be at least 1 second",
+        ));
+    }
+    if let Some(secs) = budget.http_timeout_secs
+        && secs > ExecutionBudget::MAX_HTTP_TIMEOUT_SECS
+    {
+        return Err(ConfigError::validation(
+            "budget.http_timeout_secs",
+            format!(
+                "must not exceed {} seconds",
+                ExecutionBudget::MAX_HTTP_TIMEOUT_SECS
+            ),
+        ));
+    }
+    if let Some(redirects) = budget.max_redirects
+        && redirects > ExecutionBudget::MAX_REDIRECTS
+    {
+        return Err(ConfigError::validation(
+            "budget.max_redirects",
+            format!("must not exceed {}", ExecutionBudget::MAX_REDIRECTS),
+        ));
+    }
+    if budget.max_response_bytes == Some(0) {
+        return Err(ConfigError::validation(
+            "budget.max_response_bytes",
+            "must be at least 1 byte",
+        ));
+    }
+    if let Some(bytes) = budget.max_response_bytes
+        && bytes > ExecutionBudget::MAX_RESPONSE_BYTES
+    {
+        return Err(ConfigError::validation(
+            "budget.max_response_bytes",
+            format!(
+                "must not exceed {} bytes",
+                ExecutionBudget::MAX_RESPONSE_BYTES
+            ),
+        ));
+    }
+    if budget.max_concurrency == Some(0) {
+        return Err(ConfigError::validation(
+            "budget.max_concurrency",
+            "must be at least 1",
+        ));
+    }
+    if let Some(concurrency) = budget.max_concurrency
+        && concurrency > ExecutionBudget::MAX_CONCURRENCY
+    {
+        return Err(ConfigError::validation(
+            "budget.max_concurrency",
+            format!("must not exceed {}", ExecutionBudget::MAX_CONCURRENCY),
+        ));
+    }
+    Ok(())
+}
+
 impl AppConfig {
     /// Validates values that TOML syntax alone cannot reject.
     ///
@@ -1269,62 +1353,7 @@ impl AppConfig {
     ///
     /// Returns [`ConfigError::Validation`] naming the offending field.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if self.budget.audit_timeout_secs == Some(0) {
-            return Err(ConfigError::validation(
-                "budget.audit_timeout_secs",
-                "must be at least 1 second",
-            ));
-        }
-        if let Some(secs) = self.budget.audit_timeout_secs
-            && secs > 3_600
-        {
-            return Err(ConfigError::validation(
-                "budget.audit_timeout_secs",
-                "must not exceed 3600 seconds",
-            ));
-        }
-        if self.budget.http_timeout_secs == Some(0) {
-            return Err(ConfigError::validation(
-                "budget.http_timeout_secs",
-                "must be at least 1 second",
-            ));
-        }
-        if let Some(secs) = self.budget.http_timeout_secs
-            && secs > 3_600
-        {
-            return Err(ConfigError::validation(
-                "budget.http_timeout_secs",
-                "must not exceed 3600 seconds",
-            ));
-        }
-        if let Some(redirects) = self.budget.max_redirects
-            && redirects > 100
-        {
-            return Err(ConfigError::validation(
-                "budget.max_redirects",
-                "must not exceed 100",
-            ));
-        }
-        if self.budget.max_response_bytes == Some(0) {
-            return Err(ConfigError::validation(
-                "budget.max_response_bytes",
-                "must be at least 1 byte",
-            ));
-        }
-        if self.budget.max_concurrency == Some(0) {
-            return Err(ConfigError::validation(
-                "budget.max_concurrency",
-                "must be at least 1",
-            ));
-        }
-        if let Some(concurrency) = self.budget.max_concurrency
-            && concurrency > 64
-        {
-            return Err(ConfigError::validation(
-                "budget.max_concurrency",
-                "must not exceed 64",
-            ));
-        }
+        validate_budget(&self.budget)?;
 
         for collector in &self.policy.require_collectors {
             let name = collector.trim().to_ascii_lowercase();
