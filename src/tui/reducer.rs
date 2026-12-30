@@ -17,8 +17,8 @@ use crate::run_lifecycle::LifecycleEvent;
 use crate::tui::action::{AppAction, AppEffect, RunLaunchSpec, UserAction};
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 use crate::tui::state::{
-    AppState, BrigadeActivityRow, HypothesisRow, LauncherField, RunLifecycleState,
-    TargetInspectionState, TargetSurfaceRow, ToolActivityRow, WorkbenchView,
+    AppState, HypothesisRow, LauncherField, RunLifecycleState, TargetInspectionState,
+    TargetSurfaceRow, ToolActivityRow, WorkbenchView,
 };
 use crate::tui::theme::{GlyphSet, OperationalStatus, Theme, ThemeMode};
 
@@ -493,6 +493,18 @@ fn clear_filters_or_leave_evidence(state: &mut AppState) {
 
 /// Requests saving the current report as JSON, or as HTML when `html` is set.
 fn request_save(state: &mut AppState, html: bool) -> Vec<AppEffect> {
+    if matches!(
+        state.lifecycle,
+        RunLifecycleState::Running
+            | RunLifecycleState::Cancelling
+            | RunLifecycleState::Cancelled
+            | RunLifecycleState::Failed
+            | RunLifecycleState::TerminationEscalated
+    ) {
+        state.status_message =
+            String::from("Cannot export report from an active, failed, or cancelled run context.");
+        return Vec::new();
+    }
     if state.audit_report.is_some() {
         let path = if html {
             state.output_path.as_ref().map_or_else(
@@ -875,20 +887,7 @@ fn try_launch_from_launcher(state: &mut AppState) -> Vec<AppEffect> {
             state.run_mode = state.launcher.mode;
             state.lifecycle = state.lifecycle.on(LifecycleEvent::Started);
             state.active_view = WorkbenchView::Overview;
-            state.brigade_rows = BrigadeActivityRow::initial_brigade();
-            state.findings.clear();
-            state.visible_finding_indices.clear();
-            state.selected_finding_pos = 0;
-            state.hypotheses.clear();
-            state.tool_trace.clear();
-            state.target_rows.clear();
-            state.recent_activity.clear();
-            state.system_metrics.elapsed_ms = 0;
-            state.system_metrics.total_events_received = 0;
-            state.system_metrics.dropped_progress_events = 0;
-            state.system_metrics.dropped_events = 0;
-            state.system_metrics.last_event_sequence = 0;
-            state.system_metrics.sequence_gap_events = 0;
+            state.reset_for_new_run();
             state.status_message = format!(
                 "Starting {} against {}...",
                 state.run_mode.label(),
@@ -1314,13 +1313,13 @@ fn reduce_analysis_event(state: &mut AppState, payload: DiagnosticEventPayload) 
                 row.checks_failed = checks_failed;
                 row.checks_skipped = checks_skipped;
                 row.checks_inconclusive = checks_inconclusive;
-                row.status = if checks_total > 0 && checks_skipped == checks_total {
-                    OperationalStatus::Skipped
-                } else if checks_inconclusive > 0 {
-                    OperationalStatus::Partial
-                } else {
-                    OperationalStatus::Done
-                };
+                row.status = crate::tui::state::brigade_status_for_counts(
+                    checks_total,
+                    checks_passed,
+                    checks_failed,
+                    checks_skipped,
+                    checks_inconclusive,
+                );
                 row.current_activity =
                     format!("Completed {checks_total} checks ({checks_failed} failed)");
             }

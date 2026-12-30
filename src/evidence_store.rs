@@ -118,6 +118,9 @@ pub enum StoreError {
         /// Number of attempts made.
         attempts: u32,
     },
+    /// Persistence was rolled back because the run was cancelled before commit.
+    #[error("evidence write cancelled before commit")]
+    Cancelled,
     /// The store path could not be prepared.
     #[error("evidence store path is not usable: {0}")]
     Path(String),
@@ -275,6 +278,24 @@ impl EvidenceStore {
     /// Returns [`StoreError::DuplicateRun`] when `run_id` already exists, and
     /// [`StoreError::WriteConflict`] when the retry budget is exhausted.
     pub async fn record_crawl(&self, record: CrawlRecord<'_>) -> Result<(), StoreError> {
+        self.record_crawl_if_not_cancelled(record, None).await
+    }
+
+    /// Persists a crawl record atomically unless `cancel` is signalled before commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Cancelled`] if cancelled before commit (zero rows are persisted),
+    /// [`StoreError::DuplicateRun`] when `run_id` already exists, or [`StoreError::WriteConflict`]
+    /// when the retry budget is exhausted.
+    pub async fn record_crawl_if_not_cancelled(
+        &self,
+        record: CrawlRecord<'_>,
+        cancel: Option<&crate::cancellation::CancellationSignal>,
+    ) -> Result<(), StoreError> {
+        if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+            return Err(StoreError::Cancelled);
+        }
         let _slot = self
             .write_slots
             .acquire()
@@ -285,8 +306,9 @@ impl EvidenceStore {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            match self.write_once(&connection, record).await {
+            match self.write_once(&connection, record, cancel).await {
                 Ok(()) => return Ok(()),
+                Err(WriteFailure::Cancelled) => return Err(StoreError::Cancelled),
                 Err(WriteFailure::DuplicateRun) => {
                     return Err(StoreError::DuplicateRun {
                         run_id: record.run_id.to_owned(),
@@ -319,14 +341,44 @@ impl EvidenceStore {
         recorded_at_unix_secs: u64,
         verdicts: Option<RunVerdicts<'_>>,
     ) -> Result<(), StoreError> {
-        let summary = audit_report_to_summary(report);
-        self.record_crawl(CrawlRecord {
+        self.record_audit_report_if_not_cancelled(
             run_id,
             application,
-            summary: &summary,
+            report,
             recorded_at_unix_secs,
             verdicts,
-        })
+            None,
+        )
+        .await
+    }
+
+    /// Persists an [`crate::analysis::AuditReport`] atomically unless `cancel` is signalled
+    /// before commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Cancelled`] if cancelled before commit, or another [`StoreError`]
+    /// if writing fails.
+    pub async fn record_audit_report_if_not_cancelled(
+        &self,
+        run_id: &str,
+        application: &str,
+        report: &crate::analysis::AuditReport,
+        recorded_at_unix_secs: u64,
+        verdicts: Option<RunVerdicts<'_>>,
+        cancel: Option<&crate::cancellation::CancellationSignal>,
+    ) -> Result<(), StoreError> {
+        let summary = audit_report_to_summary(report);
+        self.record_crawl_if_not_cancelled(
+            CrawlRecord {
+                run_id,
+                application,
+                summary: &summary,
+                recorded_at_unix_secs,
+                verdicts,
+            },
+            cancel,
+        )
         .await
     }
 }
@@ -549,6 +601,8 @@ async fn insert_graph_results(
 
 /// Internal classification of a failed write attempt.
 enum WriteFailure {
+    /// The caller cancelled the run before commit; the transaction was rolled back.
+    Cancelled,
     /// The run identifier already exists; retrying cannot help.
     DuplicateRun,
     /// A concurrent transaction won; the batch may be retried.

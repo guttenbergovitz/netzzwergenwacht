@@ -184,23 +184,12 @@ fn classify(
         baseline.findings.iter().filter(in_scope).cloned().collect();
     let after_findings: Vec<StoredFinding> =
         current.findings.iter().filter(in_scope).cloned().collect();
-    let strict = scope.is_some();
-    // Whether the run that would have to confirm that a finding is gone lacked evidence for it.
-    let cannot_confirm_gone = |dwarf: DwarfId| {
-        if strict {
-            unavailable(current, dwarf) > 0
-        } else {
-            unavailable(current, dwarf) > unavailable(baseline, dwarf)
-        }
-    };
-    // Whether the baseline, which would have had to find a new finding, lacked evidence for it.
-    let could_not_have_found = |dwarf: DwarfId| {
-        if strict {
-            unavailable(baseline, dwarf) > 0
-        } else {
-            unavailable(baseline, dwarf) > unavailable(current, dwarf)
-        }
-    };
+    let _ = scope;
+    // Without per-rule/per-page check rows in the evidence store, any unavailable or skipped
+    // check for the finding's specialist prevents proving that this specific rule evaluated
+    // cleanly—even when the dwarf total did not increase between baseline and current.
+    let cannot_confirm_gone = |dwarf: DwarfId| unavailable(current, dwarf) > 0;
+    let could_not_have_found = |dwarf: DwarfId| unavailable(baseline, dwarf) > 0;
 
     let before = grouped(&before_findings);
     let after = grouped(&after_findings);
@@ -620,6 +609,35 @@ mod tests {
         );
         let out = compare_pages(&crawl, &check, &only(&[A]));
         assert_eq!(out.new.len(), 0);
+        assert_eq!(out.not_previously_checked.len(), 1);
+    }
+
+    #[test]
+    fn equal_nonzero_unavailable_counts_still_prevent_false_resolved_and_new() {
+        let mut base = basis(
+            "1",
+            10,
+            &[A],
+            vec![finding("old", A, Severity::High, DwarfId::Zugaenglichkeits)],
+        );
+        base.unavailable.insert(DwarfId::Zugaenglichkeits, 2);
+        let mut now = basis(
+            "2",
+            20,
+            &[A],
+            vec![finding(
+                "added",
+                A,
+                Severity::High,
+                DwarfId::Zugaenglichkeits,
+            )],
+        );
+        now.unavailable.insert(DwarfId::Zugaenglichkeits, 2);
+
+        let out = compared(&base, &now);
+        assert!(out.resolved.is_empty(), "must not mark gone as resolved");
+        assert!(out.new.is_empty(), "must not mark added as new");
+        assert_eq!(out.unverified.len(), 1);
         assert_eq!(out.not_previously_checked.len(), 1);
     }
 }

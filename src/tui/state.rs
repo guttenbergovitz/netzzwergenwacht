@@ -293,33 +293,7 @@ impl AppState {
             selected_history_index: 0,
             regression: None,
             system_metrics: SystemMetricsState {
-                collector_statuses: vec![
-                    (
-                        CollectorId::Http,
-                        OperationalStatus::Waiting,
-                        "Not started".to_owned(),
-                    ),
-                    (
-                        CollectorId::Tls,
-                        OperationalStatus::Waiting,
-                        "Not started".to_owned(),
-                    ),
-                    (
-                        CollectorId::Browser,
-                        OperationalStatus::Waiting,
-                        "Not scheduled".to_owned(),
-                    ),
-                    (
-                        CollectorId::Axe,
-                        OperationalStatus::Waiting,
-                        "Not scheduled".to_owned(),
-                    ),
-                    (
-                        CollectorId::Lighthouse,
-                        OperationalStatus::Waiting,
-                        "Not scheduled".to_owned(),
-                    ),
-                ],
+                collector_statuses: initial_collector_statuses(),
                 ..SystemMetricsState::default()
             },
             recent_activity: VecDeque::with_capacity(MAX_RECENT_EVENTS),
@@ -362,16 +336,52 @@ impl AppState {
     }
 
     /// Summarises automated WCAG 2.1 AA / EN 301 549 (EAA) technical signals.
+    /// Clears all run-specific artefacts, rows and metrics before launching a new run so
+    /// Overview, Evidence and exports never leak stale state from a previous target.
+    pub(crate) fn reset_for_new_run(&mut self) {
+        self.active_run_id = None;
+        self.brigade_rows = BrigadeActivityRow::initial_brigade();
+        self.selected_brigade_index = 0;
+        self.target_rows.clear();
+        self.selected_target_index = 0;
+        self.findings.clear();
+        self.visible_finding_indices.clear();
+        self.selected_finding_pos = 0;
+        self.finding_detail_scroll = 0;
+        self.evidence_offset = 0;
+        self.selected_evidence_row = 0;
+        self.hypotheses.clear();
+        self.selected_hypothesis_index = 0;
+        self.specialist_notes.clear();
+        self.tool_trace.clear();
+        self.investigation_conclusion = None;
+        self.approvals = ApprovalQueueState::default();
+        self.topology_rows.clear();
+        self.selected_topology_index = 0;
+        self.recent_activity.clear();
+        self.snapshot = None;
+        self.audit_report = None;
+        self.crawl_summary = None;
+        self.system_metrics = SystemMetricsState {
+            collector_statuses: initial_collector_statuses(),
+            ..SystemMetricsState::default()
+        };
+    }
+
+    /// Computes honest automated WCAG 2.1 AA / EN 301 549 signals for the dashboard.
     ///
     /// Automated checks never establish legal compliance; criteria without failures
-    /// are explicitly labelled `NoAutomatedFailures` rather than compliant.
+    /// are explicitly labelled `NoAutomatedFailures` rather than compliant, and only
+    /// when a matching accessibility rule actually ran against captured evidence.
     #[must_use]
     pub fn eaa_wcag_signals(&self) -> Vec<EaaWcagSignal> {
-        let a11y_row = self
-            .brigade_rows
-            .iter()
-            .find(|r| r.dwarf_id == DwarfId::Zugaenglichkeits);
-        let checks_evaluated = a11y_row.map_or(0, |r| r.checks_passed + r.checks_failed);
+        let a11y_checks = self.audit_report.as_ref().and_then(|report| {
+            report
+                .analysers
+                .iter()
+                .find(|a| a.dwarf_id == DwarfId::Zugaenglichkeits)
+                .map(|a| a.checks.as_slice())
+        });
 
         let criteria: &[(&'static str, &'static str, &[&str])] = &[
             (
@@ -413,9 +423,26 @@ impl AppState {
                             .any(|kw| rule_lower.contains(kw) || title_lower.contains(kw))
                     })
                     .count();
+                let evaluated_for_criterion = a11y_checks.is_some_and(|checks| {
+                    checks.iter().any(|check| {
+                        let (rule_id, ran) = match check {
+                            crate::domain::CheckStatus::Passed { rule_id, .. }
+                            | crate::domain::CheckStatus::Failed { rule_id, .. } => (rule_id, true),
+                            crate::domain::CheckStatus::Skipped { rule_id, .. }
+                            | crate::domain::CheckStatus::Unavailable { rule_id, .. } => {
+                                (rule_id, false)
+                            }
+                        };
+                        if !ran {
+                            return false;
+                        }
+                        let rule_lower = rule_id.as_str().to_ascii_lowercase();
+                        keywords.iter().any(|kw| rule_lower.contains(kw))
+                    })
+                });
                 let status = if failure_count > 0 {
                     EaaSignalStatus::AutomatedFailure(failure_count)
-                } else if checks_evaluated > 0 {
+                } else if evaluated_for_criterion {
                     EaaSignalStatus::NoAutomatedFailures
                 } else {
                     EaaSignalStatus::ManualOrUnverified
@@ -534,8 +561,37 @@ impl AppState {
             return (assessment.overall_verdict.badge(), detail);
         }
 
+        if self.lifecycle == RunLifecycleState::Failed {
+            return (
+                "ERROR",
+                "Run failed before producing an authoritative assessment.".to_owned(),
+            );
+        }
+        if matches!(
+            self.lifecycle,
+            RunLifecycleState::Cancelled
+                | RunLifecycleState::Cancelling
+                | RunLifecycleState::TerminationEscalated
+        ) {
+            return (
+                "CANCEL",
+                "Run was cancelled or terminated before completing.".to_owned(),
+            );
+        }
         if self.findings.is_empty() && self.target_rows.is_empty() {
             return ("NOT RUN", "No inspection has been executed yet.".to_owned());
+        }
+
+        let failed_targets = self
+            .target_rows
+            .iter()
+            .filter(|r| r.state == TargetInspectionState::Failed)
+            .count();
+        if failed_targets > 0 {
+            return (
+                "ERROR",
+                format!("{failed_targets} target(s) failed; cannot assert pass."),
+            );
         }
 
         let crit_high = self
@@ -562,9 +618,26 @@ impl AppState {
             );
         }
 
+        let pending_targets = self
+            .target_rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    TargetInspectionState::Queued | TargetInspectionState::SkippedBudget
+                )
+            })
+            .count();
+        if pending_targets > 0 {
+            return (
+                "INSUFF",
+                format!("{pending_targets} target(s) queued or deferred; cannot assert pass."),
+            );
+        }
+
         (
-            "PASS",
-            "No blocking findings within inspected scope.".to_owned(),
+            "INSUFF",
+            "No authoritative assessment report available; cannot assert pass.".to_owned(),
         )
     }
 
@@ -735,13 +808,13 @@ impl AppState {
                 row.checks_skipped = tally.skipped;
                 row.checks_inconclusive = tally.unavailable;
                 row.findings_count = analyser.findings.len();
-                row.status = if row.checks_total > 0 && tally.skipped == row.checks_total {
-                    OperationalStatus::Skipped
-                } else if tally.unavailable > 0 {
-                    OperationalStatus::Partial
-                } else {
-                    OperationalStatus::Done
-                };
+                row.status = brigade_status_for_counts(
+                    row.checks_total,
+                    tally.passed,
+                    tally.failed,
+                    tally.skipped,
+                    tally.unavailable,
+                );
                 row.current_activity = format!(
                     "Evaluated {} checks ({} findings)",
                     row.checks_total, row.findings_count
@@ -1184,7 +1257,9 @@ impl AppState {
         if reports.len() >= 2 && self.regression.is_none() {
             let baseline = &reports[reports.len() - 2];
             let current = &reports[reports.len() - 1];
-            self.regression = Some(crate::persistence::diff_reports(baseline, current));
+            if baseline.target.as_str() == current.target.as_str() {
+                self.regression = Some(crate::persistence::diff_reports(baseline, current));
+            }
         }
         self.history_reports = reports;
         self.selected_history_index = self.history_rows.len().saturating_sub(1);
@@ -1202,12 +1277,73 @@ impl AppState {
             .min(latest_idx.saturating_sub(1));
         let baseline = &self.history_reports[baseline_idx];
         let current = &self.history_reports[latest_idx];
+        if baseline.target.as_str() != current.target.as_str() {
+            self.regression = None;
+            self.status_message = format!(
+                "History runs #{} and #{} target different URLs and are not comparable.",
+                baseline_idx + 1,
+                latest_idx + 1
+            );
+            return;
+        }
         self.regression = Some(crate::persistence::diff_reports(baseline, current));
         self.status_message = format!(
             "Compared history run #{} (baseline) -> #{} (latest).",
             baseline_idx + 1,
             latest_idx + 1
         );
+    }
+}
+
+fn initial_collector_statuses() -> Vec<(CollectorId, OperationalStatus, String)> {
+    vec![
+        (
+            CollectorId::Http,
+            OperationalStatus::Waiting,
+            "Not started".to_owned(),
+        ),
+        (
+            CollectorId::Tls,
+            OperationalStatus::Waiting,
+            "Not started".to_owned(),
+        ),
+        (
+            CollectorId::Browser,
+            OperationalStatus::Waiting,
+            "Not scheduled".to_owned(),
+        ),
+        (
+            CollectorId::Axe,
+            OperationalStatus::Waiting,
+            "Not scheduled".to_owned(),
+        ),
+        (
+            CollectorId::Lighthouse,
+            OperationalStatus::Waiting,
+            "Not scheduled".to_owned(),
+        ),
+    ]
+}
+
+/// Maps a dwarf's check counts to an honest operational status so zero-evaluated or
+/// all-unavailable runs never render as `Done`.
+pub(crate) const fn brigade_status_for_counts(
+    total: usize,
+    passed: usize,
+    failed: usize,
+    skipped: usize,
+    unavailable: usize,
+) -> OperationalStatus {
+    if total == 0 {
+        OperationalStatus::Unavailable
+    } else if skipped == total {
+        OperationalStatus::Skipped
+    } else if passed + failed == 0 {
+        OperationalStatus::Unavailable
+    } else if unavailable > 0 {
+        OperationalStatus::Partial
+    } else {
+        OperationalStatus::Done
     }
 }
 

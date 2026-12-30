@@ -100,8 +100,8 @@ fn surface_lines<'a>(state: &'a AppState, assessment: Option<&QualityAssessment>
 
     let (verdict_badge, verdict_detail) = state.quality_verdict_summary();
     let verdict_style = match verdict_badge {
-        "FAIL" => state.theme.severity_style(Severity::Critical),
-        "INSUFF" => state.theme.severity_style(Severity::Medium),
+        "FAIL" | "ERROR" => state.theme.severity_style(Severity::Critical),
+        "INSUFF" | "CANCEL" => state.theme.severity_style(Severity::Medium),
         "PASS" => state.theme.status_style(OperationalStatus::Done),
         _ => state.theme.muted_style(),
     };
@@ -139,18 +139,21 @@ fn pass_rate_line(state: &AppState) -> String {
     let passed: usize = state.brigade_rows.iter().map(|b| b.checks_passed).sum();
     let failed: usize = state.brigade_rows.iter().map(|b| b.checks_failed).sum();
     let evaluated = passed + failed;
-    let total: usize = state.brigade_rows.iter().map(|b| b.checks_total).sum();
     let unverified: usize = state
         .brigade_rows
         .iter()
         .map(|b| b.checks_skipped + b.checks_inconclusive)
         .sum();
     if let Some(pct) = (passed * 100).checked_div(evaluated) {
-        format!(
-            " Verified Pass-Rate: {pct}% ({passed}/{evaluated} passed, {unverified} unverified)"
-        )
+        if unverified > 0 {
+            format!(
+                " Verified Pass-Rate: {pct}% of evaluated ({passed}/{evaluated}; {unverified} unverified)"
+            )
+        } else {
+            format!(" Verified Pass-Rate: {pct}% ({passed}/{evaluated} passed)")
+        }
     } else {
-        format!(" Checks: {total} evaluated ({unverified} unverified/skipped)")
+        format!(" Checks: 0 evaluated ({unverified} unverified/skipped)")
     }
 }
 
@@ -217,11 +220,15 @@ fn severity_lines(state: &AppState) -> Vec<Line<'static>> {
     .collect();
     let crit = count_severity(state, Severity::Critical);
     let high = count_severity(state, Severity::High);
-    lines.push(Line::from(if crit + high > 0 {
+    let (verdict_badge, _) = state.quality_verdict_summary();
+    let gate_line = if crit + high > 0 || verdict_badge == "FAIL" {
         format!(" Release Gate: BLOCKED ({crit} Critical, {high} High)")
-    } else {
+    } else if verdict_badge == "PASS" {
         " Release Gate: CLEAR within observed scope".to_owned()
-    }));
+    } else {
+        format!(" Release Gate: NOT CLEAR ({verdict_badge})")
+    };
+    lines.push(Line::from(gate_line));
     lines
 }
 
