@@ -760,9 +760,13 @@ fn absent_performance_observers_are_not_reported_as_zero_or_passing() {
     assert!(!finding_ids.contains(&RULE_RUNTIME_CLS));
     assert!(!finding_ids.contains(&RULE_JS_LONG_TASKS));
 
-    let checked = checked_rule_ids(&res.checks);
-    assert!(!checked.contains(&RULE_RUNTIME_CLS));
-    assert!(!checked.contains(&RULE_JS_LONG_TASKS));
+    assert!(res.checks.iter().any(|c| {
+        matches!(c, crate::domain::CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RUNTIME_CLS)
+    }));
+    assert!(res.checks.iter().any(|c| {
+        matches!(c, crate::domain::CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_JS_LONG_TASKS)
+    }));
+    let _ = checked_rule_ids(&res.checks);
 }
 
 #[test]

@@ -36,7 +36,19 @@ const RULE_HIDDEN_DOWNLOADED_IMAGES: &str = "vis.rendered.hidden_downloaded_imag
 const RULE_VIEWPORT_ZOOM_LOCKED: &str = "vis.mobile.viewport_zoom_locked";
 
 /// All Level 2 rules owned by `GestaltungsZwerg`.
-pub const ALL_RULES: &[&str] = &[RULE_HORIZONTAL_OVERFLOW, RULE_BROKEN_IMAGES];
+pub const ALL_RULES: &[&str] = &[
+    RULE_HORIZONTAL_OVERFLOW,
+    RULE_BROKEN_IMAGES,
+    RULE_OVERSIZED_IMAGES,
+    RULE_ASPECT_DISTORTION,
+    RULE_ABOVE_FOLD_LAZY,
+    RULE_MOBILE_SMALL_FONT,
+    RULE_MOBILE_TAP_TARGETS,
+    RULE_OFFSCREEN_CONTROL,
+    RULE_STICKY_HEADER_OBSTRUCTION,
+    RULE_IMAGE_PIXELATION,
+    RULE_HIDDEN_DOWNLOADED_IMAGES,
+];
 
 /// All Level 1 source-document rules owned by `GestaltungsZwerg`.
 pub const ALL_SOURCE_RULES: &[&str] = &[
@@ -167,11 +179,43 @@ pub fn analyse_with_document(
     check_rendered_image_geometry(browser, &mut findings, &mut checks);
     check_mobile_readability_and_tap_targets(browser, &mut findings, &mut checks);
     check_layout_obstructions_and_pixelation(browser, &mut findings, &mut checks);
+    ensure_checks_emitted(
+        &mut checks,
+        ALL_RULES,
+        EvidenceLevel::Rendered,
+        "required rendered viewport or element telemetry was not captured",
+    );
 
     AnalyserResult {
         dwarf_id: DwarfId::Gestaltungs,
         findings,
         checks,
+    }
+}
+
+fn ensure_checks_emitted(
+    checks: &mut Vec<CheckStatus>,
+    declared: &[&'static str],
+    level: EvidenceLevel,
+    reason: &str,
+) {
+    let emitted: std::collections::BTreeSet<&str> = checks
+        .iter()
+        .map(|check| {
+            let (CheckStatus::Passed { rule_id, .. }
+            | CheckStatus::Failed { rule_id, .. }
+            | CheckStatus::Skipped { rule_id, .. }
+            | CheckStatus::Unavailable { rule_id, .. }) = check;
+            rule_id.as_str()
+        })
+        .collect();
+    let missing: Vec<&str> = declared
+        .iter()
+        .copied()
+        .filter(|rule| !emitted.contains(rule))
+        .collect();
+    for rule in missing {
+        checks.push(CheckStatus::unavailable(rule, level, reason.to_owned()));
     }
 }
 
