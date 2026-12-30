@@ -4,6 +4,25 @@ description = "The help text of every nzw command."
 weight = 1
 +++
 
+## nzw auth
+
+```text
+Manage non-secret LLM provider account profiles (ADR 0064)
+
+Usage: nzw auth [OPTIONS] <COMMAND>
+
+Commands:
+  login   Save a non-secret provider account profile (never stores plaintext secrets on disk)
+  list    List configured provider account profiles (never prints secrets)
+  switch  Switch the active account for a provider
+  logout  Remove a saved provider account profile
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --profiles-file <PROFILES_FILE>  Override the path to `auth-profiles.toml`
+  -h, --help                           Print help
+```
+
 ## nzw check
 
 ```text

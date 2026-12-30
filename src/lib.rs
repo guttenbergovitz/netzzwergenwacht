@@ -16,6 +16,7 @@
 pub mod adapters;
 pub mod analysis;
 pub mod application;
+pub mod auth;
 pub mod benchmark;
 pub mod brigade;
 pub mod cancellation;
