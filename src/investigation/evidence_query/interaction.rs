@@ -271,7 +271,7 @@ pub fn query_interaction_trace<'a>(
                     || s.expanded_changed
                     || s.dialog_changed
                     || s.dom_fingerprint_changed
-                    || s.runtime_errors_observed_in_window > 0)
+                    || s.runtime_errors_observed_in_window.is_some_and(|n| n > 0))
         })
         .collect();
     let total_matching = matching.len();

@@ -388,8 +388,10 @@ pub(super) fn build_interactive_and_state_lines(
                     |start| start.to_string()
                 ),
                 step.window_termination,
-                step.requests_observed_in_window,
-                step.runtime_errors_observed_in_window,
+                step.requests_observed_in_window
+                    .map_or_else(|| "unobserved".to_owned(), |n| n.to_string()),
+                step.runtime_errors_observed_in_window
+                    .map_or_else(|| "unobserved".to_owned(), |n| n.to_string()),
                 step.restoration_succeeded.map_or_else(
                     || "not attempted".to_owned(),
                     |ok| ok.to_string()

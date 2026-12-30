@@ -12,6 +12,9 @@ const targetUrl = process.argv[2];
 // safe allow-list before spawning.
 const sessionPolicy = process.argv[4] || process.env.NZW_BROWSER_POLICY || '';
 const sessionLoadTimeoutMs = Number(process.argv[3] || process.env.NZW_LOAD_TIMEOUT_MS || 15000);
+// Passive observation is the default (ADR 0018). Active DOM clicks require an
+// explicit operator opt-in via NZW_ALLOW_INTERACTIVE_PROBES=1.
+const allowInteractiveProbes = process.env.NZW_ALLOW_INTERACTIVE_PROBES === '1';
 if (!targetUrl) {
   console.error('missing target URL');
   process.exit(2);
@@ -901,7 +904,13 @@ function removeProfile(dir) {
           let bannerDismissedAfterReject = null;
           let cookiesAfterReject = null;
           let localStorageAfterReject = null;
-          if (rejectBtn && typeof rejectBtn.click === 'function') {
+          if (
+            ${allowInteractiveProbes ? 'true' : 'false'} &&
+            rejectBtn &&
+            typeof rejectBtn.click === 'function' &&
+            !rejectBtn.matches('input[type=submit], button[type=submit]') &&
+            !rejectBtn.closest('form')
+          ) {
             try { rejectBtn.click(); } catch (_) {}
             await new Promise((r) => setTimeout(r, 350));
             bannerDismissedAfterReject = !document.contains(banner) || !vis(banner);
@@ -1269,6 +1278,7 @@ function removeProfile(dir) {
           if (!skip) return null;
           const targetId = (skip.getAttribute('href') || '').slice(1);
           const target = targetId ? document.getElementById(targetId) : null;
+          if (!${allowInteractiveProbes ? 'true' : 'false'}) return null;
           if (!target) return false;
           const prevY = window.scrollY;
           skip.click();
@@ -1303,7 +1313,7 @@ function removeProfile(dir) {
     let swInfo = { controller_present: false, registrations: [], cache_names: [], caches_truncated: false };
     try {
       const sensoryRes = await call('Runtime.evaluate', {
-        expression: '(' + collectInPageSensoryBundle.toString() + ')()',
+        expression: `window.__nzwAllowInteractiveProbes = ${allowInteractiveProbes ? 'true' : 'false'}; (` + collectInPageSensoryBundle.toString() + ')()',
         returnByValue: true,
         awaitPromise: true,
       });
