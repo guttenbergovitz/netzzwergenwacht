@@ -10,7 +10,7 @@ The investigation orchestrator combines deterministic collection with Rig-backed
 
 | Concern | Implementation | Status |
 | --- | --- | --- |
-| Dynamic tool discovery | 40-tool catalogue backed by Rig `0.47.2` `InMemoryVectorIndex` (`src/investigation/catalogue/`, `loop_catalogue.rs`). Offline feature-hash default; optional loopback-only HTTP embedder (`InvalidEmbedderConfig` rejects public hosts). | Implemented (ADR 0060; TOML/CLI embedder config deferred) |
+| Dynamic tool discovery | 40-tool catalogue backed by Rig `0.47.2` `InMemoryVectorIndex` (`src/investigation/catalogue/`, `loop_catalogue.rs`). Offline feature-hash default; optional loopback-only HTTP embedder configurable via `[embedder]` TOML and `nzw investigate --embedder-{url,model,api}` (`InvalidEmbedderConfig` rejects public hosts; unreachable endpoints fall back to offline ranking). | Implemented (ADR 0060) |
 | Typed follow-up requests | Closed `AcquisitionRequest` enum (`FetchHttpObservation`, `RenderPageWithBrowser`, `RunDiagnosticQuery`, `CompareWithRetainedRun`, `RequestL3Approval`) with `#[serde(deny_unknown_fields)]` and closed `EvidenceQuerySpec` (`src/investigation/acquisition/`). | Implemented (ADR 0055) |
 | Intent lifecycle & dual budgets | Private `AcquisitionIntent.state` mutated only by `AcquisitionScheduler`; baseline pool protected from model proposals; separate `follow_up` and `deep_budget` (L2 browser render) pools under one shared deadline; quiet-mode `last_wake_fingerprint`. | Implemented (ADRs 0055, 0056) |
 | Escalation & loop guards | L0–L3 rungs, code-level loop guards (`src/investigation/escalation/guards.rs`), duplicate-refusal caps and discovery call caps. | Implemented (ADR 0056) |
@@ -27,7 +27,7 @@ The investigation orchestrator combines deterministic collection with Rig-backed
 | Boundary | Enforced today | Known gap |
 | --- | --- | --- |
 | Model → network | Every request passes `TargetPolicy` validation and DNS pinning at dial time (`build_pinned_client` / `resolve_and_validate`). Private/loopback targets require explicit `--allow-private`. | Interactive L3 approval UX in `Zwergenleitstand` is not built yet. |
-| Model → tool catalogue | Tool RAG only selects candidates; Rust code constructs `CatalogueTool::init(state, context)` with trusted `Arc<ToolRunContext>`. Unknown fields are rejected. | Loopback embedder settings are not yet exposed in TOML/CLI. |
+| Model → tool catalogue | Tool RAG only selects candidates; Rust code constructs `CatalogueTool::init(state, context)` with trusted `Arc<ToolRunContext>`. Unknown fields are rejected. | Loopback embedder settings are configurable via `[embedder]` TOML and `--embedder-{url,model,api}`; public hosts are rejected. |
 | Untrusted content → model | Per-run 128-bit `NonceEnvelope` delimiters (`src/intelligence/framing.rs`), control/`BiDi` stripping, `boundary_spoof_attempts` counter, `8 KiB`/`32 KiB` byte caps with explicit truncation metadata, and static specialist system prompts. | Structural escape prevention only — persuasive text inside the envelope remains untrusted data; MCP JSON contract marks `untrusted` fields without per-run tags. |
 | Model verdict → hypothesis status | Pure `evaluate_evidence_gate` (`src/investigation/evidence_gate.rs`) covers all offline and non-offline follow-up tools, derives real `BaselineContrast` (`src_words` vs `dom_words` or paired refs) and `NegativeControl` (`ProbeExchange`/control refs) lookups via `requirement_for_tool`/`lookup_from_evidence`, checks `required_collector_captured`, records `gate_reason` and `missing_evidence`, and forces `Inconclusive` on uncited/failed/skipped/unavailable claims. | Full multi-step probe lineage links arrive with [ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md) and clean-room verification with [ADR 0063](../adr/0063-clean-room-verification-for-findings-and-probes.md). |
 | Session control | `check`, `scan`, `investigate` and `patrol` honour cooperative `CancellationSignal` (cancelled investigations cancel pending L3 approvals; cancelled patrols skip writing retained memory). | Live mid-run steering hook from TUI modal into running agent loops remains follow-up work. |
@@ -38,7 +38,7 @@ All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057
 
 - Wiring `LineageGraph` write-through into `EvidenceStore` during live investigation runs and surfacing `NarrativeFreshness` stale badges in TUI/Workbench (ADRs 0054, 0057).
 - Wiring `export_bundle_atomic` into Workbench export actions and `EvidenceStore` snapshot packagers (ADR 0059).
-- Labelled corpus benchmark harness and shadow-mode autonomy metrics over `Zwergenprüfstand` (`netzzwergenwacht-yi2.12`).
+- Expanding the labelled corpus benchmark harness (`src/benchmark.rs`, `tests/benchmark_harness.rs`) beyond synthetic localhost fixtures to real-world empirical validation studies.
 - Exposing optional loopback HTTP embedder configuration in TOML and CLI (ADR 0060).
 - External orchestrator invocation guide and contract test (ADR 0061).
 

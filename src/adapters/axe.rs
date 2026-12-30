@@ -93,57 +93,71 @@ pub fn parse_axe_json(raw: &str) -> Result<AxeEvidence, AdapterError> {
         .unwrap_or("unknown")
         .to_owned();
 
-    let violations = violations_val
-        .iter()
-        .filter_map(|v| {
-            let id = v.get("id").and_then(Value::as_str)?.to_owned();
-            let impact = v.get("impact").and_then(Value::as_str).map(str::to_owned);
-            let description = v
-                .get("description")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            let help_url = v
-                .get("helpUrl")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned();
-            let nodes_arr = v.get("nodes").and_then(Value::as_array);
-            let nodes_count = nodes_arr.map_or(0, Vec::len);
-            let target_selectors = nodes_arr
-                .into_iter()
-                .flatten()
-                .filter_map(|node| node.get("target").and_then(Value::as_array))
-                .filter_map(|targets| {
-                    let parts: Vec<&str> = targets.iter().filter_map(Value::as_str).collect();
-                    if parts.is_empty() {
-                        None
-                    } else {
-                        let joined = parts.join(" >> ");
-                        Some(joined.chars().take(160).collect::<String>())
-                    }
-                })
-                .take(16)
-                .collect();
-            Some(AxeViolation {
-                id,
-                impact,
-                description,
-                help_url,
-                nodes_count,
-                target_selectors,
+    let mut violations = Vec::with_capacity(violations_val.len());
+    for v in violations_val {
+        let id = v
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .ok_or(AdapterError::MalformedJson {
+                tool: "axe",
+                detail: "violation entry is missing a non-empty `id`",
+            })?
+            .to_owned();
+        let impact = v.get("impact").and_then(Value::as_str).map(str::to_owned);
+        let description = v
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let help_url = v
+            .get("helpUrl")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let nodes_arr = v.get("nodes").and_then(Value::as_array);
+        let nodes_count = nodes_arr.map_or(0, Vec::len);
+        let target_selectors = nodes_arr
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node.get("target").and_then(Value::as_array))
+            .filter_map(|targets| {
+                let parts: Vec<&str> = targets.iter().filter_map(Value::as_str).collect();
+                if parts.is_empty() {
+                    None
+                } else {
+                    let joined = parts.join(" >> ");
+                    Some(joined.chars().take(160).collect::<String>())
+                }
             })
-        })
-        .collect();
+            .take(16)
+            .collect();
+        violations.push(AxeViolation {
+            id,
+            impact,
+            description,
+            help_url,
+            nodes_count,
+            target_selectors,
+        });
+    }
 
     let passes_count = report
         .get("passes")
         .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+        .ok_or(AdapterError::MalformedJson {
+            tool: "axe",
+            detail: "missing required `passes` array",
+        })?
+        .len();
     let incomplete_count = report
         .get("incomplete")
         .and_then(Value::as_array)
-        .map_or(0, Vec::len);
+        .ok_or(AdapterError::MalformedJson {
+            tool: "axe",
+            detail: "missing required `incomplete` array",
+        })?
+        .len();
 
     Ok(AxeEvidence {
         axe_version,
@@ -189,6 +203,16 @@ mod tests {
     fn rejects_missing_violations_array() {
         let raw = r#"{ "testEngine": { "version": "4.10.2" } }"#;
         assert!(parse_axe_json(raw).is_err());
+    }
+
+    #[test]
+    fn rejects_missing_passes_incomplete_or_violation_id() {
+        let missing_passes = r#"{ "violations": [], "incomplete": [] }"#;
+        assert!(parse_axe_json(missing_passes).is_err());
+        let missing_incomplete = r#"{ "violations": [], "passes": [{}] }"#;
+        assert!(parse_axe_json(missing_incomplete).is_err());
+        let missing_id = r#"{ "violations": [{ "nodes": [] }], "passes": [{}], "incomplete": [] }"#;
+        assert!(parse_axe_json(missing_id).is_err());
     }
 }
 

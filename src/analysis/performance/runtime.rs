@@ -705,42 +705,39 @@ pub(super) fn check_runtime_loaf(
         ));
         return;
     }
-    // An installed observer that reported nothing is not evidence of a smooth page:
-    // absent figures must not be read as zero milliseconds of blocking.
-    if perf.loaf_count.is_none()
-        && perf.loaf_total_blocking_ms.is_none()
-        && perf.max_loaf_ms.is_none()
-    {
-        checks.push(CheckStatus::unavailable(
-            rule_id,
-            EvidenceLevel::Rendered,
-            "Long Animation Frames observer installed but reported no measurements".to_owned(),
-        ));
-        return;
-    }
-    let count = perf.loaf_count.unwrap_or(0);
-    let blocking_ms = perf.loaf_total_blocking_ms.unwrap_or(0);
-    let max_ms = perf.max_loaf_ms.unwrap_or(0);
-    if blocking_ms > 200 || max_ms > 150 {
+    // Partial absence must never be coerced into zero milliseconds or a passing check.
+    let threshold_exceeded = perf.loaf_total_blocking_ms.is_some_and(|ms| ms > 200)
+        || perf.max_loaf_ms.is_some_and(|ms| ms > 150);
+    if threshold_exceeded {
+        let count_str = perf
+            .loaf_count
+            .map_or_else(|| "unobserved".to_owned(), |v| v.to_string());
+        let blocking_str = perf
+            .loaf_total_blocking_ms
+            .map_or_else(|| "unobserved".to_owned(), |v| v.to_string());
+        let max_str = perf
+            .max_loaf_ms
+            .map_or_else(|| "unobserved".to_owned(), |v| v.to_string());
+        let severity = if perf.max_loaf_ms.is_some_and(|ms| ms > 300) {
+            Severity::High
+        } else {
+            Severity::Medium
+        };
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: rule_id.clone(),
             category: FindingCategory::Performance,
             evidence_level: EvidenceLevel::Rendered,
             kind: FindingKind::Deterministic,
-            severity: if max_ms > 300 {
-                Severity::High
-            } else {
-                Severity::Medium
-            },
+            severity,
             confidence: Confidence::High,
-            title: format!("Long Animation Frames observed (max {max_ms} ms)"),
+            title: format!("Long Animation Frames observed (max {max_str} ms)"),
             summary: format!(
-                "Observed {count} Long Animation Frame(s) with {blocking_ms} ms total blocking duration and {max_ms} ms peak frame duration."
+                "Observed {count_str} Long Animation Frame(s) with {blocking_str} ms total blocking duration and {max_str} ms peak frame duration."
             ),
             evidence_refs: vec![EvidenceRef::new(
                 EvidenceSource::BrowserRuntime,
-                format!("loaf_count={count};blocking_ms={blocking_ms};max_ms={max_ms}"),
+                format!("loaf_count={count_str};blocking_ms={blocking_str};max_ms={max_str}"),
             )],
             remediation: Some(
                 "Split long-running scripts and style/layout recalculations so animation frames complete within 50 ms."
@@ -748,6 +745,16 @@ pub(super) fn check_runtime_loaf(
             ),
         });
         checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
+    } else if perf.loaf_count.is_none()
+        || perf.loaf_total_blocking_ms.is_none()
+        || perf.max_loaf_ms.is_none()
+    {
+        checks.push(CheckStatus::unavailable(
+            rule_id,
+            EvidenceLevel::Rendered,
+            "Long Animation Frames telemetry incomplete (count, blocking duration or peak frame unobserved)"
+                .to_owned(),
+        ));
     } else {
         checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     }
@@ -763,17 +770,20 @@ pub(super) fn check_runtime_heap_and_dom(
         return;
     };
     let rule_id = RuleId::new(RULE_RUNTIME_HEAP_AND_DOM);
-    if perf.js_heap_used_bytes.is_none() && perf.dom_node_delta.is_none() {
-        checks.push(CheckStatus::unavailable(
-            rule_id,
-            EvidenceLevel::Rendered,
-            "JS heap and DOM growth telemetry unavailable".to_owned(),
-        ));
-        return;
-    }
-    let heap_bytes = perf.js_heap_used_bytes.unwrap_or(0);
-    let dom_delta = perf.dom_node_delta.unwrap_or(0);
-    if heap_bytes > 100 * 1024 * 1024 || dom_delta > 1_500 {
+    let threshold_exceeded = perf
+        .js_heap_used_bytes
+        .is_some_and(|b| b > 100 * 1024 * 1024)
+        || perf.dom_node_delta.is_some_and(|d| d > 1_500);
+    if threshold_exceeded {
+        let heap_str = perf
+            .js_heap_used_bytes
+            .map_or_else(|| "unobserved".to_owned(), |b| b.to_string());
+        let dom_str = perf
+            .dom_node_delta
+            .map_or_else(|| "unobserved".to_owned(), |d| format!("{d:+}"));
+        let dom_ref = perf
+            .dom_node_delta
+            .map_or_else(|| "unobserved".to_owned(), |d| d.to_string());
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
             rule_id: rule_id.clone(),
@@ -784,13 +794,11 @@ pub(super) fn check_runtime_heap_and_dom(
             confidence: Confidence::Medium,
             title: "Elevated runtime JS heap or post-DCL DOM growth".to_owned(),
             summary: format!(
-                "Observed JS heap {} bytes and DOM node delta {dom_delta:+} after DOMContentLoaded.",
-                perf.js_heap_used_bytes
-                    .map_or_else(|| "unobserved".to_owned(), |b| b.to_string())
+                "Observed JS heap {heap_str} bytes and DOM node delta {dom_str} after DOMContentLoaded."
             ),
             evidence_refs: vec![EvidenceRef::new(
                 EvidenceSource::BrowserRuntime,
-                format!("js_heap_used_bytes={heap_bytes};dom_node_delta={dom_delta}"),
+                format!("js_heap_used_bytes={heap_str};dom_node_delta={dom_ref}"),
             )],
             remediation: Some(
                 "Virtualise large client-rendered lists and release detached DOM/closure references."
@@ -798,6 +806,12 @@ pub(super) fn check_runtime_heap_and_dom(
             ),
         });
         checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
+    } else if perf.js_heap_used_bytes.is_none() || perf.dom_node_delta.is_none() {
+        checks.push(CheckStatus::unavailable(
+            rule_id,
+            EvidenceLevel::Rendered,
+            "JS heap and/or DOM growth telemetry incomplete".to_owned(),
+        ));
     } else {
         checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
     }

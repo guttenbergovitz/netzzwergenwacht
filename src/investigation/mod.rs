@@ -222,7 +222,6 @@ pub async fn run_investigation_with_events_and_router(
 /// When cancelled, returns promptly with [`InvestigationState::Cancelled`] and cancels any
 /// pending Level 3 approval requests so resuming never auto-approves them.
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
     reason = "Cancellable variant shares the full investigation lifecycle with explicit signal propagation"
 )]
@@ -236,6 +235,68 @@ pub async fn run_investigation_cancellable(
     prior_specialists: Vec<SpecialistContribution>,
     sink: &crate::events::DiagnosticEventSink,
     cancel: &crate::cancellation::CancellationSignal,
+) -> InvestigationReport {
+    Box::pin(run_investigation_inner(
+        target,
+        objective,
+        policy,
+        budget,
+        backend,
+        router,
+        prior_specialists,
+        sink,
+        cancel,
+        None,
+    ))
+    .await
+}
+
+/// Runs an agentic investigation with an optional loopback HTTP tool-catalogue embedder (ADR 0060).
+///
+/// When `embedder` is `None` or lacks `base_url`, behaves identically to [`run_investigation`].
+/// Public embedder hosts are rejected during catalogue setup and fall back to the offline
+/// feature-hash index; unreachable loopback endpoints also fall back with `fallback_ranking: true`.
+pub async fn run_investigation_with_embedder(
+    target: AuditTarget,
+    objective: String,
+    policy: TargetPolicy,
+    budget: InvestigationBudget,
+    backend: Arc<dyn DiagnosticBackend>,
+    llm: &dyn LlmProvider,
+    embedder: Option<&crate::config::EmbedderConfig>,
+) -> InvestigationReport {
+    let sink = crate::events::DiagnosticEventSink::noop();
+    Box::pin(run_investigation_inner(
+        target,
+        objective,
+        policy,
+        budget,
+        backend,
+        &SingleProviderRouter(llm),
+        Vec::new(),
+        &sink,
+        &crate::cancellation::CancellationSignal::never(),
+        embedder,
+    ))
+    .await
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "Shared investigation lifecycle orchestrator with explicit signal and embedder propagation"
+)]
+async fn run_investigation_inner(
+    target: AuditTarget,
+    objective: String,
+    policy: TargetPolicy,
+    budget: InvestigationBudget,
+    backend: Arc<dyn DiagnosticBackend>,
+    router: &dyn crate::intelligence::ProviderRouter,
+    prior_specialists: Vec<SpecialistContribution>,
+    sink: &crate::events::DiagnosticEventSink,
+    cancel: &crate::cancellation::CancellationSignal,
+    embedder: Option<&crate::config::EmbedderConfig>,
 ) -> InvestigationReport {
     let started = Instant::now();
     let id = InvestigationId::generate(target.host());
@@ -371,8 +432,21 @@ pub async fn run_investigation_cancellable(
     ctx.snapshot = Some(snapshot.clone());
 
     let mut used_tools = HashSet::new();
-    let mut loop_cat =
-        loop_catalogue::LoopCatalogueState::new(&target, policy, Arc::clone(&backend));
+    let mut loop_cat = match loop_catalogue::LoopCatalogueState::new_with_embedder(
+        &target,
+        policy,
+        Arc::clone(&backend),
+        embedder,
+    )
+    .await
+    {
+        Ok(state) => state,
+        Err(err) => {
+            ctx.state = InvestigationState::Failed;
+            let reason = err.to_string();
+            return build_report(ctx, reason);
+        }
+    };
     let mut loop_acq = loop_acquisition::LoopAcquisition::new(&target, policy, &budget, started);
     loop_acq.record_baseline(initial_fetch_started.elapsed(), 1);
     let mut final_conclusion = String::new();

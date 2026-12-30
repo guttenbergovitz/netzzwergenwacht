@@ -83,6 +83,36 @@ fn emits_findings_for_axe_violations_and_passes_when_clean() {
             .any(|f| f.rule_id.as_str() == "a11y.rendered.axe.color-contrast"
                 && !f.evidence_refs.is_empty())
     );
+    assert_eq!(
+        failing_res.findings_without_executed_check(),
+        Vec::<&str>::new()
+    );
+
+    let incomplete_axe = CollectorOutcome::Captured {
+        data: AxeEvidence {
+            axe_version: "4.10.0".to_owned(),
+            violations: Vec::new(),
+            passes_count: 5,
+            incomplete_count: 2,
+        },
+    };
+    let incomplete_res = analyse_with_axe(&obs, &incomplete_axe);
+    assert!(incomplete_res.checks.iter().any(|c| {
+        matches!(c, CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RENDERED_AXE)
+    }));
+
+    let empty_passes_axe = CollectorOutcome::Captured {
+        data: AxeEvidence {
+            axe_version: "4.10.0".to_owned(),
+            violations: Vec::new(),
+            passes_count: 0,
+            incomplete_count: 0,
+        },
+    };
+    let empty_res = analyse_with_axe(&obs, &empty_passes_axe);
+    assert!(empty_res.checks.iter().any(|c| {
+        matches!(c, CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_RENDERED_AXE)
+    }));
 }
 
 #[test]

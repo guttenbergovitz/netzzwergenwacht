@@ -50,7 +50,7 @@ pub struct TestsslEvidence {
 enum RawTestsslOutput {
     Array(Vec<RawTestsslEntry>),
     Wrapped {
-        #[serde(rename = "scanResult", default)]
+        #[serde(rename = "scanResult")]
         scan_result: Vec<RawTestsslEntry>,
     },
 }
@@ -225,6 +225,12 @@ mod tests {
         };
         assert_eq!(data.weak_protocols, vec!["SSLv3".to_owned()]);
         assert_eq!(data.findings.len(), 1);
+    }
+
+    #[test]
+    fn rejects_empty_json_object_instead_of_captured_zeros() {
+        let outcome = parse_testssl_outcome("example.com:443", "{}");
+        assert!(matches!(outcome, CollectorOutcome::Failed { .. }));
     }
 
     #[tokio::test]

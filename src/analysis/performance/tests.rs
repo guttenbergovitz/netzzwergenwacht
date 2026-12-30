@@ -115,6 +115,60 @@ fn flags_slow_lcp_and_high_cls_from_lighthouse() {
 }
 
 #[test]
+fn cwv_with_unmeasured_lcp_or_cls_never_reports_passed() {
+    let target = AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap();
+    let snap = EvidenceSnapshot {
+        target,
+        captured_at_unix_secs: 1_700_000_000,
+        http: CollectorOutcome::Captured {
+            data: HttpEvidence {
+                final_url: "https://example.com/".to_owned(),
+                status_code: 200,
+                redirect_chain: Vec::new(),
+                headers: Vec::new(),
+                elapsed_ms: Measurement::Measured {
+                    value: 100,
+                    unit: MeasurementUnit::Milliseconds,
+                },
+                body_bytes: 128,
+                body_truncated: false,
+                body_text: String::new(),
+            },
+        },
+        tls: CollectorOutcome::default(),
+        browser: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::Captured {
+            data: LighthouseMetrics {
+                lighthouse_version: "12.0.0".to_owned(),
+                lcp_ms: Measurement::Measured {
+                    value: 1_200,
+                    unit: MeasurementUnit::Milliseconds,
+                },
+                cls_milli: Measurement::Unavailable {
+                    reason: "CLS absent".to_owned(),
+                },
+                fcp_ms: Measurement::Unavailable {
+                    reason: "FCP absent".to_owned(),
+                },
+                tbt_ms: Measurement::Unavailable {
+                    reason: "TBT absent".to_owned(),
+                },
+                performance_score: None,
+                provenance: None,
+            },
+        },
+        axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
+    };
+
+    let result = analyse(&snap);
+    assert!(result.checks.iter().any(|c| {
+        matches!(c, CheckStatus::Unavailable { rule_id, .. } if rule_id.as_str() == RULE_CORE_WEB_VITALS)
+    }));
+}
+
+#[test]
 fn flags_render_blocking_and_excessive_third_party_scripts() {
     let html = r#"<html><head>
         <script src="https://cdn1.example.org/a.js"></script>
