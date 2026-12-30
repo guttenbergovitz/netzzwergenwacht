@@ -269,6 +269,21 @@ Options:
   -h, --help                 Print help
 ```
 
+## nzw evidence
+
+```text
+Inspect and verify exported evidence bundles offline
+
+Usage: nzw evidence <COMMAND>
+
+Commands:
+  verify  Verify an exported evidence bundle offline without extracting it
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+```
+
 ## nzw patrol
 
 ```text

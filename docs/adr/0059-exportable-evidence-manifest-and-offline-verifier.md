@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -35,3 +35,7 @@ External auditors and development teams need to verify a handoff without running
 - Customers, auditors and downstream coding agents can verify an evidence handoff on their own machine in milliseconds with a single binary and no database, while understanding honestly what consistency checks do and do not prove.
 - Export bundles can become large when full snapshots are included; bounds and optional inclusion profiles (report-only vs report+snapshots) keep routine exports manageable, and shared snapshots are stored once in the archive rather than duplicated per finding.
 - Verifying evidence integrity is distinct from re-validating rule correctness: the verifier proves byte integrity and linkage, never that a finding's measurement was sound or that a target has stayed unchanged since capture.
+
+## Status history
+
+- Promoted from `Proposed` to `Accepted` on 2026-12-30: `src/evidence_bundle.rs` (pure-Rust deterministic stored-ZIP writer/reader with zero new external crates, atomic export with pre-rename self-verification, strict probe privacy guard, bounds and traversal/duplicate/symlink/JSON-depth rejection) and `nzw evidence verify` (`src/cli/evidence.rs`, exit codes `0`/`1`/`2`/`3`) are implemented and tested (unit + CLI integration tests). Workbench export integration and `EvidenceStore` snapshot packagers remain follow-up work.
