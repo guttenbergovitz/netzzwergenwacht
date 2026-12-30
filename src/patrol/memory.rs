@@ -33,6 +33,28 @@ impl ApplicationId {
         }
         Self(format!("app-{hash:016x}"))
     }
+
+    /// Rejects identifiers containing path separators, dots or unexpected characters so
+    /// memory file names can never escape their storage directory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PersistenceError::Io`] (`InvalidInput`) when the identifier is unsafe.
+    pub fn validate_safe_name(&self) -> Result<(), PersistenceError> {
+        let raw = self.0.as_str();
+        let valid = !raw.is_empty()
+            && raw.len() <= 64
+            && raw
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !valid {
+            return Err(PersistenceError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("unsafe application id `{raw}`"),
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// Lifecycle freshness state of a remembered observation.
@@ -153,6 +175,7 @@ pub fn load_memory(
     dir: &Path,
     app_id: &ApplicationId,
 ) -> Result<Option<ApplicationMemory>, PersistenceError> {
+    app_id.validate_safe_name()?;
     let path = dir.join(format!("{}.json", app_id.0));
     if !path.exists() {
         return Ok(None);
@@ -170,13 +193,12 @@ pub fn load_memory(
 /// Returns [`PersistenceError`] if directory creation, serialisation, writing,
 /// or atomic rename fails.
 pub fn save_memory(dir: &Path, memory: &ApplicationMemory) -> Result<(), PersistenceError> {
-    fs::create_dir_all(dir)?;
+    memory.app_id.validate_safe_name()?;
+    crate::persistence::ensure_private_dir(dir)?;
     let _lock = acquire_catalog_lock(dir)?;
     let path = dir.join(format!("{}.json", memory.app_id.0));
-    let tmp_path = dir.join(format!("{}.json.tmp", memory.app_id.0));
     let json = serde_json::to_string_pretty(memory)?;
-    fs::write(&tmp_path, json)?;
-    fs::rename(&tmp_path, &path)?;
+    crate::persistence::write_file_atomic_private(&path, json.as_bytes())?;
 
     let mut catalog = load_or_rebuild_catalog_unlocked(dir)?;
     upsert_memory_into_catalog(&mut catalog, memory);
@@ -330,14 +352,17 @@ impl Drop for CatalogLockGuard {
 }
 
 fn acquire_catalog_lock(dir: &Path) -> Result<CatalogLockGuard, PersistenceError> {
-    fs::create_dir_all(dir)?;
+    crate::persistence::ensure_private_dir(dir)?;
     let lock_path = dir.join(".catalog.lock");
     for attempt in 0..50u32 {
-        if let Ok(mut file) = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
         {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        if let Ok(mut file) = opts.open(&lock_path) {
             let _ = writeln!(file, "pid={}", std::process::id());
             return Ok(CatalogLockGuard { lock_path });
         }
@@ -375,10 +400,8 @@ fn catalog_path(dir: &Path) -> PathBuf {
 
 fn save_catalog_unlocked(dir: &Path, catalog: &PatrolIndexCatalog) -> Result<(), PersistenceError> {
     let path = catalog_path(dir);
-    let tmp_path = dir.join(format!("catalog.index.{}.tmp", std::process::id()));
     let json = serde_json::to_string_pretty(catalog)?;
-    fs::write(&tmp_path, json)?;
-    fs::rename(&tmp_path, &path)?;
+    crate::persistence::write_file_atomic_private(&path, json.as_bytes())?;
     Ok(())
 }
 
@@ -555,15 +578,21 @@ pub fn record_patrol_run(
     app_id: &ApplicationId,
     report: &PatrolReport,
 ) -> Result<(), PersistenceError> {
-    fs::create_dir_all(dir)?;
+    app_id.validate_safe_name()?;
+    crate::persistence::ensure_private_dir(dir)?;
     let _lock = acquire_catalog_lock(dir)?;
     let runs_path = dir.join(format!("{}.runs.jsonl", app_id.0));
     let mut line = serde_json::to_string(report)?;
     line.push('\n');
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(runs_path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(&runs_path)?;
+    crate::persistence::set_private_file_permissions(&runs_path)?;
     file.write_all(line.as_bytes())?;
 
     let mut catalog = load_or_rebuild_catalog_unlocked(dir)?;
@@ -747,6 +776,50 @@ mod tests {
         assert_eq!(rebuilt_targets.len(), 1);
         assert_eq!(rebuilt_targets[0].page_count, 2);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn application_id_rejects_traversal_and_sets_private_unix_permissions() {
+        for bad in ["", "../escape", "a/b", "a\\b", "app.json", "app\0id"] {
+            assert!(ApplicationId(bad.to_owned()).validate_safe_name().is_err());
+        }
+        let dir = std::env::temp_dir().join(format!("nzw-b3-perms-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let id = ApplicationId(String::from("app-safe-01"));
+        let mem = ApplicationMemory {
+            schema_version: MEMORY_SCHEMA_VERSION.to_owned(),
+            app_id: id.clone(),
+            origin: String::from("https://example.org"),
+            patrol_count: 1,
+            baseline_report: None,
+            latest_report: None,
+            page_records: BTreeMap::new(),
+            known_locales: Vec::new(),
+            known_graph_rule_ids: Vec::new(),
+            lessons: crate::patrol::lessons::LessonStore::default(),
+            last_patrolled_unix_secs: 1_700_000_000,
+        };
+        save_memory(&dir, &mem).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            let mem_mode = fs::metadata(dir.join(format!("{}.json", id.0)))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let cat_mode = fs::metadata(dir.join("catalog.index.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(mem_mode, 0o600);
+            assert_eq!(cat_mode, 0o600);
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

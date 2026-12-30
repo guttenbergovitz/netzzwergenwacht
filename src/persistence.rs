@@ -97,7 +97,77 @@ pub struct RegressionReport {
     pub rendered_text: Option<RenderedTextDiff>,
 }
 
-/// Appends `report` as a single JSON line to `path`, creating parent directories if needed.
+/// Creates `dir` and restricts it to owner-only permissions (`0o700`) on Unix.
+pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Restricts an existing file to owner-only permissions (`0o600`) on Unix.
+pub(crate) fn set_private_file_permissions(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    let _ = path;
+    Ok(())
+}
+
+/// Writes `bytes` to a unique owner-only sibling temp file (`create_new`, `0o600` on Unix),
+/// syncs it to disk, and renames it atomically onto `path`.
+pub(crate) fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    ensure_private_dir(parent)?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("artefact");
+    let pid = std::process::id();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let mut attempt = 0_u32;
+    let (tmp_path, mut file) = loop {
+        let candidate = parent.join(format!(".{file_name}.{pid}.{nonce}.{attempt}.tmp"));
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 16 => {
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    };
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp_path, path)?;
+        set_private_file_permissions(path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
+}
+
+/// Appends `report` as a single JSON line to `path`, creating owner-only parent directories if needed.
 ///
 /// # Errors
 ///
@@ -107,10 +177,18 @@ pub fn append_report(path: &Path, report: &AuditReport) -> Result<(), Persistenc
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent)?;
+        ensure_private_dir(parent)?;
     }
 
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    set_private_file_permissions(path)?;
     let line = serde_json::to_string(report)?;
     writeln!(file, "{line}")?;
     Ok(())
