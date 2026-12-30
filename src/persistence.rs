@@ -126,7 +126,9 @@ pub(crate) fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::R
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    ensure_private_dir(parent)?;
+    // Never chmod a pre-existing operator or system parent directory (e.g. `.` or `/tmp`);
+    // dedicated NZW state directories call `ensure_private_dir` explicitly.
+    fs::create_dir_all(parent)?;
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -167,7 +169,8 @@ pub(crate) fn write_file_atomic_private(path: &Path, bytes: &[u8]) -> std::io::R
     result
 }
 
-/// Appends `report` as a single JSON line to `path`, creating owner-only parent directories if needed.
+/// Appends `report` as a single JSON line to `path`, creating parent directories if needed
+/// and restricting the file itself to owner-only permissions (`0o600`) on Unix.
 ///
 /// # Errors
 ///
@@ -177,7 +180,7 @@ pub fn append_report(path: &Path, report: &AuditReport) -> Result<(), Persistenc
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        ensure_private_dir(parent)?;
+        fs::create_dir_all(parent)?;
     }
 
     let mut opts = OpenOptions::new();
