@@ -176,6 +176,43 @@ impl EvidenceStore {
         })
     }
 
+    /// Opens an existing store without creating directories or running migrations.
+    ///
+    /// Used by read-only MCP query paths so a tool call cannot create or mutate a database.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Path`] when the file does not exist or is invalid UTF-8,
+    /// and [`StoreError::SchemaTooNew`] when the file was written by a newer build.
+    pub async fn open_read_only(path: &Path) -> Result<Self, StoreError> {
+        if !path.is_file() {
+            return Err(StoreError::Path(format!(
+                "evidence database not found: {}",
+                path.display()
+            )));
+        }
+        let location = path
+            .to_str()
+            .ok_or_else(|| StoreError::Path("path is not valid UTF-8".to_owned()))?;
+        let database = Builder::new_local(location)
+            .build()
+            .await
+            .map_err(StoreError::from)?;
+        let connection = database.connect()?;
+        let version = read_user_version(&connection).await?;
+        if version > SCHEMA_VERSION {
+            return Err(StoreError::SchemaTooNew {
+                found: version,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        Ok(Self {
+            database,
+            write_slots: Arc::new(Semaphore::new(0)),
+            path: Some(path.to_path_buf()),
+        })
+    }
+
     /// Opens an additional connection, used by tests that manipulate pragmas.
     #[cfg(test)]
     fn connection_for_test(&self) -> Result<turso::Connection, StoreError> {

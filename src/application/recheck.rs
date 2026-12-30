@@ -14,7 +14,7 @@ use nzw_contracts::workbench::{CheckRequest, ComparedRuns, RunEvent, RunRef, Run
 
 use super::comparison::compare_pages;
 use super::{LocalWorkbench, ServiceError};
-use crate::domain::{AuditTarget, TargetPolicy};
+use crate::domain::{AuditTarget, Origin, TargetPolicy};
 
 /// The most pages one recheck audits. Each is a full single-page audit, so the cost grows with it.
 pub const MAX_RECHECK_PAGES: usize = 10;
@@ -52,11 +52,11 @@ fn merge(into: &mut ComparedRuns, from: ComparedRuns) {
         .extend(from.not_previously_checked);
 }
 
-/// The host a page or an application address names, lower case, or `None` when it names none.
-fn host_of(address: &str) -> Option<String> {
+/// The canonical origin (`scheme`, `host`, `port`) an address names, or `None` when invalid.
+fn origin_of(address: &str) -> Option<Origin> {
     AuditTarget::parse(address, TargetPolicy::AllowPrivate)
         .ok()
-        .map(|target| target.host().to_ascii_lowercase())
+        .map(|target| Origin::from_target(&target))
 }
 
 impl LocalWorkbench {
@@ -94,13 +94,13 @@ impl LocalWorkbench {
         } else {
             TargetPolicy::PublicOnly
         };
-        let application_host = host_of(&before.run.application);
+        let application_origin = origin_of(&before.run.application);
         let mut targets = Vec::with_capacity(pages.len());
         for page in pages {
             let target = AuditTarget::parse(page, policy)?;
-            if Some(target.host().to_ascii_lowercase()) != application_host {
+            if Some(Origin::from_target(&target)) != application_origin {
                 return Err(ServiceError::Recheck(format!(
-                    "{} is not on the application the baseline audited ({})",
+                    "{} is not on the origin the baseline audited ({})",
                     target.as_str(),
                     before.run.application
                 )));
