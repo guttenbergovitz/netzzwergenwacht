@@ -665,6 +665,11 @@ pub struct PageValidator {
     /// Prior crawl evidence for this URL, used to rehydrate `304 Not Modified` responses.
     #[serde(default, skip_serializing)]
     pub cached_page: Option<CachedPageEvidence>,
+    /// `true` when this page revalidated unchanged via `304 Not Modified`, allowing the
+    /// store to refresh timestamps/validators without re-serialising or rewriting
+    /// `cached_page_json` (`netzzwergenwacht-1mo`).
+    #[serde(default, skip_serializing)]
+    pub preserve_cached_page: bool,
 }
 
 /// Output of a bounded multi-page crawl and systemic clustering run.

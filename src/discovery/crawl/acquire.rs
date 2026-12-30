@@ -202,6 +202,7 @@ pub(super) fn rehydrate_page_outcome(
             etag,
             last_modified,
             cached_page: None,
+            preserve_cached_page: true,
         }),
     }
 }
@@ -745,6 +746,7 @@ pub(super) fn extract_page_validator(
         etag,
         last_modified,
         cached_page: None,
+        preserve_cached_page: false,
     })
 }
 

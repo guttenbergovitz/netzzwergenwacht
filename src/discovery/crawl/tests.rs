@@ -804,6 +804,20 @@ async fn cold_and_warm_scans_rehydrate_links_resources_and_findings_on_304() {
     .await;
 
     assert_eq!(warm.coverage.reused_evidence_urls, 2);
+    assert_eq!(
+        warm.page_validators
+            .iter()
+            .filter(|v| v.preserve_cached_page)
+            .count(),
+        2
+    );
+    assert!(
+        warm.page_validators
+            .iter()
+            .filter(|v| v.preserve_cached_page)
+            .all(|v| v.cached_page.is_none()),
+        "reused 304 pages must not clone cached_page payloads into memory"
+    );
     assert_eq!(warm.pages.len(), cold.pages.len());
     assert_eq!(warm.coverage.analysed_urls, cold.coverage.analysed_urls);
     assert_eq!(warm.page_resources, cold.page_resources);
