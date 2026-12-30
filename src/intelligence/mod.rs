@@ -434,6 +434,88 @@ impl RigCompletionProvider {
         })
     }
 
+    /// Builds a [`RigCompletionProvider`] from a saved non-secret
+    /// [`AuthProfile`](crate::auth::AuthProfile) (ADR 0064).
+    ///
+    /// Resolves `command` helpers via [`crate::auth::resolve_command_credential`] under a bounded
+    /// timeout without shell expansion, and `key` profiles from their named environment variable.
+    /// Returns an explicit error for unimplemented `keyring` or `device` profiles.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError`] when the profile's credential cannot be resolved or its model or
+    /// endpoint fails validation.
+    pub async fn from_auth_profile(
+        profile: &crate::auth::AuthProfile,
+    ) -> Result<Self, ProviderError> {
+        let model = profile
+            .default_model
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| match profile.provider {
+                crate::config::ProviderKind::OpenAi => "gpt-4o-mini".to_owned(),
+                crate::config::ProviderKind::Anthropic => "claude-3-5-sonnet-latest".to_owned(),
+                crate::config::ProviderKind::Ollama => "llama3".to_owned(),
+            });
+        let spec = crate::config::ModelSpec {
+            provider: profile.provider,
+            model,
+            base_url: profile.base_url.clone(),
+            api_key_env: profile.api_key_env.clone(),
+        };
+        if profile.provider == crate::config::ProviderKind::Ollama {
+            let base_url = validated_base_url(&spec, &|_| None)?;
+            return Ok(Self {
+                provider: spec.provider,
+                api_key: None,
+                base_url,
+                model: spec.model,
+            });
+        }
+        let resolved = match profile.method {
+            crate::auth::AuthMethod::Command => {
+                let cmd = profile.command.as_deref().unwrap_or("");
+                let secret = crate::auth::resolve_command_credential(
+                    cmd,
+                    crate::auth::DEFAULT_COMMAND_TIMEOUT,
+                )
+                .await
+                .map_err(|err| ProviderError::ApiKeyMissing {
+                    variable: err.to_string(),
+                })?;
+                crate::credentials::ResolvedCredential {
+                    secret,
+                    source: crate::credentials::CredentialSource::Session,
+                }
+            }
+            crate::auth::AuthMethod::Key => {
+                let Some(var) = profile.api_key_env.as_deref() else {
+                    return Err(ProviderError::ApiKeyMissing {
+                        variable: crate::auth::AuthError::KeyringUnavailable.to_string(),
+                    });
+                };
+                let raw = std::env::var(var).map_err(|_| ProviderError::ApiKeyMissing {
+                    variable: var.to_owned(),
+                })?;
+                let secret = crate::credentials::SessionSecret::new(&raw).map_err(|_| {
+                    ProviderError::ApiKeyEmpty {
+                        variable: var.to_owned(),
+                    }
+                })?;
+                crate::credentials::ResolvedCredential {
+                    secret,
+                    source: crate::credentials::CredentialSource::Environment(var.to_owned()),
+                }
+            }
+            crate::auth::AuthMethod::Device => {
+                return Err(ProviderError::ApiKeyMissing {
+                    variable: crate::auth::AuthError::DeviceFlowUnavailable.to_string(),
+                });
+            }
+        };
+        Self::from_resolved_spec(&spec, &resolved)
+    }
+
     /// Builds a [`RigCompletionProvider`] from a configured [`ModelSpec`](crate::config::ModelSpec).
     ///
     /// Endpoint and credential scope are resolved against the same effective base URL: provider
@@ -599,10 +681,7 @@ impl LlmProvider for RigCompletionProvider {
             match self.provider {
                 crate::config::ProviderKind::OpenAi => {
                     let key = self.api_key.as_ref().map_or("", |k| k.as_str());
-                    let is_opencode = self
-                        .base_url
-                        .as_deref()
-                        .is_some_and(|u| u.contains("opencode.ai"));
+                    let is_opencode = self.base_url.as_deref().is_some_and(is_opencode_host);
                     let mut config = if is_opencode {
                         OpenAIConfig::with_key(&rig_core::providers::openai::wire::OPENCODE_GO, key)
                     } else {
@@ -614,12 +693,7 @@ impl LlmProvider for RigCompletionProvider {
                     let client = config.client();
                     let model = client.chat(&self.model).erase();
                     let session_key = if is_opencode {
-                        Some(
-                            std::env::var("OPENCODE_SESSION_ID")
-                                .ok()
-                                .filter(|s| !s.trim().is_empty())
-                                .unwrap_or_else(|| format!("nzw-{}", std::process::id())),
-                        )
+                        Some(opencode_session_id())
                     } else {
                         None
                     };
@@ -932,6 +1006,9 @@ pub async fn discover_models(
             .header("anthropic-version", ANTHROPIC_VERSION);
     } else if resolved.source != crate::credentials::CredentialSource::NotRequired {
         request = request.bearer_auth(resolved.secret.expose());
+    }
+    if is_opencode_host(&base) {
+        request = request.header("x-opencode-session", opencode_session_id());
     }
     let response = request
         .send()
@@ -1303,6 +1380,22 @@ pub async fn synthesise(
         correlations,
         prioritised_actions: parsed.prioritised_actions,
     })
+}
+
+/// Returns `true` only when `raw` parses to an `opencode.ai` host (exact or subdomain), never on
+/// query-string or path substring matches.
+pub(crate) fn is_opencode_host(raw: &str) -> bool {
+    url::Url::parse(raw)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| host == "opencode.ai" || host.ends_with(".opencode.ai"))
+}
+
+fn opencode_session_id() -> String {
+    std::env::var("OPENCODE_SESSION_ID")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("ses_nzw_{}", std::process::id()))
 }
 
 #[cfg(test)]

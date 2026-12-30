@@ -769,4 +769,59 @@ mod http_roundtrip_tests {
             ConnectionOutcome::ModelUnavailable
         );
     }
+
+    #[test]
+    fn is_opencode_host_checks_parsed_host_strictly() {
+        use crate::intelligence::is_opencode_host;
+        assert!(is_opencode_host("https://opencode.ai/zen/go/v1"));
+        assert!(is_opencode_host(
+            "https://opencode.ai/inference/go/openai/v1"
+        ));
+        assert!(is_opencode_host("https://api.opencode.ai/v1"));
+        assert!(!is_opencode_host("https://evil.example/?ref=opencode.ai"));
+        assert!(!is_opencode_host("https://not-opencode.ai/v1"));
+        assert!(!is_opencode_host("https://opencode.ai.evil.example/v1"));
+    }
+
+    #[tokio::test]
+    async fn from_auth_profile_resolves_command_and_refuses_device_or_missing_keyring() {
+        let cmd_profile = crate::auth::AuthProfile {
+            provider: crate::config::ProviderKind::OpenAi,
+            account: "opencode-cmd".to_owned(),
+            method: crate::auth::AuthMethod::Command,
+            base_url: Some("https://opencode.ai/inference/go/openai/v1".to_owned()),
+            default_model: Some("kimi-k2".to_owned()),
+            api_key_env: None,
+            command: Some("/usr/bin/printf test-command-key".to_owned()),
+            discovered_models: Vec::new(),
+            active: true,
+        };
+        let provider = RigCompletionProvider::from_auth_profile(&cmd_profile)
+            .await
+            .expect("command profile resolves");
+        assert_eq!(provider.model_name(), "kimi-k2");
+
+        let device_profile = crate::auth::AuthProfile {
+            method: crate::auth::AuthMethod::Device,
+            command: None,
+            ..cmd_profile.clone()
+        };
+        assert!(
+            RigCompletionProvider::from_auth_profile(&device_profile)
+                .await
+                .is_err()
+        );
+
+        let unconfigured_keyring = crate::auth::AuthProfile {
+            method: crate::auth::AuthMethod::Key,
+            api_key_env: None,
+            command: None,
+            ..cmd_profile
+        };
+        assert!(
+            RigCompletionProvider::from_auth_profile(&unconfigured_keyring)
+                .await
+                .is_err()
+        );
+    }
 }
