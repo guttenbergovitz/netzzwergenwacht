@@ -34,3 +34,7 @@ Inspection of `develop` shows what a second graphical client would inherit:
 - The first slices are refactors of existing code (shared run lifecycle, cancellation) with characterisation tests, not new UI.
 - Ratatui behaviour must be preserved while its lifecycle code moves. This is the main regression risk.
 - The `DomainVerdict` gap (no execution-error state) needs an engine-level change with its own tests.
+
+## Status history
+
+- 2026-12-30 clarification (`netzzwergenwacht-a7v.3.3`, ADR 0050): Decision 8's note that MCP audit and scan tools are side-effect free applies to `nzw_audit_url` and `nzw_scan_site`; `nzw_recheck` explicitly records recheck runs in the configured store and is labelled as a writing/network tool in MCP descriptions. MCP store read tools confine `db_path` inside the fixed `options.evidence_dir` and open databases via `EvidenceStore::open_read_only`.
