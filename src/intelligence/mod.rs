@@ -21,7 +21,14 @@ use crate::domain::{
 };
 
 pub mod framing;
+pub mod resilience;
 pub use framing::{DEFAULT_FIELD_BYTE_CAP, DEFAULT_TURN_BYTE_CAP, NonceEnvelope};
+pub use resilience::{
+    BreakerPermit, BreakerSnapshot, BreakerStateKind, CircuitBreaker, DEFAULT_FAILURE_THRESHOLD,
+    DEFAULT_OPEN_DURATION, DEFAULT_WINDOW_TOKENS, FallbackEvent, ModelCallRecord, ProviderProfile,
+    ResilientCompletion, ResilientProviderChain, WindowTokens, check_context_window,
+    classify_rig_error, estimate_prompt_tokens, is_retryable_error,
+};
 
 const MAX_LLM_RESPONSE_BYTES: usize = 1024 * 1024;
 
@@ -114,6 +121,45 @@ pub enum ProviderError {
         /// Budget that was exceeded, in milliseconds.
         timeout_ms: u128,
     },
+    /// The provider reported billing/quota exhaustion (HTTP 402; never retried tightly).
+    #[error("provider quota exhausted (HTTP {status}): {detail}")]
+    QuotaExhausted {
+        /// HTTP status code (`402`).
+        status: u16,
+        /// Sanitisable detail reported by the provider.
+        detail: String,
+    },
+    /// The provider reported transient rate limiting (HTTP 429).
+    #[error("provider rate limited (HTTP {status}): {detail}")]
+    RateLimited {
+        /// HTTP status code (`429`).
+        status: u16,
+        /// Sanitisable detail reported by the provider.
+        detail: String,
+    },
+    /// Pre-flight token estimate exceeded the configured context window.
+    #[error(
+        "request exceeds context window ({estimated_input_tokens} estimated input + {max_completion_tokens} max completion > {window_tokens})"
+    )]
+    ContextWindowExceeded {
+        /// Conservative estimated input token count.
+        estimated_input_tokens: usize,
+        /// Requested completion token cap.
+        max_completion_tokens: u32,
+        /// Configured context window limit.
+        window_tokens: usize,
+    },
+    /// Per-profile circuit breaker is open or running a half-open probe.
+    #[error("circuit breaker open for profile `{profile}` (retry after {retry_after_ms} ms)")]
+    CircuitOpen {
+        /// Profile identifier whose breaker is open.
+        profile: String,
+        /// Approximate cooldown remaining in milliseconds.
+        retry_after_ms: u128,
+    },
+    /// An explicit fallback chain had no configured providers to call.
+    #[error("no provider profile is configured in the fallback chain")]
+    NoConfiguredFallback,
     /// The completion request failed.
     #[error("Rig LLM request failed: {source}")]
     RequestFailed {
@@ -321,6 +367,10 @@ impl ProviderError {
             };
             Box::new(std::io::Error::other(clean)) as Box<dyn std::error::Error + Send + Sync>
         };
+        let redact_text = |text: String| match key.filter(|k| k.len() >= 4) {
+            Some(secret) => text.replace(secret, "[REDACTED]"),
+            None => text,
+        };
         match self {
             Self::RequestFailed { source } => Self::RequestFailed {
                 source: clean_source(source.as_ref()),
@@ -328,6 +378,14 @@ impl ProviderError {
             Self::ClientBuild { provider, source } => Self::ClientBuild {
                 provider,
                 source: clean_source(source.as_ref()),
+            },
+            Self::QuotaExhausted { status, detail } => Self::QuotaExhausted {
+                status,
+                detail: redact_text(detail),
+            },
+            Self::RateLimited { status, detail } => Self::RateLimited {
+                status,
+                detail: redact_text(detail),
             },
             other => other,
         }
@@ -490,9 +548,7 @@ async fn execute_rig_completion(
         .map_err(|_| ProviderError::RequestTimedOut {
             timeout_ms: budget.timeout.as_millis(),
         })?
-        .map_err(|e| ProviderError::RequestFailed {
-            source: Box::new(e),
-        })?;
+        .map_err(resilience::classify_rig_error)?;
 
     let mut text = String::new();
     for item in &resp.choice {
@@ -681,6 +737,13 @@ impl ConnectionOutcome {
     fn from_provider_error(error: &ProviderError) -> Self {
         match error {
             ProviderError::RequestTimedOut { .. } => Self::TimedOut,
+            ProviderError::RateLimited { .. } => Self::RateLimited,
+            ProviderError::QuotaExhausted { detail, .. } => Self::ProviderError(truncate_message(
+                &format!("quota exhausted (402): {detail}"),
+            )),
+            ProviderError::ContextWindowExceeded { .. } | ProviderError::CircuitOpen { .. } => {
+                Self::ProviderError(truncate_message(&error.to_string()))
+            }
             ProviderError::ApiKeyMissing { .. }
             | ProviderError::ApiKeyMissingWithFallbacks { .. }
             | ProviderError::ApiKeyEmpty { .. } => Self::AuthenticationRejected,
