@@ -258,11 +258,13 @@ async fn live_chromium_captures_all_wave_iv_sensory_collectors_and_populates_off
             "opening <details> must change the measured DOM structure fingerprint"
         );
         assert_eq!(
-            step.requests_observed_in_window, 0,
+            step.requests_observed_in_window,
+            Some(0),
             "a native disclosure toggle must not trigger network requests"
         );
         assert_eq!(
-            step.runtime_errors_observed_in_window, 0,
+            step.runtime_errors_observed_in_window,
+            Some(0),
             "a native disclosure toggle must not raise runtime errors"
         );
         assert!(

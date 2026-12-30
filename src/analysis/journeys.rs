@@ -192,13 +192,16 @@ pub fn evaluate_journey(
                 step.action,
                 step.state_changed,
                 step.runtime_errors_observed_in_window
+                    .map_or_else(|| "unobserved".to_owned(), |n| n.to_string())
             ),
         ));
 
         for assertion in &expected_step.assertions {
             let outcome = check_step_assertion(step, assertion);
-            if matches!(outcome, AssertionOutcome::Failed { .. }) {
-                any_failed = true;
+            match outcome {
+                AssertionOutcome::Failed { .. } => any_failed = true,
+                AssertionOutcome::Unverified { .. } => any_unverified = true,
+                AssertionOutcome::Passed => {}
             }
             outcomes.push(outcome);
         }
@@ -252,22 +255,30 @@ fn check_step_assertion(
             format!("dom_fingerprint_changed={}", step.dom_fingerprint_changed),
             "dom_fingerprint_changed=true",
         ),
-        JourneyAssertionKind::NoRuntimeErrors => (
-            step.runtime_errors_observed_in_window == 0,
-            format!(
-                "runtime_errors_observed_in_window={}",
-                step.runtime_errors_observed_in_window
-            ),
-            "runtime_errors_observed_in_window=0",
-        ),
-        JourneyAssertionKind::RequestsObserved => (
-            step.requests_observed_in_window > 0,
-            format!(
-                "requests_observed_in_window={}",
-                step.requests_observed_in_window
-            ),
-            "requests_observed_in_window>0",
-        ),
+        JourneyAssertionKind::NoRuntimeErrors => {
+            let Some(errors) = step.runtime_errors_observed_in_window else {
+                return AssertionOutcome::Unverified {
+                    reason: "runtime error counter was unobserved for this step window".to_owned(),
+                };
+            };
+            (
+                errors == 0,
+                format!("runtime_errors_observed_in_window={errors}"),
+                "runtime_errors_observed_in_window=0",
+            )
+        }
+        JourneyAssertionKind::RequestsObserved => {
+            let Some(requests) = step.requests_observed_in_window else {
+                return AssertionOutcome::Unverified {
+                    reason: "request counter was unobserved for this step window".to_owned(),
+                };
+            };
+            (
+                requests > 0,
+                format!("requests_observed_in_window={requests}"),
+                "requests_observed_in_window>0",
+            )
+        }
     };
 
     if passed {
@@ -344,19 +355,31 @@ fn check_probe_runtime_errors(
 ) {
     let error_steps: Vec<&InteractionTraceStep> = steps
         .iter()
-        .filter(|s| s.runtime_errors_observed_in_window > 0)
+        .filter(|s| s.runtime_errors_observed_in_window.is_some_and(|n| n > 0))
         .collect();
     if error_steps.is_empty() {
-        checks.push(CheckStatus::passed(
-            RULE_RUNTIME_ERROR,
-            EvidenceLevel::Behavioural,
-        ));
+        let all_unobserved = !steps.is_empty()
+            && steps
+                .iter()
+                .all(|s| s.runtime_errors_observed_in_window.is_none());
+        if all_unobserved {
+            checks.push(CheckStatus::unavailable(
+                RULE_RUNTIME_ERROR,
+                EvidenceLevel::Behavioural,
+                "runtime error counters were unobserved in probe windows",
+            ));
+        } else {
+            checks.push(CheckStatus::passed(
+                RULE_RUNTIME_ERROR,
+                EvidenceLevel::Behavioural,
+            ));
+        }
         return;
     }
 
     let total_errors: u32 = error_steps
         .iter()
-        .map(|s| s.runtime_errors_observed_in_window)
+        .filter_map(|s| s.runtime_errors_observed_in_window)
         .sum();
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
@@ -381,7 +404,10 @@ fn check_probe_runtime_errors(
                     EvidenceSource::BrowserRuntime,
                     format!(
                         "step={} action={:?} errors={}",
-                        s.step_index, s.action, s.runtime_errors_observed_in_window
+                        s.step_index,
+                        s.action,
+                        s.runtime_errors_observed_in_window
+                            .map_or_else(|| "unobserved".to_owned(), |n| n.to_string())
                     ),
                 )
             })
@@ -413,7 +439,7 @@ fn check_unresponsive_activations(
                 && !s.expanded_changed
                 && !s.dialog_changed
                 && !s.dom_fingerprint_changed
-                && s.requests_observed_in_window == 0
+                && s.requests_observed_in_window == Some(0)
         })
         .collect();
     if unresponsive_steps.is_empty() {
@@ -511,8 +537,8 @@ mod tests {
             expanded_changed: false,
             dialog_changed: false,
             dom_fingerprint_changed: state_changed,
-            runtime_errors_observed_in_window: runtime_errors,
-            requests_observed_in_window: 0,
+            runtime_errors_observed_in_window: Some(runtime_errors),
+            requests_observed_in_window: Some(0),
             observation_started_ms: Some(100),
             observation_window_ms: Some(250),
             window_termination: InteractionWindowTermination::WindowElapsed,
