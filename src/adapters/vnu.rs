@@ -46,7 +46,6 @@ pub struct VnuEvidence {
 
 #[derive(Debug, Deserialize)]
 struct RawVnuOutput {
-    #[serde(default)]
     messages: Vec<RawVnuMessage>,
 }
 
@@ -198,6 +197,12 @@ mod tests {
             }
             other => panic!("expected Captured, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn rejects_empty_json_object_instead_of_captured_zeros() {
+        let outcome = parse_vnu_outcome("{}");
+        assert!(matches!(outcome, CollectorOutcome::Failed { .. }));
     }
 
     #[tokio::test]

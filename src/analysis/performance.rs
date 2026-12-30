@@ -245,8 +245,9 @@ fn check_core_web_vitals(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let metrics = match lighthouse {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+    let (metrics, partial_capture) = match lighthouse {
+        CollectorOutcome::Captured { data } => (data, false),
+        CollectorOutcome::Partial { data, .. } => (data, true),
         CollectorOutcome::Skipped { .. }
         | CollectorOutcome::Failed { .. }
         | CollectorOutcome::Unavailable { .. } => {
@@ -254,6 +255,9 @@ fn check_core_web_vitals(
             return;
         }
     };
+
+    let lcp_measured = matches!(metrics.lcp_ms, Measurement::Measured { .. });
+    let cls_measured = matches!(metrics.cls_milli, Measurement::Measured { .. });
 
     let mut refs = Vec::new();
     let mut worst_severity: Option<Severity> = None;
@@ -317,6 +321,19 @@ fn check_core_web_vitals(
         checks.push(CheckStatus::failed(
             RULE_CORE_WEB_VITALS,
             EvidenceLevel::Rendered,
+        ));
+    } else if partial_capture || !lcp_measured || !cls_measured {
+        let missing = match (lcp_measured, cls_measured, partial_capture) {
+            (false, false, _) => "LCP and CLS were not measured",
+            (false, true, _) => "LCP was not measured",
+            (true, false, _) => "CLS was not measured",
+            (true, true, true) => "Lighthouse capture was partial",
+            (true, true, false) => "Core Web Vitals incomplete",
+        };
+        checks.push(CheckStatus::unavailable(
+            RULE_CORE_WEB_VITALS,
+            EvidenceLevel::Rendered,
+            format!("Core Web Vitals cannot pass without complete measurements: {missing}"),
         ));
     } else {
         checks.push(CheckStatus::passed(
