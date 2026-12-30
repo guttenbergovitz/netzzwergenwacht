@@ -61,7 +61,7 @@ async fn spawn_fixture() -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let handle = tokio::spawn(async move {
-        if let Ok((mut sock, _)) = listener.accept().await {
+        while let Ok((mut sock, _)) = listener.accept().await {
             let mut buf = [0u8; 1024];
             let _ = sock.read(&mut buf).await;
             let body = "<!doctype html><html lang=\"en\"><head><title>Fixture</title></head><body><main><h1>Ok</h1></main></body></html>";
@@ -203,4 +203,68 @@ async fn live_nzw_investigate_without_model_runs_baseline_and_exits_nonzero() {
             .and_then(|v| v.as_array())
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn check_supports_no_store_and_custom_evidence_dir() {
+    let (url, server) = spawn_fixture().await;
+    let dir = std::env::temp_dir().join(format!(
+        "nzw-check-store-flags-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_nzw");
+
+    let dir_no_store = dir.clone();
+    let url_no_store = url.clone();
+    let out_no_store = tokio::task::spawn_blocking(move || {
+        Command::new(bin)
+            .current_dir(dir_no_store)
+            .args([
+                "check",
+                &url_no_store,
+                "--allow-private",
+                "--no-store",
+                "--format",
+                "json",
+            ])
+            .output()
+            .expect("run nzw check --no-store")
+    })
+    .await
+    .unwrap();
+    assert!(matches!(out_no_store.status.code(), Some(0 | 1 | 3)));
+    assert!(
+        !dir.join(".nzw").exists(),
+        "--no-store must leave no .nzw/ directory behind"
+    );
+
+    let custom_dir = dir.join("custom-evidence");
+    let custom_for_cmd = custom_dir.clone();
+    let dir_custom = dir.clone();
+    let out_custom = tokio::task::spawn_blocking(move || {
+        Command::new(bin)
+            .current_dir(dir_custom)
+            .args([
+                "check",
+                &url,
+                "--allow-private",
+                "--evidence-dir",
+                custom_for_cmd.to_str().unwrap(),
+                "--format",
+                "json",
+            ])
+            .output()
+            .expect("run nzw check --evidence-dir")
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert!(matches!(out_custom.status.code(), Some(0 | 1 | 3)));
+    assert!(custom_dir.join("evidence.db").is_file());
+    assert!(!dir.join(".nzw").exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }

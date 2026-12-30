@@ -232,6 +232,7 @@ pub(crate) fn render_scan(
     report: &ScanReport,
     summary: &netzzwergenwacht::discovery::CrawlSummary,
     format: OutputFormat,
+    fail_on_severity: Option<netzzwergenwacht::domain::Severity>,
 ) -> Result<String, serde_json::Error> {
     Ok(match format {
         OutputFormat::Json => serde_json::to_string_pretty(report)?,
@@ -260,7 +261,19 @@ pub(crate) fn render_scan(
             summary,
             &report.quality_assessment,
         ),
-        OutputFormat::Junit => netzzwergenwacht::report_ci::render_scan_junit(summary),
+        OutputFormat::Junit => {
+            let waived: Vec<&str> = report
+                .acceptance
+                .waived
+                .iter()
+                .map(|w| w.fingerprint.as_str())
+                .collect();
+            netzzwergenwacht::report_ci::render_scan_junit_with_policy(
+                summary,
+                fail_on_severity,
+                &waived,
+            )
+        }
         OutputFormat::Github => {
             netzzwergenwacht::report_ci::render_scan_github_annotations(summary)
         }
@@ -297,6 +310,7 @@ pub(crate) fn emit_audit_output(
     format: OutputFormat,
     output: Option<&Path>,
     code: ExitCode,
+    fail_on_severity: Option<netzzwergenwacht::domain::Severity>,
 ) -> ExitCode {
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(report) {
@@ -338,7 +352,12 @@ pub(crate) fn emit_audit_output(
             }
         }
         OutputFormat::Junit => {
-            let xml = netzzwergenwacht::report_ci::render_audit_junit(report);
+            let waived: Vec<&str> = eval.waived.iter().map(|w| w.fingerprint.as_str()).collect();
+            let xml = netzzwergenwacht::report_ci::render_audit_junit_with_policy(
+                report,
+                fail_on_severity,
+                &waived,
+            );
             match write_output_or_stdout(output, &xml) {
                 Ok(()) => code,
                 Err(err_code) => err_code,

@@ -231,6 +231,12 @@ pub(crate) struct CheckArgs {
     /// Optional JSONL file path to append this audit report for history/regression tracking.
     #[arg(long)]
     pub(crate) history: Option<PathBuf>,
+    /// Directory for the evidence store (defaults to `.nzw/evidence`).
+    #[arg(long, conflicts_with = "no_store")]
+    pub(crate) evidence_dir: Option<PathBuf>,
+    /// Skip recording the run in the evidence store (leaves no `.nzw/` directory behind).
+    #[arg(long, conflicts_with = "evidence_dir")]
+    pub(crate) no_store: bool,
     /// Run optional Level 2 Lighthouse subprocess adapter for Core Web Vitals.
     #[arg(long)]
     pub(crate) lighthouse: bool,

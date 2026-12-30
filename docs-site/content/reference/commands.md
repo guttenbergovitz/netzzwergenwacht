@@ -35,6 +35,10 @@ Options:
           Fail quality gate if any finding has severity >= this threshold [possible values: critical, high, medium, low, info]
       --history <HISTORY>
           Optional JSONL file path to append this audit report for history/regression tracking
+      --evidence-dir <EVIDENCE_DIR>
+          Directory for the evidence store (defaults to `.nzw/evidence`)
+      --no-store
+          Skip recording the run in the evidence store (leaves no `.nzw/` directory behind)
       --lighthouse
           Run optional Level 2 Lighthouse subprocess adapter for Core Web Vitals
       --browser
