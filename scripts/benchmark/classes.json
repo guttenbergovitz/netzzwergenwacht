@@ -91,6 +91,9 @@
       "scope": "page",
       "nzw": [
         "such.meta.title"
+      ],
+      "squirrel": [
+        "core/meta-title#meta-title-too-short"
       ]
     },
     "canonical_loop": {
@@ -109,6 +112,9 @@
       "scope": "page",
       "nzw": [
         "netz.http.soft_error"
+      ],
+      "squirrel": [
+        "crawl/soft-404#soft-404"
       ]
     }
   }

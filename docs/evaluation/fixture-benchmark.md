@@ -143,3 +143,63 @@ requests), re-running `nzw 0.5.0-alpha.1` (1 rep, `--tools nzw`):
 | `clean` | ok | 0 | 0 | 0 | 0.08 s | 27.3 MiB | 12 |
 | `broken_links` | ok | 1 | 0 | 0 | 0.04 s | 27.3 MiB | 12 |
 | `soft_404` | ok | 1 | 0 | 0 | 0.04 s | 27.4 MiB | 13 |
+
+### Cross-tool run: `nzw 0.5.0-alpha.1` vs `SquirrelScan 0.0.191` (2026-12-30, `netzzwergenwacht-b9p`)
+
+Fixed `Squirrel.command` in `scripts/benchmark/run.py` to pass `scenario.get("max_pages", 20)`
+instead of a hardcoded `-m 20` (so `large_50_pages` crawls all 52 pages on both tools). Added two
+verified SquirrelScan mappings to `scripts/benchmark/classes.json`:
+
+- `suboptimal_title_length` → `core/meta-title#meta-title-too-short`
+- `soft_404` → `crawl/soft-404#soft-404`
+
+`canonical_loop` and `noindex_canonical_conflict` remain unmapped for SquirrelScan because
+`SquirrelScan 0.0.191` did not emit a canonical-loop check or a `noindex`+canonical conflict check
+on `canonical_conflict` (it emitted `core/canonical#canonical-to-homepage` and
+`core/robots-meta#robots-meta` only).
+
+Run: `python3 scripts/benchmark/run.py --tools nzw,squirrel,siteone --reps 3` (`75d8a0c`,
+macOS 27.0.1 arm64, 8 CPUs, every score identical across all 3 repetitions):
+
+| Tool | TP | FP | FN | Precision | Recall | F1 | Scenarios scored |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` | 23 | 2 | 0 | 0.92 | 1.00 | 0.96 | 15 of 15 |
+| `SquirrelScan 0.0.191` | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 14 of 15 (`spa_rendered_link` unverified: cloud rendering only) |
+| `SiteOne Crawler` | — | — | — | — | — | — | unverified (binary not found on `PATH`) |
+
+| Scenario | `nzw` (TP/FP/FN, wall, RSS, req) | `SquirrelScan` (TP/FP/FN, wall, RSS, req) |
+| --- | --- | --- |
+| `clean` | 0/0/0, 0.04 s, 27.7 MiB, 12 | 0/0/0, 0.46 s, 204.3 MiB, 39 |
+| `seo_metadata` | 3/1/0, 0.04 s, 28.1 MiB, 13 | 3/0/0, 0.51 s, 198.2 MiB, 40 |
+| `accessibility` | 2/0/0, 0.04 s, 27.8 MiB, 12 | 2/0/0, 0.51 s, 200.4 MiB, 38 |
+| `broken_links` | 1/0/0, 0.04 s, 27.6 MiB, 12 | 1/0/0, 0.45 s, 197.1 MiB, 38 |
+| `exposed_secret` | 1/0/0, 0.04 s, 27.4 MiB, 11 | 1/0/0, 0.45 s, 195.8 MiB, 36 |
+| `redirect_chain` | 1/0/0, 0.04 s, 27.5 MiB, 13 | 1/0/0, 0.45 s, 199.5 MiB, 40 |
+| `duplicate_titles` | 1/0/0, 0.04 s, 27.7 MiB, 12 | 1/0/0, 0.45 s, 199.2 MiB, 38 |
+| `spa_rendered_link` | 1/0/0, 2.41 s, 204.9 MiB, 16 | unverified |
+| `warm_revalidation` | 3/1/0, 0.04 s, 28.2 MiB, 13 (`304=3`) | 3/0/0, 0.46 s, 199.8 MiB, 39 (`304=5`) |
+| `near_threshold` | 1/0/0, 0.04 s, 28.0 MiB, 13 | 1/1/0, 0.49 s, 205.7 MiB, 40 |
+| `canonical_conflict` | 2/0/0, 0.04 s, 28.1 MiB, 13 | 0/0/0 (unmapped), 0.50 s, 203.4 MiB, 39 |
+| `compressed_assets` | 0/0/0, 0.04 s, 27.6 MiB, 12 | 0/0/0, 0.45 s, 198.3 MiB, 39 |
+| `large_50_pages` | 3/0/0, 0.07 s, 36.4 MiB, 61 | 3/0/0, 1.53 s, 318.3 MiB, 88 |
+| `minimal_error_page` | 3/0/0, 0.04 s, 27.4 MiB, 11 | 1/0/2, 0.46 s, 193.1 MiB, 37 |
+| `soft_404` | 1/0/0, 0.04 s, 27.8 MiB, 13 | 1/0/0, 0.46 s, 199.2 MiB, 41 |
+
+Every FP and FN is explained by a concrete rule or threshold difference:
+
+- **`nzw` FP `2` (`seo_metadata` `/a`, `warm_revalidation` `/a`)**: `such.meta.title` currently
+  shares one rule ID for both missing `<title>` and suboptimal `<title>` length, whereas
+  SquirrelScan separates `core/meta-title#meta-title` from `core/meta-title#meta-title-too-short`.
+  On `/a` (`no_title: true`), `nzw` emits `a11y.doc.title_presence` (scored as TP `missing_title`)
+  and `such.meta.title` (scored as FP `suboptimal_title_length`).
+- **`SquirrelScan` FP `1` (`near_threshold` `/twenty9`)**: SquirrelScan enforces a 30-character
+  minimum title length (flagging both 9-char `/tiny` and 29-char `/twenty9`, passing 30-char
+  `/thirty`); `nzw` uses a 10–60 character range (flagging `/tiny` only).
+- **`SquirrelScan` FN `2` (`minimal_error_page` `/gone`)**: SquirrelScan skips 404 bodies, so it
+  reported only `links/broken-links#broken-links` on `/`; `nzw` deliberately keeps user-facing
+  accessibility checks (`a11y.doc.title_presence`, `a11y.doc.lang`) active on error responses.
+
+Workloads still differ (SquirrelScan evaluates ~259 rules and makes more requests per site), so
+timing and RSS numbers describe each tool doing its own work on loopback fixtures, not a
+like-for-like speed claim. `netzzwergenwacht-b9p` stays open until SiteOne Crawler is available or
+explicitly descoped.
