@@ -48,7 +48,7 @@ NetzZwergenWacht does not publish a 0 to 100 score. Domains and runs use explici
 
 - **Pre-release (`0.4.1-alpha.1`):** no empirical validation has been published against a corpus of real applications yet. Treat findings as evidence to verify, not as a certified benchmark.
 - **Established today:** deterministic HTTP/TLS/browser collection, 298 registered rules, `EvidenceStore`, CLI, `nzw probe`, MCP server, `Zwergenleitstand` TUI, and the first implemented wave of agentic mechanics (40-tool Rig RAG catalogue, typed L0–L3 acquisition intents, dual/deep budgets and SHA-256 Level 3 approval APIs).
-- **Alpha / in progress:** desktop Workbench (M1 demonstration), cooperative cancellation for `investigate`/`patrol`, interactive TUI approval prompt for Level 3 escalations, and `Proposed` trust/verification ADRs (`0052`, `0053`, `0054`, `0057`, `0059`, `0062`, `0063`).
+- **Alpha / in progress:** desktop Workbench (M1 demonstration), cooperative cancellation for `investigate`/`patrol`, interactive TUI approval prompt for Level 3 escalations, and `Accepted` trust/verification core modules (`0052`, `0053`, `0054`, `0057`, `0059`, `0062`, `0063`) with follow-up UI/store wiring in progress.
 
 See [Status and roadmap](@/developer-guide/status-and-roadmap.md) for the full picture.
 

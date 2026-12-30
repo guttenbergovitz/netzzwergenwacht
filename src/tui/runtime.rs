@@ -1195,7 +1195,7 @@ async fn run_agentic_investigation(
         max_duration: run_deadline.work_budget(),
         ..InvestigationBudget::default()
     };
-    let mut inv_report = Box::pin(investigation::run_investigation_with_events_and_router(
+    let mut inv_report = Box::pin(investigation::run_investigation_cancellable(
         target,
         objective,
         policy,
@@ -1204,9 +1204,10 @@ async fn run_agentic_investigation(
         router,
         Vec::new(),
         sink,
+        &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
     ))
     .await;
-    if *cancel.borrow() {
+    if inv_report.state == investigation::InvestigationState::Cancelled || *cancel.borrow() {
         return Err(TuiError::Cancelled {
             stage: "investigation",
         });
@@ -1311,7 +1312,7 @@ async fn run_autonomous_patrol(
         ..budget
     };
     let backend: Arc<dyn investigation::DiagnosticBackend> = Arc::new(LiveDiagnosticBackend);
-    let mut patrol_report = Box::pin(patrol::run_patrol_with_router(
+    let mut patrol_report = Box::pin(patrol::run_patrol_with_router_cancellable(
         target,
         policy,
         budget,
@@ -1319,9 +1320,10 @@ async fn run_autonomous_patrol(
         Some(memory_dir),
         None,
         backend,
+        &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
     ))
     .await;
-    if *cancel.borrow() {
+    if patrol_report.cancelled || *cancel.borrow() {
         return Err(TuiError::Cancelled { stage: "patrol" });
     }
     let stored = retention::retain_patrol(

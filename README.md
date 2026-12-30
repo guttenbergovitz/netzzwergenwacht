@@ -483,8 +483,8 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
   It cannot yet configure a crawl strategy, instruments or budgets beyond pages and depth. Its
   look in a live window, keyboard handling there, and its behaviour on Linux and Windows are
   unverified.
-- A cancelled run records nothing, and cancellation currently reaches `check` and `scan`. An
-  investigation or a patrol is stopped by aborting it.
+- A cancelled run records nothing for `check`/`scan`, cancels pending Level 3 approvals for
+  `investigate` and skips overwriting retained memory for `patrol`.
 - Not yet implemented: initiator stack frames, INP and full Event Timing, long animation frames,
   main-thread breakdowns, media binary inspection, PDF reports, multi-engine browser coverage and
   historical query surfaces beyond the patrol catalogue.

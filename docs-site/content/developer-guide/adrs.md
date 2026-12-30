@@ -55,12 +55,12 @@ Architectural decisions live in [`docs/adr/`](https://github.com/guttenbergovitz
 | [0051](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0051-active-access-control-probes.md) | `Accepted` | Active cross-identity access-control probes (`nzw probe`) |
 | [0052](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0052-nonce-framed-untrusted-model-input.md) | `Accepted` | Nonce-framed untrusted model input |
 | [0053](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0053-deterministic-hypothesis-evidence-gate.md) | `Accepted` | Deterministic hypothesis evidence gate |
-| [0054](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0054-evidence-version-bound-reports.md) | `Proposed` | Evidence-version-bound reports |
+| [0054](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0054-evidence-version-bound-reports.md) | `Accepted` | Evidence-version-bound reports |
 | [0055](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0055-typed-acquisition-intents-and-dual-budgets.md) | `Accepted` | Typed acquisition intents and dual budgets |
 | [0056](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0056-escalation-ladder-loop-guards-and-approvals.md) | `Accepted` | Escalation ladder, loop guards and operator approvals |
-| [0057](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md) | `Proposed` | Probe lineage graph over immutable evidence snapshots |
+| [0057](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md) | `Accepted` | Probe lineage graph over immutable evidence snapshots |
 | [0058](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0058-active-probe-refusal-and-rate-limit-semantics.md) | `Superseded by 0051` | Active probe refusal, noise and rate-limit semantics (reconciled into 0051) |
-| [0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md) | `Proposed` | Exportable evidence manifest and offline verifier |
+| [0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md) | `Accepted` | Exportable evidence manifest and offline verifier |
 | [0060](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0060-dynamic-tool-catalogue-and-rag-selection.md) | `Accepted` | Dynamic tool catalogue and RAG-based tool selection |
 | [0061](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0061-standalone-tool-with-external-orchestrator-support.md) | `Accepted` | Standalone NZW tool with optional external orchestrator support |
 | [0062](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md) | `Accepted` | Evidence-gated operational lessons in shadow mode |

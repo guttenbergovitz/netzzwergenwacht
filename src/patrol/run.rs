@@ -52,6 +52,8 @@ pub(super) struct PatrolRun<'a> {
     memory_dir: Option<&'a Path>,
     router: Option<&'a dyn ProviderRouter>,
     backend: Arc<dyn DiagnosticBackend>,
+    cancel: &'a crate::cancellation::CancellationSignal,
+    cancelled: bool,
     started: std::time::Instant,
     now: u64,
     origin: Origin,
@@ -76,38 +78,42 @@ pub(super) struct PatrolRun<'a> {
     inspected_urls: std::collections::HashSet<String>,
 }
 
+/// Inputs starting one [`PatrolRun`].
+pub(super) struct PatrolStart<'a> {
+    pub(super) seed: AuditTarget,
+    pub(super) policy: TargetPolicy,
+    pub(super) exec_budget: ExecutionBudget,
+    pub(super) patrol_budget: PatrolBudget,
+    pub(super) memory_dir: Option<&'a Path>,
+    pub(super) router: Option<&'a dyn ProviderRouter>,
+    pub(super) backend: Arc<dyn DiagnosticBackend>,
+    pub(super) cancel: &'a crate::cancellation::CancellationSignal,
+}
+
 impl<'a> PatrolRun<'a> {
     /// Loads memory, discovers candidate pages and builds the sampling plan.
-    pub(super) async fn start(
-        seed: AuditTarget,
-        policy: TargetPolicy,
-        exec_budget: ExecutionBudget,
-        patrol_budget: PatrolBudget,
-        memory_dir: Option<&'a Path>,
-        router: Option<&'a dyn ProviderRouter>,
-        backend: Arc<dyn DiagnosticBackend>,
-    ) -> Self {
+    pub(super) async fn start(input: PatrolStart<'a>) -> Self {
+        let PatrolStart {
+            seed,
+            policy,
+            exec_budget,
+            patrol_budget,
+            memory_dir,
+            router,
+            backend,
+            cancel,
+        } = input;
         let started = std::time::Instant::now();
         let now = unix_now_secs();
         let origin = Origin::from_target(&seed);
         let app_id = memory::ApplicationId::from_origin(&origin);
 
-        let (mem, memory_load_error) = match memory_dir {
-            Some(dir) => match load_memory(dir, &app_id) {
-                Ok(Some(loaded)) => (loaded, None),
-                Ok(None) => (ApplicationMemory::new(&seed, now), None),
-                Err(err) => (
-                    ApplicationMemory::new(&seed, now),
-                    Some(format!("failed to load patrol memory: {err}")),
-                ),
-            },
-            None => (ApplicationMemory::new(&seed, now), None),
-        };
+        let (mem, memory_load_error) = load_initial_memory(memory_dir, &seed, &app_id, now);
         let is_returning = mem.patrol_count > 0;
         let patrol_number = mem.patrol_count + 1;
 
-        // 1. Level 0 discovery: sitemap / sitemap-index + remembered URLs.
-        let mut discovered = seed_sitemap_urls(&seed, exec_budget, policy).await;
+        let (mut discovered, cancelled) =
+            discover_initial_urls(&seed, exec_budget, policy, cancel).await;
         let sitemap_urls: std::collections::HashSet<String> =
             discovered.iter().map(|u| u.as_str().to_owned()).collect();
         for url_str in mem.page_records.keys() {
@@ -165,6 +171,8 @@ impl<'a> PatrolRun<'a> {
             memory_dir,
             router,
             backend,
+            cancel,
+            cancelled,
             started,
             now,
             origin,
@@ -192,7 +200,15 @@ impl<'a> PatrolRun<'a> {
 
     /// Level 1 (and optionally Level 2) inspection of the sampled pages.
     pub(super) async fn inspect_sample(&mut self) {
+        if self.cancelled || self.cancel.is_cancelled() {
+            self.cancelled = true;
+            return;
+        }
         for sel in &self.sampling_plan.selections {
+            if self.cancel.is_cancelled() {
+                self.cancelled = true;
+                break;
+            }
             let rem = self
                 .exec_budget
                 .audit_timeout
@@ -206,7 +222,14 @@ impl<'a> PatrolRun<'a> {
                 http_timeout: self.exec_budget.http_timeout.min(rem),
                 ..self.exec_budget
             };
-            let mut snap = collection::collect_http(&sel.url, &step_budget, self.policy).await;
+            let mut snap = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => {
+                    self.cancelled = true;
+                    break;
+                }
+                s = collection::collect_http(&sel.url, &step_budget, self.policy) => s,
+            };
             if self.patrol_budget.enable_level2
                 && sel.depth == sampling::DiagnosticDepth::Level2Deep
             {
@@ -215,12 +238,18 @@ impl<'a> PatrolRun<'a> {
                     .audit_timeout
                     .saturating_sub(self.started.elapsed());
                 if !l2_rem.is_zero() {
-                    snap.browser = crate::adapters::browser::run_browser_with_policy(
-                        &sel.url,
-                        l2_rem,
-                        self.policy,
-                    )
-                    .await;
+                    snap.browser = tokio::select! {
+                        biased;
+                        () = self.cancel.cancelled() => {
+                            self.cancelled = true;
+                            break;
+                        }
+                        b = crate::adapters::browser::run_browser_with_policy(
+                            &sel.url,
+                            l2_rem,
+                            self.policy,
+                        ) => b,
+                    };
                 }
             }
             let report = analysis::run_all(&snap);
@@ -255,9 +284,17 @@ impl<'a> PatrolRun<'a> {
 
     /// Verifies remembered healthy pages with conditional requests, re-inspecting changed ones.
     pub(super) async fn verify_reused(&mut self) {
+        if self.cancelled || self.cancel.is_cancelled() {
+            self.cancelled = true;
+            return;
+        }
         // 3b. Verify reused healthy candidates via conditional HTTP (capped at max_pages);
         // immediately re-inspect changed pages while active inspections remain < max_pages.
         for reused_url in &self.sampling_plan.reused_urls {
+            if self.cancel.is_cancelled() {
+                self.cancelled = true;
+                break;
+            }
             if self.conditional_checks >= self.patrol_budget.max_pages {
                 self.unverified_reused_count += 1;
                 continue;
@@ -339,6 +376,10 @@ impl<'a> PatrolRun<'a> {
 
     /// Inspects newly discovered seed links within the remaining page budget.
     pub(super) async fn inspect_seed_links(&mut self) {
+        if self.cancelled || self.cancel.is_cancelled() {
+            self.cancelled = true;
+            return;
+        }
         // 3c. Inspect newly discovered seed links within remaining max_pages budget so first-run
         // patrol also evaluates cross-page graph relationships (e.g. duplicate metadata).
         self.inspected_urls = self
@@ -540,7 +581,10 @@ impl<'a> PatrolRun<'a> {
             specialist_tool_calls: 0,
             investigation: None,
         };
-        if anomalies.is_empty() {
+        if anomalies.is_empty() || self.cancelled || self.cancel.is_cancelled() {
+            if self.cancel.is_cancelled() {
+                self.cancelled = true;
+            }
             return out;
         }
         if self.remaining().is_zero() {
@@ -556,11 +600,17 @@ impl<'a> PatrolRun<'a> {
                     self.budget_exhausted = true;
                     break;
                 }
+                if self.cancel.is_cancelled() {
+                    self.cancelled = true;
+                    break;
+                }
                 self.consult_specialist(a, spec_rem, &mut out, &mut prior)
                     .await;
             }
             let kommandant_rem = self.remaining();
-            if kommandant_rem.is_zero() {
+            if self.cancelled || self.cancel.is_cancelled() {
+                self.cancelled = true;
+            } else if kommandant_rem.is_zero() {
                 self.budget_exhausted = true;
             } else {
                 out.investigation = self.synthesise(anomalies, prior, kommandant_rem).await;
@@ -986,11 +1036,14 @@ impl<'a> PatrolRun<'a> {
             specialist_tool_calls,
             investigation,
         } = delegation;
-        let execution_succeeded = self
-            .seed_report
-            .as_ref()
-            .is_some_and(|r| matches!(r.http, CollectorOutcome::Captured { .. }));
-        let memory_save_error = self.update_memory(execution_succeeded, current_graph_rules);
+        let execution_succeeded = !self.cancelled
+            && self
+                .seed_report
+                .as_ref()
+                .is_some_and(|r| matches!(r.http, CollectorOutcome::Captured { .. }));
+        let memory_save_error = (!self.cancelled)
+            .then(|| self.update_memory(execution_succeeded, current_graph_rules))
+            .flatten();
 
         let reused_page_count = self.verified_reused_count;
         let is_quiet_patrol = self.is_quiet(
@@ -1032,7 +1085,8 @@ impl<'a> PatrolRun<'a> {
             reused_page_count,
             application_map.locales_observed.len()
         );
-        let executive_summary = build_executive_summary(
+        let executive_summary = summary_for_finish(
+            self.cancelled,
             patrol_number,
             execution_succeeded,
             is_quiet_patrol,
@@ -1058,18 +1112,90 @@ impl<'a> PatrolRun<'a> {
             regression,
             coverage_summary,
             executive_summary,
-            is_quiet_patrol,
+            cancelled: self.cancelled,
+            is_quiet_patrol: !self.cancelled && is_quiet_patrol,
             memory_load_error: self.memory_load_error,
             memory_save_error,
             store_error: None,
         };
-        if let Some(dir) = self.memory_dir
-            && report.memory_save_error.is_none()
-            && let Err(err) = record_patrol_run(dir, &self.mem.app_id, &report)
-        {
-            report.memory_save_error =
-                Some(format!("failed to record patrol run in catalog: {err}"));
-        }
+        record_if_active(
+            &mut report,
+            self.cancelled,
+            self.memory_dir,
+            &self.mem.app_id,
+        );
         report
     }
+}
+
+fn load_initial_memory(
+    memory_dir: Option<&Path>,
+    seed: &AuditTarget,
+    app_id: &memory::ApplicationId,
+    now: u64,
+) -> (ApplicationMemory, Option<String>) {
+    match memory_dir {
+        Some(dir) => match load_memory(dir, app_id) {
+            Ok(Some(loaded)) => (loaded, None),
+            Ok(None) => (ApplicationMemory::new(seed, now), None),
+            Err(err) => (
+                ApplicationMemory::new(seed, now),
+                Some(format!("failed to load patrol memory: {err}")),
+            ),
+        },
+        None => (ApplicationMemory::new(seed, now), None),
+    }
+}
+
+async fn discover_initial_urls(
+    seed: &AuditTarget,
+    exec_budget: ExecutionBudget,
+    policy: TargetPolicy,
+    cancel: &crate::cancellation::CancellationSignal,
+) -> (Vec<AuditTarget>, bool) {
+    if cancel.is_cancelled() {
+        return (Vec::new(), true);
+    }
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => (Vec::new(), true),
+        urls = seed_sitemap_urls(seed, exec_budget, policy) => (urls, false),
+    }
+}
+
+fn record_if_active(
+    report: &mut PatrolReport,
+    cancelled: bool,
+    memory_dir: Option<&Path>,
+    app_id: &memory::ApplicationId,
+) {
+    if !cancelled
+        && let Some(dir) = memory_dir
+        && report.memory_save_error.is_none()
+        && let Err(err) = record_patrol_run(dir, app_id, report)
+    {
+        report.memory_save_error = Some(format!("failed to record patrol run in catalog: {err}"));
+    }
+}
+
+fn summary_for_finish(
+    cancelled: bool,
+    patrol_number: usize,
+    execution_succeeded: bool,
+    is_quiet_patrol: bool,
+    anomalies: &[PatrolAnomaly],
+    regression: Option<&RegressionReport>,
+) -> String {
+    if cancelled {
+        return format!(
+            "Patrol #{patrol_number} cancelled by operator signal; retained institutional memory unchanged."
+        );
+    }
+    build_executive_summary(
+        patrol_number,
+        execution_succeeded,
+        is_quiet_patrol,
+        anomalies,
+        regression,
+    )
 }

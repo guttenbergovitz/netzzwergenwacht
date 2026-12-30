@@ -20,13 +20,12 @@ NetzZwergenWacht uses `rig-core` (`0.47.2`) strictly inside the boundary set by 
 
 | Operational lessons in shadow mode (ADR 0062) | `src/patrol/lessons.rs` | Deterministic single-`ApplicationId` lessons (`Positive`/`Negative`/`Caution`) with idempotent links, `withdrawn_at_unix_secs` retraction, `Off`/`Shadow`/`Inject` rollout (default `Off`) and `NonceEnvelope` framing on `Inject`. |
 | Clean-room verification (ADR 0063) | `src/investigation/clean_room.rs` | Stage 1 model-free deterministic replay plus Stage 2 blind prompt/tool isolation, fresh CSPRNG `nzw-verify-*` marker and baseline version mutation check. |
+| Evidence-version-bound reports (ADR 0054) | `src/investigation/evidence_version.rs` | Canonical SHA-256 `evidence_digest`, `evidence_version` (`0` = unversioned legacy), `evidence_partial` and `VersionedReportSlot` optimistic writes. |
+| Probe lineage graph (ADR 0057) | `src/investigation/lineage.rs`, `src/evidence_store/schema.rs` | Typed `LineageGraph` + `SCHEMA_VERSION = 12` tables (`lineage_nodes`/`lineage_edges`) enforcing six edge kinds, hash-bound `Produced` links, immutable `OperatorDecision` nodes and writer authority. |
+| Verifiable evidence bundles (ADR 0059) | `src/evidence_bundle.rs`, `src/cli/evidence.rs` | Zero-new-dependency deterministic stored-ZIP exporter (`export_bundle_atomic`) with probe privacy guard, plus offline `nzw evidence verify` separating `internal_consistency` from `external_digest` (exit codes `0`/`1`/`2`/`3`). |
 
-## Planned safeguards (`Proposed` — not yet implemented)
+## Remaining integration follow-ups
 
-These ADRs define the next steps for hardening agentic trust, traceability and verification:
-
-- **Evidence-version-bound reports ([ADR 0054](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0054-evidence-version-bound-reports.md)):** binds generated narratives to `evidence_version` and SHA-256 `evidence_digest` with optimistic writes and honest stale/unversioned markers.
-- **Probe lineage graph ([ADR 0057](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md)):** persists typed `lineage_nodes` and six edge kinds (`motivated_by`, `produced`, `supports`, `refutes`, `approved_by`, `supersedes`) alongside immutable snapshots so operators can audit what was tried, approved and proven without mixing facts and model narrative.
-- **Verifiable evidence bundles ([ADR 0059](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md)):** exports atomic ZIP bundles with `manifest.json` (no probe bodies or secrets) and offline `nzw evidence verify` separating `internal_consistency` from `external_digest`.
+All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057`, `0059`, `0062`, `0063`) are `Accepted` with core modules implemented on `develop`. Remaining follow-ups wire live store/UI surfaces (stale narrative badges, lineage write-through, Workbench bundle export), TOML/CLI loopback embedder settings (ADR 0060), the orchestrator contract guide (ADR 0061), and the labelled corpus benchmark harness over `Zwergenprüfstand`.
 
 The companion file [`docs/architecture/agentic-loop-and-trust-boundaries.md`](https://github.com/guttenbergovitz/netzzwergenwacht/blob/main/docs/architecture/agentic-loop-and-trust-boundaries.md) tracks the exact active trust-boundary gaps in code.

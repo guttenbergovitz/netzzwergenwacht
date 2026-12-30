@@ -56,6 +56,8 @@ pub(super) struct AcquireTurnEnv<'a> {
     pub budget: InvestigationBudget,
     /// Per-run nonce envelope for framing untrusted model input.
     pub envelope: &'a NonceEnvelope,
+    /// Cooperative cancellation signal checked across acquisition work.
+    pub cancel: &'a CancellationSignal,
 }
 
 impl AcquireTurnEnv<'_> {
@@ -146,6 +148,11 @@ impl LoopAcquisition {
             },
             policy,
         }
+    }
+
+    /// Cancels all still-pending Level 3 approval requests when the mission is cancelled.
+    pub fn cancel_pending_approvals(&mut self) {
+        let _ = self.scheduler.cancel_pending_approvals();
     }
 
     /// Records deterministic baseline spend in the baseline pool only.
@@ -329,7 +336,7 @@ impl LoopAcquisition {
                 snapshot: env.snapshot,
                 current_report: env.ctx.initial_report.as_ref(),
                 baseline_report: None,
-                cancel: CancellationSignal::never(),
+                cancel: env.cancel.clone(),
                 branch_key: Some(format!("rule:{}", p.originating_rule)),
             };
             self.scheduler

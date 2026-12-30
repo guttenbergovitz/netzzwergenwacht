@@ -319,6 +319,15 @@ pub struct InvestigationReport {
     /// Number of spoofed boundary tokens or legacy delimiter tags neutralised during LLM framing.
     #[serde(default)]
     pub boundary_spoof_attempts: u64,
+    /// Evidence-set version bound to this report narrative (`0` = unversioned legacy report).
+    #[serde(default)]
+    pub evidence_version: u64,
+    /// Canonical SHA-256 hex digest over cited evidence refs and hypothesis states (ADR 0054).
+    #[serde(default)]
+    pub evidence_digest: String,
+    /// `true` when generated from an omitted or partial snapshot (ADR 0054).
+    #[serde(default)]
+    pub evidence_partial: bool,
     /// Stakeholder-facing executive brief.
     pub executive_brief: ExecutiveBrief,
     /// Defensible release readiness assessment.
