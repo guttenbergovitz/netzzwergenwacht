@@ -68,11 +68,12 @@ pub fn render_audit_junit(report: &AuditReport) -> String {
     )
 }
 
-/// Renders a [`CrawlSummary`] as `JUnit` XML (systemic clusters + graph findings).
+/// Renders a [`CrawlSummary`] as `JUnit` XML (systemic clusters, graph and page findings).
 #[must_use]
 pub fn render_scan_junit(summary: &CrawlSummary) -> String {
     let mut tests = 0usize;
     let mut failures = 0usize;
+    let mut skipped = 0usize;
     let mut cases = String::new();
 
     for issue in &summary.systemic_issues {
@@ -99,16 +100,50 @@ pub fn render_scan_junit(summary: &CrawlSummary) -> String {
             );
         }
     }
+    for page in &summary.page_diagnostics {
+        for finding in &page.findings {
+            tests += 1;
+            failures += 1;
+            let _ = writeln!(
+                cases,
+                "    <testcase classname=\"{}\" name=\"{}\">\n      <failure message=\"{}\" type=\"{}\"/>\n    </testcase>",
+                xml_escape(&page.url),
+                xml_escape(finding.rule_id.as_str()),
+                xml_escape(&finding.title),
+                xml_escape(&format!("{:?}", finding.severity))
+            );
+        }
+        let not_evaluated = page.checks_skipped.saturating_add(page.checks_unavailable);
+        if not_evaluated > 0 {
+            tests += 1;
+            skipped += 1;
+            let _ = writeln!(
+                cases,
+                "    <testcase classname=\"{}\" name=\"unevaluated_checks\">\n      <skipped message=\"{} skipped, {} unavailable check(s)\"/>\n    </testcase>",
+                xml_escape(&page.url),
+                page.checks_skipped,
+                page.checks_unavailable
+            );
+        }
+    }
     if tests == 0 {
         tests = 1;
-        let _ = writeln!(
-            cases,
-            "    <testcase classname=\"scan\" name=\"crawl_summary\"/>"
-        );
+        if summary.coverage.complete && summary.coverage.analysed_urls > 0 {
+            let _ = writeln!(
+                cases,
+                "    <testcase classname=\"scan\" name=\"crawl_summary\"/>"
+            );
+        } else {
+            skipped = 1;
+            let _ = writeln!(
+                cases,
+                "    <testcase classname=\"scan\" name=\"crawl_summary\">\n      <skipped message=\"incomplete or empty crawl; no checks established a pass\"/>\n    </testcase>"
+            );
+        }
     }
 
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" skipped=\"0\">\n{cases}  </testsuite>\n</testsuites>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites>\n  <testsuite name=\"{}\" tests=\"{tests}\" failures=\"{failures}\" skipped=\"{skipped}\">\n{cases}  </testsuite>\n</testsuites>\n",
         xml_escape(summary.seed.as_str())
     )
 }
@@ -322,5 +357,65 @@ mod tests {
         let llms = render_scan_llms_txt(&summary);
         assert!(llms.contains("# example.org"));
         assert!(llms.contains("- [https://example.org/](https://example.org/)"));
+
+        let incomplete_junit = render_scan_junit(&summary);
+        assert!(incomplete_junit.contains("skipped=\"1\""));
+        assert!(incomplete_junit.contains("<skipped message="));
+    }
+
+    #[test]
+    fn scan_junit_includes_page_findings_and_real_skip_counts() {
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let summary = CrawlSummary {
+            seed: target.clone(),
+            pages: vec![DiscoveredPage {
+                url: target,
+                depth: 0,
+                page_type: PageType::Unknown,
+                status: PageCrawlStatus::Investigated,
+            }],
+            systemic_issues: Vec::new(),
+            budget_exhausted: false,
+            graph_results: Vec::new(),
+            coverage: CrawlCoverage {
+                discovered_urls: 1,
+                fetched_urls: 1,
+                analysed_urls: 1,
+                complete: true,
+                ..CrawlCoverage::default()
+            },
+            resources: Vec::new(),
+            page_resources: Vec::new(),
+            analysis_totals: Vec::new(),
+            page_diagnostics: vec![crate::discovery::PageDiagnostics {
+                url: "https://example.org/".to_owned(),
+                http_status: Some(200),
+                page_type: PageType::Unknown,
+                status: PageCrawlStatus::Investigated,
+                checks_passed: 3,
+                checks_failed: 1,
+                checks_skipped: 1,
+                checks_unavailable: 2,
+                findings: vec![crate::discovery::PageFinding {
+                    fingerprint: crate::domain::FindingFingerprint::default(),
+                    rule_id: crate::domain::RuleId::new("sec.headers.hsts"),
+                    dwarf_id: crate::brigade::DwarfId::Sicherheits,
+                    severity: Severity::High,
+                    confidence: crate::domain::Confidence::High,
+                    title: "Missing HSTS".to_owned(),
+                    summary: "No Strict-Transport-Security header".to_owned(),
+                    evidence_refs: Vec::new(),
+                    remediation: None,
+                }],
+                external_links: Vec::new(),
+            }],
+            page_validators: Vec::new(),
+            recovery_errors: Vec::new(),
+        };
+
+        let xml = render_scan_junit(&summary);
+        assert!(xml.contains("tests=\"2\" failures=\"1\" skipped=\"1\""));
+        assert!(xml.contains("name=\"sec.headers.hsts\""));
+        assert!(xml.contains("1 skipped, 2 unavailable check(s)"));
     }
 }

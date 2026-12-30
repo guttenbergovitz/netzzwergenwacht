@@ -606,8 +606,9 @@ fn check_axe_violations(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    let data = match axe {
-        CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+    let (data, partial_capture) = match axe {
+        CollectorOutcome::Captured { data } => (data, false),
+        CollectorOutcome::Partial { data, .. } => (data, true),
         CollectorOutcome::Skipped { .. }
         | CollectorOutcome::Failed { .. }
         | CollectorOutcome::Unavailable { .. } => {
@@ -623,10 +624,29 @@ fn check_axe_violations(
     };
 
     if data.violations.is_empty() {
-        checks.push(CheckStatus::passed(
-            RULE_RENDERED_AXE,
-            EvidenceLevel::Rendered,
-        ));
+        if partial_capture || data.incomplete_count > 0 || data.passes_count == 0 {
+            let reason = if partial_capture {
+                "axe-core capture was partial; cannot confirm no violations".to_owned()
+            } else if data.incomplete_count > 0 {
+                format!(
+                    "axe-core reported {} incomplete check(s) requiring manual review",
+                    data.incomplete_count
+                )
+            } else {
+                "axe-core reported zero passing assertions; cannot treat empty output as a pass"
+                    .to_owned()
+            };
+            checks.push(CheckStatus::unavailable(
+                RULE_RENDERED_AXE,
+                EvidenceLevel::Rendered,
+                reason,
+            ));
+        } else {
+            checks.push(CheckStatus::passed(
+                RULE_RENDERED_AXE,
+                EvidenceLevel::Rendered,
+            ));
+        }
         return;
     }
 
