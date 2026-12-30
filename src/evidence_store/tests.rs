@@ -1029,6 +1029,7 @@ async fn page_validators_round_trip_for_conditional_recrawl() {
         etag: Some("\"v1\"".to_owned()),
         last_modified: Some("Wed, 21 Oct 2015 07:28:00 GMT".to_owned()),
         cached_page: None,
+        preserve_cached_page: false,
     }];
     store
         .record_crawl(CrawlRecord {
@@ -1079,6 +1080,7 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         etag: Some("\"v1\"".to_owned()),
         last_modified: None,
         cached_page: Some(cached.clone()),
+        preserve_cached_page: false,
     }];
     store
         .record_crawl(CrawlRecord {
@@ -1096,13 +1098,15 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         .expect("load s1");
     assert!(loaded1.contains_key("https://example.org/about"));
 
-    // Re-recording a validator with `cached_page: None` clears the stale snapshot.
+    // Re-recording a validator with `cached_page: None` and `preserve_cached_page: false` clears
+    // the stale snapshot.
     let mut s2 = summary();
     s2.page_validators = vec![crate::discovery::PageValidator {
         url: "https://example.org/about".to_owned(),
         etag: Some("\"v2\"".to_owned()),
         last_modified: None,
         cached_page: None,
+        preserve_cached_page: false,
     }];
     store
         .record_crawl(CrawlRecord {
@@ -1129,13 +1133,14 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
 
     // Cached entry with an outdated rules_version is ignored.
     let mut s3 = summary();
-    let mut stale = cached;
+    let mut stale = cached.clone();
     stale.rules_version = 0;
     s3.page_validators = vec![crate::discovery::PageValidator {
         url: "https://example.org/about".to_owned(),
         etag: Some("\"v3\"".to_owned()),
         last_modified: None,
         cached_page: Some(stale),
+        preserve_cached_page: false,
     }];
     store
         .record_crawl(CrawlRecord {
@@ -1152,6 +1157,74 @@ async fn updating_validator_without_snapshot_clears_stale_cache_and_mismatched_r
         .await
         .expect("load s3");
     assert!(!loaded3.contains_key("https://example.org/about"));
+}
+
+#[tokio::test]
+async fn warm_revalidation_preserves_cached_page_json_and_updates_validator() {
+    let store = EvidenceStore::open(&store_path("validators-warm-preserve"))
+        .await
+        .expect("open");
+    let cached = crate::discovery::CachedPageEvidence {
+        rules_version: crate::discovery::CACHE_RULES_VERSION,
+        config_fingerprint: 0,
+        browser_captured_at_unix_secs: None,
+        page_type: PageType::Article,
+        links: Vec::new(),
+        resources: Vec::new(),
+        external_resources: 0,
+        graph_input: None,
+        report: None,
+        http_status: Some(200),
+        external_links: Vec::new(),
+    };
+    let mut cold = summary();
+    cold.page_validators = vec![crate::discovery::PageValidator {
+        url: "https://example.org/about".to_owned(),
+        etag: Some("\"v4\"".to_owned()),
+        last_modified: None,
+        cached_page: Some(cached),
+        preserve_cached_page: false,
+    }];
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-cache-cold",
+            application: "https://example.org/",
+            summary: &cold,
+            recorded_at_unix_secs: 1_700_000_060,
+            verdicts: None,
+        })
+        .await
+        .expect("record cold");
+    let mut warm = summary();
+    warm.page_validators = vec![crate::discovery::PageValidator {
+        url: "https://example.org/about".to_owned(),
+        etag: Some("\"v5\"".to_owned()),
+        last_modified: None,
+        cached_page: None,
+        preserve_cached_page: true,
+    }];
+    store
+        .record_crawl(CrawlRecord {
+            run_id: "run-cache-warm",
+            application: "https://example.org/",
+            summary: &warm,
+            recorded_at_unix_secs: 1_700_000_080,
+            verdicts: None,
+        })
+        .await
+        .expect("record warm");
+    let (vals, loaded) = store
+        .page_validators_with_cache("https://example.org/", 3600, 1_700_000_090)
+        .await
+        .expect("load warm");
+    assert_eq!(
+        vals.get("https://example.org/about"),
+        Some(&crate::discovery::HttpValidators {
+            etag: Some("\"v5\"".to_owned()),
+            last_modified: None,
+        })
+    );
+    assert!(loaded.contains_key("https://example.org/about"));
 }
 
 #[tokio::test]
@@ -1231,6 +1304,7 @@ async fn page_validators_are_not_capped_below_the_requested_limit() {
             etag: Some(format!("\"v{index}\"")),
             last_modified: None,
             cached_page: None,
+            preserve_cached_page: false,
         })
         .collect();
     store

@@ -553,8 +553,33 @@ async fn insert_page_validators(
         )
         .await
         .map_err(classify)?;
+    let mut stmt_touch_validator = connection
+        .prepare(
+            "UPDATE page_validators
+                SET etag = COALESCE(?3, etag),
+                    last_modified = COALESCE(?4, last_modified),
+                    recorded_at_unix_secs = ?5
+              WHERE application = ?1 AND url = ?2 AND cached_page_json IS NOT NULL",
+        )
+        .await
+        .map_err(classify)?;
     for v in validators {
         yield_point().await;
+        if v.preserve_cached_page && v.cached_page.is_none() {
+            let touched = stmt_touch_validator
+                .execute((
+                    application,
+                    v.url.as_str(),
+                    v.etag.as_deref(),
+                    v.last_modified.as_deref(),
+                    recorded_at_unix_secs,
+                ))
+                .await
+                .map_err(classify)?;
+            if touched > 0 {
+                continue;
+            }
+        }
         let cached_json = v
             .cached_page
             .as_ref()
