@@ -346,6 +346,28 @@ fn check_soft_error(
         return;
     };
 
+    if !baseline.is_confirmed_soft_404_origin() {
+        // A genuine 404/410 on the random probe URL confirms the origin does not serve a
+        // catch-all soft-404 template. Any other unconfirmed outcome (timeout, divergent
+        // confirmation, 5xx) cannot prove absence and must never be recorded as `Passed`.
+        if matches!(baseline.probe_status, 404 | 410) {
+            checks.push(CheckStatus::passed(RULE_SOFT_ERROR, EvidenceLevel::Source));
+        } else {
+            checks.push(CheckStatus::unavailable(
+                RULE_SOFT_ERROR,
+                EvidenceLevel::Source,
+                format!(
+                    "soft-404 baseline unconfirmed (probe={}, confirmation={})",
+                    baseline.probe_status,
+                    baseline
+                        .confirmation_status
+                        .map_or_else(|| "none".to_owned(), |code| code.to_string())
+                ),
+            ));
+        }
+        return;
+    }
+
     if baseline.matches_page(obs, http.body_bytes) {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),

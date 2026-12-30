@@ -33,6 +33,10 @@ pub use self::sampling::{
 /// (`netzzwergenwacht-wi8`, `netzzwergenwacht-1hn`).
 const STAGE_BATCH_SIZE: usize = 64;
 
+/// Maximum age (seconds) of staged crawl pages eligible for recovery reuse, matching the
+/// default 24-hour warm-cache TTL so resumed scans never claim freshness on stale evidence.
+const STAGED_PAGE_TTL_SECS: i64 = 86_400;
+
 /// Upper bound on concurrent acquisitions against one host.
 ///
 /// The global limit still applies. This bound exists so that a single-origin audit stays polite
@@ -147,6 +151,8 @@ impl<'a> CrawlRun<'a> {
             Some((evidence_store, run_id)) => (Some(evidence_store), run_id),
             None => (None, None),
         };
+        let staged_run_id =
+            run_id.map_or_else(|| crate::scan_report::scan_run_id(&seed), str::to_owned);
         let started = Instant::now();
         let global_limit = exec_budget.max_concurrency.max(1);
         let queue_bound = frontier_bound(crawl_budget.max_pages);
@@ -181,7 +187,7 @@ impl<'a> CrawlRun<'a> {
             analysis_totals: std::collections::BTreeMap::new(),
             page_diagnostics: Vec::new(),
             page_validators: Vec::new(),
-            staged_run_id: run_id.unwrap_or("scan-in-progress").to_owned(),
+            staged_run_id,
             stage_buffer: Vec::new(),
             restored_staged: 0,
             recovery_errors: Vec::new(),
@@ -279,6 +285,37 @@ impl<'a> CrawlRun<'a> {
         }
     }
 
+    /// Checks freshness, completeness, scope, rules version, fingerprint and final-URL
+    /// uniqueness before admitting a staged page back into crawl state.
+    fn validate_staged_page(
+        &self,
+        staged: &crate::evidence_store::StagedCrawlPage,
+        expected_fp: u64,
+        now_unix_secs: i64,
+    ) -> Option<(AuditTarget, super::CachedPageEvidence)> {
+        if staged.recorded_at_unix_secs <= 0
+            || now_unix_secs.saturating_sub(staged.recorded_at_unix_secs) > STAGED_PAGE_TTL_SECS
+            || staged.status == PageCrawlStatus::PartiallyInvestigated
+        {
+            return None;
+        }
+        let target = AuditTarget::parse(&staged.url, self.policy).ok()?;
+        if !in_crawl_scope(&self.seed, &target) || self.seen_final_urls.contains(target.as_str()) {
+            return None;
+        }
+        let cached = crate::evidence_store::parse_cached_page_for_application(
+            self.seed.as_str(),
+            &staged.cached_page_json,
+        )?;
+        if cached.rules_version != super::CACHE_RULES_VERSION
+            || cached.config_fingerprint != expected_fp
+            || cached.report.is_none()
+        {
+            return None;
+        }
+        Some((target, cached))
+    }
+
     /// Reconstructs completed pages from `staged_crawl_pages` for `(seed, run_id)` so a
     /// resumed crawl skips re-fetching them (`netzzwergenwacht-wi8`).
     async fn restore_staged_pages(
@@ -307,27 +344,18 @@ impl<'a> CrawlRun<'a> {
             self.crawl_budget.max_depth,
             self.exec_budget.max_response_bytes,
         );
+        let now_unix_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
         for staged in staged_pages {
             if self.pages.len() >= self.crawl_budget.max_pages {
                 break;
             }
-            let Ok(target) = AuditTarget::parse(&staged.url, self.policy) else {
+            let Some((target, cached)) =
+                self.validate_staged_page(&staged, expected_fp, now_unix_secs)
+            else {
                 continue;
             };
-            if !in_crawl_scope(&self.seed, &target) {
-                continue;
-            }
-            let Some(cached) = crate::evidence_store::parse_cached_page_for_application(
-                self.seed.as_str(),
-                &staged.cached_page_json,
-            ) else {
-                continue;
-            };
-            if cached.rules_version != super::CACHE_RULES_VERSION
-                || cached.config_fingerprint != expected_fp
-            {
-                continue;
-            }
             self.frontier.mark_seen(&target);
             self.frontier.mark_completed(target.as_str());
             self.seen_final_urls.insert(target.as_str().to_owned());
@@ -980,13 +1008,15 @@ impl<'a> CrawlRun<'a> {
     }
 
     /// Flushes buffered staged crawl pages to the store inside the hard deadline.
-    async fn flush_staged_pages(&mut self) {
+    /// Returns `true` when the batch was persisted (or empty) so callers only advance a
+    /// checkpoint after its matching staged pages are durable.
+    async fn flush_staged_pages(&mut self) -> bool {
         if self.stage_buffer.is_empty() {
-            return;
+            return true;
         }
         let Some(evidence_store) = self.store else {
             self.stage_buffer.clear();
-            return;
+            return false;
         };
         let batch = std::mem::take(&mut self.stage_buffer);
         let result = tokio::time::timeout_at(
@@ -997,7 +1027,9 @@ impl<'a> CrawlRun<'a> {
         .unwrap_or(Err(crate::evidence_store::StoreError::TimedOut));
         if let Err(error) = result {
             self.record_recovery_error(format!("failed to stage crawl pages: {error}"));
+            return false;
         }
+        true
     }
 
     /// Saves a progress checkpoint and flushes staged batches every `STAGE_BATCH_SIZE` pages.
@@ -1005,7 +1037,9 @@ impl<'a> CrawlRun<'a> {
         if let Some(evidence_store) = self.store
             && self.stage_buffer.len() >= STAGE_BATCH_SIZE
         {
-            self.flush_staged_pages().await;
+            if !self.flush_staged_pages().await {
+                return;
+            }
             let cp = crate::evidence_store::CrawlCheckpoint {
                 application: self.seed.as_str().to_owned(),
                 run_id: self.staged_run_id.clone(),
@@ -1046,7 +1080,7 @@ impl<'a> CrawlRun<'a> {
     /// Persists remaining work when the crawl stopped early; a clean finish keeps the previous
     /// checkpoint until the caller has recorded the final result.
     async fn persist_final_checkpoint(&mut self) {
-        self.flush_staged_pages().await;
+        let _ = self.flush_staged_pages().await;
         if let Some(evidence_store) = self.store {
             let mut remaining_frontier = self.frontier.queued_urls();
             for entry in &self.pending {
