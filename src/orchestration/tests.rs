@@ -117,6 +117,7 @@ async fn unified_evidence_lifecycle_persists_scan_check_patrol_and_investigate()
         page_diagnostics: Vec::new(),
         page_validators: Vec::new(),
         recovery_errors: Vec::new(),
+        browser_sampling: None,
     };
     persist_crawl_run(
         &db_path,
@@ -639,6 +640,7 @@ async fn large_persistence_stops_near_the_deadline() {
         page_diagnostics,
         page_validators: Vec::new(),
         recovery_errors: Vec::new(),
+        browser_sampling: None,
     };
     let dir = std::env::temp_dir().join(format!(
         "nzw-persist-deadline-{}-{}",

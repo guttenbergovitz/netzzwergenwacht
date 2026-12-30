@@ -112,6 +112,7 @@ impl DiagnosticBackend for MockBackend {
                 page_diagnostics: Vec::new(),
                 page_validators: Vec::new(),
                 recovery_errors: Vec::new(),
+                browser_sampling: None,
             }
         })
     }
@@ -642,6 +643,7 @@ impl DiagnosticBackend for CountingBrowserBackend {
                 page_diagnostics: Vec::new(),
                 page_validators: Vec::new(),
                 recovery_errors: Vec::new(),
+                browser_sampling: None,
             }
         })
     }
@@ -1459,6 +1461,7 @@ impl DiagnosticBackend for TrackingHttpBackend {
                 page_diagnostics: Vec::new(),
                 page_validators: Vec::new(),
                 recovery_errors: Vec::new(),
+                browser_sampling: None,
             }
         })
     }

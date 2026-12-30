@@ -37,7 +37,11 @@ use self::sitemap_seeding::path_has_segment;
 pub use self::sitemap_seeding::seed_sitemap_urls;
 pub use self::sitemap_seeding::seed_sitemap_urls_and_evidence_with_robots;
 pub use self::sitemap_seeding::seed_sitemap_urls_with_robots;
-pub use crawl::sample_browser_on_crawl;
+pub use crawl::{
+    BrowserSamplePlan, BrowserSampleSelection, BrowserSamplingReport, CaptureSessionIdentity,
+    ConsentContext, DiagnosticProfile, ProfileBudget, SampleOrigin, sample_browser_on_crawl,
+    select_browser_sample_plan,
+};
 pub use frontier::DiscoverySource;
 pub use resources::{
     PageResourceEdge, ResourceCoverage, ResourceKind, ResourceObservation, ResourceStatus,
@@ -711,6 +715,10 @@ pub struct CrawlSummary {
     /// fully resumable, and the report must say so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recovery_errors: Vec<String>,
+    /// ADR 0031 browser sampling accounting separating representative from anomaly-driven
+    /// samples and listing eligible pages not deeply inspected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_sampling: Option<BrowserSamplingReport>,
 }
 
 /// Returns `true` when `resolved` stays within the same canonical origin as
