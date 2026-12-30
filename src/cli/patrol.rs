@@ -120,7 +120,9 @@ fn render_and_exit_code(
     audience: AudienceArg,
 ) -> ExitCode {
     match render_patrol(report, format, audience) {
-        Ok(rendered) => println!("{rendered}"),
+        Ok(rendered) => {
+            let _ = super::output::stdout_writeln(&rendered);
+        }
         Err(err) => {
             eprintln!("{err}");
             return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);

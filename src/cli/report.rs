@@ -38,22 +38,22 @@ pub(crate) fn run_report_cmd(
         serde_json::from_str::<netzzwergenwacht::investigation::InvestigationReport>(&raw)
     {
         match format {
-            OutputFormat::Json => println!("{raw}"),
+            OutputFormat::Json => {
+                let _ = super::output::stdout_writeln(&raw);
+            }
             OutputFormat::Markdown | OutputFormat::Llm => {
-                println!(
-                    "{}",
-                    netzzwergenwacht::investigation::reporting::render_markdown_report(&inv)
+                let _ = super::output::stdout_writeln(
+                    &netzzwergenwacht::investigation::reporting::render_markdown_report(&inv),
                 );
             }
             OutputFormat::Text => print_investigation_text(&inv, false),
             OutputFormat::Html => {
                 let md = netzzwergenwacht::investigation::reporting::render_markdown_report(&inv);
-                println!(
-                    "{}",
-                    netzzwergenwacht::report_html::wrap_preformatted_html(
+                let _ = super::output::stdout_writeln(
+                    &netzzwergenwacht::report_html::wrap_preformatted_html(
                         "Investigation Report",
                         &md,
-                    )
+                    ),
                 );
             }
             OutputFormat::Sarif
@@ -76,7 +76,7 @@ pub(crate) fn run_report_cmd(
             match format {
                 OutputFormat::Json => {
                     if let Ok(json) = serde_json::to_string_pretty(&audit) {
-                        println!("{json}");
+                        let _ = super::output::stdout_writeln(&json);
                     }
                 }
                 OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
@@ -167,7 +167,7 @@ pub(crate) fn run_diff(
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&diff) {
             Ok(json) => {
-                println!("{json}");
+                let _ = super::output::stdout_writeln(&json);
                 code
             }
             Err(err) => {
