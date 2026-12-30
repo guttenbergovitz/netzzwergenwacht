@@ -28,6 +28,9 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 - `nzw probe` probe files must now name credential environment variables starting with `NZW_PROBE_` in `value_env` (so a probe file cannot read unrelated secrets like `AWS_SECRET_ACCESS_KEY`), and plain `http` probe origins are allowed only to loopback or private addresses even with `--allow-private` (public addresses always need `https`).
 - Serialised `AuditReport` and `EvidenceSnapshot` JSON no longer include `http.body_text` (raw page bodies are not retained by default per ADR 0021 and ADR 0028; bodies stay in memory for analysis, and reloaded snapshots report body-dependent offline checks as `Unavailable` rather than empty passes). `Set-Cookie` header values are redacted to `name=<redacted>` when collected and in every `HttpHeader` JSON serialisation (attributes and cookie names are preserved). Sensitive query parameter values are redacted and URL fragments removed in serialised target, redirect and final URLs and evidence excerpt locations. Older reports containing `body_text` or raw cookies still deserialise.
 
+### Added
+- Added `--evidence-dir <PATH>` and `--no-store` (mutually exclusive) to `nzw check` (`netzzwergenwacht-i2g`, `src/cli/args.rs`, `src/cli/check.rs`, `docs-site/content/reference/commands.md`) so CI workspaces can relocate the evidence store or skip recording entirely.
+
 ### Changed
 - Aligned `nzw investigate` with ADR 0026 Option A (`netzzwergenwacht-our.4`, `src/cli/investigate.rs`, `README.md`): when no LLM model is configured, `nzw investigate` runs and retains the deterministic collection/analysis baseline first, renders it in the requested format, prints an explicit `agentic investigation not completed` message to stderr, and exits `2` without fabricating an investigation. Unsupported output formats are rejected before any network call.
 
