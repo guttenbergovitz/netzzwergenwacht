@@ -90,7 +90,7 @@
     "suboptimal_title_length": {
       "scope": "page",
       "nzw": [
-        "such.meta.title"
+        "such.meta.title_length"
       ],
       "squirrel": [
         "core/meta-title#meta-title-too-short"

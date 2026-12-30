@@ -4,7 +4,7 @@ description = "Every rule identifier, grouped by theme."
 weight = 3
 +++
 
-298 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
+299 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
 
 ## Security headers
 
@@ -254,6 +254,7 @@ weight = 3
 - `such.meta.h1`
 - `such.meta.multiple_titles`
 - `such.meta.title`
+- `such.meta.title_length`
 - `such.schema.empty_json_ld_entities`
 - `such.schema.entity_references`
 - `such.schema.json_ld`

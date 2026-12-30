@@ -13,7 +13,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 ## [Unreleased] - `develop`
 
 ### Breaking Changes
-
+- Split `<title>` length heuristics into a distinct rule ID `such.meta.title_length` separate from missing/empty `<title>` presence `such.meta.title` and bumped `CACHE_RULES_VERSION` to `3` (`netzzwergenwacht-1df`, `src/analysis/seo.rs`, `src/discovery/mod.rs`, `docs-site/content/reference/rules.md`, `docs/roadmap.md`, `scripts/benchmark/classes.json`): consumers, waivers or `.nzwignore` entries targeting suboptimal title length warnings should match `such.meta.title_length` (missing `<title>` stays `such.meta.title`).
 - `EvidenceStore` schema advances from `11` to `SCHEMA_VERSION = 13` (`MIGRATION_V12` adds `lineage_nodes` and `lineage_edges` tables for ADR 0057; `MIGRATION_V13` adds `crawl_checkpoints` for ADR 0033/0039; forward-only migrations, `EvidenceSnapshot` unchanged).
 - `AuditTarget::deserialize` now enforces `TargetPolicy::PublicOnly` by default; recorded local artefacts use `deserialize_recorded_target` on `AuditReport::target` and `parse_cached_page_for_application` in `EvidenceStore` cache reads.
 - `ProviderError` gains `HttpStatus { status, detail }` (preserving structured HTTP status codes across redaction). `intelligence::probe_connection` now performs a non-billable catalogue reachability/authentication check (`GET /models` or `/api/tags`) instead of invoking a completion; explicit billable probing moved to `intelligence::test_model_invocation` (returning `ConnectionOutcome::InvocationSucceeded`).
