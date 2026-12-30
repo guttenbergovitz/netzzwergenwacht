@@ -104,6 +104,60 @@
         {"class": "missing_meta_description", "page": "/b"},
         {"class": "missing_h1", "page": "/c"}
       ]
+    },
+    {
+      "name": "near_threshold",
+      "purpose": "Boundary-case titles (9 chars below nzw's 10-char min, 29 vs 30 chars for stricter tools) and short meta descriptions.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/tiny", "/twenty9", "/thirty"]},
+        "/tiny": {"kind": "page", "title": "Short Ttl"},
+        "/twenty9": {"kind": "page", "title": "Example Store Short Title One"},
+        "/thirty": {"kind": "page", "title": "Example Store Exact Thirty Chr"}
+      },
+      "truth": [
+        {"class": "suboptimal_title_length", "page": "/tiny"}
+      ]
+    },
+    {
+      "name": "canonical_conflict",
+      "purpose": "Cross-page canonical loop (/a -> /b -> /a) plus noindex/canonical conflict on /c.",
+      "routes": {
+        "/": {"kind": "page", "links": ["/a", "/b", "/c"]},
+        "/a": {"kind": "page", "canonical_to": "/b"},
+        "/b": {"kind": "page", "canonical_to": "/a"},
+        "/c": {"kind": "page", "noindex": true, "canonical_to": "/"}
+      },
+      "truth": [
+        {"class": "canonical_loop"},
+        {"class": "noindex_canonical_conflict", "page": "/c"}
+      ]
+    },
+    {
+      "name": "compressed_assets",
+      "purpose": "False-positive guard for valid gzip-compressed CSS (>64 KiB) and gzip-compressed JS module.",
+      "routes": {
+        "/": {"kind": "page", "assets": true},
+        "/assets/large.css": {"kind": "gzip_css"},
+        "/assets/app.js": {"kind": "gzip_js"}
+      },
+      "truth": []
+    },
+    {
+      "name": "large_50_pages",
+      "purpose": "52-page mixed-signal crawl with 3 seeded defects among 49 clean pages.",
+      "max_pages": 60,
+      "generate_pages": 51,
+      "routes": {
+        "/": {"kind": "page", "links": []},
+        "/item-12": {"kind": "page", "no_description": true},
+        "/item-27": {"kind": "page", "img_no_alt": true},
+        "/item-44": {"kind": "page", "no_h1": true}
+      },
+      "truth": [
+        {"class": "missing_meta_description", "page": "/item-12"},
+        {"class": "image_missing_alt", "page": "/item-27"},
+        {"class": "missing_h1", "page": "/item-44"}
+      ]
     }
   ]
 }
