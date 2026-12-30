@@ -122,7 +122,7 @@ fn render_and_exit_code(
     match render_patrol(report, format, audience) {
         Ok(rendered) => println!("{rendered}"),
         Err(err) => {
-            eprintln!("failed to serialise patrol report: {err}");
+            eprintln!("{err}");
             return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }

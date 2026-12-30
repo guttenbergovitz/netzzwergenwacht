@@ -685,3 +685,14 @@ fn budget_validation_enforces_response_size_upper_ceiling() {
     cfg.budget.max_response_bytes = Some(crate::domain::ExecutionBudget::MAX_RESPONSE_BYTES);
     assert!(cfg.validate().is_ok());
 }
+
+#[test]
+fn finding_waiver_rejects_unknown_fields() {
+    let raw = r#"
+rule_id = "sec.headers.hsts"
+reason = "accepted risk"
+expires_at_unix_secs = 1900000000
+typo_field = true
+"#;
+    assert!(toml::from_str::<FindingWaiver>(raw).is_err());
+}

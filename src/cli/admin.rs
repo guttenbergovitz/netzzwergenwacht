@@ -48,7 +48,10 @@ pub(crate) fn config_command(args: ConfigArgs) -> ExitCode {
                         | OutputFormat::Github
                         | OutputFormat::Sitemap
                         | OutputFormat::Llms => {
-                            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+                            eprintln!(
+                                "format `{format:?}` is not supported for `nzw config show` (use text, json, markdown, llm or html)"
+                            );
+                            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
                         }
                     }
                     ExitCode::from(EXIT_OK)
@@ -93,7 +96,10 @@ pub(crate) fn doctor_command(args: DoctorArgs) -> ExitCode {
         | OutputFormat::Github
         | OutputFormat::Sitemap
         | OutputFormat::Llms => {
-            println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+            eprintln!(
+                "format `{format:?}` is not supported for `nzw doctor` (use text, json, markdown, llm or html)"
+            );
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     }
     if report.is_ready() {

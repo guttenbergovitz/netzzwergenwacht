@@ -31,8 +31,7 @@ pub(crate) fn run_report_cmd(
     let role: netzzwergenwacht::investigation::RolePerspective = audience.into();
 
     if let Ok(patrol) = serde_json::from_str::<netzzwergenwacht::patrol::PatrolReport>(&raw) {
-        render_stored_patrol(&patrol, &raw, format, role);
-        return ExitCode::from(EXIT_OK);
+        return render_stored_patrol(&patrol, &raw, format, role);
     }
 
     if let Ok(inv) =
@@ -62,7 +61,10 @@ pub(crate) fn run_report_cmd(
             | OutputFormat::Github
             | OutputFormat::Sitemap
             | OutputFormat::Llms => {
-                println!("{}", netzzwergenwacht::report_sarif::empty_sarif());
+                eprintln!(
+                    "format `{format:?}` is not supported for investigation reports in `nzw report` (use json, markdown, llm or html)"
+                );
+                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
             }
         }
         return ExitCode::from(EXIT_OK);
