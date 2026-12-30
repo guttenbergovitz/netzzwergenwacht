@@ -54,6 +54,8 @@ pub struct AppConfig {
     pub models: ModelRoutingConfig,
     /// External diagnostic dependencies such as the DNS resolver.
     pub dns: DnsConfig,
+    /// Optional loopback-only HTTP embedder for the dynamic tool catalogue (ADR 0060).
+    pub embedder: EmbedderConfig,
 }
 
 impl AppConfig {
@@ -163,6 +165,33 @@ impl Default for ModelSpec {
             api_key_env: None,
         }
     }
+}
+
+/// Wire format for the optional loopback HTTP embedder (`[embedder].api`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmbedderApiKind {
+    /// Ollama native `POST {base_url}/api/embed`.
+    #[default]
+    Ollama,
+    /// OpenAI-compatible `POST {base_url}/v1/embeddings`.
+    OpenAiCompatible,
+}
+
+/// Optional loopback-only HTTP embedder configuration (`[embedder]`, ADR 0060).
+///
+/// When `base_url` is unset, the tool catalogue uses the offline deterministic
+/// feature-hash embedder. Public hosted hosts are rejected so model-written
+/// queries derived from audited pages never leave the local machine.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct EmbedderConfig {
+    /// Loopback HTTP(S) base URL (for example `http://127.0.0.1:11434`).
+    pub base_url: Option<String>,
+    /// Embedding model identifier expected by the local endpoint.
+    pub model: Option<String>,
+    /// Wire protocol spoken by the endpoint.
+    pub api: EmbedderApiKind,
 }
 
 /// External diagnostic dependency configuration (`[dns]`).
@@ -1166,6 +1195,42 @@ pub(crate) fn validate_endpoint(field: &str, raw: &str) -> Result<(), ConfigErro
     Ok(())
 }
 
+fn validate_embedder_config(embedder: &EmbedderConfig) -> Result<(), ConfigError> {
+    let Some(base_url) = &embedder.base_url else {
+        return Ok(());
+    };
+    validate_endpoint("embedder.base_url", base_url)?;
+    let parsed = url::Url::parse(base_url).map_err(|err| {
+        ConfigError::validation("embedder.base_url", format!("not a valid URL: {err}"))
+    })?;
+    let is_loopback = parsed.host_str().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    if !is_loopback {
+        return Err(ConfigError::validation(
+            "embedder.base_url",
+            "must be a loopback host (127.0.0.0/8, ::1 or localhost) so tool queries never leave the host",
+        ));
+    }
+    let model = embedder.model.as_deref().map_or("", str::trim);
+    if model.is_empty() {
+        return Err(ConfigError::validation(
+            "embedder.model",
+            "must be set and non-empty when embedder.base_url is configured",
+        ));
+    }
+    if model.len() > 200 || model.chars().any(char::is_control) {
+        return Err(ConfigError::validation(
+            "embedder.model",
+            "model identifier must be at most 200 characters and free of control characters",
+        ));
+    }
+    Ok(())
+}
+
 fn validate_model_spec(field: &str, spec: &ModelSpec) -> Result<(), ConfigError> {
     if spec.model.trim().is_empty() {
         return Err(ConfigError::validation(
@@ -1276,6 +1341,8 @@ impl AppConfig {
         if let Some(endpoint) = &self.dns.caa_doh_endpoint {
             validate_endpoint("dns.caa_doh_endpoint", endpoint)?;
         }
+
+        validate_embedder_config(&self.embedder)?;
 
         validate_model_spec("models.default", &self.models.default)?;
         if let Some(spec) = &self.models.kommandant {

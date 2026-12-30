@@ -578,3 +578,64 @@ fn unavailable_http_collection_fails_policy_gate_by_default() {
     assert!(!eval.passed);
     assert!(eval.violations.iter().any(|v| v.contains("unavailable")));
 }
+
+#[test]
+fn embedder_config_defaults_offline_accepts_loopback_and_rejects_public_or_missing_model() {
+    let default_cfg: AppConfig = toml::from_str("").unwrap();
+    assert_eq!(default_cfg.embedder.base_url, None);
+    assert!(default_cfg.validate().is_ok());
+
+    let loopback_ollama: AppConfig = toml::from_str(
+        r#"
+        [embedder]
+        base_url = "http://127.0.0.1:11434"
+        model = "nomic-embed-text"
+        api = "ollama"
+        "#,
+    )
+    .unwrap();
+    assert!(loopback_ollama.validate().is_ok());
+
+    let loopback_openai: AppConfig = toml::from_str(
+        r#"
+        [embedder]
+        base_url = "http://localhost:8080"
+        model = "bge-small"
+        api = "open_ai_compatible"
+        "#,
+    )
+    .unwrap();
+    assert!(loopback_openai.validate().is_ok());
+
+    let public_host: AppConfig = toml::from_str(
+        r#"
+        [embedder]
+        base_url = "https://api.openai.com"
+        model = "text-embedding-3-small"
+        api = "open_ai_compatible"
+        "#,
+    )
+    .unwrap();
+    assert!(
+        public_host
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("embedder.base_url")
+    );
+
+    let missing_model: AppConfig = toml::from_str(
+        r#"
+        [embedder]
+        base_url = "http://127.0.0.1:11434"
+        "#,
+    )
+    .unwrap();
+    assert!(
+        missing_model
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("embedder.model")
+    );
+}

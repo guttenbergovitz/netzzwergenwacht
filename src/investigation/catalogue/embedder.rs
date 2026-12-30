@@ -166,6 +166,15 @@ pub enum HttpEmbedderApi {
     OpenAiCompatible,
 }
 
+impl From<crate::config::EmbedderApiKind> for HttpEmbedderApi {
+    fn from(value: crate::config::EmbedderApiKind) -> Self {
+        match value {
+            crate::config::EmbedderApiKind::Ollama => Self::Ollama,
+            crate::config::EmbedderApiKind::OpenAiCompatible => Self::OpenAiCompatible,
+        }
+    }
+}
+
 /// Loopback-only HTTP embedder client (for example a local Ollama daemon).
 ///
 /// Queries and catalogue documents are embedded through this endpoint, so only loopback
