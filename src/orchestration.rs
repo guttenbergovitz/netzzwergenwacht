@@ -958,16 +958,57 @@ pub async fn persist_crawl_run(
     verdicts: Option<RunVerdicts<'_>>,
     deadline: Option<Instant>,
 ) -> Result<(), PersistError> {
+    persist_crawl_run_if_not_cancelled(
+        db_path,
+        run_id,
+        application,
+        summary,
+        recorded_at_unix_secs,
+        verdicts,
+        deadline,
+        None,
+    )
+    .await
+}
+
+/// Persists a `scan` crawl summary unless `cancel` is signalled before commit.
+///
+/// # Errors
+///
+/// Returns [`PersistError::Store`] wrapping [`crate::evidence_store::StoreError::Cancelled`]
+/// if cancelled before commit, or another [`PersistError`] on failure or timeout.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors persist_crawl_run with an explicit CancellationSignal"
+)]
+pub async fn persist_crawl_run_if_not_cancelled(
+    db_path: &Path,
+    run_id: &str,
+    application: &str,
+    summary: &CrawlSummary,
+    recorded_at_unix_secs: u64,
+    verdicts: Option<RunVerdicts<'_>>,
+    deadline: Option<Instant>,
+    cancel: Option<&crate::cancellation::CancellationSignal>,
+) -> Result<(), PersistError> {
     let persistence = async {
+        if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+            return Err(PersistError::Store(
+                crate::evidence_store::StoreError::Cancelled,
+            ));
+        }
         let store = EvidenceStore::open(db_path).await?;
         store
-            .record_crawl(CrawlRecord {
-                run_id,
-                application,
-                summary,
-                recorded_at_unix_secs,
-                verdicts,
-            })
+            .record_crawl_if_not_cancelled(
+                CrawlRecord {
+                    run_id,
+                    application,
+                    summary,
+                    recorded_at_unix_secs,
+                    verdicts,
+                },
+                cancel,
+            )
             .await?;
         // Recovery state is removed only after the completed run is durable. A failure to
         // clear it is safe to ignore: the next scan resumes from a stale frontier and
@@ -1005,15 +1046,38 @@ pub async fn persist_audit_run(
     verdicts: Option<RunVerdicts<'_>>,
     deadline: Instant,
 ) -> Result<(), PersistError> {
+    persist_audit_run_if_not_cancelled(db_path, run_id, report, verdicts, deadline, None).await
+}
+
+/// Persists a single-target `check` [`AuditReport`] unless `cancel` is signalled before commit.
+///
+/// # Errors
+///
+/// Returns [`PersistError::Store`] wrapping [`crate::evidence_store::StoreError::Cancelled`]
+/// if cancelled before commit, or another [`PersistError`] on failure or timeout.
+pub async fn persist_audit_run_if_not_cancelled(
+    db_path: &Path,
+    run_id: &str,
+    report: &AuditReport,
+    verdicts: Option<RunVerdicts<'_>>,
+    deadline: Instant,
+    cancel: Option<&crate::cancellation::CancellationSignal>,
+) -> Result<(), PersistError> {
     let persistence = async {
+        if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+            return Err(PersistError::Store(
+                crate::evidence_store::StoreError::Cancelled,
+            ));
+        }
         let store = EvidenceStore::open(db_path).await?;
         store
-            .record_audit_report(
+            .record_audit_report_if_not_cancelled(
                 run_id,
                 report.target.as_str(),
                 report,
                 report.captured_at_unix_secs,
                 verdicts,
+                cancel,
             )
             .await
             .map_err(PersistError::from)
