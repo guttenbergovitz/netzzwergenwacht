@@ -557,13 +557,18 @@ pub async fn run_tui(options: TuiStartupOptions) -> io::Result<()> {
     }
 }
 
+struct PendingConnectionProbe {
+    rx: mpsc::Receiver<ConnectionOutcome>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
 /// Everything the event loop mutates: the application state, the background run and the
 /// in-flight probes, plus the effects still waiting to be executed.
 struct TuiRuntime<'a> {
     state: AppState,
     options: &'a TuiStartupOptions,
     active_task: Option<ActiveBackgroundTask>,
-    pending_connection_test: Option<mpsc::Receiver<ConnectionOutcome>>,
+    pending_connection_test: Option<PendingConnectionProbe>,
     pending_model_discovery: Option<mpsc::Receiver<Result<Vec<String>, String>>>,
     pending_sites_read: Option<mpsc::Receiver<AppAction>>,
     pending_run_read: Option<mpsc::Receiver<AppAction>>,
@@ -596,7 +601,17 @@ impl TuiRuntime<'_> {
                     }
                 }
                 AppEffect::TestConnection { spec, credential } => {
-                    self.pending_connection_test = Some(spawn_connection_test(spec, credential));
+                    self.cancel_connection_probe();
+                    self.pending_connection_test =
+                        Some(spawn_connection_probe(spec, credential, false));
+                }
+                AppEffect::TestInvocation { spec, credential } => {
+                    self.cancel_connection_probe();
+                    self.pending_connection_test =
+                        Some(spawn_connection_probe(spec, credential, true));
+                }
+                AppEffect::CancelConnectionTest => {
+                    self.cancel_connection_probe();
                 }
                 AppEffect::DiscoverModels { spec, credential } => {
                     self.pending_model_discovery = Some(spawn_model_discovery(spec, credential));
@@ -639,10 +654,17 @@ impl TuiRuntime<'_> {
         ));
     }
 
+    /// Aborts any in-flight connection or invocation probe and drops its receiver.
+    fn cancel_connection_probe(&mut self) {
+        if let Some(pending) = self.pending_connection_test.take() {
+            pending.handle.abort();
+        }
+    }
+
     /// Delivers finished connection tests and model discoveries to the reducer.
     fn poll_probes(&mut self) {
-        if let Some(rx) = &mut self.pending_connection_test
-            && let Ok(outcome) = rx.try_recv()
+        if let Some(pending) = &mut self.pending_connection_test
+            && let Ok(outcome) = pending.rx.try_recv()
         {
             self.pending_connection_test = None;
             self.dispatch(AppAction::ConnectionTested(outcome));
@@ -748,25 +770,29 @@ impl TuiRuntime<'_> {
     }
 }
 
-/// Probes the provider connection on a background task and returns the result channel.
-fn spawn_connection_test(
+/// Runs either a non-billable reachability check or an explicit billable invocation probe.
+fn spawn_connection_probe(
     spec: crate::config::ModelSpec,
     credential: Option<crate::credentials::SessionSecret>,
-) -> mpsc::Receiver<ConnectionOutcome> {
+    billable: bool,
+) -> PendingConnectionProbe {
     let (tx, rx) = mpsc::channel(1);
-    tokio::spawn(async move {
+    let handle = tokio::spawn(async move {
         let (effective_spec, resolved) =
             crate::intelligence::resolve_scoped_credential_for_call(&spec, credential);
         let outcome = match resolved {
+            Some(resolved) if billable => {
+                crate::intelligence::test_model_invocation(&effective_spec, &resolved).await
+            }
             Some(resolved) => {
                 crate::intelligence::probe_connection(&effective_spec, &resolved).await
             }
             None => crate::intelligence::ConnectionOutcome::AuthenticationRejected,
         };
-        // The receiver is dropped when the launcher closes; the result is then moot.
+        // The receiver is dropped when the launcher closes or cancels; the result is then moot.
         let _ = tx.send(outcome).await;
     });
-    rx
+    PendingConnectionProbe { rx, handle }
 }
 
 /// Lists the provider's models on a background task and returns the result channel.

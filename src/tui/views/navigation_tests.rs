@@ -193,3 +193,20 @@ fn the_system_view_lists_every_instrument_with_the_status_the_doctor_gives() {
     assert!(text.contains("optional"), "{text}");
     assert!(text.contains("hint: install vnu"), "{text}");
 }
+
+#[test]
+fn launcher_modal_distinguishes_free_reachability_from_billable_invocation() {
+    let mut state = AppState::default();
+    state.launcher.open = true;
+
+    let mut terminal = Terminal::new(TestBackend::new(100, 32)).expect("terminal");
+    terminal.draw(|frame| render(frame, &state)).expect("draw");
+    let text = buffer_text(&terminal);
+
+    assert!(text.contains("Test reachability (free)"), "{text}");
+    assert!(
+        text.contains("Test model invocation (billable tokens!)"),
+        "{text}"
+    );
+    assert!(text.contains("max 16 tokens"), "{text}");
+}
