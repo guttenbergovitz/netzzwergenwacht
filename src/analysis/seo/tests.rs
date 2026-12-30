@@ -253,6 +253,7 @@ fn skips_indexability_metadata_on_http_error_responses_while_keeping_a11y_active
     let seo = analyse(&http, &obs);
     for rule_id in [
         RULE_TITLE,
+        RULE_TITLE_LENGTH,
         RULE_DESCRIPTION,
         RULE_CANONICAL,
         RULE_CANONICAL_ABSOLUTE,
@@ -276,4 +277,47 @@ fn skips_indexability_metadata_on_http_error_responses_while_keeping_a11y_active
     let a11y_ids: Vec<&str> = a11y.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(a11y_ids.contains(&"a11y.doc.title_presence"));
     assert!(a11y_ids.contains(&"a11y.doc.lang"));
+}
+
+#[test]
+fn separates_missing_title_from_suboptimal_title_length() {
+    let (missing_http, missing_obs) = http_with_html("<html><body><h1>No title</h1></body></html>");
+    let missing = analyse(&missing_http, &missing_obs);
+    assert!(
+        missing
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TITLE)
+    );
+    assert!(
+        missing
+            .findings
+            .iter()
+            .all(|f| f.rule_id.as_str() != RULE_TITLE_LENGTH)
+    );
+    assert!(missing.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_TITLE_LENGTH
+    )));
+
+    let (short_http, short_obs) = http_with_html(
+        "<html><head><title>Short Ttl</title></head><body><h1>Hi</h1></body></html>",
+    );
+    let short = analyse(&short_http, &short_obs);
+    assert!(
+        short
+            .findings
+            .iter()
+            .all(|f| f.rule_id.as_str() != RULE_TITLE)
+    );
+    assert!(
+        short
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TITLE_LENGTH)
+    );
+    assert!(short.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_TITLE
+    )));
 }

@@ -13,6 +13,7 @@ use crate::domain::{
 };
 
 const RULE_TITLE: &str = "such.meta.title";
+const RULE_TITLE_LENGTH: &str = "such.meta.title_length";
 const RULE_DESCRIPTION: &str = "such.meta.description";
 const RULE_CANONICAL: &str = "such.meta.canonical";
 const RULE_ROBOTS: &str = "such.indexability.robots";
@@ -37,6 +38,7 @@ const RULE_CANONICAL_HEADER_MISMATCH: &str = "such.canonical.header_mismatch";
 /// All rule identifiers owned by `SuchZwerg`.
 pub const ALL_RULES: &[&str] = &[
     RULE_TITLE,
+    RULE_TITLE_LENGTH,
     RULE_DESCRIPTION,
     RULE_CANONICAL,
     RULE_ROBOTS,
@@ -65,10 +67,10 @@ pub const ALL_RULES: &[&str] = &[
 /// Evaluates search metadata and indexability signals over `http` and `obs`.
 ///
 /// On HTTP error responses (`status_code >= 400`), indexability metadata rules
-/// that assume an indexable document (`such.meta.title`, `such.meta.description`,
-/// `such.meta.canonical`, `such.meta.canonical_absolute`, `such.social.metadata`,
-/// and `such.social.missing_preview_image`) are recorded as `Skipped` rather than
-/// `Failed` or `Passed`. User-facing `<title>` and `lang` checks stay active in
+/// that assume an indexable document (`such.meta.title`, `such.meta.title_length`,
+/// `such.meta.description`, `such.meta.canonical`, `such.meta.canonical_absolute`,
+/// `such.social.metadata`, and `such.social.missing_preview_image`) are recorded as `Skipped`
+/// rather than `Failed` or `Passed`. User-facing `<title>` and `lang` checks stay active in
 /// `ZugänglichkeitsZwerg` (`a11y.doc.title_presence`, `a11y.doc.lang`).
 #[must_use]
 pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResult {
@@ -117,6 +119,7 @@ fn skip_non_indexable_metadata(status_code: u16, checks: &mut Vec<CheckStatus>) 
     ));
     let reason = format!("HTTP error response ({status_code}) is non-indexable");
     for rule_id in [
+        RULE_TITLE_LENGTH,
         RULE_DESCRIPTION,
         RULE_CANONICAL,
         RULE_CANONICAL_ABSOLUTE,
@@ -154,16 +157,25 @@ fn check_title(
             remediation: Some("Add a unique, descriptive `<title>` (10–60 characters).".to_owned()),
         });
         checks.push(CheckStatus::failed(RULE_TITLE, EvidenceLevel::Source));
+        checks.push(CheckStatus::skipped(
+            RULE_TITLE_LENGTH,
+            EvidenceLevel::Source,
+            "no non-empty <title> element present".to_owned(),
+        ));
         return;
     };
 
+    checks.push(CheckStatus::passed(RULE_TITLE, EvidenceLevel::Source));
     let len = title.chars().count();
     if (10..=60).contains(&len) {
-        checks.push(CheckStatus::passed(RULE_TITLE, EvidenceLevel::Source));
+        checks.push(CheckStatus::passed(
+            RULE_TITLE_LENGTH,
+            EvidenceLevel::Source,
+        ));
     } else {
         findings.push(Finding {
             fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId::new(RULE_TITLE),
+            rule_id: RuleId::new(RULE_TITLE_LENGTH),
             category: FindingCategory::Seo,
             evidence_level: EvidenceLevel::Source,
             kind: FindingKind::Heuristic,
@@ -179,7 +191,10 @@ fn check_title(
                 "Keep `<title>` concise and descriptive (10–60 characters).".to_owned(),
             ),
         });
-        checks.push(CheckStatus::failed(RULE_TITLE, EvidenceLevel::Source));
+        checks.push(CheckStatus::failed(
+            RULE_TITLE_LENGTH,
+            EvidenceLevel::Source,
+        ));
     }
 }
 
