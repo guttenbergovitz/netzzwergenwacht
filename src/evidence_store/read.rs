@@ -474,7 +474,14 @@ impl EvidenceStore {
             .dwarf_totals(run_id)
             .await?
             .into_iter()
-            .map(|total| (total.dwarf_id, total.checks_unavailable))
+            .map(|total| {
+                (
+                    total.dwarf_id,
+                    total
+                        .checks_unavailable
+                        .saturating_add(total.checks_skipped),
+                )
+            })
             .collect();
         Ok(Some(StoredComparisonBasis {
             run,

@@ -46,8 +46,7 @@ use crate::events::{
 use crate::evidence_store::{EvidenceStore, RunVerdicts, StoreError};
 use crate::orchestration::{
     CheckExecutionRequest, RunDeadline, ScanExecutionRequest, default_evidence_db_path,
-    execute_check_observed, execute_scan_observed, persist_audit_run, persist_crawl_run,
-    unique_run_id,
+    execute_check_observed, execute_scan_observed, unique_run_id,
 };
 
 /// How long a run waits to hand its final events to a consumer that has stopped reading.
@@ -756,7 +755,7 @@ impl LocalWorkbench {
             CrawlProgressEvent::Discovered { .. } => {}
         };
         let scan = Box::pin(execute_scan_observed(&scan_request, &observer, signal)).await;
-        if scan.cancelled {
+        if scan.cancelled || signal.is_cancelled() {
             return Outcome::Cancelled;
         }
 
@@ -766,7 +765,7 @@ impl LocalWorkbench {
             scan.deadline_exceeded,
             None,
         );
-        let stored = persist_crawl_run(
+        let stored = crate::orchestration::persist_crawl_run_if_not_cancelled(
             &default_evidence_db_path(Some(&self.config.evidence_dir)),
             run.as_str(),
             target.as_str(),
@@ -777,12 +776,16 @@ impl LocalWorkbench {
                 acceptance: Some(&acceptance),
             }),
             Some(scan.audit_deadline),
+            Some(signal),
         )
         .await;
         match stored {
             Ok(()) => Outcome::Recorded {
                 degraded: !scan.summary.coverage.complete,
             },
+            Err(crate::orchestration::PersistError::Store(
+                crate::evidence_store::StoreError::Cancelled,
+            )) => Outcome::Cancelled,
             Err(error) => Outcome::NotRecorded(format!("the scan was not recorded: {error}")),
         }
     }
@@ -822,14 +825,14 @@ impl LocalWorkbench {
         let execution = Box::pin(execute_check_observed(&check_request, &sink, signal)).await;
         drop(sink);
         let _ = forwarder.await;
-        if execution.cancelled {
+        if execution.cancelled || signal.is_cancelled() {
             return Outcome::Cancelled;
         }
 
         let report = execution.report;
         let assessment = assess_audit_report(&report);
         let acceptance = evaluate_policy(&report, &self.config.policy);
-        let stored = persist_audit_run(
+        let stored = crate::orchestration::persist_audit_run_if_not_cancelled(
             &default_evidence_db_path(Some(&self.config.evidence_dir)),
             run.as_str(),
             &report,
@@ -838,6 +841,7 @@ impl LocalWorkbench {
                 acceptance: Some(&acceptance),
             }),
             deadline.absolute(),
+            Some(signal),
         )
         .await;
         match stored {
@@ -847,6 +851,9 @@ impl LocalWorkbench {
                     crate::domain::CollectorOutcome::Captured { .. }
                 ),
             },
+            Err(crate::orchestration::PersistError::Store(
+                crate::evidence_store::StoreError::Cancelled,
+            )) => Outcome::Cancelled,
             Err(error) => Outcome::NotRecorded(format!("the check was not recorded: {error}")),
         }
     }

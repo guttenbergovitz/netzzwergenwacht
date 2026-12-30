@@ -1584,7 +1584,8 @@ async fn the_comparison_basis_holds_the_bounds_the_observed_pages_and_the_unavai
         "a page that was not investigated is not an observation"
     );
     assert_eq!(basis.findings.len(), 1);
-    assert_eq!(basis.unavailable.get(&DwarfId::Sicherheits), Some(&0));
+    // Skipped checks (2) count as unevaluated alongside unavailable checks (0).
+    assert_eq!(basis.unavailable.get(&DwarfId::Sicherheits), Some(&2));
     assert!(!basis.cut);
     assert!(
         store
@@ -1851,4 +1852,58 @@ async fn the_trend_basis_counts_findings_by_severity_and_keeps_the_stored_verdic
     );
     assert_eq!(basis.discovered, crawl.coverage.discovered_urls);
     assert!(store.trend_basis("absent").await.expect("read").is_none());
+}
+
+#[tokio::test]
+async fn cancelled_write_rolls_back_and_commits_zero_run_rows() {
+    let store = EvidenceStore::open(&store_path("cancel-before-commit"))
+        .await
+        .expect("store");
+    let crawl = summary();
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let signal = crate::cancellation::CancellationSignal::from_receiver(rx);
+    let _ = tx.send(true);
+
+    let err = store
+        .record_crawl_if_not_cancelled(
+            CrawlRecord {
+                run_id: "run-cancelled",
+                application: "https://example.org",
+                summary: &crawl,
+                recorded_at_unix_secs: 1_700_000_001,
+                verdicts: None,
+            },
+            Some(&signal),
+        )
+        .await
+        .expect_err("cancelled write must return Cancelled");
+    assert!(matches!(err, StoreError::Cancelled));
+    assert!(store.run("run-cancelled").await.expect("query").is_none());
+
+    // Exercise the transactional check inside write_once directly as well.
+    let conn = store.database.connect().expect("conn");
+    let res = store
+        .write_once(
+            &conn,
+            CrawlRecord {
+                run_id: "run-cancelled-tx",
+                application: "https://example.org",
+                summary: &crawl,
+                recorded_at_unix_secs: 1_700_000_002,
+                verdicts: None,
+            },
+            Some(&signal),
+        )
+        .await;
+    assert!(matches!(
+        res,
+        Err(crate::evidence_store::WriteFailure::Cancelled)
+    ));
+    assert!(
+        store
+            .run("run-cancelled-tx")
+            .await
+            .expect("query")
+            .is_none()
+    );
 }

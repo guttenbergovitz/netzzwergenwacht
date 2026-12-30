@@ -12,7 +12,11 @@ impl EvidenceStore {
         &self,
         connection: &turso::Connection,
         record: CrawlRecord<'_>,
+        cancel: Option<&crate::cancellation::CancellationSignal>,
     ) -> Result<(), WriteFailure> {
+        if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+            return Err(WriteFailure::Cancelled);
+        }
         connection
             .execute("BEGIN CONCURRENT", ())
             .await
@@ -35,6 +39,12 @@ impl EvidenceStore {
         if let Err(failure) = insert_verdicts(connection, record).await {
             rollback(connection).await;
             return Err(failure);
+        }
+
+        // Last atomic check before commit so a run cancelled during persistence records nothing.
+        if cancel.is_some_and(crate::cancellation::CancellationSignal::is_cancelled) {
+            rollback(connection).await;
+            return Err(WriteFailure::Cancelled);
         }
 
         match connection.execute("COMMIT", ()).await {
