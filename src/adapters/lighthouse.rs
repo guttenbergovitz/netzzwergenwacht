@@ -6,9 +6,11 @@
 //! **Target policy boundary:** before spawning `lighthouse`, the target host is
 //! resolved and validated with `collection::resolve_and_validate`, and
 //! `PublicOnly` passes `--host-resolver-rules` blocking `localhost`, `*.localhost`,
-//! `*.local`, `*.internal` and `*.home.arpa`. Subresources fetched inside
-//! Lighthouse's Chromium process are not routed through an egress proxy with
-//! DNS pinning.
+//! `*.local`, `*.internal`, `*.home.arpa` and `*.corp`, plus WebRTC non-proxied
+//! UDP and background-networking restrictions. Subresources fetched inside
+//! Lighthouse's Chromium process are **not** routed through a DNS-pinning egress
+//! proxy, so literal private IP addresses or DNS names resolving to private IPs
+//! are not blocked by `--host-resolver-rules`. See `README.md#known-limitations`.
 
 use std::time::Duration;
 
@@ -23,10 +25,10 @@ use crate::domain::{
 /// Builds the `--chrome-flags` string for headless Lighthouse execution.
 #[must_use]
 pub fn build_lighthouse_chrome_flags(policy: TargetPolicy, allow_unsafe_sandbox: bool) -> String {
-    let mut chrome_flags = "--headless --disable-gpu".to_owned();
+    let mut chrome_flags = "--headless --disable-gpu --disable-background-networking --disable-component-update --disable-extensions --force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned();
     if matches!(policy, TargetPolicy::PublicOnly) {
         chrome_flags.push_str(
-            " --host-resolver-rules=\"MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, MAP *.local ~NOTFOUND, MAP *.internal ~NOTFOUND, MAP *.home.arpa ~NOTFOUND\"",
+            " --host-resolver-rules=\"MAP localhost ~NOTFOUND, MAP *.localhost ~NOTFOUND, MAP *.local ~NOTFOUND, MAP *.internal ~NOTFOUND, MAP *.home.arpa ~NOTFOUND, MAP *.corp ~NOTFOUND\"",
         );
     }
     if allow_unsafe_sandbox {
@@ -290,6 +292,8 @@ mod unavailable_tests {
         assert!(flags.contains("*.localhost ~NOTFOUND"));
         assert!(flags.contains("*.internal ~NOTFOUND"));
         assert!(flags.contains("*.home.arpa ~NOTFOUND"));
+        assert!(flags.contains("*.corp ~NOTFOUND"));
+        assert!(flags.contains("disable_non_proxied_udp"));
 
         let target = AuditTarget::parse("http://127.0.0.1:8080/", TargetPolicy::AllowPrivate)
             .expect("valid target");
