@@ -334,6 +334,7 @@ pub struct PolicyConfig {
 
 /// Time-bounded finding waiver for release quality gates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FindingWaiver {
     /// Exact rule identifier to waive (for example `"sec.headers.hsts"`).
     pub rule_id: String,

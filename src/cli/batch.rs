@@ -10,7 +10,9 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
-use super::args::{BatchArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_OK};
+use super::args::{
+    BatchArgs, EXIT_COLLECTION_OR_INPUT_ERROR, EXIT_FINDINGS, EXIT_INSUFFICIENT_EVIDENCE, EXIT_OK,
+};
 use super::check::{load_optional_config, merge_policy};
 use super::output::render_batch_report;
 
@@ -58,7 +60,10 @@ pub(crate) async fn run_batch(args: &BatchArgs) -> ExitCode {
     };
     let mut budget = app_cfg.execution_budget();
     if let Some(conc) = max_concurrency {
-        budget.max_concurrency = conc.max(1);
+        budget.max_concurrency = conc.clamp(
+            1,
+            netzzwergenwacht::domain::ExecutionBudget::MAX_CONCURRENCY,
+        );
     }
 
     let (total_targets, valid_targets, target_errors) =
@@ -66,11 +71,19 @@ pub(crate) async fn run_batch(args: &BatchArgs) -> ExitCode {
             Ok(parsed) => parsed,
             Err(code) => return code,
         };
+    if total_targets == 0 {
+        eprintln!(
+            "targets file {} contains no target URLs",
+            targets_file.display()
+        );
+        return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+    }
 
     let snapshots = collection::collect_batch(valid_targets, &budget, target_pol).await;
     let mut items = Vec::with_capacity(snapshots.len());
     let mut any_collection_failed = !target_errors.is_empty();
     let mut any_policy_failed = false;
+    let mut any_insufficient = false;
 
     for snap in &snapshots {
         let report = analysis::run_all(snap);
@@ -87,8 +100,11 @@ pub(crate) async fn run_batch(args: &BatchArgs) -> ExitCode {
             any_collection_failed = true;
         }
         let policy = config::evaluate_policy(&report, &policy_cfg);
-        if !policy.passed {
-            any_policy_failed = true;
+        match policy.outcome {
+            config::AcceptanceOutcome::Error => any_collection_failed = true,
+            config::AcceptanceOutcome::Fail => any_policy_failed = true,
+            config::AcceptanceOutcome::InsufficientEvidence => any_insufficient = true,
+            config::AcceptanceOutcome::Pass => {}
         }
         items.push(BatchItem { report, policy });
     }
@@ -105,6 +121,8 @@ pub(crate) async fn run_batch(args: &BatchArgs) -> ExitCode {
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
     } else if any_policy_failed {
         ExitCode::from(EXIT_FINDINGS)
+    } else if any_insufficient {
+        ExitCode::from(EXIT_INSUFFICIENT_EVIDENCE)
     } else {
         ExitCode::from(EXIT_OK)
     };
