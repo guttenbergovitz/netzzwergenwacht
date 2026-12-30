@@ -26,6 +26,8 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
+    /// Manage non-secret LLM provider account profiles (ADR 0064).
+    Auth(AuthArgs),
     /// Run a bounded deterministic audit against a target URL.
     Check(CheckArgs),
     /// Run a bounded deterministic audit over a list of URLs (one per line, `#` comments allowed).
@@ -63,6 +65,85 @@ pub(crate) enum Command {
     Tui(TuiArgs),
     /// Start an MCP (Model Context Protocol) JSON-RPC 2.0 stdio server.
     Mcp(McpArgs),
+}
+
+#[derive(Debug, Parser)]
+pub(crate) struct AuthArgs {
+    /// Override the path to `auth-profiles.toml`.
+    #[arg(long, global = true)]
+    pub(crate) profiles_file: Option<PathBuf>,
+    #[command(subcommand)]
+    pub(crate) action: AuthAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum AuthAction {
+    /// Save a non-secret provider account profile (never stores plaintext secrets on disk).
+    Login {
+        /// Provider family.
+        #[arg(value_enum)]
+        provider: AuthProviderArg,
+        /// Account label (ASCII letters, digits, '-' and '_').
+        #[arg(long, default_value = "default")]
+        account: String,
+        /// Authentication method (`key`, `command`, or optional `device`).
+        #[arg(long, value_enum, default_value_t = AuthMethodArg::Key)]
+        method: AuthMethodArg,
+        /// Optional custom endpoint override (`https://` or loopback `http://`).
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Optional default model identifier for this account.
+        #[arg(long)]
+        model: Option<String>,
+        /// Environment variable name holding the credential (`--method key`).
+        #[arg(long)]
+        env: Option<String>,
+        /// Credential command printing the secret on stdout (`--method command`).
+        #[arg(long)]
+        command: Option<String>,
+    },
+    /// List configured provider account profiles (never prints secrets).
+    List {
+        /// Output format (`text` or `json`).
+        #[arg(short, long, value_enum, default_value_t = AuthListFormat::Text)]
+        format: AuthListFormat,
+    },
+    /// Switch the active account for a provider.
+    Switch {
+        /// Provider family.
+        #[arg(value_enum)]
+        provider: AuthProviderArg,
+        /// Account label to activate.
+        account: String,
+    },
+    /// Remove a saved provider account profile.
+    Logout {
+        /// Provider family.
+        #[arg(value_enum)]
+        provider: AuthProviderArg,
+        /// Account label to remove.
+        account: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum AuthProviderArg {
+    Openai,
+    Anthropic,
+    Ollama,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum AuthMethodArg {
+    Key,
+    Command,
+    Device,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub(crate) enum AuthListFormat {
+    Text,
+    Json,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

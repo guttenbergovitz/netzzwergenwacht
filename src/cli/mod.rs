@@ -5,6 +5,7 @@
 
 pub(crate) mod admin;
 pub(crate) mod args;
+pub(crate) mod auth;
 pub(crate) mod batch;
 pub(crate) mod check;
 pub(crate) mod evidence;
