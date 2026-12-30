@@ -57,7 +57,7 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
     )
     .await;
     let audit_deadline = exec_result.audit_deadline;
-    let summary = exec_result.summary;
+    let mut summary = exec_result.summary;
     let external_link_checks = exec_result.external_link_checks;
     let quality_assessment = exec_result.quality_assessment;
 
@@ -89,22 +89,20 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
         store_error.as_deref(),
     );
 
-    let report = ScanReport {
-        run_id: run_id.clone(),
-        application: target.as_str().to_owned(),
-        seed_url: summary.seed.as_str().to_owned(),
-        coverage: summary.coverage,
-        page_diagnostics: summary.page_diagnostics.clone(),
-        resources: summary.resources.clone(),
-        systemic_issues: summary.systemic_issues.clone(),
-        graph_results: summary.graph_results.clone(),
-        quality_assessment,
-        acceptance,
-        external_link_checks,
-        stored_at,
-        store_error,
-        timings,
-    };
+    let report = build_scan_report(
+        run_id,
+        &target,
+        &mut summary,
+        args.format,
+        ReportOutcome {
+            quality_assessment,
+            acceptance,
+            external_link_checks,
+            stored_at,
+            store_error,
+            timings,
+        },
+    );
     let rendered = match render_scan(&report, &summary, args.format, policy_cfg.fail_on_severity) {
         Ok(rendered) => rendered,
         Err(err) => {
@@ -116,6 +114,65 @@ pub(crate) async fn scan_command(args: ScanArgs) -> ExitCode {
         return code;
     }
     exit_code_for_acceptance(report.acceptance.outcome)
+}
+
+struct ReportOutcome {
+    quality_assessment: netzzwergenwacht::analysis::assessment::QualityAssessment,
+    acceptance: config::PolicyEvaluation,
+    external_link_checks: Vec<netzzwergenwacht::collection::ExternalLinkCheck>,
+    stored_at: Option<String>,
+    store_error: Option<String>,
+    timings: netzzwergenwacht::scan_report::ScanTimings,
+}
+
+/// Moves heavy scan vectors into [`ScanReport`] when the output format does not read them from
+/// `summary`, avoiding a second full-crawl copy in memory (`netzzwergenwacht-1mo`).
+fn build_scan_report(
+    run_id: String,
+    target: &AuditTarget,
+    summary: &mut netzzwergenwacht::discovery::CrawlSummary,
+    format: super::args::OutputFormat,
+    outcome: ReportOutcome,
+) -> ScanReport {
+    let needs_summary_vecs = matches!(
+        format,
+        super::args::OutputFormat::Llm
+            | super::args::OutputFormat::Junit
+            | super::args::OutputFormat::Github
+            | super::args::OutputFormat::Sitemap
+            | super::args::OutputFormat::Llms
+    );
+    let (page_diagnostics, resources, systemic_issues, graph_results) = if needs_summary_vecs {
+        (
+            summary.page_diagnostics.clone(),
+            summary.resources.clone(),
+            summary.systemic_issues.clone(),
+            summary.graph_results.clone(),
+        )
+    } else {
+        (
+            std::mem::take(&mut summary.page_diagnostics),
+            std::mem::take(&mut summary.resources),
+            std::mem::take(&mut summary.systemic_issues),
+            std::mem::take(&mut summary.graph_results),
+        )
+    };
+    ScanReport {
+        run_id,
+        application: target.as_str().to_owned(),
+        seed_url: summary.seed.as_str().to_owned(),
+        coverage: summary.coverage,
+        page_diagnostics,
+        resources,
+        systemic_issues,
+        graph_results,
+        quality_assessment: outcome.quality_assessment,
+        acceptance: outcome.acceptance,
+        external_link_checks: outcome.external_link_checks,
+        stored_at: outcome.stored_at,
+        store_error: outcome.store_error,
+        timings: outcome.timings,
+    }
 }
 
 /// Loads the configuration and validates the target under the resulting policy.
