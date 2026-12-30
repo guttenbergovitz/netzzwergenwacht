@@ -118,7 +118,7 @@ impl<'de> Deserialize<'de> for AuditTarget {
         D: Deserializer<'de>,
     {
         let raw = RawAuditTarget::deserialize(deserializer)?;
-        Self::parse(&raw.url, TargetPolicy::AllowPrivate).map_err(serde::de::Error::custom)
+        Self::parse(&raw.url, TargetPolicy::PublicOnly).map_err(serde::de::Error::custom)
     }
 }
 
@@ -295,6 +295,8 @@ const fn is_forbidden_ipv4(v4: Ipv4Addr) -> bool {
         || octets[0] == 0
         // CGNAT 100.64.0.0/10
         || (octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+        // IETF Protocol Assignments 192.0.0.0/24
+        || (octets[0] == 192 && octets[1] == 0 && octets[2] == 0)
         // Benchmarking 198.18.0.0/15
         || (octets[0] == 198 && (octets[1] & 0xfe) == 18)
         // Reserved / future use 240.0.0.0/4
@@ -326,6 +328,8 @@ const fn is_forbidden_ipv6(v6: Ipv6Addr) -> bool {
         || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 1)
         // 6to4 2002::/16
         || segs[0] == 0x2002
+        // Teredo 2001:0000::/32 (may embed arbitrary IPv4 endpoints)
+        || (segs[0] == 0x2001 && segs[1] == 0x0000)
 }
 
 /// Explicit resource bounds governing an audit run.
@@ -341,6 +345,19 @@ pub struct ExecutionBudget {
     pub max_response_bytes: usize,
     /// Maximum concurrent collection tasks.
     pub max_concurrency: usize,
+}
+
+impl ExecutionBudget {
+    /// Maximum allowed end-to-end audit timeout in seconds.
+    pub const MAX_AUDIT_TIMEOUT_SECS: u64 = 3_600;
+    /// Maximum allowed per-request HTTP timeout in seconds.
+    pub const MAX_HTTP_TIMEOUT_SECS: u64 = 3_600;
+    /// Maximum allowed HTTP redirect hops.
+    pub const MAX_REDIRECTS: usize = 100;
+    /// Maximum allowed single HTTP response payload size in bytes (100 MiB).
+    pub const MAX_RESPONSE_BYTES: usize = 100 * 1024 * 1024;
+    /// Maximum allowed concurrent collection tasks.
+    pub const MAX_CONCURRENCY: usize = 64;
 }
 
 impl Default for ExecutionBudget {
@@ -1111,7 +1128,7 @@ pub enum CaaLookupOutcome {
     NotAttempted,
     /// The resolver answered with one or more CAA records.
     RecordsObserved,
-    /// The resolver answered successfully and no CAA records are published.
+    /// The resolver answered successfully and no direct CAA records were observed for the queried hostname.
     NoRecordsObserved,
     /// The resolver reported that the name does not exist.
     NameDoesNotExist,
@@ -1181,6 +1198,9 @@ pub struct TlsEvidence {
     /// Explicit outcome of the DNS CAA lookup, including failure and policy states.
     #[serde(default)]
     pub caa_lookup_outcome: CaaLookupOutcome,
+    /// Configured DNS-over-HTTPS endpoint used for the CAA lookup, when attempted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caa_doh_endpoint: Option<String>,
     /// Negotiated TLS protocol version (for example `"TLSv1.3"` or `"TLSv1.2"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<String>,

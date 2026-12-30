@@ -39,6 +39,7 @@ fn sample_snapshot(html: &str, headers: Vec<HttpHeader>) -> EvidenceSnapshot {
                 caa_records: Vec::new(),
                 caa_query_succeeded: true,
                 caa_lookup_outcome: CaaLookupOutcome::NoRecordsObserved,
+                caa_doh_endpoint: None,
                 protocol_version: None,
                 negotiated_cipher: None,
                 dns_elapsed_ms: None,

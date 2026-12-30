@@ -57,6 +57,39 @@ async fn loopback_and_local_names_are_policy_blocked() {
     )
     .await;
     assert_eq!(outcome, CaaLookupOutcome::Unsupported);
+
+    for internal in ["db.internal", "intranet.corp", "printer.home.arpa"] {
+        let (_, outcome) = lookup_dns_caa_records(
+            Some("https://cloudflare-dns.com/dns-query"),
+            internal,
+            Duration::from_secs(1),
+        )
+        .await;
+        assert_eq!(outcome, CaaLookupOutcome::PolicyBlocked, "{internal}");
+    }
+
+    let (_, outcome) = lookup_dns_caa_records(
+        Some("https://127.0.0.1:8443/dns-query"),
+        "example.org",
+        Duration::from_secs(1),
+    )
+    .await;
+    assert_eq!(outcome, CaaLookupOutcome::PolicyBlocked);
+}
+
+#[test]
+fn audit_target_serde_defaults_to_public_only_and_blocks_teredo_and_ietf_range() {
+    let private_json = r#"{"url":"http://127.0.0.1:8080/"}"#;
+    assert!(serde_json::from_str::<crate::domain::AuditTarget>(private_json).is_err());
+
+    let teredo = r#"{"url":"http://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/"}"#;
+    assert!(serde_json::from_str::<crate::domain::AuditTarget>(teredo).is_err());
+
+    let ietf = r#"{"url":"http://192.0.0.1/"}"#;
+    assert!(serde_json::from_str::<crate::domain::AuditTarget>(ietf).is_err());
+
+    let public_json = r#"{"url":"https://example.org/"}"#;
+    assert!(serde_json::from_str::<crate::domain::AuditTarget>(public_json).is_ok());
 }
 
 #[tokio::test]

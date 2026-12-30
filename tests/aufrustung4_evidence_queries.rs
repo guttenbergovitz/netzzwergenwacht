@@ -693,6 +693,7 @@ fn tls_and_caa() -> TlsAndCaaDiagnostics {
         caa_records: vec!["0 issue \"letsencrypt.org\"".to_owned()],
         caa_query_succeeded: true,
         caa_lookup_outcome: netzzwergenwacht::domain::CaaLookupOutcome::NotAttempted,
+        caa_doh_endpoint: None,
         ..TlsAndCaaDiagnostics::default()
     }
 }
@@ -711,6 +712,7 @@ fn tls_evidence() -> TlsEvidence {
         caa_records: vec!["0 issue \"letsencrypt.org\"".to_owned()],
         caa_query_succeeded: true,
         caa_lookup_outcome: netzzwergenwacht::domain::CaaLookupOutcome::NotAttempted,
+        caa_doh_endpoint: None,
         protocol_version: None,
         negotiated_cipher: None,
         dns_elapsed_ms: None,

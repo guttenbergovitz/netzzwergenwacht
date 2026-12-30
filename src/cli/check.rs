@@ -47,22 +47,25 @@ impl AdapterOptions {
     }
 }
 
-/// Applies CLI budget overrides to the configured execution budget.
+/// Applies CLI budget overrides to the configured execution budget, clamped to policy ceilings.
 pub(crate) fn budget_with_overrides(
     app_cfg: &AppConfig,
     timeout_secs: Option<u64>,
     audit_timeout_secs: Option<u64>,
     max_redirects: Option<usize>,
 ) -> netzzwergenwacht::domain::ExecutionBudget {
+    use netzzwergenwacht::domain::ExecutionBudget;
     let mut budget = app_cfg.execution_budget();
     if let Some(secs) = timeout_secs {
-        budget.http_timeout = Duration::from_secs(secs.max(1));
+        budget.http_timeout =
+            Duration::from_secs(secs.clamp(1, ExecutionBudget::MAX_HTTP_TIMEOUT_SECS));
     }
     if let Some(secs) = audit_timeout_secs {
-        budget.audit_timeout = Duration::from_secs(secs.max(1));
+        budget.audit_timeout =
+            Duration::from_secs(secs.clamp(1, ExecutionBudget::MAX_AUDIT_TIMEOUT_SECS));
     }
     if let Some(hops) = max_redirects {
-        budget.max_redirects = hops;
+        budget.max_redirects = hops.min(ExecutionBudget::MAX_REDIRECTS);
     }
     budget
 }
@@ -242,10 +245,15 @@ pub(crate) fn load_optional_config(path: Option<&Path>) -> Result<AppConfig, Exi
     let Some(path) = path else {
         return Ok(AppConfig::default());
     };
-    AppConfig::from_toml_file(path).map_err(|err| {
+    let cfg = AppConfig::from_toml_file(path).map_err(|err| {
         eprintln!("failed to load config {}: {err}", path.display());
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
-    })
+    })?;
+    if let Err(err) = cfg.validate() {
+        eprintln!("invalid config {}: {err}", path.display());
+        return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+    }
+    Ok(cfg)
 }
 
 pub(crate) fn merge_policy(
@@ -288,4 +296,23 @@ pub(crate) async fn check_command(args: CheckArgs) -> ExitCode {
         ..TuiStartupOptions::default()
     };
     run_tui_cmd(options).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::budget_with_overrides;
+    use netzzwergenwacht::config::AppConfig;
+    use netzzwergenwacht::domain::ExecutionBudget;
+
+    #[test]
+    fn budget_with_overrides_clamps_to_policy_ceilings() {
+        let budget =
+            budget_with_overrides(&AppConfig::default(), Some(u64::MAX), Some(0), Some(999));
+        assert_eq!(
+            budget.http_timeout.as_secs(),
+            ExecutionBudget::MAX_HTTP_TIMEOUT_SECS
+        );
+        assert_eq!(budget.audit_timeout.as_secs(), 1);
+        assert_eq!(budget.max_redirects, ExecutionBudget::MAX_REDIRECTS);
+    }
 }

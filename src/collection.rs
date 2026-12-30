@@ -725,6 +725,9 @@ async fn collect_http_with_source(
             CaaLookupOutcome::RecordsObserved | CaaLookupOutcome::NoRecordsObserved
         );
         data.caa_lookup_outcome = outcome;
+        data.caa_doh_endpoint = caa_doh_endpoint
+            .filter(|_| !matches!(outcome, CaaLookupOutcome::NotAttempted))
+            .map(str::to_owned);
     }
 
     EvidenceSnapshot {
@@ -1263,18 +1266,33 @@ async fn probe_tls_certificate_unverified(
     }
 }
 
+const DNS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_RESOLVED_ADDRS: usize = 32;
+
 pub(crate) async fn resolve_and_validate(
     target: &AuditTarget,
     policy: TargetPolicy,
 ) -> Result<Vec<SocketAddr>, CollectionError> {
     let host = strip_ipv6_brackets(target.host());
-    let addrs: Vec<SocketAddr> = lookup_host((host, target.port()))
-        .await
-        .map_err(|source| CollectionError::DnsLookup {
-            host: host.to_owned(),
-            source,
-        })?
-        .collect();
+    let addrs: Vec<SocketAddr> =
+        tokio::time::timeout(DNS_LOOKUP_TIMEOUT, lookup_host((host, target.port())))
+            .await
+            .map_err(|_| CollectionError::DnsLookup {
+                host: host.to_owned(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "DNS lookup timed out after {} ms",
+                        DNS_LOOKUP_TIMEOUT.as_millis()
+                    ),
+                ),
+            })?
+            .map_err(|source| CollectionError::DnsLookup {
+                host: host.to_owned(),
+                source,
+            })?
+            .take(MAX_RESOLVED_ADDRS)
+            .collect();
 
     if addrs.is_empty() {
         return Err(CollectionError::NoAddresses {
