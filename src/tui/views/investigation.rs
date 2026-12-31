@@ -1,6 +1,7 @@
 //! Investigation and topology views.
 
 use crate::investigation::HypothesisStatus;
+use crate::tui::sanitize::sanitize_line;
 use crate::tui::state::AppState;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -186,6 +187,16 @@ pub(super) fn render_investigation(frame: &mut Frame<'_>, area: Rect, state: &Ap
 }
 
 pub(super) fn render_topology(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let (table_area, risk_area) = if state.topology_risk.is_some() && area.height >= 16 {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(8), Constraint::Length(9)])
+            .split(area);
+        (chunks[0], Some(chunks[1]))
+    } else {
+        (area, None)
+    };
+
     let header = Row::new(vec![
         "Relation",
         "Target / Resource Node",
@@ -194,7 +205,7 @@ pub(super) fn render_topology(frame: &mut Frame<'_>, area: Rect, state: &AppStat
     ])
     .style(state.theme.title_style());
 
-    let window_size = usize::from(area.height.saturating_sub(4)).max(1);
+    let window_size = usize::from(table_area.height.saturating_sub(4)).max(1);
     let window_start = if state.selected_topology_index >= window_size {
         state.selected_topology_index + 1 - window_size
     } else {
@@ -256,7 +267,7 @@ pub(super) fn render_topology(frame: &mut Frame<'_>, area: Rect, state: &AppStat
                 state.theme.muted_style(),
             )))
             .block(block),
-            area,
+            table_area,
         );
         return;
     }
@@ -272,5 +283,49 @@ pub(super) fn render_topology(frame: &mut Frame<'_>, area: Rect, state: &AppStat
     )
     .header(header)
     .block(block);
-    frame.render_widget(table, area);
+    frame.render_widget(table, table_area);
+
+    if let (Some(risk), Some(panel_area)) = (&state.topology_risk, risk_area) {
+        render_topology_risk_panel(frame, panel_area, state, risk);
+    }
+}
+
+fn render_topology_risk_panel(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &AppState,
+    risk: &nzw_contracts::workbench::TopologyRiskSummaryView,
+) {
+    let mut lines = vec![Line::from(format!(
+        " AssetGraph: {} nodes | {} edges | {} auth_boundary node(s)",
+        risk.total_nodes, risk.total_edges, risk.auth_boundaries
+    ))];
+    if risk.top_gaps.is_empty() {
+        lines.push(Line::from(" Coverage gaps: none reported."));
+    } else {
+        for gap in risk.top_gaps.iter().take(3) {
+            lines.push(Line::from(format!(
+                "  GAP p={:<3} [{}] {} ({})",
+                gap.priority_score,
+                gap.kind,
+                sanitize_line(&gap.canonical_key, 72),
+                gap.reason
+            )));
+        }
+    }
+    if !risk.top_blast_radius.is_empty() {
+        for br in risk.top_blast_radius.iter().take(3) {
+            lines.push(Line::from(format!(
+                "  BLAST {:>2} nodes ({} ep) -> {}",
+                br.affected_nodes,
+                br.affected_endpoints,
+                sanitize_line(&br.root_key, 72)
+            )));
+        }
+    }
+    let block = Block::default()
+        .title(" ASSET GRAPH RISK: AUTH BOUNDARIES, COVERAGE GAPS & BLAST RADIUS ")
+        .borders(Borders::ALL)
+        .border_style(state.theme.border_style(false));
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }

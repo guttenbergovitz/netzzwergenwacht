@@ -654,6 +654,51 @@ pub struct ToolView {
     pub enables: String,
 }
 
+/// Prioritised uncovered or stale asset reported by `AssetGraph::coverage_gaps`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageGapView {
+    /// Asset node identifier.
+    pub node_id: String,
+    /// Node kind label (`endpoint`, `auth_boundary`, etc.).
+    pub kind: String,
+    /// Observation state label (`active`, `unseen_in_latest`, etc.).
+    pub state: String,
+    /// Redacted canonical key.
+    pub canonical_key: String,
+    /// Factual reason explaining the coverage gap.
+    pub reason: String,
+    /// Deterministic priority score (higher = inspect sooner).
+    pub priority_score: u32,
+}
+
+/// Transitive upstream impact summary for one `AssetGraph` node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlastRadiusView {
+    /// Redacted canonical key (or node ID fallback) of the impacted node.
+    pub root_key: String,
+    /// Node kind label.
+    pub kind: String,
+    /// Count of distinct upstream nodes transitively reaching the root.
+    pub affected_nodes: usize,
+    /// Subset of `affected_nodes` that are endpoints.
+    pub affected_endpoints: usize,
+}
+
+/// Compact risk and coverage summary projected from an `AssetGraph`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TopologyRiskSummaryView {
+    /// Total nodes in the asset graph.
+    pub total_nodes: usize,
+    /// Total structural edges in the asset graph.
+    pub total_edges: usize,
+    /// Discovered authentication boundary nodes (`401`/`403` routes).
+    pub auth_boundaries: usize,
+    /// Highest-priority coverage gaps, sorted by `priority_score` descending.
+    pub top_gaps: Vec<CoverageGapView>,
+    /// Highest-impact upstream blast-radius nodes, sorted by `affected_nodes` descending.
+    pub top_blast_radius: Vec<BlastRadiusView>,
+}
+
 /// Which findings of a run to list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingQuery {

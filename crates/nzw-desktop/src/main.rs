@@ -345,11 +345,33 @@ fn use_history_model(
             }
         }
     });
+    let app_for_risk = history
+        .read()
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .and_then(|runs| runs.first().map(|r| r.application.clone()));
+    let risk_reader = workbench.clone();
+    let topology_risk = use_resource(move || {
+        let app = app_for_risk.clone();
+        let workbench = risk_reader.clone();
+        async move {
+            match app {
+                Some(application) => workbench.topology_risk(&application).await,
+                None => Ok(None),
+            }
+        }
+    });
+    let resolved_risk = topology_risk
+        .read()
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .and_then(Clone::clone);
     HistoryModel {
         runs: history_state(history.read().as_ref()),
         opened: opened_state(opened().as_ref(), opened_detail.read().as_ref()),
         comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
         chosen: chosen(),
+        topology_risk: resolved_risk,
     }
 }
 

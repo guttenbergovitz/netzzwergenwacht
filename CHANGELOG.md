@@ -13,6 +13,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 ## [Unreleased] - `develop`
 
 ### Added
+- Shared `TopologyRiskSummaryView`, `CoverageGapView` and `BlastRadiusView` contracts (`crates/nzw-contracts`, `src/application/views.rs`, `LocalWorkbench::topology_risk`) surfaced in both `nzw tui` `7:Topology` (including `AUTH_BOUND` rows for `401`/`403` crawl pages and bottom `ASSET GRAPH RISK` panel) and Dioxus `History` (`Topology, auth boundaries & coverage gaps` panel plus ready-to-run `nzw verify --baseline <BASELINE_REPORT>` command in run comparisons).
 - Live mid-run operator control channel (`OperatorCommand`, bounded `mpsc::channel(64)`) connecting the TUI approval/steering modal (`src/tui/reducer.rs`, `src/tui/runtime.rs`) to `LoopAcquisition::drain_operator_commands` via `investigation::run_investigation_with_operator_rx` (ADR 0056). Approval decisions and optimistic-version steering commands (`Cancel`, `Reprioritise`) now execute against `AcquisitionScheduler` mid-run and record `ToolAuthorised`/`ToolRejected` events.
 - Shared `FindingLifecycleStatus` and `ScreenshotDiffView` / `VisualPixelDiffView` contracts (`crates/nzw-contracts`, `src/application/views.rs`, `src/application.rs`), populated directly from `finding_lifecycle` and `compare_run_screenshots` in `LocalWorkbench`.
 - Desktop Workbench (`nzw-ui`): persisted lifecycle badges/detail rows in `FindingsExplorer` and `Visual screenshot diffs` table inside `History` run comparisons (pixel diff %, dimensions, bounding box, byte delta).
