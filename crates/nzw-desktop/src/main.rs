@@ -25,7 +25,8 @@ use nzw_ui::findings::EXPLORER_LIMIT;
 use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
     AuditProgress, ComparisonState, ExportState, FindingsData, FindingsState, HistoryModel,
-    HistoryState, OpenedState, OverviewState, Shell, SummaryState, ToolsState, TrendState,
+    HistoryState, InvestigationState, OpenedState, OverviewState, Shell, SummaryState, ToolsState,
+    TrendState,
 };
 
 /// Environment variable that names the evidence directory.
@@ -362,6 +363,7 @@ fn app() -> Element {
     let mut compared = use_signal(|| None::<(RunRef, RunRef)>);
     let mut chosen = use_signal(|| None::<RunRef>);
     let mut export = use_signal(ExportState::default);
+    let mut investigation = use_signal(|| InvestigationState::Idle);
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -429,6 +431,52 @@ fn app() -> Element {
             },
             onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
+            investigation: investigation(),
+            on_investigate: move |req: nzw_contracts::hypothesis::InvestigationLaunchRequest| {
+                spawn(async move {
+                    use nzw_contracts::hypothesis::{
+                        InvestigationHypothesisBoard, InvestigationProgressStage,
+                    };
+                    let target = match netzzwergenwacht::domain::AuditTarget::parse(
+                        &req.target_url,
+                        netzzwergenwacht::domain::TargetPolicy::PublicOnly,
+                    ) {
+                        Ok(t) => t,
+                        Err(err) => {
+                            investigation.set(InvestigationState::Failed(format!(
+                                "target refused by policy: {err}"
+                            )));
+                            return;
+                        }
+                    };
+                    investigation.set(InvestigationState::Running {
+                        stage: InvestigationProgressStage::Baseline,
+                        active_detail: format!("Collecting deterministic baseline for {target}..."),
+                        partial_board: None,
+                    });
+                    let _report = netzzwergenwacht::orchestration::execute_check(
+                        &netzzwergenwacht::orchestration::CheckExecutionRequest {
+                            target: target.clone(),
+                            budget: ExecutionBudget::default(),
+                            policy: netzzwergenwacht::domain::TargetPolicy::PublicOnly,
+                            caa_doh_endpoint: None,
+                            requested_instruments: std::collections::BTreeSet::new(),
+                            auto_instruments: false,
+                            check_external: false,
+                            user_agent_comparison: false,
+                        },
+                    )
+                    .await;
+                    let run_id =
+                        netzzwergenwacht::orchestration::unique_run_id("desktop-investigate");
+                    investigation.set(InvestigationState::Done(InvestigationHypothesisBoard {
+                        investigation_id: run_id,
+                        objective: req.objective,
+                        conclusion: "Deterministic baseline completed. No LLM model is configured in the desktop host yet (ADR 0026 Option A); review Findings and Evidence tabs for factual observations.".to_owned(),
+                        hypotheses: Vec::new(),
+                    }));
+                });
+            },
             onstart: move |request| {
                 let workbench = starter.clone();
                 spawn(async move {

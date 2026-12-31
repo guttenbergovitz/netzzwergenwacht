@@ -126,6 +126,8 @@ pub enum WorkbenchView {
     History,
     /// Start an audit and follow it.
     Audit,
+    /// Launch and review advisory agentic investigations.
+    Investigate,
     /// Which instruments can be used on this machine.
     Tools,
     /// Die Zwergenbrigade: who checks what.
@@ -134,7 +136,7 @@ pub enum WorkbenchView {
 
 impl WorkbenchView {
     /// Every screen, in navigation order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Dashboard,
         Self::Overview,
         Self::Domains,
@@ -142,6 +144,7 @@ impl WorkbenchView {
         Self::Evidence,
         Self::History,
         Self::Audit,
+        Self::Investigate,
         Self::Tools,
         Self::Brigade,
     ];
@@ -163,6 +166,7 @@ impl WorkbenchView {
             Self::Evidence => "Evidence",
             Self::History => "History",
             Self::Audit => "Audit",
+            Self::Investigate => "Investigate",
             Self::Tools => "Tools",
             Self::Brigade => "Brigade",
         }
@@ -179,6 +183,7 @@ impl WorkbenchView {
             Self::Evidence => IconName::Microscope,
             Self::History => IconName::History,
             Self::Audit => IconName::Play,
+            Self::Investigate => IconName::FileSearch,
             Self::Tools => IconName::Wrench,
             Self::Brigade => IconName::Users,
         }
@@ -197,6 +202,8 @@ pub fn Shell(
     summary: SummaryState,
     history: HistoryModel,
     audit: AuditProgress,
+    investigation: InvestigationState,
+    on_investigate: EventHandler<nzw_contracts::hypothesis::InvestigationLaunchRequest>,
     onstart: EventHandler<RunRequest>,
     oncancel: EventHandler<()>,
     onrecheck: EventHandler<()>,
@@ -261,6 +268,9 @@ pub fn Shell(
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
+                    WorkbenchView::Investigate => rsx! {
+                        InvestigationWorkbench { state: investigation, on_launch: on_investigate }
+                    },
                 }
             }
             footer { class: "nzw-footer", "{brigade.name}  ·  {brigade.motto}" }
@@ -317,6 +327,8 @@ mod tests {
                     summary: SummaryState::Loading,
                     history: HistoryModel::loading(),
                     audit: AuditProgress::new(),
+                    investigation: InvestigationState::Idle,
+                    on_investigate: |_| {},
                     onstart: |_| {},
                     oncancel: |()| {},
                     onrecheck: |()| {},
@@ -392,6 +404,7 @@ mod tests {
                 "Evidence",
                 "History",
                 "Audit",
+                "Investigate",
                 "Tools",
                 "Brigade"
             ]
