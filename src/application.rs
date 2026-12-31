@@ -617,6 +617,10 @@ impl LocalWorkbench {
                     .to_owned(),
             ));
         };
+        let store_path = default_evidence_db_path(Some(&self.config.evidence_dir));
+        let expected_versions = snapshot_lifecycle_versions(&store_path, target.host())
+            .await
+            .map_err(ServiceError::Recheck)?;
         let snap = crate::collection::collect_http(&target, &self.config.budget, policy).await;
         let current = crate::analysis::run_all(&snap);
         if matches!(current.http, crate::domain::CollectorOutcome::Failed { .. }) {
@@ -632,11 +636,15 @@ impl LocalWorkbench {
                 .map_or(0, |d| d.as_secs()),
         )
         .unwrap_or(i64::MAX);
-        let store_path = default_evidence_db_path(Some(&self.config.evidence_dir));
-        let updates =
-            persist_verification_lifecycles(&store_path, target.host(), &diff, now_unix_secs)
-                .await
-                .map_err(ServiceError::Recheck)?;
+        let updates = persist_verification_lifecycles(
+            &store_path,
+            target.host(),
+            &diff,
+            &expected_versions,
+            now_unix_secs,
+        )
+        .await
+        .map_err(ServiceError::Recheck)?;
         Ok(nzw_contracts::workbench::VerifyLatestResultView {
             baseline_run_id: baseline.run_id,
             target_url: target.as_str().to_owned(),
@@ -649,18 +657,47 @@ impl LocalWorkbench {
     }
 }
 
-/// Applies verification outcomes from `diff` to persisted `finding_lifecycle` records.
-///
-/// Shared between `nzw verify` CLI and `LocalWorkbench::verify_latest` so both enforce the exact
-/// same state-machine rules and never skip immutable history records.
+/// Captures current persisted `evidence_version` values for an application before starting
+/// network collection, so `persist_verification_lifecycles` can detect concurrent mutations.
 ///
 /// # Errors
 ///
-/// Returns a human-readable error string when opening, reading, transitioning or saving fails.
+/// Returns a human-readable error string if an existing evidence store cannot be opened or read.
+pub async fn snapshot_lifecycle_versions(
+    store_path: &std::path::Path,
+    application: &str,
+) -> Result<std::collections::BTreeMap<String, u64>, String> {
+    if !store_path.exists() {
+        return Ok(std::collections::BTreeMap::new());
+    }
+    let store = EvidenceStore::open(store_path)
+        .await
+        .map_err(|err| format!("failed to open evidence store: {err}"))?;
+    let records = store
+        .list_finding_lifecycles(application, 4_096)
+        .await
+        .map_err(|err| format!("failed to read lifecycle versions: {err}"))?;
+    Ok(records
+        .into_iter()
+        .map(|rec| (rec.finding_id.0, rec.evidence_version))
+        .collect())
+}
+
+/// Applies verification outcomes from `diff` to persisted `finding_lifecycle` records using the
+/// `expected_versions` snapshot taken before verification collection began.
+///
+/// Shared between `nzw verify` CLI and `LocalWorkbench::verify_latest` so both enforce the exact
+/// same optimistic `evidence_version` guard and immutable history invariants.
+///
+/// # Errors
+///
+/// Returns a human-readable error string when opening, reading, version-checking, transitioning
+/// or saving fails.
 pub async fn persist_verification_lifecycles(
     store_path: &std::path::Path,
     application: &str,
     diff: &crate::persistence::RegressionReport,
+    expected_versions: &std::collections::BTreeMap<String, u64>,
     recorded_at_unix_secs: i64,
 ) -> Result<Vec<crate::remediation::LifecycleRecord>, String> {
     use crate::investigation::clean_room::{
@@ -714,7 +751,8 @@ pub async fn persist_verification_lifecycles(
             .await
             .map_err(|err| format!("failed to load lifecycle for {fid}: {err}"))?
             .unwrap_or_else(|| LifecycleRecord::new(finding.fingerprint.clone(), 1));
-        let expected_version = record.evidence_version;
+        let expected_version = expected_versions.get(fid).copied().unwrap_or(1);
+        let current_version = record.evidence_version;
         let outcome = VerificationOutcome {
             verdict,
             source: VerificationSource::DeterministicReplay,
@@ -722,7 +760,7 @@ pub async fn persist_verification_lifecycles(
             marker_verified: false,
             fresh_evidence_refs: finding.evidence_refs.clone(),
         };
-        apply_verification_outcome(&mut record, &outcome, expected_version, expected_version)
+        apply_verification_outcome(&mut record, &outcome, expected_version, current_version)
             .map_err(|err| format!("failed to apply verification outcome for {fid}: {err}"))?;
         store
             .save_finding_lifecycle(application, &record, recorded_at_unix_secs)
