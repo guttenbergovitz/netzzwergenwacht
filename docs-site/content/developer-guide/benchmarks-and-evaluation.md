@@ -49,6 +49,16 @@ Measured with `scripts/benchmark/scale.py --sizes 100,1000,10000 --reps 1` on a 
 | Disposable JSONL staging (`7e95a53`) | 2,321 MiB | 19.63 s | 416.3 MiB |
 | Batched `page_validators` (`256`) + zero-clone `ScanReport` (`bb27d6a`) | **1,490 MiB** (`-41.8%` vs `53932b0`) | 19.58 s | 416.2 MiB |
 
+### Cross-tool scale comparison (`100` / `1,000` pages, `6de2c88`)
+
+| Tool | `100` pages (wall / CPU / RSS) | `1,000` pages (wall / CPU / RSS) | Store |
+| --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` (`6de2c88`, incl. live `AssetGraph`) | 0.24 s / 0.20 s / 59 MiB | **1.95 s** / 2.08 s / 197 MiB | Turso DB (`43.3 MiB`) |
+| `SiteOne Crawler 2.5.1` (`--max-reqs-per-sec=500`) | 2.08 s / 0.09 s / **26.0 MiB** | 4.34 s / 1.26 s / **41.8 MiB** | JSON only (no DB) |
+| `SquirrelScan 0.0.199` | 3.65 s / 3.15 s / 361.8 MiB | 17.93 s / 17.88 s / 685.4 MiB | SQLite + Bun/TS |
+
+At 1,000 pages, `nzw` is **9.2× faster** and uses **3.5× less RSS** than `SquirrelScan 0.0.199`, and is **2.2× faster** than `SiteOne Crawler 2.5.1` (`SiteOne` holds **4.7× less RSS** without an MVCC DB). Adding live `AssetGraph` write-through added only **+1 MiB RSS** at 1,000 pages.
+
 ### What these scale numbers do and do not show
 
 - They **do** show that resource deduplication, `304` warm revalidation (`9,999 / 9,999` child pages), disposable JSONL staging (zero MVCC bloat) and batched `page_validators` writes reduce peak memory sharply without breaking atomic run evidence.
