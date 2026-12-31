@@ -18,6 +18,17 @@ struct BatchGroup<'a> {
     pages: BTreeSet<&'a str>,
 }
 
+fn format_acceptance_check(seed: &str, rule_id: &str, samples: &[&str]) -> String {
+    if samples.is_empty() {
+        return format!("nzw verify --baseline <BASELINE_REPORT> {seed} --rule {rule_id}");
+    }
+    samples
+        .iter()
+        .map(|url| format!("nzw verify --baseline <BASELINE_REPORT> {url} --rule {rule_id}"))
+        .collect::<Vec<_>>()
+        .join(" && ")
+}
+
 /// Renders filtered findings as grouped Markdown ticket batches with executable `nzw verify`
 /// acceptance commands.
 pub(super) fn render(facts: &ExportFacts, selected: &[&FindingView]) -> String {
@@ -109,11 +120,17 @@ pub(super) fn render(facts: &ExportFacts, selected: &[&FindingView]) -> String {
         if let Some(hint) = group.remediation {
             let _ = writeln!(out, "- **Expected fix**: {hint}");
         }
-        let _ = writeln!(
-            out,
-            "- **Acceptance check**: `nzw verify --baseline <BASELINE_REPORT> {} --rule {}`",
-            facts.seed, group.rule_id
-        );
+        let verify_cmd = format_acceptance_check(&facts.seed, group.rule_id, &samples);
+        let _ = writeln!(out, "- **Acceptance check**: `{verify_cmd}`");
+        if group.pages.len() > samples.len() {
+            let _ = writeln!(
+                out,
+                "- **Full multi-page confirmation**: {} affected page(s) exceed the {} sample check(s) above; re-run `nzw scan {}` to confirm every affected route.",
+                group.pages.len(),
+                samples.len(),
+                facts.seed
+            );
+        }
         let _ = writeln!(out);
     }
 
@@ -162,7 +179,7 @@ mod tests {
         assert!(md.contains("1 systemic batch(es)"));
         assert!(md.contains("2 page(s) (2 finding(s))"));
         assert!(md.contains(
-            "nzw verify --baseline <BASELINE_REPORT> https://example.org/ --rule sec.headers.csp"
+            "nzw verify --baseline <BASELINE_REPORT> https://example.org/a --rule sec.headers.csp && nzw verify --baseline <BASELINE_REPORT> https://example.org/b --rule sec.headers.csp"
         ));
     }
 }

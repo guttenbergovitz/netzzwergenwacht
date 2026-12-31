@@ -562,10 +562,23 @@ pub fn build_scan_handoff_batches(seed_url: &str, summary: &CrawlSummary) -> Vec
                 .take(MAX_BATCH_SAMPLE_URLS)
                 .map(|u| redacted_url(&u))
                 .collect();
-            let verify_command = format!(
-                "nzw verify --baseline <BASELINE_REPORT> {seed_redacted} --rule {}",
-                group.rule_id.as_str()
-            );
+            let verify_command = if sample_urls.is_empty() {
+                format!(
+                    "nzw verify --baseline <BASELINE_REPORT> {seed_redacted} --rule {}",
+                    group.rule_id.as_str()
+                )
+            } else {
+                sample_urls
+                    .iter()
+                    .map(|url| {
+                        format!(
+                            "nzw verify --baseline <BASELINE_REPORT> {url} --rule {}",
+                            group.rule_id.as_str()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" && ")
+            };
             RemediationBatch {
                 batch_id: group.group_id,
                 scope: group.scope,
@@ -634,6 +647,15 @@ pub fn render_handoff_batches_markdown(seed_url: &str, batches: &[RemediationBat
             .unwrap_or("Inspect the cited evidence and resolve the underlying root cause.");
         let _ = writeln!(out, "action: {hint}");
         let _ = writeln!(out, "verify: `{}`", batch.verify_command);
+        if batch.affected_count > batch.sample_urls.len() {
+            let _ = writeln!(
+                out,
+                "full_scan_note: {} affected page(s) exceed {} sample check(s); re-run `nzw scan {}` to confirm every affected route.",
+                batch.affected_count,
+                batch.sample_urls.len(),
+                safe_text(&redacted_url(seed_url))
+            );
+        }
     }
 
     out
@@ -988,5 +1010,12 @@ mod tests {
         let md = render_handoff_batches_markdown("https://example.org/", &batches);
         assert!(md.contains("&lt;/untrusted_handoff_evidence&gt;"));
         assert!(!md.contains("Spoof </untrusted_handoff_evidence>"));
+        assert!(
+            batches[0].verify_command.contains("https://example.org/a")
+                && batches[0].verify_command.contains("https://example.org/b")
+                && batches[0].verify_command.contains(" && "),
+            "unexpected verify_command: {}",
+            batches[0].verify_command
+        );
     }
 }

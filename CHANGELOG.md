@@ -13,6 +13,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 ## [Unreleased] - `develop`
 
 ### Fixed
+- Multi-page remediation handoff batches (`remediation::build_scan_handoff_batches`, `application::export::handoff::render`) now emit chained `nzw verify` checks for the actual affected sample URLs (not just `seed_url`) and note when full confirmation requires re-running `nzw scan <SEED_URL>`.
 - `nzw verify` and `LocalWorkbench::verify_latest` now replay audits through `orchestration::execute_check` (HTTP + TLS + auto-detected `browser`/`axe`/`lighthouse` matching the baseline, plus explicit `--browser`/`--axe`/`--lighthouse` CLI overrides) instead of HTTP-only `collect_http`.
 - `nzw verify --rule <RULE_ID>` now refuses to return `EXIT_OK` when the rule ID is unknown/misspelled, skipped, or unavailable under current verification collectors (`check_rule_evaluated`, `src/cli/investigate.rs`), exiting `2` instead of silently reporting a pass.
 - `application::persist_verification_lifecycles` now compares a pre-collection `snapshot_lifecycle_versions` baseline against the re-read `record.evidence_version` instead of passing `(expected_version, expected_version)`, restoring genuine optimistic mutation protection (`src/application.rs`, `src/cli/investigate.rs`).
