@@ -893,6 +893,14 @@ function removeProfile(dir) {
         const visibleBusyIndicators = Array.from(
           document.querySelectorAll('[aria-busy=true], [role=progressbar]')
         ).filter((el) => {
+          // Determinate progressbars (wizard steps, upload meters) carry numeric aria-valuenow
+          // and must not be reported as stuck indeterminate loading spinners (WAI-ARIA 1.2).
+          if (el.getAttribute('role') === 'progressbar') {
+            const now = el.getAttribute('aria-valuenow');
+            if (now !== null && now.trim() !== '' && Number.isFinite(Number(now))) {
+              return false;
+            }
+          }
           const r = el.getBoundingClientRect();
           const st = getComputedStyle(el);
           return r.width > 0 && r.height > 0 && st.display !== 'none' && st.visibility !== 'hidden';
