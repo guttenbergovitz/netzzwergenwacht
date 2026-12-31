@@ -61,6 +61,16 @@ reports, queries and the workbench keep them different.
 
 ## Quick start
 
+### Option 1: Zero-setup full audit (Docker `full`)
+
+Bundles `nzw`, headless Chromium, Node.js 22, `@axe-core/cli`, Lighthouse, `vnu` and `testssl.sh`:
+
+```bash
+docker run --rm --shm-size=1gb guttenbergovitz/netzzwergenwacht:main check --auto-instruments https://example.org
+```
+
+### Option 2: Local source build
+
 ```bash
 git clone https://github.com/guttenbergovitz/netzzwergenwacht.git
 cd netzzwergenwacht

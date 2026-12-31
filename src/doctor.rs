@@ -107,7 +107,9 @@ impl DoctorReport {
                 check.name,
                 check.detail
             ));
-            if check.status.is_blocking() || check.status == DoctorStatus::Optional {
+            if (check.status.is_blocking() || check.status == DoctorStatus::Optional)
+                && !check.hint.trim().is_empty()
+            {
                 lines.push(format!("              hint: {}", check.hint));
             }
         }
@@ -167,7 +169,7 @@ pub fn instrument_checks() -> Vec<DoctorCheck> {
             &BinarySpec {
                 id: "vnu",
                 name: "Nu HTML Checker (vnu)",
-                hint: "install vnu or set NZW_VNU_BIN; only HTML conformance validation needs it",
+                hint: "install vnu (`brew install vnu`) or set NZW_VNU_BIN, or use the Docker `full` image (`guttenbergovitz/netzzwergenwacht:main`)",
             },
             explicit_binary("NZW_VNU_BIN"),
             path_lookup("vnu").into_iter().next(),
@@ -176,7 +178,7 @@ pub fn instrument_checks() -> Vec<DoctorCheck> {
             &BinarySpec {
                 id: "testssl",
                 name: "testssl.sh",
-                hint: "install testssl.sh or set NZW_TESTSSL_BIN; only TLS protocol and cipher enumeration needs it",
+                hint: "install testssl.sh (`brew install testssl`) or set NZW_TESTSSL_BIN, or use the Docker `full` image (`guttenbergovitz/netzzwergenwacht:main`)",
             },
             explicit_binary("NZW_TESTSSL_BIN"),
             path_lookup("testssl.sh").into_iter().next(),
@@ -688,6 +690,10 @@ mod tests {
         let config = AppConfig::default();
         let report = diagnose(&Ok(config), Some("built-in defaults"));
         let rendered = report.render_lines().join("\n");
+        assert!(
+            !rendered.lines().any(|l| l.trim() == "hint:"),
+            "empty hint line should never be printed:\n{rendered}"
+        );
         assert_eq!(report.blocking_count, 0);
         assert!(!rendered.contains("sk-"));
     }
