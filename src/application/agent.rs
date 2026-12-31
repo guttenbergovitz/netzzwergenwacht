@@ -925,6 +925,7 @@ mod tests {
                 finding: changed("g.fresh", "https://x.test/q", None, Some(Severity::Low)),
                 limit: CheckLimit::ChecksUnavailable,
             }],
+            coverage_delta: None,
         };
         let out = comparison(
             &RunRef("old".to_owned()),

@@ -245,6 +245,24 @@ fn classify(
     order(&mut out.resolved);
     order_unconfirmed(&mut out.unverified);
     order_unconfirmed(&mut out.not_previously_checked);
+    let pages_added = current
+        .observed_pages
+        .difference(&baseline.observed_pages)
+        .count();
+    let pages_missing_in_current = baseline
+        .observed_pages
+        .difference(&current.observed_pages)
+        .count();
+    out.coverage_delta = Some(nzw_contracts::workbench::CoverageDeltaView {
+        baseline_observed_pages: baseline.observed_pages.len(),
+        current_observed_pages: current.observed_pages.len(),
+        pages_added,
+        pages_missing_in_current,
+        baseline_unavailable_checks: baseline.unavailable.values().sum(),
+        current_unavailable_checks: current.unavailable.values().sum(),
+        baseline_complete: baseline.run.complete,
+        current_complete: current.run.complete,
+    });
     out
 }
 
