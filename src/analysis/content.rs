@@ -1330,7 +1330,7 @@ fn check_keyword_stuffing(
             continue;
         }
         total_words += 1;
-        if raw.chars().count() < 4 {
+        if raw.chars().count() < 4 || raw.bytes().all(|b| b.is_ascii_digit()) {
             continue;
         }
         let lower = raw.to_lowercase();
@@ -1356,7 +1356,9 @@ fn check_keyword_stuffing(
         ));
         return;
     };
-    let pct = count.saturating_mul(100) / total_words;
+    let pct_tenths = count.saturating_mul(1000) / total_words;
+    let pct_whole = pct_tenths / 10;
+    let pct_frac = pct_tenths % 10;
     findings.push(Finding {
         fingerprint: FindingFingerprint::default(),
         rule_id: RuleId::new(RULE_KEYWORD_STUFFING),
@@ -1365,13 +1367,13 @@ fn check_keyword_stuffing(
         kind: FindingKind::Heuristic,
         severity: Severity::Low,
         confidence: Confidence::Medium,
-        title: format!("Potential keyword stuffing (`{term}` at {pct}%)"),
+        title: format!("Potential keyword stuffing (`{term}` at {pct_whole}.{pct_frac}%)"),
         summary: format!(
-            "Term `{term}` appears {count} times across {total_words} body words ({pct}% > 5% threshold), which may read unnaturally."
+            "Term `{term}` appears {count} times across {total_words} body words ({pct_whole}.{pct_frac}% > 5.0% threshold), which may read unnaturally."
         ),
         evidence_refs: vec![EvidenceRef::new(
             EvidenceSource::HttpBody,
-            format!("term={term};count={count};total_words={total_words};pct={pct}"),
+            format!("term={term};count={count};total_words={total_words};pct={pct_whole}.{pct_frac}"),
         )],
         remediation: Some(
             "Use natural phrasing and synonyms instead of repeating a single term excessively in body copy.".to_owned(),

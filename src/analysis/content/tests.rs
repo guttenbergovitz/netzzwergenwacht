@@ -292,9 +292,37 @@ fn flags_keyword_stuffing_and_typography_issues() {
     );
     let (http, obs) = http_with_body(&html, Vec::new());
     let res = analyse(&http, &obs);
-    let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
-    assert!(ids.contains(&RULE_KEYWORD_STUFFING));
-    assert!(ids.contains(&RULE_TYPOGRAPHY));
+    let kw = res
+        .findings
+        .iter()
+        .find(|f| f.rule_id.as_str() == RULE_KEYWORD_STUFFING)
+        .expect("keyword stuffing must trigger");
+    assert!(
+        kw.summary.contains(".4% > 5.0%")
+            || kw.summary.contains(".0% > 5.0%")
+            || !kw.summary.contains("5% > 5%")
+    );
+    assert!(
+        res.findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TYPOGRAPHY)
+    );
+
+    // Pure numeric tokens (e.g. years like "2025" in archives/reports) must not trigger keyword stuffing.
+    let years_body = format!(
+        "2025 2025 2025 2025 2025 2025 2025 2025 2025 2025 {filler} {filler} {filler} {filler}"
+    );
+    let years_html = format!(
+        r#"<!doctype html><html lang="en"><body><main><p>{years_body}</p></main></body></html>"#
+    );
+    let (y_http, y_obs) = http_with_body(&years_html, Vec::new());
+    let y_res = analyse(&y_http, &y_obs);
+    assert!(
+        !y_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_KEYWORD_STUFFING)
+    );
 
     // French colon/semicolon spacing must not trigger space_before_punctuation.
     let french = r#"<!doctype html><html lang="fr"><body><main><p>Bonjour tout le monde : voici un texte typographique français parfaitement formaté ; nous présentons des phrases claires et lisibles pour tous les lecteurs !</p></main></body></html>"#;

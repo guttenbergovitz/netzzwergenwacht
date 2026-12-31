@@ -210,3 +210,11 @@ fn enriches_timing_tls_browser_lighthouse_and_visual_sources() {
         assert!(excerpt.highlight_len.is_some());
     }
 }
+
+#[test]
+fn find_tag_or_needle_span_handles_multibyte_utf8_needle() {
+    let html = "<p>Καλώς ήρθατε στο παράδειγμα</p>";
+    let span = find_tag_or_needle_span(html, "στο").expect("span should match");
+    assert_eq!(span.start_byte, 0);
+    assert_eq!(span.end_byte, 3);
+}

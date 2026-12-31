@@ -677,16 +677,17 @@ fn find_img_without_alt(body: &str) -> Option<ByteSpan> {
 
 fn find_tag_or_needle_span(body: &str, needle: &str) -> Option<ByteSpan> {
     let lower = body.to_ascii_lowercase();
-    let start = lower.find(&needle.to_ascii_lowercase())?;
+    let needle_lower = needle.to_ascii_lowercase();
+    let start = lower.find(&needle_lower)?;
     let line_start = lower[..start].rfind('\n').map_or(0, |i| i + 1);
     let tag_start = if needle.starts_with('<') {
         start
     } else {
-        lower[line_start..=start].rfind('<').unwrap_or(start)
+        lower[line_start..start].rfind('<').unwrap_or(start)
     };
     let end = lower[tag_start..]
         .find('>')
-        .map_or(start + needle.len(), |i| tag_start + i + 1);
+        .map_or(start + needle_lower.len(), |i| tag_start + i + 1);
     Some(ByteSpan {
         start_byte: tag_start,
         end_byte: end.min(body.len()),
