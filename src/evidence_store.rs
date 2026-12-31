@@ -25,6 +25,7 @@
 
 mod asset_graph;
 mod checkpoint;
+mod evaluated_rules;
 mod labels;
 mod lifecycle;
 mod lineage;
@@ -45,6 +46,7 @@ pub use self::checkpoint::CrawlCheckpoint;
 pub use self::checkpoint::CrawlCheckpointEntry;
 use self::checkpoint::CrawlCheckpointPayload;
 pub use self::checkpoint::StagedCrawlPage;
+pub use self::evaluated_rules::StoredAuditBaseline;
 use self::labels::{
     confidence_from_label, confidence_label, evidence_source_from_label, evidence_source_label,
     page_status_from_label, page_status_label, page_type_from_label, page_type_label,
@@ -80,7 +82,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 17;
+pub const SCHEMA_VERSION: i64 = 18;
 
 /// Maximum number of simultaneous write connections.
 ///
@@ -403,7 +405,21 @@ impl EvidenceStore {
             },
             cancel,
         )
-        .await
+        .await?;
+        let mut evaluated: Vec<String> = report
+            .analysers
+            .iter()
+            .flat_map(|a| a.checks.iter())
+            .filter_map(|check| match check {
+                crate::domain::CheckStatus::Passed { rule_id, .. }
+                | crate::domain::CheckStatus::Failed { rule_id, .. } => Some(rule_id.to_string()),
+                crate::domain::CheckStatus::Skipped { .. }
+                | crate::domain::CheckStatus::Unavailable { .. } => None,
+            })
+            .collect();
+        evaluated.sort();
+        evaluated.dedup();
+        self.save_run_evaluated_rules(run_id, &evaluated).await
     }
 }
 

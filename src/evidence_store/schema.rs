@@ -51,7 +51,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 17] = [
+pub(super) const MIGRATIONS: [&str; 18] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -69,6 +69,7 @@ pub(super) const MIGRATIONS: [&str; 17] = [
     MIGRATION_V15,
     MIGRATION_V16,
     MIGRATION_V17,
+    MIGRATION_V18,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -440,4 +441,15 @@ CREATE TABLE IF NOT EXISTS run_screenshots (
     PRIMARY KEY (run_id, url, viewport_kind)
 );
 CREATE INDEX IF NOT EXISTS run_screenshots_by_sha ON run_screenshots(sha256);
+";
+
+/// Schema v18 persists evaluated rule IDs per run so `nzw verify --latest` can classify
+/// absent findings honestly without requiring a baseline JSON file on disk.
+pub(super) const MIGRATION_V18: &str = "
+CREATE TABLE IF NOT EXISTS run_evaluated_rules (
+    run_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    PRIMARY KEY (run_id, rule_id)
+);
+CREATE INDEX IF NOT EXISTS run_evaluated_rules_by_rule ON run_evaluated_rules(rule_id);
 ";

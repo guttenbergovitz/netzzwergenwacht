@@ -343,6 +343,166 @@ pub fn diff_reports(baseline: &AuditReport, current: &AuditReport) -> Regression
     }
 }
 
+fn stored_finding_to_domain(stored: &crate::evidence_store::StoredFinding) -> Finding {
+    Finding {
+        fingerprint: FindingFingerprint(
+            stored
+                .fingerprint
+                .clone()
+                .unwrap_or_else(|| format!("{}#{}", stored.rule_id, stored.finding_index)),
+        ),
+        rule_id: crate::domain::RuleId::new(stored.rule_id.clone()),
+        category: crate::domain::FindingCategory::Security,
+        evidence_level: crate::domain::EvidenceLevel::Source,
+        kind: crate::domain::FindingKind::Deterministic,
+        severity: stored.severity,
+        confidence: stored.confidence,
+        title: stored.title.clone(),
+        summary: stored.summary.clone(),
+        evidence_refs: stored.evidence_refs.clone(),
+        remediation: stored.remediation.clone(),
+    }
+}
+
+fn empty_regression_report(
+    baseline_target: String,
+    current_target: String,
+    baseline_at: u64,
+    current_at: u64,
+    reason: String,
+) -> RegressionReport {
+    RegressionReport {
+        baseline_target,
+        current_target,
+        baseline_captured_at_unix_secs: baseline_at,
+        current_captured_at_unix_secs: current_at,
+        not_comparable_reason: Some(reason),
+        new_findings: Vec::new(),
+        persisting_findings: Vec::new(),
+        resolved_findings: Vec::new(),
+        unverified_findings: Vec::new(),
+        changed_findings: Vec::new(),
+        worsened_findings: Vec::new(),
+        improved_findings: Vec::new(),
+        reintroduced_findings: Vec::new(),
+        summary: RegressionSummary {
+            new_count: 0,
+            persisting_count: 0,
+            resolved_count: 0,
+            unverified_count: 0,
+            changed_count: 0,
+            worsened_count: 0,
+            improved_count: 0,
+            reintroduced_count: 0,
+        },
+        rendered_text: None,
+    }
+}
+
+/// Compares `current` against a persisted [`crate::evidence_store::StoredAuditBaseline`] whose
+/// exact `evaluated_rules` set was retained in `evidence.db` (`SCHEMA_VERSION >= 18`).
+///
+/// Rules absent from either side's `evaluated_rules` set are always classified as
+/// `unverified_findings`, never coerced to `new` or `resolved`.
+#[must_use]
+pub fn diff_against_stored_baseline(
+    baseline: &crate::evidence_store::StoredAuditBaseline,
+    current: &AuditReport,
+) -> RegressionReport {
+    if baseline.seed_url != current.target.as_str() {
+        return empty_regression_report(
+            baseline.seed_url.clone(),
+            current.target.as_str().to_owned(),
+            baseline.recorded_at_unix_secs,
+            current.captured_at_unix_secs,
+            format!(
+                "Baseline target `{}` does not match current target `{}`",
+                baseline.seed_url,
+                current.target.as_str()
+            ),
+        );
+    }
+
+    let baseline_findings: Vec<Finding> = baseline
+        .findings
+        .iter()
+        .map(stored_finding_to_domain)
+        .collect();
+    let baseline_by_fp: std::collections::HashMap<&FindingFingerprint, &Finding> =
+        baseline_findings
+            .iter()
+            .map(|f| (&f.fingerprint, f))
+            .collect();
+    let current_fps: HashSet<&FindingFingerprint> = current
+        .analysers
+        .iter()
+        .flat_map(|a| a.findings.iter().map(|f| &f.fingerprint))
+        .collect();
+    let current_evaluated_rules: HashSet<&str> = evaluated_rules(current);
+
+    let (mut new_findings, mut persisting_findings, mut changed_findings) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let (mut worsened_findings, mut improved_findings, mut unverified_findings) =
+        (Vec::new(), Vec::new(), Vec::new());
+    for finding in current.analysers.iter().flat_map(|a| &a.findings) {
+        if let Some(prev) = baseline_by_fp.get(&finding.fingerprint) {
+            persisting_findings.push(finding.clone());
+            if prev.severity != finding.severity {
+                changed_findings.push(finding.clone());
+                if finding.severity > prev.severity {
+                    worsened_findings.push(finding.clone());
+                } else {
+                    improved_findings.push(finding.clone());
+                }
+            }
+        } else if baseline.evaluated_rules.contains(finding.rule_id.as_str()) {
+            new_findings.push(finding.clone());
+        } else {
+            unverified_findings.push(finding.clone());
+        }
+    }
+
+    let mut resolved_findings = Vec::new();
+    for finding in &baseline_findings {
+        if !current_fps.contains(&finding.fingerprint) {
+            if current_evaluated_rules.contains(finding.rule_id.as_str()) {
+                resolved_findings.push(finding.clone());
+            } else {
+                unverified_findings.push(finding.clone());
+            }
+        }
+    }
+
+    let summary = RegressionSummary {
+        new_count: new_findings.len(),
+        persisting_count: persisting_findings.len(),
+        resolved_count: resolved_findings.len(),
+        unverified_count: unverified_findings.len(),
+        changed_count: changed_findings.len(),
+        worsened_count: worsened_findings.len(),
+        improved_count: improved_findings.len(),
+        reintroduced_count: 0,
+    };
+
+    RegressionReport {
+        baseline_target: baseline.seed_url.clone(),
+        current_target: current.target.as_str().to_owned(),
+        baseline_captured_at_unix_secs: baseline.recorded_at_unix_secs,
+        current_captured_at_unix_secs: current.captured_at_unix_secs,
+        not_comparable_reason: None,
+        new_findings,
+        persisting_findings,
+        resolved_findings,
+        unverified_findings,
+        changed_findings,
+        worsened_findings,
+        improved_findings,
+        reintroduced_findings: Vec::new(),
+        summary,
+        rendered_text: None,
+    }
+}
+
 fn evaluated_rules(report: &AuditReport) -> HashSet<&str> {
     report
         .analysers
@@ -1097,5 +1257,78 @@ mod tests {
         let diff_resolved = diff_reports(&baseline, &current);
         assert_eq!(diff_resolved.summary.resolved_count, 0);
         assert_eq!(diff_resolved.summary.unverified_count, 1);
+    }
+
+    #[test]
+    fn diff_against_stored_baseline_keeps_unevaluated_rules_unverified() {
+        let baseline = crate::evidence_store::StoredAuditBaseline {
+            run_id: "run-base".to_owned(),
+            seed_url: "http://example.org/".to_owned(),
+            recorded_at_unix_secs: 100,
+            findings: vec![crate::evidence_store::StoredFinding {
+                page_url: "http://example.org/".to_owned(),
+                finding_index: 0,
+                rule_id: "sec.headers.csp".to_owned(),
+                fingerprint: Some("fp-csp".to_owned()),
+                dwarf_id: crate::brigade::DwarfId::Sicherheits,
+                severity: crate::domain::Severity::High,
+                confidence: crate::domain::Confidence::High,
+                title: "Missing CSP".to_owned(),
+                summary: "No CSP".to_owned(),
+                remediation: None,
+                evidence_refs: Vec::new(),
+            }],
+            evaluated_rules: std::collections::BTreeSet::from([
+                "sec.headers.csp".to_owned(),
+                "sec.headers.hsts".to_owned(),
+            ]),
+        };
+        let mut current = make_report("<html></html>", Vec::new(), 200);
+        let new_hsts = Finding {
+            fingerprint: FindingFingerprint("fp-hsts".to_owned()),
+            rule_id: crate::domain::RuleId::new("sec.headers.hsts"),
+            category: crate::domain::FindingCategory::Security,
+            evidence_level: crate::domain::EvidenceLevel::Source,
+            kind: crate::domain::FindingKind::Deterministic,
+            severity: crate::domain::Severity::Medium,
+            confidence: crate::domain::Confidence::High,
+            title: "Missing HSTS".to_owned(),
+            summary: "No HSTS".to_owned(),
+            evidence_refs: Vec::new(),
+            remediation: None,
+        };
+        let unknown_rule = Finding {
+            fingerprint: FindingFingerprint("fp-unknown".to_owned()),
+            rule_id: crate::domain::RuleId::new("perf.images.lcp"),
+            ..new_hsts.clone()
+        };
+        current.analysers = vec![crate::domain::AnalyserResult {
+            dwarf_id: crate::brigade::DwarfId::Sicherheits,
+            findings: vec![new_hsts, unknown_rule],
+            checks: vec![
+                crate::domain::CheckStatus::passed(
+                    "sec.headers.csp",
+                    crate::domain::EvidenceLevel::Source,
+                ),
+                crate::domain::CheckStatus::failed(
+                    "sec.headers.hsts",
+                    crate::domain::EvidenceLevel::Source,
+                ),
+            ],
+        }];
+
+        let diff = diff_against_stored_baseline(&baseline, &current);
+        assert_eq!(diff.summary.resolved_count, 1);
+        assert_eq!(diff.summary.new_count, 1);
+        assert_eq!(diff.summary.unverified_count, 1);
+        assert_eq!(
+            diff.resolved_findings[0].rule_id.as_str(),
+            "sec.headers.csp"
+        );
+        assert_eq!(diff.new_findings[0].rule_id.as_str(), "sec.headers.hsts");
+        assert_eq!(
+            diff.unverified_findings[0].rule_id.as_str(),
+            "perf.images.lcp"
+        );
     }
 }
