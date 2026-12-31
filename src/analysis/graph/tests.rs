@@ -447,3 +447,35 @@ fn flags_anchor_mismatch_oversized_js_and_oversized_images() {
     assert!(ids.contains(&RULE_OVERSIZED_JS));
     assert!(ids.contains(&RULE_OVERSIZED_IMAGES));
 }
+
+#[test]
+fn flags_dead_end_pages_sensitive_routes_and_resource_blast_radius() {
+    let mut p0 = page("https://example.com/admin/panel");
+    p0.resources = vec![GraphResourceInput {
+        url: "https://cdn.example.net/core.js".to_owned(),
+        status_code: Some(200),
+        transfer_size: Some(2_048),
+        cache_control: None,
+    }];
+    let mut pages = vec![p0];
+    for i in 1..4 {
+        let mut p = page(&format!("https://example.com/page-{i}"));
+        p.internal_links = vec!["https://example.com/admin/panel".to_owned()];
+        p.resources = vec![GraphResourceInput {
+            url: "https://cdn.example.net/core.js".to_owned(),
+            status_code: Some(200),
+            transfer_size: Some(2_048),
+            cache_control: None,
+        }];
+        pages.push(p);
+    }
+    let graph = ApplicationGraph::from_pages(&pages, true);
+    let res = analyse(&graph);
+    let ids: Vec<&str> = res
+        .iter()
+        .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
+        .collect();
+    assert!(ids.contains(&RULE_DEAD_END_PAGES));
+    assert!(ids.contains(&RULE_SENSITIVE_ROUTE_DISCOVERED));
+    assert!(ids.contains(&RULE_RESOURCE_BLAST_RADIUS));
+}

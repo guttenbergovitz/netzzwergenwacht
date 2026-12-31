@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ApplicationGraph, GraphPageInput, RULE_HEAVY_SHARED_ASSET, RULE_OVERSIZED_IMAGES,
-    RULE_OVERSIZED_JS, RULE_SHARED_FAILED_DEPENDENCY, RULE_SITE_WEAK_CACHING,
-    RULE_THIRD_PARTY_CONCENTRATION,
+    RULE_OVERSIZED_JS, RULE_RESOURCE_BLAST_RADIUS, RULE_SHARED_FAILED_DEPENDENCY,
+    RULE_SITE_WEAK_CACHING, RULE_THIRD_PARTY_CONCENTRATION,
 };
 
 pub(super) fn check_resource_graph_dependencies(
@@ -435,4 +435,83 @@ fn emit_oversized_asset_rule(
         remediation: Some(remediation.to_owned()),
     });
     checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
+}
+
+pub(super) fn check_resource_blast_radius(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let pages_with_res: Vec<&GraphPageInput> = graph
+        .pages
+        .values()
+        .filter(|p| !p.resources.is_empty())
+        .collect();
+    if pages_with_res.len() < 4 {
+        checks.push(CheckStatus::skipped(
+            RULE_RESOURCE_BLAST_RADIUS,
+            EvidenceLevel::Rendered,
+            "fewer than 4 pages with subresource telemetry".to_owned(),
+        ));
+        return;
+    }
+    let mut callers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for page in &pages_with_res {
+        for res in &page.resources {
+            callers
+                .entry(res.url.as_str())
+                .or_default()
+                .insert(page.url.as_str());
+        }
+    }
+    let total = pages_with_res.len();
+    let mut spofs: Vec<(&str, usize)> = callers
+        .into_iter()
+        .filter_map(|(url, pages)| {
+            (pages.len().saturating_mul(10) >= total.saturating_mul(3))
+                .then_some((url, pages.len()))
+        })
+        .collect();
+    spofs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+    if spofs.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_RESOURCE_BLAST_RADIUS,
+            EvidenceLevel::Rendered,
+        ));
+        return;
+    }
+    let sample = spofs
+        .iter()
+        .take(3)
+        .map(|(url, cnt)| format!("{url} ({cnt}/{total} pages)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_RESOURCE_BLAST_RADIUS),
+        category: FindingCategory::Reliability,
+        evidence_level: EvidenceLevel::Rendered,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::High,
+        title: format!(
+            "High blast-radius shared dependencies ({})",
+            spofs.len()
+        ),
+        summary: format!(
+            "{} shared subresource(s) affect >= 30% of observed pages (failure impacts wide surface): {sample}.",
+            spofs.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::BrowserRuntime,
+            format!("high_blast_radius_assets={};pages={total}", spofs.len()),
+        )],
+        remediation: Some(
+            "Verify redundancy, subresource integrity and graceful degradation for widely shared scripts, styles and third-party dependencies.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_RESOURCE_BLAST_RADIUS,
+        EvidenceLevel::Rendered,
+    ));
 }

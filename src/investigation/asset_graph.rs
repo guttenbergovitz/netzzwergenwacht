@@ -156,6 +156,23 @@ pub struct CoverageGap {
     pub canonical_key: String,
     /// Factual reason explaining the gap (`unseen_in_latest` or `no_lineage_target`).
     pub reason: String,
+    /// Deterministic priority score (higher = inspect sooner: auth boundaries, protected
+    /// routes, sensitive paths, high fan-in, unseen assets).
+    #[serde(default)]
+    pub priority_score: u32,
+}
+
+/// Transitive dependency impact computed backwards across [`AssetGraph`] edges.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlastRadius {
+    /// Root asset node whose failure or defect is analysed.
+    pub root_node_id: String,
+    /// Count of distinct upstream nodes transitively reaching `root_node_id`.
+    pub affected_nodes: usize,
+    /// Subset of `affected_nodes` whose kind is [`AssetNodeKind::Endpoint`].
+    pub affected_endpoints: usize,
+    /// Bounded deterministic sample of affected node IDs.
+    pub sample_node_ids: Vec<String>,
 }
 
 /// Validation and authority errors for [`AssetGraph`] mutations.
@@ -286,6 +303,47 @@ pub fn asset_node_id(application: &str, kind: AssetNodeKind, canonical_key: &str
         }
     }
     format!("asset-{kind_tag}-{hash:016x}")
+}
+
+fn score_coverage_gap(node: &AssetNode, fan_in: usize, is_protected: bool) -> u32 {
+    let base = match node.kind {
+        AssetNodeKind::AuthBoundary => 100,
+        AssetNodeKind::ExternalDependency | AssetNodeKind::SharedAsset => 60,
+        AssetNodeKind::TemplateCluster => 50,
+        AssetNodeKind::RoutePattern => 30,
+        AssetNodeKind::Endpoint => 20,
+        AssetNodeKind::Origin | AssetNodeKind::Host => 10,
+    };
+    let protected_bonus = if is_protected { 40 } else { 0 };
+    let unseen_bonus = if node.state == AssetObservationState::UnseenInLatest {
+        30
+    } else {
+        0
+    };
+    let fan_in_bonus = u32::try_from(fan_in.min(20))
+        .unwrap_or(20)
+        .saturating_mul(3);
+    let lower = node.canonical_key.to_ascii_lowercase();
+    let sensitive_bonus = if [
+        "/admin",
+        "/api/",
+        "/auth",
+        "/login",
+        "/graphql",
+        "/debug",
+        "/metrics",
+        "/actuator",
+        "/swagger",
+        "/openapi",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+    {
+        35
+    } else {
+        0
+    };
+    base + protected_bonus + unseen_bonus + fan_in_bonus + sensitive_bonus
 }
 
 /// Stable `snake_case` label for an [`AssetNodeKind`].
@@ -661,25 +719,27 @@ impl AssetGraph {
         }
     }
 
-    /// Returns bounded coverage gaps (unseen assets and endpoints lacking lineage anchors).
+    /// Returns bounded coverage gaps ranked by risk and topology centrality rather than URL order.
+    ///
+    /// Prioritises `AuthBoundary` nodes, routes linked via `protected_by`, sensitive path
+    /// prefixes, high fan-in hubs and `unseen_in_latest` assets with deterministic tie-breaking.
     #[must_use]
     pub fn coverage_gaps(&self, limit: usize) -> Vec<CoverageGap> {
+        let mut fan_in: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut protected_nodes: std::collections::BTreeSet<&str> =
+            std::collections::BTreeSet::new();
+        for edge in &self.edges {
+            *fan_in.entry(edge.to_node_id.as_str()).or_insert(0) += 1;
+            if edge.kind == AssetEdgeKind::ProtectedBy {
+                protected_nodes.insert(edge.from_node_id.as_str());
+            }
+        }
+
         let mut gaps = Vec::new();
         for node in self.nodes.values() {
-            if gaps.len() >= limit {
-                break;
-            }
-            if node.state == AssetObservationState::UnseenInLatest {
-                gaps.push(CoverageGap {
-                    node_id: node.node_id.clone(),
-                    kind: node.kind,
-                    state: node.state,
-                    canonical_key: node.canonical_key.clone(),
-                    reason: "unseen_in_latest".to_owned(),
-                });
-                continue;
-            }
-            if node.state == AssetObservationState::Active
+            let reason = if node.state == AssetObservationState::UnseenInLatest {
+                "unseen_in_latest"
+            } else if node.state == AssetObservationState::Active
                 && matches!(
                     node.kind,
                     AssetNodeKind::Endpoint | AssetNodeKind::AuthBoundary
@@ -689,16 +749,82 @@ impl AssetGraph {
                     .iter()
                     .any(|link| link.asset_node_id == node.node_id)
             {
-                gaps.push(CoverageGap {
-                    node_id: node.node_id.clone(),
-                    kind: node.kind,
-                    state: node.state,
-                    canonical_key: node.canonical_key.clone(),
-                    reason: "no_lineage_target".to_owned(),
-                });
+                "no_lineage_target"
+            } else {
+                continue;
+            };
+            let priority_score = score_coverage_gap(
+                node,
+                fan_in.get(node.node_id.as_str()).copied().unwrap_or(0),
+                protected_nodes.contains(node.node_id.as_str()),
+            );
+            gaps.push(CoverageGap {
+                node_id: node.node_id.clone(),
+                kind: node.kind,
+                state: node.state,
+                canonical_key: node.canonical_key.clone(),
+                reason: reason.to_owned(),
+                priority_score,
+            });
+        }
+
+        gaps.sort_by(|a, b| {
+            b.priority_score
+                .cmp(&a.priority_score)
+                .then_with(|| a.node_id.cmp(&b.node_id))
+        });
+        gaps.truncate(limit);
+        gaps
+    }
+
+    /// Computes the transitive upstream blast radius of `node_id` across structural edges.
+    ///
+    /// Walks incoming edges backwards using a visited set so cycles terminate safely.
+    #[must_use]
+    pub fn blast_radius(&self, node_id: &str, max_samples: usize) -> BlastRadius {
+        let mut reverse: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for edge in &self.edges {
+            reverse
+                .entry(edge.to_node_id.as_str())
+                .or_default()
+                .push(edge.from_node_id.as_str());
+        }
+        let mut visited: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        let mut queue = std::collections::VecDeque::new();
+        visited.insert(node_id);
+        queue.push_back(node_id);
+        let mut affected = Vec::new();
+        while let Some(cur) = queue.pop_front() {
+            let Some(sources) = reverse.get(cur) else {
+                continue;
+            };
+            for &src in sources {
+                if visited.insert(src) {
+                    affected.push(src);
+                    queue.push_back(src);
+                }
             }
         }
-        gaps
+        affected.sort_unstable();
+        let affected_endpoints = affected
+            .iter()
+            .filter(|id| {
+                self.nodes
+                    .get(**id)
+                    .is_some_and(|n| n.kind == AssetNodeKind::Endpoint)
+            })
+            .count();
+        let sample_node_ids = affected
+            .iter()
+            .take(max_samples)
+            .map(|s| (*s).to_owned())
+            .collect();
+        BlastRadius {
+            root_node_id: node_id.to_owned(),
+            affected_nodes: affected.len(),
+            affected_endpoints,
+            sample_node_ids,
+        }
     }
 
     /// Produces a bounded summary view for nonce-framed planner prompts (ADR 0065).
@@ -941,5 +1067,69 @@ mod tests {
         assert_eq!(overview.total_edges, 3);
         assert_eq!(overview.coverage_gaps.len(), 1);
         assert_eq!(overview.coverage_gaps[0].reason, "no_lineage_target");
+    }
+
+    #[test]
+    fn coverage_gaps_prioritise_auth_and_high_fan_in_and_compute_blast_radius() {
+        let mut graph = AssetGraph::new();
+        let make = |kind, key: &str| AssetNode {
+            node_id: asset_node_id("app", kind, key),
+            application: "app".to_owned(),
+            kind,
+            state: AssetObservationState::Active,
+            canonical_key: key.to_owned(),
+            first_seen_run_id: "r1".to_owned(),
+            last_seen_run_id: "r1".to_owned(),
+            evidence_snapshot_id: Some("snap".to_owned()),
+            content_hash: None,
+            updated_at_unix_secs: 1,
+        };
+        let brochure = make(AssetNodeKind::Endpoint, "https://example.org/a-brochure");
+        let admin = make(AssetNodeKind::Endpoint, "https://example.org/z-admin/users");
+        let auth = make(AssetNodeKind::AuthBoundary, "https://example.org");
+        let shared = make(AssetNodeKind::SharedAsset, "https://example.org/app.js");
+        let b_id = brochure.node_id.clone();
+        let a_id = admin.node_id.clone();
+        let auth_id = auth.node_id.clone();
+        let s_id = shared.node_id.clone();
+        for n in [brochure, admin, auth, shared] {
+            graph
+                .upsert_node(LineageWriteAuthority::Executor, n)
+                .unwrap();
+        }
+        graph
+            .add_edge(
+                LineageWriteAuthority::Executor,
+                AssetEdge {
+                    from_node_id: a_id.clone(),
+                    to_node_id: auth_id.clone(),
+                    kind: AssetEdgeKind::ProtectedBy,
+                    last_seen_run_id: "r1".to_owned(),
+                },
+            )
+            .unwrap();
+        for ep in [&b_id, &a_id] {
+            graph
+                .add_edge(
+                    LineageWriteAuthority::Executor,
+                    AssetEdge {
+                        from_node_id: ep.clone(),
+                        to_node_id: s_id.clone(),
+                        kind: AssetEdgeKind::DependsOn,
+                        last_seen_run_id: "r1".to_owned(),
+                    },
+                )
+                .unwrap();
+        }
+
+        let gaps = graph.coverage_gaps(2);
+        assert_eq!(gaps.len(), 2);
+        assert_eq!(gaps[0].node_id, auth_id);
+        assert_eq!(gaps[1].node_id, a_id);
+        assert!(gaps[0].priority_score > gaps[1].priority_score);
+
+        let blast = graph.blast_radius(&s_id, 5);
+        assert_eq!(blast.affected_nodes, 2);
+        assert_eq!(blast.affected_endpoints, 2);
     }
 }

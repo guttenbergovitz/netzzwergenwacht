@@ -2,7 +2,7 @@
 
 **Kleine Zwerge. Große Sorgfalt.**
 
-**Documentation:** [https://guttenbergovitz.github.io/netzzwergenwacht/](https://guttenbergovitz.github.io/netzzwergenwacht/) · [Quick start](https://guttenbergovitz.github.io/netzzwergenwacht/getting-started/quick-start/) · [Remediation workflow](https://guttenbergovitz.github.io/netzzwergenwacht/user-guide/remediation-workflow/) · [Rules (323)](https://guttenbergovitz.github.io/netzzwergenwacht/reference/rules/) · [Benchmarks](https://guttenbergovitz.github.io/netzzwergenwacht/developer-guide/benchmarks-and-evaluation/)
+**Documentation:** [https://guttenbergovitz.github.io/netzzwergenwacht/](https://guttenbergovitz.github.io/netzzwergenwacht/) · [Quick start](https://guttenbergovitz.github.io/netzzwergenwacht/getting-started/quick-start/) · [Remediation workflow](https://guttenbergovitz.github.io/netzzwergenwacht/user-guide/remediation-workflow/) · [Rules (326)](https://guttenbergovitz.github.io/netzzwergenwacht/reference/rules/) · [Benchmarks](https://guttenbergovitz.github.io/netzzwergenwacht/developer-guide/benchmarks-and-evaluation/)
 
 NetzZwergenWacht is an evidence-driven external web quality and reliability auditing engine with
 optional AI-assisted analysis. It collects typed observations about a web application, evaluates
