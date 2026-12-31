@@ -5,10 +5,10 @@
 
 use nzw_contracts::finding::FindingLifecycleStatus;
 use nzw_contracts::workbench::{
-    AcceptanceView, CoverageView, DomainView, EvidenceView, ExcerptView, FindingView,
-    HighlightView, ResourceKindView, ResourceStatusView, ResourceView, RunRef, RunSummaryView,
-    ScreenshotDiffKindView, ScreenshotDiffView, ToolStatus, ToolView, VerdictsView,
-    VisualPixelDiffView, WaiverView,
+    AcceptanceView, BlastRadiusView, CoverageGapView, CoverageView, DomainView, EvidenceView,
+    ExcerptView, FindingView, HighlightView, ResourceKindView, ResourceStatusView, ResourceView,
+    RunRef, RunSummaryView, ScreenshotDiffKindView, ScreenshotDiffView, ToolStatus, ToolView,
+    TopologyRiskSummaryView, VerdictsView, VisualPixelDiffView, WaiverView,
 };
 
 use std::collections::HashMap;
@@ -232,6 +232,62 @@ pub(super) const fn lifecycle_status(state: FindingLifecycleState) -> FindingLif
         FindingLifecycleState::Unverified => FindingLifecycleStatus::Unverified,
         FindingLifecycleState::Regressed => FindingLifecycleStatus::Regressed,
         FindingLifecycleState::Waived => FindingLifecycleStatus::Waived,
+    }
+}
+
+/// Projects ranked coverage gaps, authentication boundaries and highest-impact blast-radius nodes
+/// from an [`AssetGraph`](crate::investigation::asset_graph::AssetGraph).
+#[must_use]
+pub fn topology_risk(
+    graph: &crate::investigation::asset_graph::AssetGraph,
+) -> TopologyRiskSummaryView {
+    use crate::investigation::asset_graph::{AssetNodeKind, kind_label, observation_state_label};
+    let overview = graph.overview(12);
+    let auth_boundaries = overview
+        .counts_by_kind
+        .get("auth_boundary")
+        .copied()
+        .unwrap_or(0);
+    let top_gaps = overview
+        .coverage_gaps
+        .into_iter()
+        .map(|gap| CoverageGapView {
+            node_id: gap.node_id,
+            kind: kind_label(gap.kind).to_owned(),
+            state: observation_state_label(gap.state).to_owned(),
+            canonical_key: gap.canonical_key,
+            reason: gap.reason,
+            priority_score: gap.priority_score,
+        })
+        .collect();
+    let mut top_blast_radius: Vec<BlastRadiusView> = graph
+        .nodes
+        .values()
+        .filter(|node| !matches!(node.kind, AssetNodeKind::Origin))
+        .map(|node| {
+            let blast = graph.blast_radius(&node.node_id, 5);
+            BlastRadiusView {
+                root_key: node.canonical_key.clone(),
+                kind: kind_label(node.kind).to_owned(),
+                affected_nodes: blast.affected_nodes,
+                affected_endpoints: blast.affected_endpoints,
+            }
+        })
+        .filter(|row| row.affected_nodes > 0)
+        .collect();
+    top_blast_radius.sort_by(|a, b| {
+        b.affected_nodes
+            .cmp(&a.affected_nodes)
+            .then_with(|| b.affected_endpoints.cmp(&a.affected_endpoints))
+            .then_with(|| a.root_key.cmp(&b.root_key))
+    });
+    top_blast_radius.truncate(8);
+    TopologyRiskSummaryView {
+        total_nodes: overview.total_nodes,
+        total_edges: overview.total_edges,
+        auth_boundaries,
+        top_gaps,
+        top_blast_radius,
     }
 }
 

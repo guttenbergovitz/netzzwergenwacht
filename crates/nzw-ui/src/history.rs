@@ -74,6 +74,8 @@ pub struct HistoryModel {
     pub comparison: ComparisonState,
     /// The run the Findings and Evidence screens show, when it is not the latest.
     pub chosen: Option<RunRef>,
+    /// Ranked `AssetGraph` coverage gaps, `AuthBoundary` counts and blast radius for the site.
+    pub topology_risk: Option<nzw_contracts::workbench::TopologyRiskSummaryView>,
 }
 
 impl HistoryModel {
@@ -85,6 +87,7 @@ impl HistoryModel {
             opened: OpenedState::Nothing,
             comparison: ComparisonState::Idle,
             chosen: None,
+            topology_risk: None,
         }
     }
 }
@@ -159,6 +162,7 @@ pub fn AuditHistory(
                 opened: model.opened,
                 comparison: model.comparison,
                 chosen: model.chosen,
+                topology_risk: model.topology_risk,
                 onopen,
                 oncompare,
                 onchoose,
@@ -198,6 +202,7 @@ fn Runs(
     opened: OpenedState,
     comparison: ComparisonState,
     chosen: Option<RunRef>,
+    topology_risk: Option<nzw_contracts::workbench::TopologyRiskSummaryView>,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
     onchoose: EventHandler<RunRef>,
@@ -348,7 +353,16 @@ fn Runs(
                 }
             }
         }
-        {comparison_view(&comparison)}
+        {comparison_view(
+            &comparison,
+            shown
+                .runs
+                .first()
+                .map_or(shown.application.as_str(), |r| r.seed_url.as_str()),
+        )}
+        if let Some(risk) = &topology_risk {
+            {topology_risk_panel(risk)}
+        }
     }
 }
 
@@ -458,7 +472,7 @@ fn opened_detail(
     }
 }
 
-fn comparison_view(state: &ComparisonState) -> Element {
+fn comparison_view(state: &ComparisonState, seed_url: &str) -> Element {
     match state {
         ComparisonState::Idle => rsx! {},
         ComparisonState::Loading => rsx! {
@@ -485,12 +499,13 @@ fn comparison_view(state: &ComparisonState) -> Element {
                     }
                 }
             },
-            RunComparisonView::Compared(compared) => compared_view(compared),
+            RunComparisonView::Compared(compared) => compared_view(compared, seed_url),
         },
     }
 }
 
-fn compared_view(compared: &ComparedRuns) -> Element {
+fn compared_view(compared: &ComparedRuns, seed_url: &str) -> Element {
+    let verify_cmd = format!("nzw verify --baseline <BASELINE_REPORT> {seed_url}");
     rsx! {
         Panel { title: "Comparison".to_owned(),
             ul { class: "nzw-tally",
@@ -502,6 +517,10 @@ fn compared_view(compared: &ComparedRuns) -> Element {
             }
             p {
                 "Unverified findings were in the baseline and are absent now, but the current run could not confirm they are gone. Findings not checked before are in the current run only, and the baseline could not have found them. Neither is counted as resolved or new."
+            }
+            p { class: "nzw-notice",
+                "Verify remediation against a saved baseline report: "
+                code { "{verify_cmd}" }
             }
         }
         if let Some(delta) = &compared.coverage_delta {
@@ -515,6 +534,62 @@ fn compared_view(compared: &ComparedRuns) -> Element {
         {changes("Resolved findings", &compared.resolved)}
         {unconfirmed("Unverified", &compared.unverified, "current run")}
         {unconfirmed("Not checked before", &compared.not_previously_checked, "baseline")}
+    }
+}
+
+fn topology_risk_panel(risk: &nzw_contracts::workbench::TopologyRiskSummaryView) -> Element {
+    rsx! {
+        Panel { title: "Topology, auth boundaries & coverage gaps".to_owned(),
+            ul { class: "nzw-tally",
+                li { "Nodes: {risk.total_nodes}" }
+                li { "Edges: {risk.total_edges}" }
+                li { "Auth boundaries: {risk.auth_boundaries}" }
+            }
+            if !risk.top_gaps.is_empty() {
+                table { class: "nzw-table",
+                    thead {
+                        tr {
+                            th { scope: "col", "Priority" }
+                            th { scope: "col", "Kind" }
+                            th { scope: "col", "Asset" }
+                            th { scope: "col", "Reason" }
+                        }
+                    }
+                    tbody {
+                        for (index, gap) in risk.top_gaps.iter().enumerate() {
+                            tr { key: "gap-{index}",
+                                td { "{gap.priority_score}" }
+                                td { "{gap.kind}" }
+                                td { code { "{gap.canonical_key}" } }
+                                td { "{gap.reason}" }
+                            }
+                        }
+                    }
+                }
+            }
+            if !risk.top_blast_radius.is_empty() {
+                table { class: "nzw-table",
+                    thead {
+                        tr {
+                            th { scope: "col", "Affected nodes" }
+                            th { scope: "col", "Affected endpoints" }
+                            th { scope: "col", "Kind" }
+                            th { scope: "col", "Root asset" }
+                        }
+                    }
+                    tbody {
+                        for (index, row) in risk.top_blast_radius.iter().enumerate() {
+                            tr { key: "blast-{index}",
+                                td { "{row.affected_nodes}" }
+                                td { "{row.affected_endpoints}" }
+                                td { "{row.kind}" }
+                                td { code { "{row.root_key}" } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -754,6 +829,7 @@ mod tests {
             opened: OpenedState::Nothing,
             comparison,
             chosen: None,
+            topology_risk: None,
         }
     }
 
@@ -786,6 +862,7 @@ mod tests {
             opened: OpenedState::Nothing,
             comparison: ComparisonState::Idle,
             chosen,
+            topology_risk: None,
         }
     }
 
@@ -1079,6 +1156,7 @@ mod tests {
                 opened: OpenedState::Nothing,
                 comparison: ComparisonState::Idle,
                 chosen: None,
+                topology_risk: None,
             });
             assert!(html.contains(words), "{html}");
             assert!(!html.contains("Compare two runs"), "{html}");
@@ -1153,5 +1231,42 @@ mod tests {
             html.contains("recorded without verdicts, and none is computed afterwards"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn topology_risk_panel_and_verify_command_render_when_present() {
+        let mut shown = model(ComparisonState::Done(Box::new(
+            RunComparisonView::Compared(ComparedRuns::default()),
+        )));
+        shown.topology_risk = Some(nzw_contracts::workbench::TopologyRiskSummaryView {
+            total_nodes: 14,
+            total_edges: 21,
+            auth_boundaries: 2,
+            top_gaps: vec![nzw_contracts::workbench::CoverageGapView {
+                node_id: "n-1".to_owned(),
+                kind: "auth_boundary".to_owned(),
+                state: "active".to_owned(),
+                canonical_key: "https://example.org/admin".to_owned(),
+                reason: "no_lineage_target".to_owned(),
+                priority_score: 135,
+            }],
+            top_blast_radius: vec![nzw_contracts::workbench::BlastRadiusView {
+                root_key: "https://example.org/app.js".to_owned(),
+                kind: "resource".to_owned(),
+                affected_nodes: 7,
+                affected_endpoints: 6,
+            }],
+        });
+        let html = render(shown);
+        for needle in [
+            "nzw verify --baseline &#60;BASELINE_REPORT&#62;",
+            "Topology, auth boundaries &#38; coverage gaps",
+            "Auth boundaries: 2",
+            "135",
+            "https://example.org/admin",
+            "https://example.org/app.js",
+        ] {
+            assert!(html.contains(needle), "missing `{needle}` in: {html}");
+        }
     }
 }

@@ -180,6 +180,8 @@ pub struct AppState {
     pub topology_rows: Vec<TopologyNodeRow>,
     /// Selected row index in `7:Topology`.
     pub selected_topology_index: usize,
+    /// Ranked coverage gaps, auth boundaries and blast-radius metrics projected from `AssetGraph`.
+    pub topology_risk: Option<nzw_contracts::workbench::TopologyRiskSummaryView>,
 
     /// Historical audit rows in `8:History`.
     pub history_rows: Vec<HistoryEntryRow>,
@@ -289,6 +291,7 @@ impl AppState {
             approvals: ApprovalQueueState::default(),
             topology_rows: Vec::new(),
             selected_topology_index: 0,
+            topology_risk: None,
             history_rows: Vec::new(),
             selected_history_index: 0,
             regression: None,
@@ -358,6 +361,7 @@ impl AppState {
         self.approvals = ApprovalQueueState::default();
         self.topology_rows.clear();
         self.selected_topology_index = 0;
+        self.topology_risk = None;
         self.recent_activity.clear();
         self.snapshot = None;
         self.audit_report = None;
@@ -1186,10 +1190,21 @@ impl AppState {
             ),
             directly_observed: true,
         });
+        let auth_urls: std::collections::BTreeSet<&str> = crawl
+            .page_diagnostics
+            .iter()
+            .filter(|d| matches!(d.http_status, Some(401 | 403)))
+            .map(|d| d.url.as_str())
+            .collect();
         for page in crawl.pages.iter().take(64) {
+            let relation_kind = if auth_urls.contains(page.url.as_str()) {
+                "AUTH_BOUND"
+            } else {
+                "PAGE"
+            };
             rows.push(TopologyNodeRow {
                 depth: page.depth.clamp(1, 4),
-                relation_kind: "PAGE",
+                relation_kind,
                 label: sanitize_url_for_display(page.url.as_str(), 96),
                 detail: format!("{:?} | {:?}", page.page_type, page.status),
                 directly_observed: page.status == PageCrawlStatus::Investigated,
@@ -1207,6 +1222,13 @@ impl AppState {
                 directly_observed: true,
             });
         }
+        let graph = crate::investigation::asset_graph::AssetGraph::from_crawl_summary(
+            crawl.seed.as_str(),
+            "tui",
+            crawl,
+            0,
+        );
+        self.topology_risk = Some(crate::application::topology_risk(&graph));
         self.topology_rows = rows;
         self.selected_topology_index = 0;
     }

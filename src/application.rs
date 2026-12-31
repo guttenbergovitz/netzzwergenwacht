@@ -16,6 +16,7 @@ pub mod recheck;
 mod summary;
 mod trend;
 mod views;
+pub use views::topology_risk;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -563,6 +564,26 @@ impl LocalWorkbench {
             compared.screenshot_diffs = views::screenshot_diffs(&shots);
         }
         Ok(Some(view))
+    }
+
+    /// Reads ranked coverage gaps, `AuthBoundary` counts and blast-radius metrics from the
+    /// persisted `AssetGraph` for `application`, or `None` when no graph nodes exist yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::Store`] when the store cannot be read.
+    pub async fn topology_risk(
+        &self,
+        application: &str,
+    ) -> Result<Option<nzw_contracts::workbench::TopologyRiskSummaryView>, ServiceError> {
+        let Some(store) = self.open_store().await? else {
+            return Ok(None);
+        };
+        let graph = store.load_asset_graph(application, 2_000).await?;
+        if graph.nodes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(views::topology_risk(&graph)))
     }
 
     /// Which instruments the engine drives can be used on this machine, in presentation order.
