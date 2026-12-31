@@ -7,8 +7,9 @@ use crate::domain::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    ApplicationGraph, GraphPageInput, RULE_HEAVY_SHARED_ASSET, RULE_SHARED_FAILED_DEPENDENCY,
-    RULE_SITE_WEAK_CACHING, RULE_THIRD_PARTY_CONCENTRATION,
+    ApplicationGraph, GraphPageInput, RULE_HEAVY_SHARED_ASSET, RULE_OVERSIZED_IMAGES,
+    RULE_OVERSIZED_JS, RULE_SHARED_FAILED_DEPENDENCY, RULE_SITE_WEAK_CACHING,
+    RULE_THIRD_PARTY_CONCENTRATION,
 };
 
 pub(super) fn check_resource_graph_dependencies(
@@ -322,4 +323,116 @@ pub(super) fn check_site_weak_caching(
             EvidenceLevel::Rendered,
         ));
     }
+}
+
+fn url_has_ext(raw_url: &str, exts: &[&str]) -> bool {
+    let path = raw_url.split(['?', '#']).next().unwrap_or(raw_url);
+    let lower = path.to_ascii_lowercase();
+    exts.iter().any(|ext| lower.ends_with(ext))
+}
+
+pub(super) fn check_oversized_js_and_images(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    const JS_LIMIT_BYTES: u64 = 250 * 1024;
+    const IMG_LIMIT_BYTES: u64 = 500 * 1024;
+    let mut js_seen = 0usize;
+    let mut img_seen = 0usize;
+    let mut big_js: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut big_img: BTreeMap<&str, u64> = BTreeMap::new();
+
+    for page in graph.pages.values() {
+        for res in &page.resources {
+            let Some(size) = res.transfer_size else {
+                continue;
+            };
+            if url_has_ext(&res.url, &[".js", ".mjs"]) {
+                js_seen += 1;
+                if size > JS_LIMIT_BYTES {
+                    big_js
+                        .entry(res.url.as_str())
+                        .and_modify(|s| *s = (*s).max(size))
+                        .or_insert(size);
+                }
+            } else if url_has_ext(&res.url, &[".jpg", ".jpeg", ".png", ".webp", ".gif"]) {
+                img_seen += 1;
+                if size > IMG_LIMIT_BYTES {
+                    big_img
+                        .entry(res.url.as_str())
+                        .and_modify(|s| *s = (*s).max(size))
+                        .or_insert(size);
+                }
+            }
+        }
+    }
+
+    emit_oversized_asset_rule(
+        RULE_OVERSIZED_JS,
+        js_seen,
+        &big_js,
+        "JavaScript bundle(s) exceed 250 KiB",
+        "Code-split, tree-shake and minify large JavaScript bundles.",
+        findings,
+        checks,
+    );
+    emit_oversized_asset_rule(
+        RULE_OVERSIZED_IMAGES,
+        img_seen,
+        &big_img,
+        "Image asset(s) exceed 500 KiB",
+        "Compress oversized images and serve modern responsive formats (WebP/AVIF with `srcset`).",
+        findings,
+        checks,
+    );
+}
+
+fn emit_oversized_asset_rule(
+    rule_id: &'static str,
+    seen: usize,
+    oversized: &BTreeMap<&str, u64>,
+    title_prefix: &str,
+    remediation: &str,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if seen == 0 {
+        checks.push(CheckStatus::skipped(
+            rule_id,
+            EvidenceLevel::Rendered,
+            "no matching subresource transfer sizes observed".to_owned(),
+        ));
+        return;
+    }
+    if oversized.is_empty() {
+        checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Rendered));
+        return;
+    }
+    let sample = oversized
+        .iter()
+        .take(5)
+        .map(|(url, sz)| format!("{url} ({} KiB)", sz / 1024))
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(rule_id),
+        category: FindingCategory::Performance,
+        evidence_level: EvidenceLevel::Rendered,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        title: format!("{title_prefix} ({})", oversized.len()),
+        summary: format!(
+            "{} observed asset(s) exceed the transfer budget: {sample}.",
+            oversized.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::BrowserRuntime,
+            format!("oversized_count={}", oversized.len()),
+        )],
+        remediation: Some(remediation.to_owned()),
+    });
+    checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Rendered));
 }

@@ -7,11 +7,12 @@ use crate::domain::{
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    ApplicationGraph, GraphPageInput, RULE_BROKEN_ANCHORS, RULE_BROKEN_INTERNAL_LINKS,
-    RULE_CANONICAL_GRAPH, RULE_CRAWL_TRAP_CANDIDATE, RULE_DEEP_CRAWL_DEPTH,
-    RULE_EXCESSIVE_INTERNAL_REDIRECTS, RULE_HREFLANG_RECIPROCITY, RULE_HREFLANG_TARGETS,
-    RULE_HTTP_HTTPS_MIXED_PAGES, RULE_LINKS_TO_NON_INDEXABLE, RULE_LINKS_TO_REDIRECTS,
-    RULE_ORPHAN_CANDIDATES, RULE_SLUG_CONVENTION, RULE_TRAILING_SLASH_INCONSISTENCY,
+    ApplicationGraph, GraphPageInput, RULE_ANCHOR_MISMATCH, RULE_BROKEN_ANCHORS,
+    RULE_BROKEN_INTERNAL_LINKS, RULE_CANONICAL_GRAPH, RULE_CRAWL_TRAP_CANDIDATE,
+    RULE_DEEP_CRAWL_DEPTH, RULE_EXCESSIVE_INTERNAL_REDIRECTS, RULE_HREFLANG_RECIPROCITY,
+    RULE_HREFLANG_TARGETS, RULE_HTTP_HTTPS_MIXED_PAGES, RULE_LINKS_TO_NON_INDEXABLE,
+    RULE_LINKS_TO_REDIRECTS, RULE_ORPHAN_CANDIDATES, RULE_SLUG_CONVENTION,
+    RULE_TRAILING_SLASH_INCONSISTENCY,
 };
 
 pub(super) fn check_broken_internal_links(
@@ -929,6 +930,102 @@ pub(super) fn check_slug_convention_consistency(
     });
     checks.push(CheckStatus::failed(
         RULE_SLUG_CONVENTION,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn significant_tokens(raw: &str) -> BTreeSet<String> {
+    const GENERIC: &[&str] = &[
+        "more", "read", "click", "here", "learn", "details", "link", "page", "home", "mehr",
+        "wiecej", "więcej", "tutaj", "kliknij", "view", "open", "menu", "next", "prev",
+    ];
+    raw.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.chars().count() >= 4)
+        .map(str::to_lowercase)
+        .filter(|t| !GENERIC.contains(&t.as_str()))
+        .collect()
+}
+
+pub(super) fn check_anchor_mismatch(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut evaluated = 0usize;
+    let mut mismatches: Vec<String> = Vec::new();
+    for page in graph.pages.values() {
+        for (target_url, anchor_text) in &page.internal_link_anchors {
+            let resolved_url = graph.redirect_map.get(target_url).unwrap_or(target_url);
+            let Some(target_page) = graph.pages.get(resolved_url) else {
+                continue;
+            };
+            let anchor_tokens = significant_tokens(anchor_text);
+            if anchor_tokens.is_empty() {
+                continue;
+            }
+            let mut target_tokens = BTreeSet::new();
+            if let Some(title) = target_page.title.as_deref() {
+                target_tokens.extend(significant_tokens(title));
+            }
+            if let Ok(parsed) = url::Url::parse(resolved_url) {
+                target_tokens.extend(significant_tokens(parsed.path()));
+            }
+            if target_tokens.is_empty() {
+                continue;
+            }
+            evaluated += 1;
+            if anchor_tokens.is_disjoint(&target_tokens) {
+                mismatches.push(format!("{anchor_text} -> {resolved_url}"));
+            }
+        }
+    }
+    if evaluated == 0 {
+        checks.push(CheckStatus::skipped(
+            RULE_ANCHOR_MISMATCH,
+            EvidenceLevel::Source,
+            "no internal link anchor pairs with target title or slug observed".to_owned(),
+        ));
+        return;
+    }
+    if mismatches.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_ANCHOR_MISMATCH,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = mismatches
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("; ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_ANCHOR_MISMATCH),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Internal link anchors mismatch target title/slug ({}/{evaluated})",
+            mismatches.len()
+        ),
+        summary: format!(
+            "{} of {evaluated} internal link(s) share no significant word with the destination title or URL slug: {sample}.",
+            mismatches.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("anchor_mismatches={};evaluated={evaluated}", mismatches.len()),
+        )],
+        remediation: Some(
+            "Align internal anchor text with the destination page's topic, title or slug for clearer navigation and SEO.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_ANCHOR_MISMATCH,
         EvidenceLevel::Source,
     ));
 }

@@ -566,7 +566,7 @@ pub async fn crawl(request: CrawlRequest<'_>) -> CrawlSummary {
 ///
 /// Bumping this invalidates persisted `304 Not Modified` snapshots after rule or cache-encoding
 /// changes.
-pub const CACHE_RULES_VERSION: u32 = 9;
+pub const CACHE_RULES_VERSION: u32 = 10;
 
 /// Default freshness window (in seconds) for cached browser runtime evidence.
 pub const DEFAULT_BROWSER_FRESHNESS_SECS: u64 = 3600;
@@ -1344,6 +1344,7 @@ pub(crate) fn build_captured_graph_input(
         .into_iter()
         .map(|t| t.as_str().to_owned())
         .collect();
+    let internal_link_anchors = collect_internal_link_anchors(&effective_target, obs, policy);
     let same_page_fragments = obs
         .link_hrefs
         .iter()
@@ -1371,6 +1372,7 @@ pub(crate) fn build_captured_graph_input(
         title: obs.title.clone(),
         meta_description: obs.meta_description.clone(),
         internal_links,
+        internal_link_anchors,
         hreflangs: obs.hreflangs.clone(),
         same_page_fragments,
         all_ids: obs.all_ids.clone(),
@@ -1400,6 +1402,7 @@ pub(crate) fn unreachable_graph_input(
         title: None,
         meta_description: None,
         internal_links: Vec::new(),
+        internal_link_anchors: Vec::new(),
         hreflangs: Vec::new(),
         same_page_fragments: Vec::new(),
         all_ids: HashSet::new(),
@@ -1410,6 +1413,43 @@ pub(crate) fn unreachable_graph_input(
         word_count: None,
         chrome_fingerprint: None,
     }
+}
+
+fn collect_internal_link_anchors(
+    base: &AuditTarget,
+    obs: &DocumentObservations,
+    policy: TargetPolicy,
+) -> Vec<(String, String)> {
+    const MAX_ANCHORS_PER_PAGE: usize = 64;
+    let Ok(base_url) = Url::parse(base.as_str()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for link in &obs.links {
+        if out.len() >= MAX_ANCHORS_PER_PAGE {
+            break;
+        }
+        let text = link.text.trim();
+        if text.len() < 4 || link.href.starts_with('#') {
+            continue;
+        }
+        let Ok(mut resolved) = base_url.join(link.href.trim()) else {
+            continue;
+        };
+        resolved.set_fragment(None);
+        let Ok(target) = AuditTarget::parse(resolved.as_str(), policy) else {
+            continue;
+        };
+        if !is_canonical_origin_alias(base, &target) {
+            continue;
+        }
+        let key = (target.as_str().to_owned(), text.to_owned());
+        if seen.insert(key.clone()) {
+            out.push(key);
+        }
+    }
+    out
 }
 
 /// Fetches `/sitemap.xml` (including bounded `<sitemapindex>` child sitemaps)
