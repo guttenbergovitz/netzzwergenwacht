@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::{
     ApplicationGraph, RULE_DANGLING_ENTITIES, RULE_DUPLICATE_METADATA, RULE_ENTITY_CONFLICTS,
-    RULE_SITEMAP_NON_INDEXABLE,
+    RULE_LOCAL_BUSINESS_PER_PAGE, RULE_SITEMAP_NON_INDEXABLE,
 };
 
 pub(super) fn check_duplicate_metadata(
@@ -330,6 +330,74 @@ pub(super) fn check_sitemap_non_indexable(
         });
         checks.push(CheckStatus::failed(
             RULE_SITEMAP_NON_INDEXABLE,
+            EvidenceLevel::Source,
+        ));
+    }
+}
+
+pub(super) fn check_local_business_per_page(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let indexable: Vec<_> = graph.pages.values().filter(|p| p.indexable).collect();
+    if indexable.len() < 4 {
+        checks.push(CheckStatus::skipped(
+            RULE_LOCAL_BUSINESS_PER_PAGE,
+            EvidenceLevel::Source,
+            "fewer than 4 indexable pages in graph".to_owned(),
+        ));
+        return;
+    }
+    let with_lb = indexable
+        .iter()
+        .filter(|p| {
+            p.entities
+                .iter()
+                .any(|e| e.entity_types.iter().any(|t| t == "LocalBusiness"))
+        })
+        .count();
+    if with_lb == 0 {
+        checks.push(CheckStatus::skipped(
+            RULE_LOCAL_BUSINESS_PER_PAGE,
+            EvidenceLevel::Source,
+            "no LocalBusiness JSON-LD entity observed".to_owned(),
+        ));
+        return;
+    }
+    // Flag when repeated across >= 80% of indexable pages.
+    if with_lb.saturating_mul(5) >= indexable.len().saturating_mul(4) {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_LOCAL_BUSINESS_PER_PAGE),
+            category: FindingCategory::Seo,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Low,
+            confidence: Confidence::Medium,
+            title: format!(
+                "LocalBusiness schema repeated on {with_lb}/{} indexable pages",
+                indexable.len()
+            ),
+            summary: format!(
+                "{with_lb} of {} indexable pages declare `LocalBusiness` JSON-LD instead of defining it once on the homepage or contact page and referencing it via `@id`.",
+                indexable.len()
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("local_business_pages={with_lb};indexable={}", indexable.len()),
+            )],
+            remediation: Some(
+                "Publish full `LocalBusiness` details once on the homepage or contact page and link other pages via `@id`.".to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::failed(
+            RULE_LOCAL_BUSINESS_PER_PAGE,
+            EvidenceLevel::Source,
+        ));
+    } else {
+        checks.push(CheckStatus::passed(
+            RULE_LOCAL_BUSINESS_PER_PAGE,
             EvidenceLevel::Source,
         ));
     }

@@ -321,3 +321,27 @@ fn separates_missing_title_from_suboptimal_title_length() {
         CheckStatus::Passed { rule_id, .. } if rule_id.as_str() == RULE_TITLE
     )));
 }
+
+#[test]
+fn flags_content_video_missing_video_object_schema() {
+    let (http, obs) = http_with_html(
+        r#"<html><body><video src="/demo.mp4" controls poster="/p.jpg"></video></body></html>"#,
+    );
+    let res = analyse(&http, &obs);
+    assert!(
+        res.findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_VIDEO_OBJECT_SCHEMA)
+    );
+
+    let (ok_http, ok_obs) = http_with_html(
+        r#"<html><head><script type="application/ld+json">{"@type":"VideoObject","name":"Demo"}</script></head><body><video src="/demo.mp4" controls></video></body></html>"#,
+    );
+    let ok_res = analyse(&ok_http, &ok_obs);
+    assert!(
+        !ok_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_VIDEO_OBJECT_SCHEMA)
+    );
+}

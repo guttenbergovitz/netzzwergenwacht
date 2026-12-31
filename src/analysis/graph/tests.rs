@@ -350,3 +350,28 @@ fn flags_inconsistent_url_slug_conventions() {
             .any(|f| f.rule_id.as_str() == RULE_SLUG_CONVENTION)
     );
 }
+
+#[test]
+fn flags_local_business_repeated_on_most_indexable_pages() {
+    let lb = || SchemaEntitySummary {
+        id: Some("#org".to_owned()),
+        entity_types: vec!["LocalBusiness".to_owned()],
+        name: Some("Acme".to_owned()),
+        same_as: Vec::new(),
+        referenced_ids: Vec::new(),
+    };
+    let pages: Vec<GraphPageInput> = (0..4)
+        .map(|i| {
+            let mut p = page(&format!("https://example.com/p-{i}"));
+            p.entities = vec![lb()];
+            p
+        })
+        .collect();
+    let graph = ApplicationGraph::from_pages(&pages, true);
+    let res = analyse(&graph);
+    assert!(
+        res.iter()
+            .flat_map(|r| &r.findings)
+            .any(|f| f.rule_id.as_str() == RULE_LOCAL_BUSINESS_PER_PAGE)
+    );
+}

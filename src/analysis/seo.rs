@@ -31,6 +31,7 @@ const RULE_MULTIPLE_CANONICALS: &str = "such.canonical.multiple_declarations";
 const RULE_AX_RENDERING_DEP: &str = "such.ax.rendering_dependency";
 const RULE_NOINDEX_CANONICAL_CONFLICT: &str = "such.indexability.noindex_canonical_conflict";
 const RULE_EMPTY_JSON_LD_ENTITIES: &str = "such.schema.empty_json_ld_entities";
+const RULE_VIDEO_OBJECT_SCHEMA: &str = "such.schema.video_object";
 const RULE_ROBOTS_HEADER_CONFLICT: &str = "such.indexability.robots_header_conflict";
 const RULE_OG_URL_MISMATCH: &str = "such.social.og_url_mismatch";
 const RULE_CANONICAL_HEADER_MISMATCH: &str = "such.canonical.header_mismatch";
@@ -62,6 +63,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_ROBOTS_HEADER_CONFLICT,
     RULE_OG_URL_MISMATCH,
     RULE_CANONICAL_HEADER_MISMATCH,
+    RULE_VIDEO_OBJECT_SCHEMA,
 ];
 
 /// Evaluates search metadata and indexability signals over `http` and `obs`.
@@ -101,6 +103,7 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
     check_robots_header_conflict(http, obs, &mut findings, &mut checks);
     check_og_url_mismatch(obs, &mut findings, &mut checks);
     check_canonical_header_mismatch(http, obs, &mut findings, &mut checks);
+    check_video_object_schema(obs, &mut findings, &mut checks);
 
     AnalyserResult {
         dwarf_id: DwarfId::Such,
@@ -1187,6 +1190,60 @@ fn extract_link_header_canonical(http: &HttpEvidence) -> Option<String> {
         }
     }
     None
+}
+
+fn check_video_object_schema(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if obs.content_video_count == 0 {
+        checks.push(CheckStatus::skipped(
+            RULE_VIDEO_OBJECT_SCHEMA,
+            EvidenceLevel::Source,
+            "no non-background <video> elements observed".to_owned(),
+        ));
+        return;
+    }
+    let has_video_object = obs
+        .json_ld_blocks
+        .iter()
+        .any(|block| block.contains("VideoObject"));
+    if has_video_object {
+        checks.push(CheckStatus::passed(
+            RULE_VIDEO_OBJECT_SCHEMA,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_VIDEO_OBJECT_SCHEMA),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Content video(s) missing VideoObject JSON-LD ({})",
+            obs.content_video_count
+        ),
+        summary: format!(
+            "Page embeds {} non-background `<video>` element(s) without a matching `VideoObject` structured-data declaration.",
+            obs.content_video_count
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("content_video_count={}", obs.content_video_count),
+        )],
+        remediation: Some(
+            "Add `VideoObject` JSON-LD metadata (name, description, thumbnailUrl, uploadDate) for key content videos.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_VIDEO_OBJECT_SCHEMA,
+        EvidenceLevel::Source,
+    ));
 }
 
 #[cfg(test)]

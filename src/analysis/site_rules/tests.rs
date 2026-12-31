@@ -474,3 +474,52 @@ fn markdown_response_rule_distinguishes_markdown_html_5xx_and_failed() {
     assert_eq!(f_err, []);
     assert!(matches!(c_err[0], CheckStatus::Unavailable { .. }));
 }
+
+#[test]
+fn sitemap_coverage_and_lastmod_churn_rules_flag_gaps_and_build_stamps() {
+    use crate::discovery::sitemap::SitemapUrlEntry;
+    use crate::discovery::{SitemapEvidence, SitemapKind};
+    let mut p1 = feature_row("https://example.com/1");
+    p1.in_sitemap = true;
+    let mut p2 = feature_row("https://example.com/2");
+    p2.in_sitemap = true;
+    let mut p3 = feature_row("https://example.com/3");
+    p3.in_sitemap = false;
+    let table = PageFeaturesTable::from_pages([p1, p2, p3]);
+    let entry = |loc: &str, lastmod: &str| SitemapUrlEntry {
+        loc: loc.to_owned(),
+        lastmod: Some(lastmod.to_owned()),
+        changefreq: None,
+        priority: None,
+        alternates: Vec::new(),
+    };
+    let sitemap = SitemapEvidence {
+        kind: SitemapKind::UrlSet,
+        urls: vec![
+            entry("https://example.com/1", "2026-12-01T10:00:00Z"),
+            entry("https://example.com/2", "2026-12-01T10:01:00Z"),
+            entry("https://example.com/3", "2026-12-01T10:02:00Z"),
+            entry("https://example.com/4", "2026-12-01T10:03:00Z"),
+            entry("https://example.com/5", "2026-12-01T10:04:00Z"),
+        ],
+        ..SitemapEvidence::default()
+    };
+    let mut f = Vec::new();
+    let mut c = Vec::new();
+    let sitemaps = std::slice::from_ref(&sitemap);
+    SiteRule::evaluate(
+        &SiteSitemapCoverageRule,
+        &ctx_for(&table, None, sitemaps, None),
+        &mut f,
+        &mut c,
+    );
+    SiteRule::evaluate(
+        &SiteSitemapLastmodChurnRule,
+        &ctx_for(&table, None, sitemaps, None),
+        &mut f,
+        &mut c,
+    );
+    let ids: Vec<&str> = f.iter().map(|x| x.rule_id.as_str()).collect();
+    assert!(ids.contains(&RULE_SITE_SITEMAP_COVERAGE));
+    assert!(ids.contains(&RULE_SITE_SITEMAP_LASTMOD_CHURN));
+}

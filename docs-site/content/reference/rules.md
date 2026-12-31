@@ -4,7 +4,7 @@ description = "Every rule identifier, grouped by theme."
 weight = 3
 +++
 
-312 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
+316 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
 
 ## Security headers
 
@@ -247,6 +247,7 @@ weight = 3
 
 - `graph.schema.dangling_entities`
 - `graph.schema.entity_conflicts`
+- `graph.schema.local_business_per_page`
 - `graph.seo.canonical_chain_or_loop`
 - `graph.seo.http_https_mixed_pages`
 - `graph.seo.sitemap_non_indexable`
@@ -270,6 +271,7 @@ weight = 3
 - `such.schema.json_ld`
 - `such.schema.same_as`
 - `such.schema.type_requirements`
+- `such.schema.video_object`
 - `such.social.metadata`
 - `such.social.missing_preview_image`
 - `such.social.og_url_mismatch`
@@ -280,7 +282,9 @@ weight = 3
 - `site.origin.llms_txt`
 - `site.origin.well_known_probes`
 - `site.robots.ai_crawler_policy`
+- `site.sitemap.coverage`
 - `site.sitemap.hygiene`
+- `site.sitemap.lastmod_churn`
 - `such.crawl.rendered_signal_mismatch`
 - `such.feeds.autodiscovery`
 - `such.indexability.noindex_canonical_conflict`

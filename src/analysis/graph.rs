@@ -27,7 +27,10 @@ use self::links::{
     check_links_to_redirects, check_orphan_candidates, check_slug_convention_consistency,
     check_trailing_slash_and_scheme_consistency,
 };
-use self::metadata::{check_duplicate_metadata, check_entity_graph, check_sitemap_non_indexable};
+use self::metadata::{
+    check_duplicate_metadata, check_entity_graph, check_local_business_per_page,
+    check_sitemap_non_indexable,
+};
 use self::resources::{check_heavy_shared_assets, check_resource_graph_dependencies};
 
 const RULE_BROKEN_INTERNAL_LINKS: &str = "graph.links.broken_internal";
@@ -76,6 +79,8 @@ const RULE_EXACT_DUPLICATE_CONTENT: &str = "graph.content.exact_duplicate";
 
 const RULE_SLUG_CONVENTION: &str = "graph.url.slug_convention";
 
+const RULE_LOCAL_BUSINESS_PER_PAGE: &str = "graph.schema.local_business_per_page";
+
 /// All rule identifiers evaluated by the Application Graph engine.
 pub const ALL_RULES: &[&str] = &[
     RULE_BROKEN_INTERNAL_LINKS,
@@ -101,6 +106,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_NEAR_DUPLICATE_SIMHASH,
     RULE_EXACT_DUPLICATE_CONTENT,
     RULE_SLUG_CONVENTION,
+    RULE_LOCAL_BUSINESS_PER_PAGE,
 ];
 
 /// Compact subresource record attached to a [`GraphPageInput`] for `ResourceGraph` projection.
@@ -289,6 +295,7 @@ pub const ALL_GRAPH_RULES: &[&str] = &[
     RULE_NEAR_DUPLICATE_SIMHASH,
     RULE_EXACT_DUPLICATE_CONTENT,
     RULE_SLUG_CONVENTION,
+    RULE_LOCAL_BUSINESS_PER_PAGE,
 ];
 
 fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
@@ -405,6 +412,7 @@ pub fn analyse_with_site_evidence(
     check_hreflang_reciprocity(graph, &mut such_findings, &mut such_checks);
     check_hreflang_targets(graph, &mut such_findings, &mut such_checks);
     check_entity_graph(graph, &mut such_findings, &mut such_checks);
+    check_local_business_per_page(graph, &mut such_findings, &mut such_checks);
     check_sitemap_non_indexable(graph, &mut such_findings, &mut such_checks);
     check_trailing_slash_and_scheme_consistency(graph, &mut such_findings, &mut such_checks);
     check_slug_convention_consistency(graph, &mut such_findings, &mut such_checks);
