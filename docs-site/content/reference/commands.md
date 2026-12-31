@@ -58,6 +58,8 @@ Options:
           Directory for the evidence store (defaults to `.nzw/evidence`)
       --no-store
           Skip recording the run in the evidence store (leaves no `.nzw/` directory behind)
+      --source-repo <SOURCE_REPO>
+          Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067)
       --lighthouse
           Run optional Level 2 Lighthouse subprocess adapter for Core Web Vitals
       --browser
@@ -390,7 +392,8 @@ Arguments:
 Options:
   -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>      Optional file path to write the rendered report
-      --audience <AUDIENCE>  Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
+      --audience <AUDIENCE>      Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
+      --source-repo <SOURCE_REPO>  Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067)
   -h, --help                 Print help
 ```
 

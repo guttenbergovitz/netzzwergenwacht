@@ -843,6 +843,22 @@ fn extract_picture_srcsets(doc: &Html, out: &mut Vec<String>) {
     }
 }
 
+/// Anti-bot honeypots intentionally hidden from both keyboard focus and AT
+/// (`aria-hidden="true"` + negative `tabindex`) are not user-facing form controls.
+/// Focusable `aria-hidden` inputs still return `false` so real WCAG errors fire.
+fn is_non_focusable_aria_hidden(el: &scraper::ElementRef<'_>) -> bool {
+    let hidden_from_at = el
+        .value()
+        .attr("aria-hidden")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+    let removed_from_tab_order = el
+        .value()
+        .attr("tabindex")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .is_some_and(|t| t < 0);
+    hidden_from_at && removed_from_tab_order
+}
+
 fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
     if let Ok(img_sel) = Selector::parse("img") {
         for el in doc.select(&img_sel) {
@@ -932,6 +948,9 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
                     Some("hidden" | "submit" | "reset" | "button" | "image")
                 )
             {
+                continue;
+            }
+            if is_non_focusable_aria_hidden(&el) {
                 continue;
             }
             let has_wrapping_label = has_ancestor(&el, "label");

@@ -227,3 +227,26 @@ Further RSS reductions (for example, streaming `preencoded_cached_page_json` dir
 disposable JSONL staging file instead of keeping `page_validators` JSON in RAM during the crawl)
 were not pursued in this slice.
 
+## Follow-up: cross-tool scale comparison at 100 and 1,000 pages (2026-12-31, `netzzwergenwacht-cmm.1`)
+
+Measured on `ScaleServer` (macOS 27.0.1, arm64, 8 CPUs, `--max-depth 10`, loopback; `SiteOne`
+passed `--max-reqs-per-sec=500` and `--no-cache` so polite pacing did not dominate wall time):
+
+| Tool | `100` pages (wall / CPU / RSS) | `1,000` pages (wall / CPU / RSS) | Persistence |
+| --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` (`6de2c88`, incl. live `AssetGraph`) | `0.24 s / 0.20 s / 59 MiB` (`422 p/s`) | `1.95 s / 2.08 s / 197 MiB` (`514 p/s`) | Full atomic Turso DB (`4.6` / `43.3 MiB`, `persist=99` / `1,392 ms`) |
+| `SiteOne Crawler 2.5.1.20260627` | `2.08 s / 0.09 s / 26.0 MiB` (`110` URLs) | `4.34 s / 1.26 s / 41.8 MiB` (`1,010` URLs) | JSON export only (no SQL/MVCC DB) |
+| `SquirrelScan 0.0.199` | `3.65 s / 3.15 s / 361.8 MiB` (`235` reqs) | `17.93 s / 17.88 s / 685.4 MiB` (`1,538` reqs) | SQLite content store + Bun/TS runtime |
+
+Honest trade-off:
+
+- At 1,000 pages, `nzw` (including live `AssetGraph` write-through, `warm 304=999` and kill/resume
+  in `2.38 s`) is **9.2× faster** and uses **3.5× less RAM** than `SquirrelScan 0.0.199`, and is
+  **2.2× faster** than `SiteOne Crawler 2.5.1`.
+- `SiteOne Crawler 2.5.1` uses **4.7× less peak RSS** (`41.8 MiB` vs `197 MiB`) because it emits
+  JSON directly without retaining an embedded MVCC database transaction or warm-revalidation cache.
+- Adding live `AssetGraph` write-through (`MIGRATION_V16`) between `bb27d6a` and `6de2c88` added
+  only **+1 MiB RSS** (`196` → `197 MiB`) and **+1.6 MiB** store size (`41.7` → `43.3 MiB`) at
+  1,000 pages (`persist` `1,003` → `1,392 ms`).
+
+

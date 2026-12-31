@@ -354,8 +354,46 @@ fn mcp_live_tool_definitions() -> Vec<Value> {
     ]
 }
 
-fn mcp_store_tool_definitions() -> Vec<Value> {
+fn lifecycle_tool_definitions() -> Vec<Value> {
     vec![
+        json!({
+            "name": "nzw_list_lifecycles",
+            "description": "List persisted ADR 0066 finding lifecycle states and immutable transition history for an application from EvidenceStore (read-only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "application": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["application"]
+            }
+        }),
+        json!({
+            "name": "nzw_claim_finding",
+            "description": "Record an ADR 0066 finding lifecycle claim (open, claimed, fixed_pending_verification or waived) in EvidenceStore. Rejects direct transitions to verified or regressed — closure requires engine re-verification.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "application": { "type": "string" },
+                    "finding_id": { "type": "string" },
+                    "target_state": { "type": "string", "enum": ["open", "claimed", "fixed_pending_verification", "waived"] },
+                    "actor": { "type": "string", "enum": ["operator", "coding_agent"] },
+                    "actor_ref": { "type": "string" },
+                    "note": { "type": "string" },
+                    "external_ref": { "type": "string" },
+                    "evidence_version": { "type": "integer", "default": 0 },
+                    "db_path": { "type": "string" }
+                },
+                "required": ["application", "finding_id", "target_state", "actor", "actor_ref"]
+            }
+        }),
+    ]
+}
+
+fn mcp_store_tool_definitions() -> Vec<Value> {
+    let mut defs = vec![
         json!({
             "name": "nzw_list_runs",
             "description": "List recent persisted crawl/audit runs from the configured EvidenceStore [read-only, confined to configured evidence_dir].",
@@ -435,20 +473,9 @@ fn mcp_store_tool_definitions() -> Vec<Value> {
                 "required": ["run_id"]
             }
         }),
-        json!({
-            "name": "nzw_list_lifecycles",
-            "description": "List persisted ADR 0066 finding lifecycle states and immutable transition history for an application from EvidenceStore (read-only).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "application": { "type": "string" },
-                    "db_path": { "type": "string" },
-                    "limit": { "type": "integer", "default": 25 }
-                },
-                "required": ["application"]
-            }
-        }),
-    ]
+    ];
+    defs.extend(lifecycle_tool_definitions());
+    defs
 }
 
 fn tool_error_response(id: Value, message: &str) -> JsonRpcResponse {
@@ -485,6 +512,10 @@ async fn handle_tool_call(
 
     if is_store_tool(name) {
         return handle_store_tool_call(id, name, args, options).await;
+    }
+
+    if name == "nzw_claim_finding" {
+        return handle_claim_finding_call(id, args, options).await;
     }
 
     let policy = if allow_private {
@@ -587,32 +618,109 @@ fn is_store_tool(name: &str) -> bool {
     )
 }
 
+fn resolve_confined_db_path(args: &Value, options: &McpOptions) -> Result<PathBuf, &'static str> {
+    let default_db = options.evidence_dir.join("evidence.db");
+    let candidate = match args.get("db_path").and_then(Value::as_str) {
+        Some(raw) => PathBuf::from(raw),
+        None => default_db,
+    };
+    let canonical_root = std::fs::canonicalize(&options.evidence_dir)
+        .map_err(|_| "configured evidence directory does not exist")?;
+    let canonical_db = std::fs::canonicalize(&candidate)
+        .map_err(|_| "evidence database not found inside configured evidence directory")?;
+    if !canonical_db.starts_with(&canonical_root) {
+        return Err("db_path rejected: must resolve inside the configured evidence_dir");
+    }
+    Ok(canonical_db)
+}
+
+async fn handle_claim_finding_call(
+    id: Value,
+    args: &Value,
+    options: &McpOptions,
+) -> JsonRpcResponse {
+    let Some(obj) = args.as_object() else {
+        return err_response(id, -32602, "Arguments must be a JSON object".to_owned());
+    };
+    let Some(application) = obj.get("application").and_then(Value::as_str) else {
+        return err_response(
+            id,
+            -32602,
+            "Missing required argument `application`".to_owned(),
+        );
+    };
+    let Some(finding_id) = obj.get("finding_id").and_then(Value::as_str) else {
+        return err_response(
+            id,
+            -32602,
+            "Missing required argument `finding_id`".to_owned(),
+        );
+    };
+    if application.trim().is_empty() || finding_id.trim().is_empty() {
+        return tool_error_response(id, "application and finding_id must not be empty");
+    }
+    let evidence_version = obj
+        .get("evidence_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    // Strip routing fields and deserialise the remaining object strictly against
+    // LifecycleTransitionInput (#[serde(deny_unknown_fields)]).
+    let mut transition_obj = obj.clone();
+    transition_obj.remove("application");
+    transition_obj.remove("finding_id");
+    transition_obj.remove("evidence_version");
+    transition_obj.remove("db_path");
+    let input: crate::remediation::LifecycleTransitionInput =
+        match serde_json::from_value(Value::Object(transition_obj)) {
+            Ok(parsed) => parsed,
+            Err(err) => {
+                return tool_error_response(id, &format!("invalid transition input: {err}"));
+            }
+        };
+    let canonical_db = match resolve_confined_db_path(args, options) {
+        Ok(path) => path,
+        Err(msg) => return tool_error_response(id, msg),
+    };
+    let store = match EvidenceStore::open(&canonical_db).await {
+        Ok(store) => store,
+        Err(err) => return tool_error_response(id, &format!("failed to open store: {err}")),
+    };
+    let mut record = match store.load_finding_lifecycle(application, finding_id).await {
+        Ok(Some(existing)) => existing,
+        Ok(None) => crate::remediation::LifecycleRecord::new(
+            crate::domain::FindingFingerprint(finding_id.to_owned()),
+            evidence_version,
+        ),
+        Err(err) => return tool_error_response(id, &format!("store error: {err}")),
+    };
+    if let Err(err) = crate::remediation::apply_claim_transition(&mut record, &input) {
+        return tool_error_response(id, &err.to_string());
+    }
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    )
+    .unwrap_or(i64::MAX);
+    if let Err(err) = store
+        .save_finding_lifecycle(application, &record, now)
+        .await
+    {
+        return tool_error_response(id, &format!("store error: {err}"));
+    }
+    json_text_response(id, &record)
+}
+
 async fn handle_store_tool_call(
     id: Value,
     name: &str,
     args: &Value,
     options: &McpOptions,
 ) -> JsonRpcResponse {
-    let default_db = options.evidence_dir.join("evidence.db");
-    let candidate = match args.get("db_path").and_then(Value::as_str) {
-        Some(raw) => PathBuf::from(raw),
-        None => default_db,
+    let canonical_db = match resolve_confined_db_path(args, options) {
+        Ok(path) => path,
+        Err(msg) => return tool_error_response(id, msg),
     };
-    let Ok(canonical_root) = std::fs::canonicalize(&options.evidence_dir) else {
-        return tool_error_response(id, "configured evidence directory does not exist");
-    };
-    let Ok(canonical_db) = std::fs::canonicalize(&candidate) else {
-        return tool_error_response(
-            id,
-            "evidence database not found inside configured evidence directory",
-        );
-    };
-    if !canonical_db.starts_with(&canonical_root) {
-        return tool_error_response(
-            id,
-            "db_path rejected: must resolve inside the configured evidence_dir",
-        );
-    }
     let store = match EvidenceStore::open_read_only(&canonical_db).await {
         Ok(store) => store,
         Err(err) => return tool_error_response(id, &format!("failed to open store: {err}")),
@@ -998,6 +1106,102 @@ mod tests {
             serde_json::from_str(blocks[0]["text"].as_str().expect("json block")).expect("rows");
         assert_eq!(rows[0]["finding_id"], "fp-mcp-1");
         assert_eq!(rows[0]["state"], "claimed");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn claim_req(id: u64, arguments: &Value) -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": "nzw_claim_finding", "arguments": arguments }
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn claim_finding_persists_valid_claims_and_refuses_direct_verified_or_unknown_fields() {
+        let dir = std::env::temp_dir().join(format!("nzw-mcp-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = dir.join("evidence.db");
+        drop(EvidenceStore::open(&db).await.expect("open store"));
+        let options = McpOptions {
+            allow_private: false,
+            evidence_dir: dir.clone(),
+        };
+        let db_str = db.to_string_lossy().into_owned();
+
+        // Direct closure to `verified` must be refused.
+        let reply = handle_mcp_request_line_with(
+            &claim_req(
+                1,
+                &serde_json::json!({
+                    "application": "app-claim", "finding_id": "fp-1", "target_state": "verified",
+                    "actor": "coding_agent", "actor_ref": "agent-x", "db_path": db_str
+                }),
+            ),
+            &options,
+        )
+        .await
+        .expect("refuse verified");
+        assert!(reply.contains("\"isError\":true"));
+
+        // Unknown field must be refused by deny_unknown_fields.
+        let reply = handle_mcp_request_line_with(
+            &claim_req(
+                2,
+                &serde_json::json!({
+                    "application": "app-claim", "finding_id": "fp-1", "target_state": "claimed",
+                    "actor": "coding_agent", "actor_ref": "agent-x", "bypass": true, "db_path": db_str
+                }),
+            ),
+            &options,
+        )
+        .await
+        .expect("refuse unknown field");
+        assert!(reply.contains("unknown field"));
+
+        // Valid claim -> fixed_pending_verification persists cleanly.
+        let reply = handle_mcp_request_line_with(
+            &claim_req(
+                3,
+                &serde_json::json!({
+                    "application": "app-claim", "finding_id": "fp-1", "target_state": "claimed",
+                    "actor": "coding_agent", "actor_ref": "agent-x",
+                    "note": "Working on CSP header", "evidence_version": 2, "db_path": db_str
+                }),
+            ),
+            &options,
+        )
+        .await
+        .expect("claim ok");
+        assert!(!reply.contains("\"isError\":true"));
+
+        let reply = handle_mcp_request_line_with(
+            &claim_req(
+                4,
+                &serde_json::json!({
+                    "application": "app-claim", "finding_id": "fp-1",
+                    "target_state": "fixed_pending_verification",
+                    "actor": "coding_agent", "actor_ref": "agent-x",
+                    "external_ref": "abc1234", "db_path": db_str
+                }),
+            ),
+            &options,
+        )
+        .await
+        .expect("fixed ok");
+        let parsed: Value = serde_json::from_str(&reply).expect("valid json");
+        let body: Value = serde_json::from_str(
+            parsed["result"]["content"][0]["text"]
+                .as_str()
+                .expect("json block"),
+        )
+        .expect("record json");
+        assert_eq!(body["state"], "fixed_pending_verification");
+        assert_eq!(body["evidence_version"], 2);
+        assert_eq!(body["history"].as_array().expect("history").len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

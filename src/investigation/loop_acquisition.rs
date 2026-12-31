@@ -9,12 +9,14 @@ use super::acquisition::{
     AcquisitionRequest, AcquisitionScheduler, ExecutionContext, FollowUpBudgetLimits,
     IntentObservation, IntentOrigin, IntentState, ValidationContext,
 };
+use super::asset_graph::AssetGraph;
 use super::catalogue;
 use super::escalation::{LoopGuardOutcome, LoopGuardStop, ToolOutcomeInput};
 use super::events::InvestigationEvent;
 use super::hypothesis::{FollowUpEvidence, evaluate_hypothesis};
 use super::loop_catalogue::LoopCatalogueState;
 use super::model::RawHypothesisDecision;
+use super::planner_worker::{PlannerRoundScope, PlannerWorkerCoordinator};
 use super::{
     DiagnosticBackend, DiagnosticHypothesis, HypothesisStatus, InvestigationBudget,
     InvestigationContext, InvestigationState, ToolInvocationRecord,
@@ -118,9 +120,11 @@ struct ProposedTurn {
     validation_state: IntentState,
 }
 
-/// Holds one `AcquisitionScheduler` and its validation context for a loop run.
+/// Holds one `AcquisitionScheduler`, dual-graph `AssetGraph` and `PlannerWorkerCoordinator` for a loop run.
 pub(super) struct LoopAcquisition {
     scheduler: AcquisitionScheduler,
+    asset_graph: AssetGraph,
+    coordinator: PlannerWorkerCoordinator,
     vctx: ValidationContext,
     policy: TargetPolicy,
 }
@@ -136,8 +140,13 @@ impl LoopAcquisition {
         let limits = budget
             .followup_limits
             .unwrap_or_else(|| FollowUpBudgetLimits::for_investigation(budget));
+        let max_concurrency = crate::domain::ExecutionBudget::default()
+            .max_concurrency
+            .clamp(1, 4);
         Self {
             scheduler: AcquisitionScheduler::new(budget, limits, started),
+            asset_graph: AssetGraph::new(),
+            coordinator: PlannerWorkerCoordinator::new(max_concurrency),
             vctx: ValidationContext {
                 policy,
                 scope: crate::domain::InvestigationScope::for_target(target, policy),
@@ -329,8 +338,11 @@ impl LoopAcquisition {
         p: &ProposedTurn,
         env: &mut AcquireTurnEnv<'_>,
     ) -> AcquireFlow {
-        let obs_opt = {
-            let mut exec_ctx = ExecutionContext {
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let round = {
+            let exec_ctx = ExecutionContext {
                 backend: Arc::clone(&env.backend),
                 policy: self.policy,
                 snapshot: env.snapshot,
@@ -339,10 +351,34 @@ impl LoopAcquisition {
                 cancel: env.cancel.clone(),
                 branch_key: Some(format!("rule:{}", p.originating_rule)),
             };
-            self.scheduler
-                .run_intent(&p.intent_id, &self.vctx, &mut exec_ctx)
+            self.coordinator
+                .run_round(
+                    &mut self.scheduler,
+                    &mut self.asset_graph,
+                    &self.vctx,
+                    &exec_ctx,
+                    PlannerRoundScope {
+                        application: env.target.as_str(),
+                        run_id: &env.ctx.id.0,
+                        recorded_at_unix_secs: now_secs,
+                    },
+                )
                 .await
         };
+        if round.woke_planner {
+            let overview = self.asset_graph.overview(8);
+            env.loop_cat.push_observation(
+                &json!({
+                    "wake_fingerprint": format!("{:016x}", round.wake_fingerprint),
+                    "asset_overview": overview,
+                })
+                .to_string(),
+            );
+        }
+        let obs_opt = round
+            .observations
+            .into_iter()
+            .find(|o| o.intent_id == p.intent_id);
         if let Some(o) = &obs_opt {
             env.push_trace(
                 Some(p.intent_id.clone()),

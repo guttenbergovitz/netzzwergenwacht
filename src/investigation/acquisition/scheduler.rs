@@ -59,6 +59,23 @@ struct RawExecution {
     captured_snapshot: Option<EvidenceSnapshot>,
 }
 
+struct PreparedIntent {
+    order_idx: usize,
+    pos: usize,
+    intent_id: String,
+    req: AcquisitionRequest,
+    budget_class: BudgetClass,
+    remaining: Duration,
+    call_label: String,
+    args_value: Value,
+}
+
+enum PrepareResult {
+    Ready(PreparedIntent),
+    Terminal(IntentObservation),
+    Skip,
+}
+
 /// Purely re-orders `Authorised` intents by priority (FIFO for equal priorities).
 #[must_use]
 pub fn next_authorised_priority_order(intents: &[AcquisitionIntent]) -> Vec<&AcquisitionIntent> {
@@ -701,21 +718,76 @@ impl AcquisitionScheduler {
         self.run_intent(&id, vctx, inputs).await
     }
 
-    /// Executes one `Authorised` intent after re-checking policy, budget and deadline.
-    pub async fn run_intent(
+    /// Executes all currently `Authorised` intents concurrently up to `max_concurrency`.
+    ///
+    /// Workers execute read-only/network acquisitions against borrowed backend handles
+    /// without mutating scheduler state. Once finished, the single-writer scheduler
+    /// commits budget spend, loop guards, snapshots and observations deterministically
+    /// in original priority order.
+    pub async fn run_authorised_batch(
+        &mut self,
+        vctx: &ValidationContext,
+        inputs: &ExecutionContext<'_>,
+        max_concurrency: usize,
+    ) -> Vec<IntentObservation> {
+        use futures::stream::{self, StreamExt as _};
+
+        let ordered_ids: Vec<String> = next_authorised_priority_order(&self.intents)
+            .into_iter()
+            .filter(|i| !matches!(i.request, AcquisitionRequest::RequestL3Approval { .. }))
+            .map(|i| i.intent_id.clone())
+            .collect();
+
+        let mut immediate = Vec::new();
+        let mut ready = Vec::new();
+        for (order_idx, id) in ordered_ids.into_iter().enumerate() {
+            match self.prepare_intent_for_run(&id, order_idx, vctx) {
+                PrepareResult::Ready(prep) => ready.push(prep),
+                PrepareResult::Terminal(obs) => immediate.push((order_idx, obs)),
+                PrepareResult::Skip => {}
+            }
+        }
+
+        let concurrency = max_concurrency.max(1);
+        let mut finished: Vec<(PreparedIntent, Duration, RawExecution)> = stream::iter(ready)
+            .map(|prep| async move {
+                let started = Instant::now();
+                let raw = execute_request(&prep.req, inputs, prep.remaining).await;
+                let elapsed = started.elapsed();
+                (prep, elapsed, raw)
+            })
+            .buffer_unordered(concurrency)
+            .collect()
+            .await;
+
+        finished.sort_by_key(|(prep, _, _)| prep.order_idx);
+        let mut committed: Vec<(usize, IntentObservation)> = immediate;
+        for (prep, elapsed, raw) in finished {
+            let idx = prep.order_idx;
+            let obs =
+                self.commit_executed_intent(&prep, elapsed, raw, inputs.branch_key.as_deref());
+            committed.push((idx, obs));
+        }
+        committed.sort_by_key(|(idx, _)| *idx);
+        committed.into_iter().map(|(_, obs)| obs).collect()
+    }
+
+    fn prepare_intent_for_run(
         &mut self,
         intent_id: &str,
+        order_idx: usize,
         vctx: &ValidationContext,
-        inputs: &mut ExecutionContext<'_>,
-    ) -> Option<IntentObservation> {
-        let pos = self.intents.iter().position(|i| i.intent_id == intent_id)?;
+    ) -> PrepareResult {
+        let Some(pos) = self.intents.iter().position(|i| i.intent_id == intent_id) else {
+            return PrepareResult::Skip;
+        };
         if self.intents[pos].state() != IntentState::Authorised
             || matches!(
                 self.intents[pos].request,
                 AcquisitionRequest::RequestL3Approval { .. }
             )
         {
-            return None;
+            return PrepareResult::Skip;
         }
         let now = Instant::now();
         if let Some(label) = self.admission_exhaustion(pos, now) {
@@ -727,7 +799,7 @@ impl AcquisitionScheduler {
             }
             let obs = self.build_observation(pos, IntentState::Exhausted, failure_raw(label), 0);
             self.observations.push(obs.clone());
-            return Some(obs);
+            return PrepareResult::Terminal(obs);
         }
 
         let req = self.intents[pos].request.clone();
@@ -739,7 +811,7 @@ impl AcquisitionScheduler {
             let obs =
                 self.build_observation(pos, IntentState::Blocked, failure_raw(&stop.reason), 0);
             self.observations.push(obs.clone());
-            return Some(obs);
+            return PrepareResult::Terminal(obs);
         }
 
         let _ = self.intents[pos].transition(IntentState::Running, None, None);
@@ -752,39 +824,58 @@ impl AcquisitionScheduler {
             let obs =
                 self.build_observation(pos, IntentState::Rejected, failure_raw(&rej.detail), 0);
             self.observations.push(obs.clone());
-            return Some(obs);
+            return PrepareResult::Terminal(obs);
         }
 
-        let started = Instant::now();
         let budget_class = self.intents[pos].budget_class;
-        let remaining = self
-            .budgets
-            .deadline()
-            .saturating_duration_since(started)
-            .min(if budget_class == BudgetClass::FollowUp {
-                self.budgets.remaining_followup_time(started)
+        let remaining = self.budgets.deadline().saturating_duration_since(now).min(
+            if budget_class == BudgetClass::FollowUp {
+                self.budgets.remaining_followup_time(now)
             } else {
                 Duration::from_secs(60)
-            });
-        let mut raw = execute_request(&req, inputs, remaining).await;
-        let elapsed = started.elapsed();
+            },
+        );
+        PrepareResult::Ready(PreparedIntent {
+            order_idx,
+            pos,
+            intent_id: intent_id.to_owned(),
+            req,
+            budget_class,
+            remaining,
+            call_label,
+            args_value,
+        })
+    }
+
+    fn commit_executed_intent(
+        &mut self,
+        prep: &PreparedIntent,
+        elapsed: Duration,
+        mut raw: RawExecution,
+        branch_key: Option<&str>,
+    ) -> IntentObservation {
         let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        self.record_spend(budget_class, elapsed, &raw);
+        self.record_spend(prep.budget_class, elapsed, &raw);
 
         let semantic_value: Option<Value> = serde_json::from_str(&raw.detail_json).ok();
         let guard_outcome = self.loop_guards.record_tool_outcome(&ToolOutcomeInput {
-            tool_id: &call_label,
-            args: &args_value,
+            tool_id: &prep.call_label,
+            args: &prep.args_value,
             error_class: if raw.ok {
                 None
             } else {
                 Some("execution_failed")
             },
             semantic: semantic_value.as_ref(),
-            branch_key: inputs.branch_key.as_deref().unwrap_or(call_label.as_str()),
+            branch_key: branch_key.unwrap_or(prep.call_label.as_str()),
             had_sleep_before: false,
-            is_pollable_read: matches!(req, AcquisitionRequest::FetchHttpObservation { .. }),
+            is_pollable_read: matches!(prep.req, AcquisitionRequest::FetchHttpObservation { .. }),
         });
+        let pos = self
+            .intents
+            .iter()
+            .position(|i| i.intent_id == prep.intent_id)
+            .unwrap_or(prep.pos);
         let state = self.apply_execution_guards(pos, &mut raw, guard_outcome);
         if let Some(snap) = raw.captured_snapshot.take() {
             self.retained_snapshots.push(snap);
@@ -794,7 +885,25 @@ impl AcquisitionScheduler {
         }
         let obs = self.build_observation(pos, state, raw, elapsed_ms);
         self.observations.push(obs.clone());
-        Some(obs)
+        obs
+    }
+
+    /// Executes one `Authorised` intent after re-checking policy, budget and deadline.
+    pub async fn run_intent(
+        &mut self,
+        intent_id: &str,
+        vctx: &ValidationContext,
+        inputs: &mut ExecutionContext<'_>,
+    ) -> Option<IntentObservation> {
+        let prep = match self.prepare_intent_for_run(intent_id, 0, vctx) {
+            PrepareResult::Ready(p) => p,
+            PrepareResult::Terminal(obs) => return Some(obs),
+            PrepareResult::Skip => return None,
+        };
+        let started = Instant::now();
+        let raw = execute_request(&prep.req, inputs, prep.remaining).await;
+        let elapsed = started.elapsed();
+        Some(self.commit_executed_intent(&prep, elapsed, raw, inputs.branch_key.as_deref()))
     }
 
     fn record_spend(&mut self, budget_class: BudgetClass, elapsed: Duration, raw: &RawExecution) {

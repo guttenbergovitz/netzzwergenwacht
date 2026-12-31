@@ -1178,7 +1178,17 @@ pub async fn persist_investigation_run(
         assessment: &assessment,
         acceptance: None,
     };
-    persist_audit_run(db_path, &run_id, initial, Some(verdicts), deadline).await
+    persist_audit_run(db_path, &run_id, initial, Some(verdicts), deadline).await?;
+    let lineage = crate::investigation::lineage::LineageGraph::from_investigation_report(
+        report,
+        initial.captured_at_unix_secs,
+    );
+    if let Ok(Ok(store)) = tokio::time::timeout_at(deadline, EvidenceStore::open(db_path)).await
+        && let Err(error) = store.save_lineage_graph(&lineage).await
+    {
+        tracing::warn!(%error, run_id, "investigation recorded but LineageGraph was not persisted");
+    }
+    Ok(())
 }
 
 /// Persists a `patrol` run's embedded investigation report (when present) or

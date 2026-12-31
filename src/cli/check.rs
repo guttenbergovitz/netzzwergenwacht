@@ -10,9 +10,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use super::args::{CheckArgs, EXIT_COLLECTION_OR_INPUT_ERROR, FailOnSeverity};
+use super::args::{CheckArgs, EXIT_COLLECTION_OR_INPUT_ERROR, FailOnSeverity, OutputFormat};
 use super::exit::exit_code_for_report;
-use super::output::emit_audit_output;
+use super::output::{emit_audit_output, emit_handoff_output};
 use super::tui::{load_tui_config, run_tui_cmd};
 
 #[derive(Debug, Clone)]
@@ -154,6 +154,13 @@ pub(crate) async fn run_check(args: &CheckArgs) -> ExitCode {
 
     if ai {
         report.ai_synthesis = run_optional_ai(&report).await;
+    }
+
+    if format == OutputFormat::Handoff {
+        return emit_handoff_output(&report, args.source_repo.as_deref(), output, code);
+    }
+    if args.source_repo.is_some() {
+        eprintln!("warning: --source-repo is only applied with --format handoff; ignoring");
     }
 
     emit_audit_output(

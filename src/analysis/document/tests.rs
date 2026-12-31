@@ -63,6 +63,19 @@ fn extracts_shared_observations_in_single_parse() {
 }
 
 #[test]
+fn excludes_non_focusable_aria_hidden_honeypot_inputs_only() {
+    let html = r#"<!doctype html><html lang="en"><body>
+        <form>
+            <input type="text" name="website" tabindex="-1" aria-hidden="true">
+            <input type="text" name="still_focusable" aria-hidden="true">
+            <input type="email" id="real">
+        </form>
+    </body></html>"#;
+    let obs = DocumentObservations::from_html(html);
+    assert_eq!(obs.form_controls.len(), 2);
+}
+
+#[test]
 fn extracts_rich_slice_1_observations() {
     let html = r##"<!doctype html><html lang="en-GB"><head>
         <meta charset="utf-8">

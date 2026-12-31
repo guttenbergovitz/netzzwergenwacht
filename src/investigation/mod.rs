@@ -23,6 +23,7 @@ pub mod lineage;
 mod loop_acquisition;
 mod loop_catalogue;
 mod model;
+pub mod planner_worker;
 pub mod prompts;
 pub mod reporting;
 pub mod tools;

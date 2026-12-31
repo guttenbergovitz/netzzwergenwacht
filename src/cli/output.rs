@@ -337,6 +337,53 @@ pub(crate) fn write_output_or_stdout(output: Option<&Path>, content: &str) -> Re
     }
 }
 
+pub(crate) fn render_handoff_json(
+    report: &analysis::AuditReport,
+    source_repo: Option<&Path>,
+) -> Result<String, String> {
+    let mut handoffs = netzzwergenwacht::remediation::build_audit_handoffs(report, 0, false);
+    if let Some(repo_root) = source_repo {
+        let corr = netzzwergenwacht::source_correlation::correlate_handoffs(
+            repo_root,
+            &handoffs,
+            netzzwergenwacht::source_correlation::CorrelationBudget::default(),
+        )
+        .map_err(|err| {
+            format!(
+                "source correlation failed for {}: {err}",
+                repo_root.display()
+            )
+        })?;
+        let by_id: std::collections::HashMap<_, _> = corr.correlations.into_iter().collect();
+        for handoff in &mut handoffs {
+            if let Some(matches) = by_id.get(&handoff.finding_id.0) {
+                handoff.source_correlations =
+                    netzzwergenwacht::source_correlation::to_handoff_refs(matches);
+            }
+        }
+    }
+    serde_json::to_string_pretty(&handoffs)
+        .map_err(|err| format!("failed to serialise handoff JSON: {err}"))
+}
+
+pub(crate) fn emit_handoff_output(
+    report: &analysis::AuditReport,
+    source_repo: Option<&Path>,
+    output: Option<&Path>,
+    code: ExitCode,
+) -> ExitCode {
+    match render_handoff_json(report, source_repo) {
+        Ok(json) => match write_output_or_stdout(output, &json) {
+            Ok(()) => code,
+            Err(err_code) => err_code,
+        },
+        Err(msg) => {
+            eprintln!("{msg}");
+            ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+        }
+    }
+}
+
 pub(crate) fn emit_audit_output(
     report: &analysis::AuditReport,
     eval: &config::PolicyEvaluation,
@@ -397,19 +444,7 @@ pub(crate) fn emit_audit_output(
                 Err(err_code) => err_code,
             }
         }
-        OutputFormat::Handoff => {
-            let handoffs = netzzwergenwacht::remediation::build_audit_handoffs(report, 0, false);
-            match serde_json::to_string_pretty(&handoffs) {
-                Ok(json) => match write_output_or_stdout(output, &json) {
-                    Ok(()) => code,
-                    Err(err_code) => err_code,
-                },
-                Err(err) => {
-                    eprintln!("failed to serialise handoff JSON: {err}");
-                    ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
-                }
-            }
-        }
+        OutputFormat::Handoff => emit_handoff_output(report, None, output, code),
         OutputFormat::Github => {
             let ann = netzzwergenwacht::report_ci::render_audit_github_annotations(report);
             match write_output_or_stdout(output, &ann) {
@@ -741,4 +776,84 @@ pub(crate) fn summarise_analyser(
         _ => "Checks passed".to_owned(),
     };
     ("PASS", detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use netzzwergenwacht::domain::{
+        AuditTarget, EvidenceSnapshot, HttpEvidence, MeasurementUnit, TargetPolicy,
+    };
+
+    fn sample_audit_report() -> analysis::AuditReport {
+        let target = AuditTarget::parse("https://example.org/login", TargetPolicy::PublicOnly)
+            .expect("valid target");
+        let snapshot = EvidenceSnapshot {
+            target: target.clone(),
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: target.as_str().to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: Vec::new(),
+                    elapsed_ms: Measurement::Measured {
+                        value: 15,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 64,
+                    body_truncated: false,
+                    body_text: "<!doctype html><html lang=\"en\"><head><title>Login</title></head><body><h1>Login</h1></body></html>".to_owned(),
+                },
+            },
+            tls: CollectorOutcome::default(),
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        };
+        analysis::run_all(&snapshot)
+    }
+
+    #[test]
+    fn render_handoff_json_attaches_unverified_source_correlations_and_rejects_missing_repo() {
+        let report = sample_audit_report();
+        let err = render_handoff_json(&report, Some(Path::new("/nonexistent/nzw-missing-repo")))
+            .expect_err("missing repo root must fail loudly");
+        assert!(err.contains("source correlation failed"));
+
+        let temp_dir = std::env::temp_dir().join(format!(
+            "nzw-cli-corr-test-{}-{}",
+            std::process::id(),
+            1_700_000_000u64
+        ));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).expect("create temp repo");
+        std::fs::write(
+            temp_dir.join("nginx.conf"),
+            "add_header Content-Security-Policy \"default-src 'self'\";\nadd_header Strict-Transport-Security \"max-age=31536000\";\n",
+        )
+        .expect("write config");
+
+        let json = render_handoff_json(&report, Some(&temp_dir)).expect("render handoff JSON");
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let items = parsed.as_array().expect("handoff array");
+        let correlated = items
+            .iter()
+            .find(|item| {
+                item["source_correlations"]
+                    .as_array()
+                    .is_some_and(|arr| !arr.is_empty())
+            })
+            .expect("expected at least one finding correlated to nginx.conf");
+        assert_eq!(correlated["source_correlations"][0]["path"], "nginx.conf");
+        assert_eq!(
+            correlated["source_correlations"][0]["unverified_by_runtime"],
+            true
+        );
+        assert_eq!(correlated["lifecycle_state"], "open");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

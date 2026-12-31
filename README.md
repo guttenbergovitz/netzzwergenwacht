@@ -61,6 +61,16 @@ reports, queries and the workbench keep them different.
 
 ## Quick start
 
+### Option 1: Zero-setup full audit (Docker `full`)
+
+Bundles `nzw`, headless Chromium, Node.js 22, `@axe-core/cli`, Lighthouse, `vnu` and `testssl.sh`:
+
+```bash
+docker run --rm --shm-size=1gb guttenbergovitz/netzzwergenwacht:main check --auto-instruments https://example.org
+```
+
+### Option 2: Local source build
+
 ```bash
 git clone https://github.com/guttenbergovitz/netzzwergenwacht.git
 cd netzzwergenwacht
@@ -511,10 +521,10 @@ All agentic trust, verification and lineage core ADRs (`0052`–`0057`, `0059`�
 clustered scan summaries and the read-only MCP tool `nzw_list_lifecycles`.
 
 The next architectural tier under epic `netzzwergenwacht-cmm` remains **`Proposed`** (with first vertical slices landed):
-- **Dual-graph asset & exploration architecture ([ADR 0065](docs/adr/0065-dual-graph-asset-and-exploration-architecture.md), `Proposed`):** persistent cross-run `AssetGraph` (`MIGRATION_V16`, live write-through on `nzw scan`), `LineageGraph` persistence (`MIGRATION_V12`), and upcoming live `investigate` write-through + planner–worker loop.
-- **Deterministic remediation handoff & finding lifecycle ([ADR 0066](docs/adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `Proposed`):** `src/remediation.rs`, `MIGRATION_V15` (`finding_lifecycle`), `--format handoff`, `nzw_list_lifecycles`; MCP claim/recheck mutations and live `evidence_version` forwarding remain open.
-- **Optional source-repository correlation ([ADR 0067](docs/adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`):** opt-in, read-only, bounded adapter (`src/source_correlation.rs`) keeping the core engine strictly black-box and runtime observations authoritative.
-- **Empirical validation & three-way benchmarks:** 15-scenario fixture benchmark refreshed against `SquirrelScan 0.0.199` and `SiteOne Crawler 2.5.1` (`docs/evaluation/fixture-benchmark.md`); formal real-world corpus validation (`netzzwergenwacht-cmm.6`) and 100/1k/10k competitor scale runs (`cmm.1`) remain open.
+- **Dual-graph asset & exploration architecture ([ADR 0065](docs/adr/0065-dual-graph-asset-and-exploration-architecture.md), `Proposed`):** persistent cross-run `AssetGraph` (`MIGRATION_V16`, live write-through on `nzw scan`), `LineageGraph` persistence and live `nzw investigate` write-through (`MIGRATION_V12`), bounded concurrent `PlannerWorkerCoordinator` (`AcquisitionScheduler::run_authorised_batch` with wake-fingerprint deduplication) and nonce-framed `asset_overview`/`coverage_gaps` projections.
+- **Deterministic remediation handoff & finding lifecycle ([ADR 0066](docs/adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `Proposed`):** `src/remediation.rs`, `MIGRATION_V15` (`finding_lifecycle`), `--format handoff`, `nzw_list_lifecycles` and `nzw_claim_finding` (strict claim transitions refusing direct `verified`/`regressed` closures).
+- **Optional source-repository correlation ([ADR 0067](docs/adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`):** opt-in, read-only, bounded adapter (`src/source_correlation.rs`) wired via `--source-repo <PATH>` on `nzw check|report --format handoff`, keeping the core engine strictly black-box and runtime observations authoritative (`unverified_by_runtime: true`).
+- **Empirical validation & three-way benchmarks:** 15-scenario fixture benchmark refreshed against `SquirrelScan 0.0.199` and `SiteOne Crawler 2.5.1` (`docs/evaluation/fixture-benchmark.md`), 100/1,000-page crawl scale comparison (`docs/evaluation/crawl-scale.md`) and initial anonymised four-site real-world corpus evaluation (`docs/evaluation/real-world-corpus.md`); formal human-labelled ground-truth scoring across `5–10` sites and 10,000-page competitor runs remain open.
 - **Still pending from earlier ADRs:** live mid-run L3 steering hook (`ADR 0056`), OS keyring backend for `nzw auth` (`ADR 0064`), and DNS-pinning egress proxy for `axe-core`/`lighthouse` subresources.
 
 See the handbook's [status and roadmap](docs-site/content/developer-guide/status-and-roadmap.md) and

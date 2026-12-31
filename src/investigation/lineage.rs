@@ -451,6 +451,206 @@ impl LineageGraph {
     pub fn edges(&self) -> &[LineageEdge] {
         &self.edges
     }
+
+    /// Deterministically builds a mission [`LineageGraph`] from a finished
+    /// [`super::InvestigationReport`] so the reasoning chain (goal, snapshot
+    /// anchor, intents, hypotheses and immutable operator decisions) persists
+    /// into `EvidenceStore` (`MIGRATION_V12`).
+    #[must_use]
+    pub fn from_investigation_report(
+        report: &super::InvestigationReport,
+        recorded_at_unix_secs: u64,
+    ) -> Self {
+        let mut graph = Self::new();
+        let mission_id = report.id.0.clone();
+        let digest = (!report.evidence_digest.is_empty()).then(|| report.evidence_digest.clone());
+        let goal_state = match report.state {
+            super::model::InvestigationState::Completed => LineageNodeState::Met,
+            super::model::InvestigationState::Failed
+            | super::model::InvestigationState::Cancelled => LineageNodeState::Abandoned,
+            _ => LineageNodeState::Open,
+        };
+        let _ = graph.insert_node(
+            LineageWriteAuthority::Orchestrator,
+            LineageNode {
+                node_id: format!("goal:{mission_id}"),
+                kind: LineageNodeKind::MissionGoal,
+                state: goal_state,
+                origin: "orchestrator".to_owned(),
+                mission_id: mission_id.clone(),
+                content_hash: digest.clone(),
+                created_at_unix_secs: recorded_at_unix_secs,
+                updated_at_unix_secs: recorded_at_unix_secs,
+                content_version: 1,
+            },
+        );
+        let snap_id = report.initial_report.as_ref().map(|_| {
+            let id = format!("snapshot:{mission_id}");
+            let _ = graph.insert_node(
+                LineageWriteAuthority::Executor,
+                LineageNode {
+                    node_id: id.clone(),
+                    kind: LineageNodeKind::Snapshot,
+                    state: LineageNodeState::Active,
+                    origin: "executor".to_owned(),
+                    mission_id: mission_id.clone(),
+                    content_hash: digest,
+                    created_at_unix_secs: recorded_at_unix_secs,
+                    updated_at_unix_secs: recorded_at_unix_secs,
+                    content_version: 1,
+                },
+            );
+            id
+        });
+        graph.record_report_intents(
+            &mission_id,
+            snap_id.as_deref(),
+            report,
+            recorded_at_unix_secs,
+        );
+        graph.record_report_hypotheses(
+            &mission_id,
+            snap_id.as_deref(),
+            report,
+            recorded_at_unix_secs,
+        );
+        graph.record_report_decisions(&mission_id, report, recorded_at_unix_secs);
+        graph
+    }
+
+    fn record_report_intents(
+        &mut self,
+        mission_id: &str,
+        snap_id: Option<&str>,
+        report: &super::InvestigationReport,
+        ts: u64,
+    ) {
+        use super::acquisition::IntentState;
+        for intent in &report.acquisition_intents {
+            let state = match intent.state() {
+                IntentState::Proposed => LineageNodeState::Proposed,
+                IntentState::Authorised => LineageNodeState::Authorised,
+                IntentState::Running => LineageNodeState::Running,
+                IntentState::Satisfied => LineageNodeState::Satisfied,
+                IntentState::Blocked => LineageNodeState::Blocked,
+                IntentState::Exhausted => LineageNodeState::Exhausted,
+                IntentState::Rejected => LineageNodeState::Rejected,
+                IntentState::Cancelled => LineageNodeState::Cancelled,
+            };
+            let _ = self.insert_node(
+                LineageWriteAuthority::Orchestrator,
+                LineageNode {
+                    node_id: intent.intent_id.clone(),
+                    kind: LineageNodeKind::AcquisitionIntent,
+                    state,
+                    origin: "kommandant".to_owned(),
+                    mission_id: mission_id.to_owned(),
+                    content_hash: None,
+                    created_at_unix_secs: ts,
+                    updated_at_unix_secs: ts,
+                    content_version: intent.content_version(),
+                },
+            );
+            if let Some(sid) = snap_id {
+                let _ = self.insert_edge(
+                    LineageWriteAuthority::Orchestrator,
+                    LineageEdge {
+                        from_node_id: intent.intent_id.clone(),
+                        to_node_id: sid.to_owned(),
+                        kind: LineageEdgeKind::MotivatedBy,
+                        content_hash: None,
+                    },
+                );
+            }
+        }
+    }
+
+    fn record_report_hypotheses(
+        &mut self,
+        mission_id: &str,
+        snap_id: Option<&str>,
+        report: &super::InvestigationReport,
+        ts: u64,
+    ) {
+        use super::model::HypothesisStatus;
+        for hyp in &report.hypotheses {
+            let state = match hyp.status {
+                HypothesisStatus::Proposed => LineageNodeState::Proposed,
+                HypothesisStatus::Supported => LineageNodeState::Supported,
+                HypothesisStatus::Rejected => LineageNodeState::Rejected,
+                HypothesisStatus::Inconclusive => LineageNodeState::Inconclusive,
+            };
+            let _ = self.insert_node(
+                LineageWriteAuthority::Orchestrator,
+                LineageNode {
+                    node_id: hyp.id.clone(),
+                    kind: LineageNodeKind::Hypothesis,
+                    state,
+                    origin: "kommandant".to_owned(),
+                    mission_id: mission_id.to_owned(),
+                    content_hash: None,
+                    created_at_unix_secs: ts,
+                    updated_at_unix_secs: ts,
+                    content_version: 1,
+                },
+            );
+            let edge_kind = match hyp.status {
+                HypothesisStatus::Supported => Some(LineageEdgeKind::Supports),
+                HypothesisStatus::Rejected => Some(LineageEdgeKind::Refutes),
+                HypothesisStatus::Proposed | HypothesisStatus::Inconclusive => None,
+            };
+            if let (Some(sid), Some(kind)) = (snap_id, edge_kind) {
+                let _ = self.insert_edge(
+                    LineageWriteAuthority::Executor,
+                    LineageEdge {
+                        from_node_id: hyp.id.clone(),
+                        to_node_id: sid.to_owned(),
+                        kind,
+                        content_hash: None,
+                    },
+                );
+            }
+        }
+    }
+
+    fn record_report_decisions(
+        &mut self,
+        mission_id: &str,
+        report: &super::InvestigationReport,
+        fallback_ts: u64,
+    ) {
+        use super::escalation::DecisionOutcome;
+        for decision in &report.operator_decisions {
+            let state = match decision.outcome {
+                DecisionOutcome::Approved => LineageNodeState::Approved,
+                DecisionOutcome::Rejected => LineageNodeState::Rejected,
+            };
+            let ts = u64::try_from(decision.decided_at_unix_secs).unwrap_or(fallback_ts);
+            let _ = self.insert_node(
+                LineageWriteAuthority::Orchestrator,
+                LineageNode {
+                    node_id: decision.decision_id.clone(),
+                    kind: LineageNodeKind::OperatorDecision,
+                    state,
+                    origin: decision.actor_principal.clone(),
+                    mission_id: mission_id.to_owned(),
+                    content_hash: Some(decision.approved_spec_sha256.clone()),
+                    created_at_unix_secs: ts,
+                    updated_at_unix_secs: ts,
+                    content_version: 1,
+                },
+            );
+            let _ = self.insert_edge(
+                LineageWriteAuthority::Orchestrator,
+                LineageEdge {
+                    from_node_id: decision.intent_id.clone(),
+                    to_node_id: decision.decision_id.clone(),
+                    kind: LineageEdgeKind::ApprovedBy,
+                    content_hash: None,
+                },
+            );
+        }
+    }
 }
 
 /// Pure validation of allowed node states per kind (ADR 0057 rule 2).
@@ -723,5 +923,100 @@ mod tests {
         let summary = g.compact_summary();
         assert_eq!(summary.total_nodes, 4);
         assert_eq!(summary.total_edges, 3);
+    }
+
+    #[test]
+    fn from_investigation_report_captures_goal_snapshot_and_supported_hypothesis() {
+        let target = crate::domain::AuditTarget::parse(
+            "https://example.org/",
+            crate::domain::TargetPolicy::PublicOnly,
+        )
+        .unwrap();
+        let initial = crate::analysis::AuditReport {
+            schema_version: "1".to_owned(),
+            target: target.clone(),
+            captured_at_unix_secs: 100,
+            http: crate::domain::CollectorOutcome::Skipped {
+                reason: "fixture".to_owned(),
+            },
+            level2_collectors: Vec::new(),
+            rendered_history: None,
+            analysers: Vec::new(),
+            summary: crate::analysis::AuditSummary::default(),
+            ai_synthesis: None,
+            store_error: None,
+            cancelled: false,
+        };
+        let report = crate::investigation::InvestigationReport {
+            id: crate::investigation::InvestigationId("inv-42".to_owned()),
+            target,
+            objective: "Verify CSP".to_owned(),
+            state: crate::investigation::InvestigationState::Completed,
+            snapshot: None,
+            initial_report: Some(initial),
+            follow_up_results: Vec::new(),
+            discovered_pages: Vec::new(),
+            systemic_issues: Vec::new(),
+            specialists: Vec::new(),
+            hypotheses: vec![crate::investigation::DiagnosticHypothesis {
+                id: "hyp-1".to_owned(),
+                originating_rule: crate::domain::RuleId::from("sec.headers.csp"),
+                originating_rule_verified: true,
+                proposed_explanation: "Missing CSP".to_owned(),
+                requested_tool: "query_security_posture".to_owned(),
+                acquisition_intent_id: None,
+                catalog_tool_id: None,
+                status: crate::investigation::HypothesisStatus::Supported,
+                evaluation_summary: None,
+                supporting_evidence: Vec::new(),
+                contradictory_evidence: Vec::new(),
+                missing_evidence: Vec::new(),
+                evidence_requirement:
+                    crate::investigation::evidence_gate::EvidenceRequirement::ObservationPresence,
+                gate_reason: None,
+            }],
+            tool_trace: Vec::new(),
+            events: Vec::new(),
+            ledger: crate::investigation::BudgetLedger {
+                budget: crate::investigation::InvestigationBudget {
+                    max_tool_calls: 4,
+                    max_llm_turns: 4,
+                    max_duration: std::time::Duration::from_secs(30),
+                    max_tokens: 512,
+                    max_input_tokens: None,
+                    followup_limits: None,
+                },
+                tool_calls_used: 0,
+                llm_turns_used: 0,
+                input_tokens_used: 0,
+            },
+            catalogue_diagnostics: crate::investigation::CatalogueDiagnostics::default(),
+            acquisition_intents: Vec::new(),
+            followup_budget: None,
+            approval_requests: Vec::new(),
+            operator_decisions: Vec::new(),
+            boundary_spoof_attempts: 0,
+            evidence_version: 1,
+            evidence_digest: "sha256:digest1".to_owned(),
+            evidence_partial: false,
+            executive_brief: crate::investigation::ExecutiveBrief {
+                assessment: String::new(),
+                immediate_actions: Vec::new(),
+                coverage_summary: String::new(),
+                confidence_note: String::new(),
+            },
+            release_readiness: crate::investigation::ReleaseReadinessAssessment {
+                state: crate::investigation::ReleaseReadinessState::InsufficientEvidence,
+                rationale: Vec::new(),
+                coverage_limitations: Vec::new(),
+            },
+            remediation_tasks: Vec::new(),
+            conclusion: String::new(),
+            store_error: None,
+        };
+        let graph = LineageGraph::from_investigation_report(&report, 200);
+        assert_eq!(graph.nodes().len(), 3);
+        assert_eq!(graph.edges().len(), 1);
+        assert_eq!(graph.edges()[0].kind, LineageEdgeKind::Supports);
     }
 }
