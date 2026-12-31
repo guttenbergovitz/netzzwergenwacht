@@ -47,7 +47,8 @@ pub(crate) fn config_command(args: ConfigArgs) -> ExitCode {
                         | OutputFormat::Junit
                         | OutputFormat::Github
                         | OutputFormat::Sitemap
-                        | OutputFormat::Llms => {
+                        | OutputFormat::Llms
+                        | OutputFormat::Handoff => {
                             eprintln!(
                                 "format `{format:?}` is not supported for `nzw config show` (use text, json, markdown, llm or html)"
                             );
@@ -92,7 +93,8 @@ pub(crate) fn doctor_command(args: DoctorArgs) -> ExitCode {
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             eprintln!(
                 "format `{format:?}` is not supported for `nzw doctor` (use text, json, markdown, llm or html)"
             );

@@ -7,6 +7,7 @@
 //! [`InvestigationReport`]s.
 
 pub mod acquisition;
+pub mod asset_graph;
 mod backend;
 pub mod browser_timeline;
 pub mod catalogue;

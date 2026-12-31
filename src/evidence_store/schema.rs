@@ -51,7 +51,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 14] = [
+pub(super) const MIGRATIONS: [&str; 16] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -66,6 +66,8 @@ pub(super) const MIGRATIONS: [&str; 14] = [
     MIGRATION_V12,
     MIGRATION_V13,
     MIGRATION_V14,
+    MIGRATION_V15,
+    MIGRATION_V16,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -349,4 +351,71 @@ CREATE TABLE IF NOT EXISTS staged_crawl_pages (
     recorded_at_unix_secs INTEGER NOT NULL,
     PRIMARY KEY (application, run_id, url)
 );
+";
+
+/// Schema v15 adds durable finding lifecycle and immutable transition history tables (ADR 0066).
+pub(super) const MIGRATION_V15: &str = "
+CREATE TABLE IF NOT EXISTS finding_lifecycle (
+    application TEXT NOT NULL,
+    finding_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    evidence_version INTEGER NOT NULL,
+    updated_at_unix_secs INTEGER NOT NULL,
+    PRIMARY KEY (application, finding_id)
+);
+CREATE INDEX IF NOT EXISTS finding_lifecycle_by_state
+    ON finding_lifecycle(application, state);
+
+CREATE TABLE IF NOT EXISTS finding_lifecycle_history (
+    application TEXT NOT NULL,
+    finding_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    from_state TEXT NOT NULL,
+    to_state TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    actor_ref TEXT NOT NULL,
+    evidence_version INTEGER NOT NULL,
+    recorded_at_unix_secs INTEGER NOT NULL,
+    note TEXT,
+    external_ref TEXT,
+    unverified_reason TEXT,
+    PRIMARY KEY (application, finding_id, seq),
+    FOREIGN KEY (application, finding_id)
+        REFERENCES finding_lifecycle(application, finding_id) ON DELETE CASCADE
+);
+";
+
+/// Schema v16 adds cross-run Asset Graph tables and `targets_asset` anchors (ADR 0065).
+pub(super) const MIGRATION_V16: &str = "
+CREATE TABLE IF NOT EXISTS asset_nodes (
+    node_id TEXT PRIMARY KEY,
+    application TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    state TEXT NOT NULL,
+    canonical_key TEXT NOT NULL,
+    first_seen_run_id TEXT NOT NULL,
+    last_seen_run_id TEXT NOT NULL,
+    evidence_snapshot_id TEXT,
+    content_hash TEXT,
+    updated_at_unix_secs INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS asset_nodes_by_app_state
+    ON asset_nodes(application, state, kind);
+
+CREATE TABLE IF NOT EXISTS asset_edges (
+    from_node_id TEXT NOT NULL REFERENCES asset_nodes(node_id) ON DELETE CASCADE,
+    to_node_id TEXT NOT NULL REFERENCES asset_nodes(node_id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    last_seen_run_id TEXT NOT NULL,
+    PRIMARY KEY (from_node_id, to_node_id, kind)
+);
+CREATE INDEX IF NOT EXISTS asset_edges_by_target ON asset_edges(to_node_id, kind);
+
+CREATE TABLE IF NOT EXISTS targets_asset (
+    lineage_node_id TEXT NOT NULL,
+    asset_node_id TEXT NOT NULL REFERENCES asset_nodes(node_id) ON DELETE CASCADE,
+    mission_id TEXT NOT NULL,
+    PRIMARY KEY (lineage_node_id, asset_node_id)
+);
+CREATE INDEX IF NOT EXISTS targets_asset_by_asset ON targets_asset(asset_node_id);
 ";

@@ -230,6 +230,8 @@ pub(crate) enum OutputFormat {
     Github,
     Sitemap,
     Llms,
+    /// Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066).
+    Handoff,
 }
 
 #[derive(Debug, Subcommand)]

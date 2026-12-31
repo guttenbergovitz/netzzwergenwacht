@@ -82,7 +82,8 @@ pub(crate) async fn run_verify(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
             if let Err(code) = write_output_or_stdout(output, &sarif) {
                 return code;
@@ -275,11 +276,7 @@ pub(crate) async fn run_investigate(
                 netzzwergenwacht::report_html::wrap_preformatted_html("Investigation Report", &md)
             );
         }
-        OutputFormat::Sarif
-        | OutputFormat::Junit
-        | OutputFormat::Github
-        | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        _ => {
             eprintln!(
                 "format `{format:?}` is not supported for `nzw investigate` (use text, json, markdown, llm or html)"
             );
