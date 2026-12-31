@@ -849,3 +849,51 @@ fn approval_modal_emits_live_operator_command_effects() {
         ))]
     );
 }
+
+#[test]
+fn approval_modal_emits_live_pause_and_resume_effects() {
+    use crate::investigation::OperatorCommand;
+    use crate::investigation::acquisition::{IntentState, SteeringAction};
+    use crate::investigation::catalogue::SafetyTier;
+    use crate::tui::state::IntentControlRow;
+
+    let mut state = AppState::default();
+    state.approvals.modal_open = true;
+    state.approvals.intents.push(IntentControlRow {
+        intent_id: "acq-0010".to_owned(),
+        state: IntentState::Authorised,
+        rung: SafetyTier::L1,
+        priority: 50,
+        content_version: 2,
+        reason: "follow up".to_owned(),
+        paused: false,
+        cancelled: false,
+    });
+
+    let pause_effects = reduce(
+        &mut state,
+        AppAction::User(UserAction::SteerIntentTogglePause),
+    );
+    assert_eq!(
+        pause_effects,
+        vec![AppEffect::SendOperatorCommand(OperatorCommand::Steer(
+            SteeringAction::Pause {
+                intent_id: "acq-0010".to_owned(),
+                expected_version: 2,
+            }
+        ))]
+    );
+    let resume_effects = reduce(
+        &mut state,
+        AppAction::User(UserAction::SteerIntentTogglePause),
+    );
+    assert_eq!(
+        resume_effects,
+        vec![AppEffect::SendOperatorCommand(OperatorCommand::Steer(
+            SteeringAction::Resume {
+                intent_id: "acq-0010".to_owned(),
+                expected_version: 3,
+            }
+        ))]
+    );
+}

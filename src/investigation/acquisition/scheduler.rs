@@ -82,7 +82,7 @@ enum PrepareResult {
 pub fn next_authorised_priority_order(intents: &[AcquisitionIntent]) -> Vec<&AcquisitionIntent> {
     let mut candidates: Vec<&AcquisitionIntent> = intents
         .iter()
-        .filter(|i| i.state() == IntentState::Authorised)
+        .filter(|i| i.state() == IntentState::Authorised && !i.paused)
         .collect();
     candidates.sort_by(|a, b| {
         b.priority
@@ -608,6 +608,14 @@ impl AcquisitionScheduler {
                 intent_id,
                 expected_version,
             }
+            | SteeringAction::Pause {
+                intent_id,
+                expected_version,
+            }
+            | SteeringAction::Resume {
+                intent_id,
+                expected_version,
+            }
             | SteeringAction::Unblock {
                 intent_id,
                 expected_version,
@@ -627,6 +635,17 @@ impl AcquisitionScheduler {
             SteeringAction::Cancel { .. } => {
                 self.find_mut(id)?
                     .transition(IntentState::Cancelled, None, None)?;
+            }
+            SteeringAction::Pause { .. } => {
+                self.find_mut(id)?.set_paused(true)?;
+            }
+            SteeringAction::Resume { .. } => {
+                if self.find_mut(id)?.rung == SafetyTier::L3
+                    && self.find_mut(id)?.state() == IntentState::Blocked
+                {
+                    return Err(TransitionError::L3ApprovalRequired);
+                }
+                self.find_mut(id)?.set_paused(false)?;
             }
             SteeringAction::Unblock { .. } => {
                 if self.find_mut(id)?.rung == SafetyTier::L3 {
@@ -792,6 +811,7 @@ impl AcquisitionScheduler {
             return PrepareResult::Skip;
         };
         if self.intents[pos].state() != IntentState::Authorised
+            || self.intents[pos].paused
             || matches!(
                 self.intents[pos].request,
                 AcquisitionRequest::RequestL3Approval { .. }

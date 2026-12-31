@@ -468,6 +468,37 @@ async fn operator_steering_reorders_and_cancels_queued_without_touching_baseline
         "higher priority intent runs first"
     );
 
+    // Pause B: skipped from priority order while keeping Authorised state; Resume restores it.
+    let bv_pause = s.intent(&b).expect("b").content_version();
+    s.apply_steering(&SteeringAction::Pause {
+        intent_id: b.clone(),
+        expected_version: bv_pause,
+    })
+    .expect("pause ok");
+    assert!(s.intent(&b).expect("b").paused);
+    assert_eq!(s.intent(&b).expect("b").state(), IntentState::Authorised);
+    assert_eq!(
+        next_authorised_priority_order(s.intents())
+            .first()
+            .map(|i| i.intent_id.as_str()),
+        Some(a.as_str()),
+        "paused B must be skipped"
+    );
+    let bv_resume = s.intent(&b).expect("b").content_version();
+    s.apply_steering(&SteeringAction::Resume {
+        intent_id: b.clone(),
+        expected_version: bv_resume,
+    })
+    .expect("resume ok");
+    assert!(!s.intent(&b).expect("b").paused);
+    assert_eq!(
+        next_authorised_priority_order(s.intents())
+            .first()
+            .map(|i| i.intent_id.as_str()),
+        Some(b.as_str()),
+        "resumed B returns to head of queue"
+    );
+
     // Cancel queued B, then run A; baseline untouched.
     let bv2 = s.intent(&b).expect("b").content_version();
     s.apply_steering(&SteeringAction::Cancel {

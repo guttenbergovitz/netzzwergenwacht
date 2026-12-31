@@ -383,6 +383,14 @@ fn steer_intent_effect(
             intent_id,
             expected_version,
         },
+        IntentSteeringOp::Pause => SteeringAction::Pause {
+            intent_id,
+            expected_version,
+        },
+        IntentSteeringOp::Resume => SteeringAction::Resume {
+            intent_id,
+            expected_version,
+        },
         IntentSteeringOp::RaisePriority | IntentSteeringOp::LowerPriority => {
             let priority = state.approvals.intents.get(idx)?.priority;
             SteeringAction::Reprioritise {
@@ -391,7 +399,6 @@ fn steer_intent_effect(
                 priority,
             }
         }
-        IntentSteeringOp::Pause | IntentSteeringOp::Resume => return None,
     };
     Some(AppEffect::SendOperatorCommand(OperatorCommand::Steer(
         action,
@@ -443,8 +450,7 @@ fn reduce_approval_modal(state: &mut AppState, action: UserAction) -> Vec<AppEff
             } else {
                 IntentSteeringOp::Pause
             };
-            let _ = state.approvals.steer_selected_intent(op);
-            None
+            steer_intent_effect(state, op)
         }
         UserAction::SteerIntentCancel => steer_intent_effect(state, IntentSteeringOp::Cancel),
         UserAction::SteerIntentPrioritise => {
