@@ -202,12 +202,24 @@ pub struct FormControlObs {
     pub autocomplete: Option<String>,
 }
 
-/// Observed ARIA ID-reference attribute (`aria-labelledby` or `aria-describedby`).
+/// Observed inline `<style>` motion rules relative to `prefers-reduced-motion`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InlineMotionCss {
+    /// No inline `<style>` block declares active motion CSS.
+    #[default]
+    Absent,
+    /// Inline motion CSS is declared and a `prefers-reduced-motion` query is present.
+    Guarded,
+    /// Inline motion CSS is declared with no `prefers-reduced-motion` query in captured `<style>` blocks.
+    Unguarded,
+}
+
+/// Observed ARIA ID-reference attribute (`aria-labelledby`, `aria-describedby`, `aria-controls`, or `aria-owns`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AriaRefObs {
     /// Tag name of the element carrying the attribute.
     pub element_tag: String,
-    /// Attribute name (`"aria-labelledby"` or `"aria-describedby"`).
+    /// Attribute name (`"aria-labelledby"`, `"aria-describedby"`, `"aria-controls"`, or `"aria-owns"`).
     pub attr_name: &'static str,
     /// Whitespace-separated ID tokens referenced by the attribute.
     pub referenced_ids: Vec<String>,
@@ -287,12 +299,16 @@ pub struct DocumentObservations {
     pub clickable_generic_containers: usize,
     /// Count of nested interactive elements (e.g. `<a>` inside `<button>` or vice versa).
     pub nested_interactive_count: usize,
-    /// Observed `aria-labelledby` / `aria-describedby` references.
+    /// Observed `aria-labelledby`, `aria-describedby`, `aria-controls`, and `aria-owns` references.
     pub aria_refs: Vec<AriaRefObs>,
     /// Focusable controls nested inside `aria-hidden="true"` without `disabled` or negative `tabindex`.
     pub aria_hidden_focusables: usize,
     /// Invalid `<ul>`/`<ol>` direct element children or orphan `<li>` elements outside list containers.
     pub list_nesting_issues: usize,
+    /// Count of `<img>` elements whose `alt` text duplicates surrounding link, button, heading, or figcaption text.
+    pub redundant_image_alt_count: usize,
+    /// Whether inline `<style>` blocks declare motion rules and whether a `prefers-reduced-motion` guard is present.
+    pub inline_motion_css: InlineMotionCss,
     /// Count of `<div>` elements.
     pub div_count: usize,
     /// Count of `<span>` elements.
@@ -1046,9 +1062,27 @@ fn extract_interactive_and_aria(doc: &Html, obs: &mut DocumentObservations) {
         }
     }
 
-    if let Ok(aria_sel) = Selector::parse("[aria-labelledby], [aria-describedby]") {
+    if let Ok(aria_sel) =
+        Selector::parse("[aria-labelledby], [aria-describedby], [aria-controls], [aria-owns]")
+    {
         for el in doc.select(&aria_sel) {
-            for attr_name in ["aria-labelledby", "aria-describedby"] {
+            let lazily_collapsed = el
+                .value()
+                .attr("aria-expanded")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("false"))
+                || el
+                    .value()
+                    .attr("aria-haspopup")
+                    .is_some_and(|v| !v.trim().eq_ignore_ascii_case("false"));
+            for attr_name in [
+                "aria-labelledby",
+                "aria-describedby",
+                "aria-controls",
+                "aria-owns",
+            ] {
+                if lazily_collapsed && matches!(attr_name, "aria-controls" | "aria-owns") {
+                    continue;
+                }
                 if let Some(raw) = el.value().attr(attr_name) {
                     let ids: Vec<String> = raw.split_whitespace().map(str::to_owned).collect();
                     if !ids.is_empty() {
@@ -1065,6 +1099,114 @@ fn extract_interactive_and_aria(doc: &Html, obs: &mut DocumentObservations) {
 
     extract_aria_hidden_focusables(doc, obs);
     extract_list_nesting_issues(doc, obs);
+    extract_redundant_image_alts(doc, obs);
+    extract_inline_motion_css(doc, obs);
+}
+
+fn normalise_text_for_comparison(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+fn extract_redundant_image_alts(doc: &Html, obs: &mut DocumentObservations) {
+    let Ok(img_sel) = Selector::parse("img[alt]") else {
+        return;
+    };
+    let figcaption_sel = Selector::parse("figcaption").ok();
+    for img in doc.select(&img_sel) {
+        let Some(alt_raw) = img.value().attr("alt") else {
+            continue;
+        };
+        let alt_norm = normalise_text_for_comparison(alt_raw);
+        if alt_norm.len() < 3 {
+            continue;
+        }
+        let mut redundant = false;
+        let mut current = img.parent();
+        while let Some(node) = current {
+            if let Some(parent_el) = ElementRef::wrap(node) {
+                let tag = parent_el.value().name();
+                if matches!(
+                    tag,
+                    "a" | "button" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                ) {
+                    let surrounding = parent_el.text().collect::<String>();
+                    if normalise_text_for_comparison(&surrounding) == alt_norm {
+                        redundant = true;
+                        break;
+                    }
+                } else if tag == "figure"
+                    && let Some(ref sel) = figcaption_sel
+                    && parent_el.select(sel).any(|cap| {
+                        let caption = cap.text().collect::<String>();
+                        normalise_text_for_comparison(&caption) == alt_norm
+                    })
+                {
+                    redundant = true;
+                    break;
+                }
+            }
+            current = node.parent();
+        }
+        if redundant {
+            obs.redundant_image_alt_count += 1;
+        }
+    }
+}
+
+fn css_declares_active_motion(css_lower: &str) -> bool {
+    if css_lower.contains("@keyframes") {
+        return true;
+    }
+    for (needle, none_is_safe) in [
+        ("scroll-behavior", false),
+        ("animation-name", true),
+        ("animation", true),
+    ] {
+        for (idx, _) in css_lower.match_indices(needle) {
+            let after = &css_lower[idx + needle.len()..];
+            let trimmed_after = after.trim_start();
+            let Some(rest) = trimmed_after.strip_prefix(':') else {
+                continue;
+            };
+            // Avoid matching `animation-delay` when checking `animation`.
+            let value = rest.split([';', '}', '!']).next().unwrap_or("").trim();
+            if needle == "scroll-behavior" {
+                if value.starts_with("smooth") {
+                    return true;
+                }
+            } else if none_is_safe && !value.is_empty() && !value.starts_with("none") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_inline_motion_css(doc: &Html, obs: &mut DocumentObservations) {
+    let Ok(style_sel) = Selector::parse("style") else {
+        return;
+    };
+    let mut has_motion = false;
+    let mut has_guard = false;
+    for style in doc.select(&style_sel) {
+        let css_lower = style.text().collect::<String>().to_ascii_lowercase();
+        if css_lower.contains("prefers-reduced-motion") {
+            has_guard = true;
+        }
+        if !has_motion && css_declares_active_motion(&css_lower) {
+            has_motion = true;
+        }
+    }
+    obs.inline_motion_css = if !has_motion {
+        InlineMotionCss::Absent
+    } else if has_guard {
+        InlineMotionCss::Guarded
+    } else {
+        InlineMotionCss::Unguarded
+    };
 }
 
 fn extract_aria_hidden_focusables(doc: &Html, obs: &mut DocumentObservations) {

@@ -280,3 +280,30 @@ fn stale_copyright_handles_multibyte_utf8_at_slice_boundary() {
         | CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str() == RULE_STALE_COPYRIGHT,
     }));
 }
+
+#[test]
+fn flags_keyword_stuffing_and_typography_issues() {
+    let filler = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+    let stuffed_body = format!(
+        "widgets widgets widgets widgets widgets widgets widgets widgets widgets widgets {filler} {filler} {filler} {filler}"
+    );
+    let html = format!(
+        r#"<!doctype html><html lang="en"><body><main><p>{stuffed_body}  with -- bad "straight" and “curly” quotes .</p></main></body></html>"#
+    );
+    let (http, obs) = http_with_body(&html, Vec::new());
+    let res = analyse(&http, &obs);
+    let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(ids.contains(&RULE_KEYWORD_STUFFING));
+    assert!(ids.contains(&RULE_TYPOGRAPHY));
+
+    // French colon/semicolon spacing must not trigger space_before_punctuation.
+    let french = r#"<!doctype html><html lang="fr"><body><main><p>Bonjour tout le monde : voici un texte typographique français parfaitement formaté ; nous présentons des phrases claires et lisibles pour tous les lecteurs !</p></main></body></html>"#;
+    let (fr_http, fr_obs) = http_with_body(french, Vec::new());
+    let fr_res = analyse(&fr_http, &fr_obs);
+    assert!(
+        !fr_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TYPOGRAPHY)
+    );
+}

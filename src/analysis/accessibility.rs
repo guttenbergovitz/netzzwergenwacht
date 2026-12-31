@@ -38,6 +38,23 @@ const RULE_ARIA_HIDDEN_FOCUS: &str = "a11y.aria.hidden_focus";
 const RULE_FORM_AUTOCOMPLETE: &str = "a11y.forms.autocomplete";
 const RULE_FORM_INPUT_TYPES: &str = "a11y.forms.input_types";
 const RULE_LIST_NESTING: &str = "a11y.structure.list_nesting";
+const RULE_REDUNDANT_ALT: &str = "a11y.images.redundant_alt";
+const RULE_IDENTICAL_LINKS_DIFF_DEST: &str = "a11y.links.identical_text_different_dest";
+const RULE_REDUCED_MOTION: &str = "a11y.motion.reduced_motion";
+
+const AMBIGUOUS_LINK_TEXTS: &[&str] = &[
+    "click here",
+    "here",
+    "read more",
+    "learn more",
+    "more",
+    "link",
+    "details",
+    "więcej",
+    "kliknij tutaj",
+    "mehr",
+    "weiterlesen",
+];
 const RULE_AX_HIGH_IGNORED_RATIO: &str = "a11y.ax.high_ignored_ratio";
 const RULE_BEHAVIOURAL_FOCUS_TRAP: &str = "a11y.behavioural.focus_trap";
 const RULE_BEHAVIOURAL_FOCUS_INDICATOR: &str = "a11y.behavioural.missing_focus_indicator";
@@ -71,6 +88,9 @@ pub const SOURCE_RULES: &[&str] = &[
     RULE_FORM_AUTOCOMPLETE,
     RULE_FORM_INPUT_TYPES,
     RULE_LIST_NESTING,
+    RULE_REDUNDANT_ALT,
+    RULE_IDENTICAL_LINKS_DIFF_DEST,
+    RULE_REDUCED_MOTION,
 ];
 
 /// Evaluates source-level accessibility checks and records higher-level gaps.
@@ -121,6 +141,9 @@ pub fn analyse_with_browser(
     check_form_autocomplete(obs, &mut findings, &mut checks);
     check_form_input_types(obs, &mut findings, &mut checks);
     check_list_nesting(obs, &mut findings, &mut checks);
+    check_redundant_image_alt(obs, &mut findings, &mut checks);
+    check_identical_links_different_dest(obs, &mut findings, &mut checks);
+    check_reduced_motion(obs, &mut findings, &mut checks);
 
     check_axe_violations(axe, &mut findings, &mut checks);
     check_ax_tree(browser, &mut findings, &mut checks);
@@ -877,7 +900,7 @@ fn check_aria_references(
                 format!("broken_aria_refs={sample}"),
             )],
             remediation: Some(
-                "Ensure all IDs referenced by `aria-labelledby`/`aria-describedby` exist."
+                "Ensure all IDs referenced by `aria-labelledby`, `aria-describedby`, `aria-controls`, and `aria-owns` exist."
                     .to_owned(),
             ),
         });
@@ -1289,25 +1312,12 @@ fn check_ambiguous_links(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    const AMBIGUOUS: &[&str] = &[
-        "click here",
-        "here",
-        "read more",
-        "learn more",
-        "more",
-        "link",
-        "details",
-        "więcej",
-        "kliknij tutaj",
-        "mehr",
-        "weiterlesen",
-    ];
     let ambiguous = obs
         .links
         .iter()
         .filter(|l| {
             let lower = l.text.trim().to_ascii_lowercase();
-            AMBIGUOUS.contains(&lower.as_str())
+            AMBIGUOUS_LINK_TEXTS.contains(&lower.as_str())
         })
         .count();
     check_count_rule(
@@ -1693,6 +1703,149 @@ fn check_list_nesting(
     });
     checks.push(CheckStatus::failed(
         RULE_LIST_NESTING,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_redundant_image_alt(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    check_count_rule(
+        CountRuleSpec {
+            rule_id: RULE_REDUNDANT_ALT,
+            count: obs.redundant_image_alt_count,
+            severity: Severity::Low,
+            title: format!(
+                "Redundant image alt text duplicates surrounding text ({})",
+                obs.redundant_image_alt_count
+            ),
+            summary: format!(
+                "{} `<img>` element(s) repeat the exact text of their enclosing link, button, heading, or `<figcaption>`, causing screen-reader repetition.",
+                obs.redundant_image_alt_count
+            ),
+            evidence_detail: format!(
+                "redundant_image_alt_count={}",
+                obs.redundant_image_alt_count
+            ),
+            remediation: "Set `alt=\"\"` when surrounding text already describes the image, or provide distinct descriptive alt text.",
+        },
+        findings,
+        checks,
+    );
+}
+
+fn check_identical_links_different_dest(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut by_text: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> =
+        std::collections::BTreeMap::new();
+    for link in &obs.links {
+        let href = link.href.trim().trim_end_matches('/');
+        if href.is_empty() || href.starts_with('#') || href.starts_with("javascript:") {
+            continue;
+        }
+        let norm = link.text.trim().to_ascii_lowercase();
+        if norm.len() < 4 || AMBIGUOUS_LINK_TEXTS.contains(&norm.as_str()) {
+            continue;
+        }
+        by_text.entry(norm).or_default().insert(href);
+    }
+    let conflicts: Vec<String> = by_text
+        .into_iter()
+        .filter(|(_, dests)| dests.len() >= 2)
+        .map(|(text, dests)| format!("{text} ({} destinations)", dests.len()))
+        .collect();
+    if conflicts.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_IDENTICAL_LINKS_DIFF_DEST,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = conflicts
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_IDENTICAL_LINKS_DIFF_DEST),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Identical link text points to different destinations ({})",
+            conflicts.len()
+        ),
+        summary: format!(
+            "Links with identical visible text target multiple distinct URLs (WCAG 2.4.9): {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("identical_link_conflicts={sample}"),
+        )],
+        remediation: Some(
+            "Make link text specific to each destination (or add distinguishing `aria-label` context)."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_IDENTICAL_LINKS_DIFF_DEST,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_reduced_motion(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    use crate::analysis::document::InlineMotionCss;
+    match obs.inline_motion_css {
+        InlineMotionCss::Absent => {
+            checks.push(CheckStatus::skipped(
+                RULE_REDUCED_MOTION,
+                EvidenceLevel::Source,
+                "no motion CSS (`scroll-behavior: smooth`, `@keyframes`, or `animation`) detected in inline <style> blocks".to_owned(),
+            ));
+            return;
+        }
+        InlineMotionCss::Guarded => {
+            checks.push(CheckStatus::passed(
+                RULE_REDUCED_MOTION,
+                EvidenceLevel::Source,
+            ));
+            return;
+        }
+        InlineMotionCss::Unguarded => {}
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_REDUCED_MOTION),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: "Inline motion CSS lacks prefers-reduced-motion guard".to_owned(),
+        summary: "Captured inline `<style>` block(s) declare `scroll-behavior: smooth`, `@keyframes`, or `animation` without a matching `@media (prefers-reduced-motion: reduce)` rule (WCAG 2.3.3). External stylesheets are not inspected at source level.".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            "inline_motion_css=true;prefers_reduced_motion=false".to_owned(),
+        )],
+        remediation: Some(
+            "Wrap non-essential animations and smooth scrolling in `@media (prefers-reduced-motion: no-preference)` or disable them under `prefers-reduced-motion: reduce`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_REDUCED_MOTION,
         EvidenceLevel::Source,
     ));
 }

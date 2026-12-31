@@ -4,7 +4,7 @@ description = "Every rule identifier, grouped by theme."
 weight = 3
 +++
 
-304 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
+309 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
 
 ## Security headers
 
@@ -212,7 +212,10 @@ weight = 3
 - `a11y.doc.lang`
 - `a11y.doc.title_presence`
 - `a11y.iframes.title`
+- `a11y.images.redundant_alt`
 - `a11y.links.ambiguous_accessible_name`
+- `a11y.links.identical_text_different_dest`
+- `a11y.motion.reduced_motion`
 - `a11y.rendered.contrast_and_axe`
 - `a11y.rendered.native_contrast`
 - `a11y.structure.list_nesting`
@@ -306,6 +309,7 @@ weight = 3
 - `inh.content.empty_sections`
 - `inh.content.excessive_link_density`
 - `inh.content.freshness_headers`
+- `inh.content.keyword_stuffing`
 - `inh.content.mojibake`
 - `inh.content.placeholder_text`
 - `inh.content.readability`
@@ -315,6 +319,7 @@ weight = 3
 - `inh.content.thin_content`
 - `inh.content.title_h1_duplication`
 - `inh.content.truncated_text`
+- `inh.content.typography`
 - `inh.content.unlinked_phone_numbers`
 - `inh.content.unrendered_markup`
 - `inh.integrity.double_escaped_entities`
