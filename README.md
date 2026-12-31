@@ -2,6 +2,8 @@
 
 **Kleine Zwerge. Große Sorgfalt.**
 
+**Documentation:** [https://guttenbergovitz.github.io/netzzwergenwacht/](https://guttenbergovitz.github.io/netzzwergenwacht/) · [Quick start](https://guttenbergovitz.github.io/netzzwergenwacht/getting-started/quick-start/) · [Remediation workflow](https://guttenbergovitz.github.io/netzzwergenwacht/user-guide/remediation-workflow/) · [Rules (323)](https://guttenbergovitz.github.io/netzzwergenwacht/reference/rules/) · [Benchmarks](https://guttenbergovitz.github.io/netzzwergenwacht/developer-guide/benchmarks-and-evaluation/)
+
 NetzZwergenWacht is an evidence-driven external web quality and reliability auditing engine with
 optional AI-assisted analysis. It collects typed observations about a web application, evaluates
 them with deterministic analysers, and lets an operator — or, optionally, a language model
@@ -12,10 +14,12 @@ every finding they publish points back to the evidence it was derived from.
 
 **Status: pre-release** (see `Cargo.toml` for the current version). The command line, the MCP server and the terminal
 workbench (Zwergenleitstand) are the established interfaces. The desktop Workbench is an alpha and a
-demonstration: it starts audits, browses the audited sites, their runs, findings and evidence,
-compares runs, exports them and summarises them, and the MCP server gives the same to AI agents.
-It is not production acceptance. See [Known limitations](#known-limitations). Nothing here has been
-validated against a corpus of real applications.
+demonstration: it starts audits and investigations (`Investigate` tab with session-only masked API
+key entry), browses the audited sites, their runs, findings and evidence, compares runs, exports
+them and summarises them, and the MCP server gives the same to AI agents. It is not production
+acceptance. See [Known limitations](#known-limitations). An initial anonymised four-site real-world
+pilot is recorded in [`docs/evaluation/real-world-corpus.md`](docs/evaluation/real-world-corpus.md);
+human-labelled ground-truth precision/recall scoring remains open.
 
 ## What is NetzZwergenWacht?
 
