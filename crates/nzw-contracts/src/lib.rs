@@ -10,6 +10,7 @@ pub mod brigade;
 pub mod export;
 pub mod filter;
 pub mod finding;
+pub mod hypothesis;
 pub mod run_lifecycle;
 pub mod sites;
 pub mod summary;
