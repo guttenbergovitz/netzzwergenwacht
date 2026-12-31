@@ -494,6 +494,15 @@ Options:
       --current-run-id <CURRENT_RUN_ID>
           Optional current run ID for attaching visual screenshot pixel diffs from the evidence store
 
+      --browser
+          Enable headless Chromium collection during verification (auto-enabled when baseline used it)
+
+      --axe
+          Enable `axe-core` rendered accessibility collection during verification
+
+      --lighthouse
+          Enable Lighthouse performance collection during verification
+
   -h, --help
           Print help (see a summary with '-h')
 ```
