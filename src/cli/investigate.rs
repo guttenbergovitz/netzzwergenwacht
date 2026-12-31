@@ -23,6 +23,7 @@ pub(crate) async fn run_verify(
     allow_private: bool,
     format: OutputFormat,
     output: Option<&Path>,
+    rule_filter: Option<&str>,
 ) -> ExitCode {
     let policy = target_policy(allow_private);
     let target = match AuditTarget::parse(url, policy) {
@@ -43,7 +44,26 @@ pub(crate) async fn run_verify(
     let budget = netzzwergenwacht::domain::ExecutionBudget::default();
     let snap = collection::collect_http(&target, &budget, policy).await;
     let current = analysis::run_all(&snap);
-    let diff = persistence::diff_reports(&baseline, &current);
+    let mut diff = persistence::diff_reports(&baseline, &current);
+    if let Some(rule_id) = rule_filter.map(str::trim).filter(|s| !s.is_empty()) {
+        filter_regression_by_rule(&mut diff, rule_id);
+    }
+
+    if !matches!(current.http, CollectorOutcome::Failed { .. }) {
+        let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+        let application = target.host();
+        let now_unix_secs = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        )
+        .unwrap_or(i64::MAX);
+        if let Err(err) =
+            persist_verification_lifecycles(&store_path, application, &diff, now_unix_secs).await
+        {
+            eprintln!("warning: finding lifecycle updates were not persisted: {err}");
+        }
+    }
 
     match format {
         OutputFormat::Json => match serde_json::to_string_pretty(&diff) {
@@ -363,6 +383,104 @@ pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
     .await
 }
 
+fn filter_regression_by_rule(diff: &mut persistence::RegressionReport, rule_id: &str) {
+    let keep = |f: &netzzwergenwacht::domain::Finding| f.rule_id.as_str() == rule_id;
+    diff.new_findings.retain(keep);
+    diff.persisting_findings.retain(keep);
+    diff.resolved_findings.retain(keep);
+    diff.unverified_findings.retain(keep);
+    diff.changed_findings.retain(keep);
+    diff.worsened_findings.retain(keep);
+    diff.improved_findings.retain(keep);
+    diff.reintroduced_findings.retain(keep);
+    diff.summary.new_count = diff.new_findings.len();
+    diff.summary.persisting_count = diff.persisting_findings.len();
+    diff.summary.resolved_count = diff.resolved_findings.len();
+    diff.summary.unverified_count = diff.unverified_findings.len();
+    diff.summary.changed_count = diff.changed_findings.len();
+    diff.summary.worsened_count = diff.worsened_findings.len();
+    diff.summary.improved_count = diff.improved_findings.len();
+    diff.summary.reintroduced_count = diff.reintroduced_findings.len();
+}
+
+async fn persist_verification_lifecycles(
+    store_path: &Path,
+    application: &str,
+    diff: &persistence::RegressionReport,
+    recorded_at_unix_secs: i64,
+) -> Result<(), String> {
+    use netzzwergenwacht::investigation::clean_room::{
+        VerificationOutcome, VerificationSource, VerificationVerdict,
+    };
+    use netzzwergenwacht::remediation::{LifecycleRecord, apply_verification_outcome};
+
+    let store = netzzwergenwacht::evidence_store::EvidenceStore::open(store_path)
+        .await
+        .map_err(|err| format!("failed to open evidence store: {err}"))?;
+
+    let mut updates: Vec<(
+        &netzzwergenwacht::domain::Finding,
+        VerificationVerdict,
+        &str,
+    )> = Vec::new();
+    for f in &diff.resolved_findings {
+        updates.push((
+            f,
+            VerificationVerdict::Gone,
+            "resolved in deterministic nzw verify replay",
+        ));
+    }
+    for f in diff
+        .persisting_findings
+        .iter()
+        .chain(diff.changed_findings.iter())
+        .chain(diff.worsened_findings.iter())
+        .chain(diff.improved_findings.iter())
+        .chain(diff.reintroduced_findings.iter())
+    {
+        updates.push((
+            f,
+            VerificationVerdict::Reproduced,
+            "still reproduced in deterministic nzw verify replay",
+        ));
+    }
+    for f in &diff.unverified_findings {
+        updates.push((
+            f,
+            VerificationVerdict::NotEstablished,
+            "rule skipped, unavailable, or coverage incomplete during nzw verify",
+        ));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    for (finding, verdict, reason) in updates {
+        let fid = finding.fingerprint.0.trim();
+        if fid.is_empty() || !seen.insert(fid) {
+            continue;
+        }
+        let mut record = store
+            .load_finding_lifecycle(application, fid)
+            .await
+            .map_err(|err| format!("failed to load lifecycle for {fid}: {err}"))?
+            .unwrap_or_else(|| LifecycleRecord::new(finding.fingerprint.clone(), 1));
+        let expected_version = record.evidence_version;
+        let outcome = VerificationOutcome {
+            verdict,
+            source: VerificationSource::DeterministicReplay,
+            reason: reason.to_owned(),
+            marker_verified: false,
+            fresh_evidence_refs: finding.evidence_refs.clone(),
+        };
+        apply_verification_outcome(&mut record, &outcome, expected_version, expected_version)
+            .map_err(|err| format!("failed to apply verification outcome for {fid}: {err}"))?;
+        store
+            .save_finding_lifecycle(application, &record, recorded_at_unix_secs)
+            .await
+            .map_err(|err| format!("failed to persist lifecycle for {fid}: {err}"))?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
     let VerifyArgs {
         baseline,
@@ -370,6 +488,130 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         allow_private,
         format,
         output,
+        rule,
     } = args;
-    run_verify(&baseline, &url, allow_private, format, output.as_deref()).await
+    run_verify(
+        &baseline,
+        &url,
+        allow_private,
+        format,
+        output.as_deref(),
+        rule.as_deref(),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use netzzwergenwacht::domain::{
+        Confidence, EvidenceLevel, EvidenceRef, EvidenceSource, Finding, FindingCategory,
+        FindingFingerprint, FindingKind, RuleId, Severity,
+    };
+    use netzzwergenwacht::remediation::FindingLifecycleState;
+
+    fn sample_finding(fp: &str, rule_id: &'static str) -> Finding {
+        Finding {
+            fingerprint: FindingFingerprint(fp.to_owned()),
+            rule_id: RuleId::new(rule_id),
+            category: FindingCategory::Security,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Medium,
+            confidence: Confidence::High,
+            title: "Test finding".to_owned(),
+            summary: "Summary".to_owned(),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpHeaders,
+                "header=missing",
+            )],
+            remediation: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn verify_persists_lifecycle_transitions_and_filters_by_rule() {
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-verify-lifecycle-{}",
+            netzzwergenwacht::orchestration::unique_run_id("test")
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("evidence.db");
+
+        let mut diff = persistence::RegressionReport {
+            baseline_target: "https://example.org/".to_owned(),
+            current_target: "https://example.org/".to_owned(),
+            baseline_captured_at_unix_secs: 1,
+            current_captured_at_unix_secs: 2,
+            not_comparable_reason: None,
+            new_findings: Vec::new(),
+            persisting_findings: vec![sample_finding("fp-keep", "sec.headers.xfo")],
+            resolved_findings: vec![sample_finding("fp-fix", "sec.headers.csp")],
+            unverified_findings: vec![sample_finding("fp-unv", "a11y.doc.lang")],
+            changed_findings: Vec::new(),
+            worsened_findings: Vec::new(),
+            improved_findings: Vec::new(),
+            reintroduced_findings: Vec::new(),
+            summary: persistence::RegressionSummary {
+                new_count: 0,
+                persisting_count: 1,
+                resolved_count: 1,
+                unverified_count: 1,
+                changed_count: 0,
+                worsened_count: 0,
+                improved_count: 0,
+                reintroduced_count: 0,
+            },
+            rendered_text: None,
+        };
+        filter_regression_by_rule(&mut diff, "sec.headers.csp");
+        assert_eq!(diff.summary.resolved_count, 1);
+        assert_eq!(diff.summary.persisting_count, 0);
+        assert_eq!(diff.summary.unverified_count, 0);
+
+        persist_verification_lifecycles(&store_path, "example.org", &diff, 1_700_000_001)
+            .await
+            .unwrap();
+        let store = netzzwergenwacht::evidence_store::EvidenceStore::open(&store_path)
+            .await
+            .unwrap();
+        let verified = store
+            .load_finding_lifecycle("example.org", "fp-fix")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(verified.state, FindingLifecycleState::Verified);
+        assert!(
+            store
+                .load_finding_lifecycle("example.org", "fp-keep")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Subsequent reproduction after Verified transitions to Regressed while keeping history.
+        let regressed_diff = persistence::RegressionReport {
+            resolved_findings: Vec::new(),
+            persisting_findings: vec![sample_finding("fp-fix", "sec.headers.csp")],
+            summary: persistence::RegressionSummary {
+                persisting_count: 1,
+                resolved_count: 0,
+                ..diff.summary
+            },
+            ..diff
+        };
+        persist_verification_lifecycles(&store_path, "example.org", &regressed_diff, 1_700_000_002)
+            .await
+            .unwrap();
+        let regressed = store
+            .load_finding_lifecycle("example.org", "fp-fix")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(regressed.state, FindingLifecycleState::Regressed);
+        assert!(regressed.was_ever_verified());
+        assert_eq!(regressed.history.len(), 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

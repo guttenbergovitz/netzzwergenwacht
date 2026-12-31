@@ -574,6 +574,9 @@ pub(crate) struct VerifyArgs {
     /// Optional file path to write the rendered verification report.
     #[arg(short, long)]
     pub(crate) output: Option<PathBuf>,
+    /// Optional rule identifier filter to scope verification to a single rule.
+    #[arg(long)]
+    pub(crate) rule: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]

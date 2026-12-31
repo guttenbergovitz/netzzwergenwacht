@@ -82,6 +82,41 @@ impl DeepBudget {
         self.used_renders.saturating_add(renders) <= self.limits.max_renders
     }
 
+    /// Atomically reserves estimated deep budget prior to worker dispatch.
+    pub fn try_reserve(
+        &mut self,
+        now: std::time::Instant,
+        deadline: std::time::Instant,
+        wall_est: Duration,
+        renders: usize,
+    ) -> bool {
+        if !self.can_spend(now, deadline, wall_est, renders) {
+            return false;
+        }
+        self.used_duration = self.used_duration.saturating_add(wall_est);
+        self.used_acquisitions = self.used_acquisitions.saturating_add(1);
+        self.used_renders = self.used_renders.saturating_add(renders);
+        true
+    }
+
+    /// Reconciles a prior [`Self::try_reserve`] reservation against actual deep spend.
+    pub fn reconcile(
+        &mut self,
+        wall_est: Duration,
+        renders_est: usize,
+        actual: Duration,
+        actual_renders: usize,
+    ) {
+        self.used_duration = self
+            .used_duration
+            .saturating_sub(wall_est)
+            .saturating_add(actual);
+        self.used_renders = self
+            .used_renders
+            .saturating_sub(renders_est)
+            .saturating_add(actual_renders);
+    }
+
     /// Records actual spend after execution.
     pub fn spend(&mut self, actual: Duration, renders: usize) {
         self.used_duration = self.used_duration.saturating_add(actual);
