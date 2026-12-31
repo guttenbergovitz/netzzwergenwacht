@@ -407,6 +407,8 @@ pub struct DocumentObservations {
     pub videos_without_controls_or_poster: usize,
     /// Count of non-background `<video>` elements lacking `<track kind="captions"|"subtitles">`.
     pub videos_without_captions: usize,
+    /// Total count of non-background `<video>` elements observed in the document.
+    pub content_video_count: usize,
     /// Detected doctype declaration (`Some("html5")`, `Some("legacy")`, or `None`).
     pub doctype_kind: Option<&'static str>,
     /// Total count of `<title>` elements in the document.
@@ -686,20 +688,24 @@ fn extract_wave5_observations(doc: &Html, obs: &mut DocumentObservations) {
         r#"link[rel="alternate"][type="application/rss+xml"], link[rel="alternate"][type="application/atom+xml"], link[rel="alternate"][type="application/feed+json"]"#,
     );
 
+    extract_video_observations(doc, obs);
+}
+
+fn extract_video_observations(doc: &Html, obs: &mut DocumentObservations) {
     if let Ok(video_sel) = Selector::parse("video") {
         let track_sel = Selector::parse(r#"track[kind="captions"], track[kind="subtitles"]"#).ok();
         for el in doc.select(&video_sel) {
             let is_bg = el.value().attr("autoplay").is_some() && el.value().attr("muted").is_some();
-            if !is_bg
-                && (el.value().attr("controls").is_none()
-                    || non_empty_attr(&el, "poster").is_none())
-            {
+            if is_bg {
+                continue;
+            }
+            obs.content_video_count += 1;
+            if el.value().attr("controls").is_none() || non_empty_attr(&el, "poster").is_none() {
                 obs.videos_without_controls_or_poster += 1;
             }
-            if !is_bg
-                && track_sel
-                    .as_ref()
-                    .is_none_or(|s| el.select(s).next().is_none())
+            if track_sel
+                .as_ref()
+                .is_none_or(|s| el.select(s).next().is_none())
             {
                 obs.videos_without_captions += 1;
             }

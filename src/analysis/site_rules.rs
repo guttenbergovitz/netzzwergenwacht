@@ -23,7 +23,9 @@ pub use self::rules::SiteMarkdownResponseRule;
 pub use self::rules::SiteMissingDescriptionPatternRule;
 pub use self::rules::SiteOriginProbesRule;
 pub use self::rules::SiteRobotsAiPolicyRule;
+pub use self::rules::SiteSitemapCoverageRule;
 pub use self::rules::SiteSitemapHygieneRule;
+pub use self::rules::SiteSitemapLastmodChurnRule;
 pub use self::rules::SiteTemplateConsistencyRule;
 pub use self::rules::SiteThinPageConcentrationRule;
 pub use self::rules::TemplateCluster;
@@ -52,6 +54,12 @@ pub const RULE_SITE_LLMS_TXT: &str = "site.origin.llms_txt";
 
 /// Rule identifier for `Accept: text/markdown` content-negotiation support.
 pub const RULE_SITE_MARKDOWN_RESPONSE: &str = "site.ax.markdown_response";
+
+/// Rule identifier for indexable crawled pages absent from `sitemap.xml`.
+pub const RULE_SITE_SITEMAP_COVERAGE: &str = "site.sitemap.coverage";
+
+/// Rule identifier for synthetic identical `<lastmod>` build-date churn in `sitemap.xml`.
+pub const RULE_SITE_SITEMAP_LASTMOD_CHURN: &str = "site.sitemap.lastmod_churn";
 
 /// Rule ID for template-level metadata consistency within a chrome cluster.
 pub const RULE_SITE_TEMPLATE_CONSISTENCY: &str = "site.seo.template_metadata_consistency";
@@ -502,6 +510,8 @@ impl SiteRuleRegistry {
         registry.register(Box::new(SiteOriginProbesRule));
         registry.register(Box::new(SiteLlmsTxtRule));
         registry.register(Box::new(SiteMarkdownResponseRule));
+        registry.register(Box::new(SiteSitemapCoverageRule));
+        registry.register(Box::new(SiteSitemapLastmodChurnRule));
         registry
     }
 

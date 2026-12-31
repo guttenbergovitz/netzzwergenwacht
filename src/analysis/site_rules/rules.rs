@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use super::{
     PageFeatures, PageFeaturesTable, RULE_SITE_LLMS_TXT, RULE_SITE_MARKDOWN_RESPONSE,
-    origin_finding,
+    RULE_SITE_SITEMAP_COVERAGE, RULE_SITE_SITEMAP_LASTMOD_CHURN, origin_finding,
 };
 
 /// Reports `robots.txt` policies that block known AI crawlers.
@@ -724,6 +724,152 @@ impl SiteRule for SiteMarkdownResponseRule {
             ));
         }
         checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
+    }
+}
+
+/// Checks whether indexable crawled pages are listed in `sitemap.xml`.
+#[derive(Debug, Default)]
+pub struct SiteSitemapCoverageRule;
+
+impl SiteRule for SiteSitemapCoverageRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_SITEMAP_COVERAGE
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Such
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        if ctx.sitemap_evidences.is_empty() {
+            return;
+        }
+        let indexable: Vec<&PageFeatures> = ctx
+            .pages
+            .iter()
+            .filter(|p| p.indexable && p.status_code == Some(200))
+            .collect();
+        if indexable.len() < 3 {
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than 3 indexable HTTP 200 pages observed".to_owned(),
+            ));
+            return;
+        }
+        let missing: Vec<&str> = indexable
+            .iter()
+            .filter(|p| !p.in_sitemap)
+            .map(|p| p.url.as_str())
+            .collect();
+        if missing.is_empty() {
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
+            return;
+        }
+        let sample = missing
+            .iter()
+            .take(5)
+            .copied()
+            .collect::<Vec<_>>()
+            .join(", ");
+        findings.push(origin_finding(
+            self.id(),
+            FindingCategory::Seo,
+            Severity::Low,
+            format!(
+                "Indexable pages missing from sitemap.xml ({}/{})",
+                missing.len(),
+                indexable.len()
+            ),
+            format!(
+                "{} of {} indexable HTTP 200 page(s) were not listed in `sitemap.xml` (for example: {sample}).",
+                missing.len(),
+                indexable.len()
+            ),
+            EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("sitemap_missing={};indexable={}", missing.len(), indexable.len()),
+            ),
+            "Include all canonical, indexable HTTP 200 pages in `sitemap.xml`.",
+        ));
+        checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
+    }
+}
+
+/// Checks whether `sitemap.xml` `<lastmod>` dates are overwhelmingly stamped with one build date.
+#[derive(Debug, Default)]
+pub struct SiteSitemapLastmodChurnRule;
+
+impl SiteRule for SiteSitemapLastmodChurnRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_SITEMAP_LASTMOD_CHURN
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Such
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        if ctx.sitemap_evidences.is_empty() {
+            return;
+        }
+        let mut by_day: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut total = 0usize;
+        for sitemap in ctx.sitemap_evidences {
+            for entry in &sitemap.urls {
+                let Some(raw) = entry.lastmod.as_deref().map(str::trim) else {
+                    continue;
+                };
+                if raw.len() < 10 {
+                    continue;
+                }
+                let day = &raw[..10];
+                if day.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                    total += 1;
+                    *by_day.entry(day).or_insert(0) += 1;
+                }
+            }
+        }
+        if total < 5 {
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than 5 sitemap entries with <lastmod> dates".to_owned(),
+            ));
+            return;
+        }
+        let Some((top_day, top_count)) = by_day.into_iter().max_by_key(|(_, c)| *c) else {
+            return;
+        };
+        if top_count.saturating_mul(10) >= total.saturating_mul(9) {
+            findings.push(origin_finding(
+                self.id(),
+                FindingCategory::Seo,
+                Severity::Info,
+                format!("Sitemap <lastmod> dates cluster on {top_day} ({top_count}/{total})"),
+                format!(
+                    "{top_count} of {total} sitemap `<lastmod>` timestamps share the single date `{top_day}`, suggesting synthetic build-time stamping."
+                ),
+                EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    format!("lastmod_top_day={top_day};count={top_count};total={total}"),
+                ),
+                "Update `<lastmod>` only when a page's substantive content actually changes.",
+            ));
+            checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
+        } else {
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
+        }
     }
 }
 

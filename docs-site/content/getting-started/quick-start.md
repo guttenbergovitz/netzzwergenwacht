@@ -24,7 +24,7 @@ By default, `nzw check`:
 
 - validates the target against `TargetPolicy` (refusing private, loopback and link-local addresses unless `--allow-private` is passed),
 - collects HTTP and TLS observations,
-- evaluates the deterministic rule catalogue (**312 rules**, skipping browser-only checks honestly when no browser is enabled),
+- evaluates the deterministic rule catalogue (**316 rules**, skipping browser-only checks honestly when no browser is enabled),
 - prints a human-readable summary and records the run in `.nzw/evidence`.
 
 The command exits with `1` when any unwaived finding of severity `low` or higher is raised (`informational` never fails the gate). Pass `--fail-on high` to restrict the gate to `high` and `critical` findings:
