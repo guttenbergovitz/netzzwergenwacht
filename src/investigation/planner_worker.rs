@@ -12,8 +12,8 @@ use crate::investigation::acquisition::{
     ValidationContext,
 };
 use crate::investigation::asset_graph::{
-    AssetGraph, AssetNode, AssetNodeKind, AssetObservationState, TargetAssetLink, asset_node_id,
-    sanitise_canonical_key,
+    AssetEdge, AssetEdgeKind, AssetGraph, AssetNode, AssetNodeKind, AssetObservationState,
+    TargetAssetLink, asset_node_id, sanitise_canonical_key,
 };
 use crate::investigation::lineage::LineageWriteAuthority;
 
@@ -101,8 +101,10 @@ impl PlannerWorkerCoordinator {
             let Some(raw_url) = request_target_url(&intent.request) else {
                 continue;
             };
-            // Never mark an asset Active after a failed, blocked, exhausted or cancelled attempt.
-            if obs.state != IntentState::Satisfied {
+            // Record auth boundaries dynamically when a probe observes 401/403 even if the
+            // acquisition did not reach Satisfied status.
+            let is_auth_challenge = matches!(obs.http_status, Some(401 | 403));
+            if obs.state != IntentState::Satisfied && !is_auth_challenge {
                 continue;
             }
             let canonical_key = sanitise_canonical_key(raw_url);
@@ -117,10 +119,10 @@ impl PlannerWorkerCoordinator {
                 application: scope.application.to_owned(),
                 kind: AssetNodeKind::Endpoint,
                 state: AssetObservationState::Active,
-                canonical_key,
+                canonical_key: canonical_key.clone(),
                 first_seen_run_id: scope.run_id.to_owned(),
                 last_seen_run_id: scope.run_id.to_owned(),
-                evidence_snapshot_id,
+                evidence_snapshot_id: evidence_snapshot_id.clone(),
                 content_hash: None,
                 updated_at_unix_secs: scope.recorded_at_unix_secs,
             };
@@ -129,6 +131,38 @@ impl PlannerWorkerCoordinator {
                 .is_ok()
             {
                 asset_nodes_upserted += 1;
+            }
+            if is_auth_challenge && let Ok(parsed) = url::Url::parse(&canonical_key) {
+                let origin_key = parsed.origin().ascii_serialization();
+                let auth_id =
+                    asset_node_id(scope.application, AssetNodeKind::AuthBoundary, &origin_key);
+                let auth_node = AssetNode {
+                    node_id: auth_id.clone(),
+                    application: scope.application.to_owned(),
+                    kind: AssetNodeKind::AuthBoundary,
+                    state: AssetObservationState::Active,
+                    canonical_key: origin_key,
+                    first_seen_run_id: scope.run_id.to_owned(),
+                    last_seen_run_id: scope.run_id.to_owned(),
+                    evidence_snapshot_id,
+                    content_hash: None,
+                    updated_at_unix_secs: scope.recorded_at_unix_secs,
+                };
+                if asset_graph
+                    .upsert_node(LineageWriteAuthority::Executor, auth_node)
+                    .is_ok()
+                {
+                    asset_nodes_upserted += 1;
+                    let _ = asset_graph.add_edge(
+                        LineageWriteAuthority::Executor,
+                        AssetEdge {
+                            from_node_id: node_id.clone(),
+                            to_node_id: auth_id,
+                            kind: AssetEdgeKind::ProtectedBy,
+                            last_seen_run_id: scope.run_id.to_owned(),
+                        },
+                    );
+                }
             }
             let prev_links = asset_graph.target_links.len();
             let link = TargetAssetLink {

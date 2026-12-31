@@ -22,18 +22,19 @@ use self::duplicates::check_near_duplicate_simhash;
 pub use self::duplicates::compute_text_simhash;
 use self::links::{
     check_anchor_mismatch, check_broken_anchors, check_broken_internal_links,
-    check_canonical_graph, check_crawl_trap_candidates, check_deep_crawl_depth,
-    check_excessive_internal_redirects, check_hreflang_reciprocity, check_hreflang_targets,
-    check_links_to_non_indexable, check_links_to_redirects, check_orphan_candidates,
-    check_slug_convention_consistency, check_trailing_slash_and_scheme_consistency,
+    check_canonical_graph, check_crawl_trap_candidates, check_dead_end_pages,
+    check_deep_crawl_depth, check_excessive_internal_redirects, check_hreflang_reciprocity,
+    check_hreflang_targets, check_links_to_non_indexable, check_links_to_redirects,
+    check_orphan_candidates, check_sensitive_routes_discovered, check_slug_convention_consistency,
+    check_trailing_slash_and_scheme_consistency,
 };
 use self::metadata::{
     check_duplicate_metadata, check_entity_graph, check_entity_identity_graph,
     check_local_business_per_page, check_sitemap_non_indexable,
 };
 use self::resources::{
-    check_heavy_shared_assets, check_oversized_js_and_images, check_resource_graph_dependencies,
-    check_site_weak_caching,
+    check_heavy_shared_assets, check_oversized_js_and_images, check_resource_blast_radius,
+    check_resource_graph_dependencies, check_site_weak_caching,
 };
 
 const RULE_BROKEN_INTERNAL_LINKS: &str = "graph.links.broken_internal";
@@ -94,6 +95,12 @@ const RULE_OVERSIZED_JS: &str = "graph.resources.oversized_js";
 
 const RULE_OVERSIZED_IMAGES: &str = "graph.resources.oversized_images";
 
+const RULE_DEAD_END_PAGES: &str = "graph.crawl.dead_end_pages";
+
+const RULE_RESOURCE_BLAST_RADIUS: &str = "graph.resources.blast_radius";
+
+const RULE_SENSITIVE_ROUTE_DISCOVERED: &str = "sec.exposure.sensitive_route_discovered";
+
 /// All rule identifiers evaluated by the Application Graph engine.
 pub const ALL_RULES: &[&str] = &[
     RULE_BROKEN_INTERNAL_LINKS,
@@ -125,6 +132,9 @@ pub const ALL_RULES: &[&str] = &[
     RULE_ANCHOR_MISMATCH,
     RULE_OVERSIZED_JS,
     RULE_OVERSIZED_IMAGES,
+    RULE_DEAD_END_PAGES,
+    RULE_RESOURCE_BLAST_RADIUS,
+    RULE_SENSITIVE_ROUTE_DISCOVERED,
 ];
 
 /// Compact subresource record attached to a [`GraphPageInput`] for `ResourceGraph` projection.
@@ -322,6 +332,9 @@ pub const ALL_GRAPH_RULES: &[&str] = &[
     RULE_ANCHOR_MISMATCH,
     RULE_OVERSIZED_JS,
     RULE_OVERSIZED_IMAGES,
+    RULE_DEAD_END_PAGES,
+    RULE_RESOURCE_BLAST_RADIUS,
+    RULE_SENSITIVE_ROUTE_DISCOVERED,
 ];
 
 fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
@@ -434,6 +447,9 @@ pub fn analyse_with_site_evidence(
     check_heavy_shared_assets(graph, &mut netz_findings, &mut netz_checks);
     check_site_weak_caching(graph, &mut netz_findings, &mut netz_checks);
     check_oversized_js_and_images(graph, &mut netz_findings, &mut netz_checks);
+    check_resource_blast_radius(graph, &mut netz_findings, &mut netz_checks);
+    check_dead_end_pages(graph, &mut netz_findings, &mut netz_checks);
+    check_sensitive_routes_discovered(graph, &mut netz_findings, &mut netz_checks);
     check_anchor_mismatch(graph, &mut such_findings, &mut such_checks);
 
     check_links_to_non_indexable(graph, &mut such_findings, &mut such_checks);

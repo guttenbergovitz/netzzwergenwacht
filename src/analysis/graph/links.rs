@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     ApplicationGraph, GraphPageInput, RULE_ANCHOR_MISMATCH, RULE_BROKEN_ANCHORS,
     RULE_BROKEN_INTERNAL_LINKS, RULE_CANONICAL_GRAPH, RULE_CRAWL_TRAP_CANDIDATE,
-    RULE_DEEP_CRAWL_DEPTH, RULE_EXCESSIVE_INTERNAL_REDIRECTS, RULE_HREFLANG_RECIPROCITY,
-    RULE_HREFLANG_TARGETS, RULE_HTTP_HTTPS_MIXED_PAGES, RULE_LINKS_TO_NON_INDEXABLE,
-    RULE_LINKS_TO_REDIRECTS, RULE_ORPHAN_CANDIDATES, RULE_SLUG_CONVENTION,
-    RULE_TRAILING_SLASH_INCONSISTENCY,
+    RULE_DEAD_END_PAGES, RULE_DEEP_CRAWL_DEPTH, RULE_EXCESSIVE_INTERNAL_REDIRECTS,
+    RULE_HREFLANG_RECIPROCITY, RULE_HREFLANG_TARGETS, RULE_HTTP_HTTPS_MIXED_PAGES,
+    RULE_LINKS_TO_NON_INDEXABLE, RULE_LINKS_TO_REDIRECTS, RULE_ORPHAN_CANDIDATES,
+    RULE_SENSITIVE_ROUTE_DISCOVERED, RULE_SLUG_CONVENTION, RULE_TRAILING_SLASH_INCONSISTENCY,
 };
 
 pub(super) fn check_broken_internal_links(
@@ -1026,6 +1026,142 @@ pub(super) fn check_anchor_mismatch(
     });
     checks.push(CheckStatus::failed(
         RULE_ANCHOR_MISMATCH,
+        EvidenceLevel::Source,
+    ));
+}
+
+pub(super) fn check_dead_end_pages(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let indexable: Vec<_> = graph
+        .pages
+        .values()
+        .filter(|p| p.indexable && p.status_code == Some(200))
+        .collect();
+    if indexable.len() < 2 {
+        checks.push(CheckStatus::skipped(
+            RULE_DEAD_END_PAGES,
+            EvidenceLevel::Source,
+            "fewer than 2 indexable HTTP 200 pages observed".to_owned(),
+        ));
+        return;
+    }
+    let dead_ends: Vec<&str> = indexable
+        .iter()
+        .filter(|p| p.internal_links.is_empty())
+        .map(|p| p.url.as_str())
+        .collect();
+    if dead_ends.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_DEAD_END_PAGES,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = dead_ends
+        .iter()
+        .take(5)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_DEAD_END_PAGES),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        title: format!("Dead-end indexable pages ({})", dead_ends.len()),
+        summary: format!(
+            "{} indexable HTTP 200 page(s) emit zero outgoing internal links (for example: {sample}).",
+            dead_ends.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("dead_end_pages={}", dead_ends.len()),
+        )],
+        remediation: Some(
+            "Add contextual navigation, related links or breadcrumb links so users and crawlers can continue exploring.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_DEAD_END_PAGES,
+        EvidenceLevel::Source,
+    ));
+}
+
+pub(super) fn check_sensitive_routes_discovered(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    const SENSITIVE_SEGMENTS: &[&str] = &[
+        "/admin",
+        "/debug",
+        "/graphql",
+        "/swagger",
+        "/openapi.json",
+        "/metrics",
+        "/actuator",
+        "/.env",
+        "/.git",
+    ];
+    let exposed: Vec<&str> = graph
+        .pages
+        .values()
+        .filter(|p| p.status_code == Some(200))
+        .filter(|p| {
+            url::Url::parse(&p.url).is_ok_and(|u| {
+                let path = u.path().to_ascii_lowercase();
+                SENSITIVE_SEGMENTS
+                    .iter()
+                    .any(|seg| path == *seg || path.starts_with(&format!("{seg}/")))
+            })
+        })
+        .map(|p| p.url.as_str())
+        .collect();
+    if exposed.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_SENSITIVE_ROUTE_DISCOVERED,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = exposed
+        .iter()
+        .take(5)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_SENSITIVE_ROUTE_DISCOVERED),
+        category: FindingCategory::Security,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Medium,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Sensitive operational route(s) responded HTTP 200 ({})",
+            exposed.len()
+        ),
+        summary: format!(
+            "{} route(s) matching administrative, introspection or debug prefixes returned HTTP 200 without redirecting: {sample}.",
+            exposed.len()
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpStatus,
+            format!("sensitive_routes_200={}", exposed.len()),
+        )],
+        remediation: Some(
+            "Verify access control and network exposure for admin, debug, schema-introspection and telemetry endpoints.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_SENSITIVE_ROUTE_DISCOVERED,
         EvidenceLevel::Source,
     ));
 }

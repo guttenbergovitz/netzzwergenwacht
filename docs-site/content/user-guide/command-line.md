@@ -106,7 +106,7 @@ such.meta.description
 /legacy/
 ```
 
-Use `--rule-include` and `--rule-exclude` on the command line for ad-hoc overrides. All 323 rule identifiers are listed in [Rules](@/reference/rules.md).
+Use `--rule-include` and `--rule-exclude` on the command line for ad-hoc overrides. All 326 rule identifiers are listed in [Rules](@/reference/rules.md).
 
 ## Quality profiles and waivers
 
