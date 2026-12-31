@@ -443,3 +443,52 @@ fn append_remediation_tasks(out: &mut String, tasks: &[RemediationTask]) {
         let _ = writeln!(out, "\n**Verification:** {}\n", task.verification_procedure);
     }
 }
+
+/// Projects an [`InvestigationReport`] onto the WASM-safe Workbench
+/// [`nzw_contracts::hypothesis::InvestigationHypothesisBoard`] contract
+/// (`netzzwergenwacht-e34.3.2`).
+#[must_use]
+pub fn hypothesis_board_view(
+    report: &InvestigationReport,
+) -> nzw_contracts::hypothesis::InvestigationHypothesisBoard {
+    use nzw_contracts::hypothesis::{
+        HypothesisEvidenceItem, HypothesisOutcome, HypothesisView, InvestigationHypothesisBoard,
+    };
+
+    let map_refs = |refs: &[crate::domain::EvidenceRef]| -> Vec<HypothesisEvidenceItem> {
+        refs.iter()
+            .map(|r| HypothesisEvidenceItem {
+                source: format!("{:?}", r.source).to_ascii_lowercase(),
+                detail: r.detail.clone(),
+            })
+            .collect()
+    };
+
+    InvestigationHypothesisBoard {
+        investigation_id: report.id.0.clone(),
+        objective: report.objective.clone(),
+        conclusion: report.conclusion.clone(),
+        hypotheses: report
+            .hypotheses
+            .iter()
+            .map(|h| HypothesisView {
+                id: h.id.clone(),
+                originating_rule: h.originating_rule.as_str().to_owned(),
+                originating_rule_verified: h.originating_rule_verified,
+                proposed_explanation: h.proposed_explanation.clone(),
+                requested_tool: h.requested_tool.clone(),
+                outcome: match h.status {
+                    HypothesisStatus::Proposed => HypothesisOutcome::Proposed,
+                    HypothesisStatus::Supported => HypothesisOutcome::Supported,
+                    HypothesisStatus::Rejected => HypothesisOutcome::Rejected,
+                    HypothesisStatus::Inconclusive => HypothesisOutcome::Inconclusive,
+                },
+                gate_reason: h.gate_reason.map(|g| format!("{g:?}").to_ascii_lowercase()),
+                evaluation_summary: h.evaluation_summary.clone(),
+                supporting_evidence: map_refs(&h.supporting_evidence),
+                contradictory_evidence: map_refs(&h.contradictory_evidence),
+                missing_evidence: h.missing_evidence.clone(),
+            })
+            .collect(),
+    }
+}

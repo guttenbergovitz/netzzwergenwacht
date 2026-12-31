@@ -17,6 +17,7 @@ pub mod evidence;
 pub mod export;
 pub mod findings;
 pub mod history;
+pub mod hypotheses;
 pub mod icons;
 pub mod nav;
 pub mod overview;
@@ -43,6 +44,7 @@ pub use crate::evidence::EvidenceExplorer;
 pub use crate::export::{ExportControl, ExportState};
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
 pub use crate::history::{AuditHistory, ComparisonState, HistoryModel, HistoryState, OpenedState};
+pub use crate::hypotheses::HypothesesBoard;
 pub use crate::overview::{OverviewState, ProductOverview};
 pub use crate::tools::{ToolsScreen, ToolsState};
 
