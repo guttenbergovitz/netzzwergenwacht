@@ -95,3 +95,68 @@ pub struct InvestigationHypothesisBoard {
     /// Evaluated hypotheses with supporting, contradictory and missing evidence.
     pub hypotheses: Vec<HypothesisView>,
 }
+
+/// Origin of an investigation launch request from the Workbench (`netzzwergenwacht-e34.3.1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InvestigationLaunchSource {
+    /// Started from a free operator question without a seeded finding.
+    FreeQuestion,
+    /// Started from an existing deterministic finding.
+    Finding {
+        /// Originating deterministic rule identifier.
+        rule_id: String,
+        /// Page URL where the finding was observed.
+        page_url: String,
+    },
+}
+
+/// Request emitted by the Workbench when the operator starts an investigation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvestigationLaunchRequest {
+    /// Target URL to investigate.
+    pub target_url: String,
+    /// Operator question or mission objective.
+    pub objective: String,
+    /// Whether this run started from a deterministic finding or a free question.
+    pub source: InvestigationLaunchSource,
+}
+
+/// Coarse progress stage shown while an investigation runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InvestigationProgressStage {
+    /// Collecting initial deterministic baseline evidence.
+    Baseline,
+    /// Generating candidate diagnostic hypotheses.
+    Proposing,
+    /// Executing bounded follow-up acquisition intents.
+    Acquiring,
+    /// Evaluating hypothesis outcomes against cited evidence.
+    Evaluating,
+    /// Completed normally.
+    Completed,
+    /// Deterministic baseline finished, agentic portion incomplete.
+    PartiallyCompleted,
+    /// Cancelled by operator request.
+    Cancelled,
+    /// Terminated with an error.
+    Failed,
+}
+
+impl InvestigationProgressStage {
+    /// Plain-text stage label rendered alongside any styling.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Baseline => "Collecting baseline",
+            Self::Proposing => "Proposing hypotheses",
+            Self::Acquiring => "Acquiring follow-up evidence",
+            Self::Evaluating => "Evaluating evidence gate",
+            Self::Completed => "Completed",
+            Self::PartiallyCompleted => "Partially completed",
+            Self::Cancelled => "Cancelled",
+            Self::Failed => "Failed",
+        }
+    }
+}
