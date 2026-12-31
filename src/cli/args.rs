@@ -218,7 +218,7 @@ impl CrawlStrategyArg {
     }
 }
 
-#[derive(Debug, Clone, Copy, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum OutputFormat {
     Text,
     Json,
@@ -320,6 +320,9 @@ pub(crate) struct CheckArgs {
     /// Skip recording the run in the evidence store (leaves no `.nzw/` directory behind).
     #[arg(long, conflicts_with = "evidence_dir")]
     pub(crate) no_store: bool,
+    /// Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067).
+    #[arg(long)]
+    pub(crate) source_repo: Option<PathBuf>,
     /// Run optional Level 2 Lighthouse subprocess adapter for Core Web Vitals.
     #[arg(long)]
     pub(crate) lighthouse: bool,
@@ -660,6 +663,9 @@ pub(crate) struct ReportArgs {
     /// Target stakeholder perspective for Markdown output.
     #[arg(long, value_enum, default_value_t = AudienceArg::Technical)]
     pub(crate) audience: AudienceArg,
+    /// Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067).
+    #[arg(long)]
+    pub(crate) source_repo: Option<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]

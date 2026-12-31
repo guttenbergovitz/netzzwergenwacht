@@ -11,8 +11,8 @@ use super::args::{
     EXIT_INSUFFICIENT_EVIDENCE, EXIT_OK, OutputFormat, ReportArgs,
 };
 use super::output::{
-    print_diff_report, print_investigation_text, print_text_report, render_audit_ci_or_llm,
-    render_stored_patrol, write_output_or_stdout,
+    emit_handoff_output, print_diff_report, print_investigation_text, print_text_report,
+    render_audit_ci_or_llm, render_stored_patrol, write_output_or_stdout,
 };
 
 pub(crate) fn run_report_cmd(
@@ -20,6 +20,7 @@ pub(crate) fn run_report_cmd(
     format: OutputFormat,
     output: Option<&Path>,
     audience: AudienceArg,
+    source_repo: Option<&Path>,
 ) -> ExitCode {
     let raw = match std::fs::read_to_string(file) {
         Ok(s) => s,
@@ -72,47 +73,7 @@ pub(crate) fn run_report_cmd(
     }
 
     match persistence::load_latest_or_single(file) {
-        Ok(audit) => {
-            let eval = config::evaluate_policy(&audit, &PolicyConfig::default());
-            match format {
-                OutputFormat::Json => {
-                    if let Ok(json) = serde_json::to_string_pretty(&audit) {
-                        let _ = super::output::stdout_writeln(&json);
-                    }
-                }
-                OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
-                    let assessment =
-                        netzzwergenwacht::analysis::assessment::assess_audit_report(&audit);
-                    print_text_report(&audit, &eval, &assessment);
-                }
-                OutputFormat::Html => {
-                    let assessment =
-                        netzzwergenwacht::analysis::assessment::assess_audit_report(&audit);
-                    let html =
-                        netzzwergenwacht::report_html::render_audit_html(&audit, &assessment);
-                    if let Err(code) = write_output_or_stdout(output, &html) {
-                        return code;
-                    }
-                }
-                OutputFormat::Sarif => {
-                    let sarif = netzzwergenwacht::report_sarif::render_audit_sarif(&audit);
-                    if let Err(code) = write_output_or_stdout(output, &sarif) {
-                        return code;
-                    }
-                }
-                OutputFormat::Junit
-                | OutputFormat::Github
-                | OutputFormat::Sitemap
-                | OutputFormat::Llms
-                | OutputFormat::Handoff => {
-                    let rendered = render_audit_ci_or_llm(&audit, format);
-                    if let Err(code) = write_output_or_stdout(output, &rendered) {
-                        return code;
-                    }
-                }
-            }
-            ExitCode::from(EXIT_OK)
-        }
+        Ok(audit) => render_stored_audit(&audit, format, output, source_repo),
         Err(err) => {
             eprintln!(
                 "failed to parse {} as Patrol, Investigation, or Audit report: {err}",
@@ -230,6 +191,59 @@ pub(crate) fn report_command(args: ReportArgs) -> ExitCode {
         format,
         output,
         audience,
+        source_repo,
     } = args;
-    run_report_cmd(&file, format, output.as_deref(), audience)
+    run_report_cmd(
+        &file,
+        format,
+        output.as_deref(),
+        audience,
+        source_repo.as_deref(),
+    )
+}
+
+fn render_stored_audit(
+    audit: &netzzwergenwacht::analysis::AuditReport,
+    format: OutputFormat,
+    output: Option<&Path>,
+    source_repo: Option<&Path>,
+) -> ExitCode {
+    if format != OutputFormat::Handoff && source_repo.is_some() {
+        eprintln!("warning: --source-repo is only applied with --format handoff; ignoring");
+    }
+    let eval = config::evaluate_policy(audit, &PolicyConfig::default());
+    match format {
+        OutputFormat::Json => {
+            if let Ok(json) = serde_json::to_string_pretty(audit) {
+                let _ = super::output::stdout_writeln(&json);
+            }
+        }
+        OutputFormat::Text | OutputFormat::Markdown | OutputFormat::Llm => {
+            let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(audit);
+            print_text_report(audit, &eval, &assessment);
+        }
+        OutputFormat::Html => {
+            let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(audit);
+            let html = netzzwergenwacht::report_html::render_audit_html(audit, &assessment);
+            if let Err(code) = write_output_or_stdout(output, &html) {
+                return code;
+            }
+        }
+        OutputFormat::Sarif => {
+            let sarif = netzzwergenwacht::report_sarif::render_audit_sarif(audit);
+            if let Err(code) = write_output_or_stdout(output, &sarif) {
+                return code;
+            }
+        }
+        OutputFormat::Handoff => {
+            return emit_handoff_output(audit, source_repo, output, ExitCode::from(EXIT_OK));
+        }
+        OutputFormat::Junit | OutputFormat::Github | OutputFormat::Sitemap | OutputFormat::Llms => {
+            let rendered = render_audit_ci_or_llm(audit, format);
+            if let Err(code) = write_output_or_stdout(output, &rendered) {
+                return code;
+            }
+        }
+    }
+    ExitCode::from(EXIT_OK)
 }
