@@ -29,7 +29,7 @@ async fn main() -> ExitCode {
             Command::Diff(args) => report::diff_command(args),
             Command::Investigate(args) => investigate::investigate_command(args).await,
             Command::Verify(args) => investigate::verify_command(args).await,
-            Command::Evidence(args) => evidence::evidence_command(args),
+            Command::Evidence(args) => evidence::evidence_command(args).await,
             Command::Patrol(args) => patrol::patrol_command(args).await,
             Command::Probe(args) => probe::probe_command(args).await,
             Command::Report(args) => report::report_command(args),

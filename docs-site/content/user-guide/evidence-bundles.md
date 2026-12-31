@@ -8,7 +8,7 @@ NetzZwergenWacht keeps captured observations, findings, verdicts and warm-scan c
 
 ## The local evidence store (`.nzw/evidence`)
 
-By default, `nzw check` and `nzw scan` record runs in `.nzw/evidence/evidence.db` (embedded Turso database, `SCHEMA_VERSION = 16`). Use `--evidence-dir <dir>` on `nzw scan` or `nzw mcp` to point at another directory.
+By default, `nzw check` and `nzw scan` record runs in `.nzw/evidence/evidence.db` (embedded Turso database, `SCHEMA_VERSION = 17`). Use `--evidence-dir <dir>` on `nzw scan` or `nzw mcp` to point at another directory.
 
 Key persistence guarantees:
 
@@ -57,6 +57,21 @@ nzw evidence verify audit-bundle.zip --sha256 <hex-digest> --require-external-di
 | --- | --- | --- |
 | `internal_consistency` | `pass` / `fail` | Archive structure, `manifest.json` and member SHA-256 hashes match internally |
 | `external_digest` | `matched` / `mismatched` / `absent` | Comparison against the operator-supplied `--sha256` digest from an independent channel |
+
+## Content-addressed screenshots (`netzzwergenwacht-p31`)
+
+Viewport and optional full-page PNG captures stay outside `EvidenceSnapshot` and `AuditReport` JSON payloads. Identical captures share one blob by SHA-256 digest inside `screenshot_blobs`, and query secrets are redacted from URLs stored in `run_screenshots`:
+
+```bash
+# Capture viewport + full-page PNGs for a run
+nzw evidence screenshots capture --run-id run-1 --full-page https://example.org
+
+# List retained screenshots for one run
+nzw evidence screenshots list run-1 --format json
+
+# Compare screenshots between two runs (unchanged / changed / added / missing_in_current)
+nzw evidence screenshots diff run-1 run-2
+```
 
 ### Exit codes for `nzw evidence verify`
 

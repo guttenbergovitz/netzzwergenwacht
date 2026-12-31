@@ -4,12 +4,78 @@
 //! timeout to capture [`BrowserEvidence`] (console errors, failed subresource
 //! requests, and per-viewport layout / broken-image observations).
 
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::process::Command;
 
 use crate::adapters::{AdapterError, run_bounded_command_with_stdin};
 use crate::domain::{AuditTarget, BrowserEvidence, CollectorOutcome, RenderedContentSegmentation};
+use crate::evidence_store::MAX_SCREENSHOT_BYTES;
+
+/// Optional raw PNG screenshot payloads captured during a browser session (`netzzwergenwacht-p31`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CapturedScreenshots {
+    /// Visible viewport PNG bytes when requested and valid.
+    pub viewport_png: Option<Vec<u8>>,
+    /// Full scrolled document PNG bytes when requested and valid.
+    pub full_page_png: Option<Vec<u8>>,
+}
+
+struct TempScreenshotDir(PathBuf);
+
+impl TempScreenshotDir {
+    fn create() -> std::io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-shot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+        Ok(Self(dir))
+    }
+
+    fn viewport_path(&self) -> PathBuf {
+        self.0.join("viewport.png")
+    }
+
+    fn full_page_path(&self) -> PathBuf {
+        self.0.join("full_page.png")
+    }
+}
+
+impl Drop for TempScreenshotDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn read_bounded_png(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() == 0 {
+        return None;
+    }
+    let cap = u64::try_from(MAX_SCREENSHOT_BYTES).unwrap_or(u64::MAX);
+    if meta.len() > cap {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    let limit = cap.saturating_add(1);
+    file.take(limit).read_to_end(&mut buf).ok()?;
+    if buf.is_empty() || buf.len() > MAX_SCREENSHOT_BYTES {
+        return None;
+    }
+    Some(buf)
+}
 
 const CDP_HARNESS_JS: &str = concat!(
     include_str!("browser_timeline.js"),
@@ -37,7 +103,39 @@ pub async fn run_browser_with_policy(
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
 ) -> CollectorOutcome<BrowserEvidence> {
-    run_browser_with_program("node", target, timeout, policy, false).await
+    run_browser_with_program("node", target, timeout, policy, false, None).await
+}
+
+/// Runs a headless Chromium CDP session and captures bounded PNG screenshots into memory
+/// without embedding raw image bytes in [`BrowserEvidence`] or `AuditReport` JSON.
+pub async fn run_browser_with_screenshots(
+    target: &AuditTarget,
+    timeout: Duration,
+    policy: crate::domain::TargetPolicy,
+    include_full_page: bool,
+) -> (CollectorOutcome<BrowserEvidence>, CapturedScreenshots) {
+    let Ok(dir) = TempScreenshotDir::create() else {
+        let outcome = run_browser_with_policy(target, timeout, policy).await;
+        return (outcome, CapturedScreenshots::default());
+    };
+    let outcome = run_browser_with_program(
+        "node",
+        target,
+        timeout,
+        policy,
+        false,
+        Some((&dir, include_full_page)),
+    )
+    .await;
+    let shots = CapturedScreenshots {
+        viewport_png: read_bounded_png(&dir.viewport_path()),
+        full_page_png: if include_full_page {
+            read_bounded_png(&dir.full_page_path())
+        } else {
+            None
+        },
+    };
+    (outcome, shots)
 }
 
 /// Runs a headless Chromium CDP session with interactive probes explicitly enabled
@@ -50,7 +148,7 @@ pub async fn run_browser_with_interactive_probes(
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
 ) -> CollectorOutcome<BrowserEvidence> {
-    run_browser_with_program("node", target, timeout, policy, true).await
+    run_browser_with_program("node", target, timeout, policy, true, None).await
 }
 
 async fn run_browser_with_program(
@@ -59,6 +157,7 @@ async fn run_browser_with_program(
     timeout: Duration,
     policy: crate::domain::TargetPolicy,
     interactive_probes: bool,
+    screenshot_dir: Option<(&TempScreenshotDir, bool)>,
 ) -> CollectorOutcome<BrowserEvidence> {
     let policy_env = match policy {
         crate::domain::TargetPolicy::PublicOnly => "public_only",
@@ -72,6 +171,12 @@ async fn run_browser_with_program(
         .arg(policy_env);
     if interactive_probes {
         cmd.env("NZW_ALLOW_INTERACTIVE_PROBES", "1");
+    }
+    if let Some((dir, include_full_page)) = screenshot_dir {
+        cmd.env("NZW_SCREENSHOT_OUT_PATH", dir.viewport_path());
+        if include_full_page {
+            cmd.env("NZW_SCREENSHOT_FULL_PAGE_OUT_PATH", dir.full_page_path());
+        }
     }
 
     let stdout = match run_bounded_command_with_stdin(
@@ -250,9 +355,30 @@ mod unavailable_tests {
             Duration::from_secs(2),
             crate::domain::TargetPolicy::PublicOnly,
             false,
+            None,
         )
         .await;
         assert!(matches!(outcome, CollectorOutcome::Unavailable { .. }));
+    }
+
+    #[test]
+    fn bounded_png_reader_rejects_symlinks_and_oversized_files() {
+        let dir = TempScreenshotDir::create().expect("temp dir");
+        let valid = dir.0.join("valid.png");
+        let png = b"\x89PNG\r\n\x1a\nbody";
+        std::fs::write(&valid, png).expect("write valid png");
+        assert_eq!(read_bounded_png(&valid).as_deref(), Some(png.as_slice()));
+
+        let too_big = dir.0.join("big.png");
+        std::fs::write(&too_big, vec![0u8; MAX_SCREENSHOT_BYTES + 1]).expect("write big file");
+        assert_eq!(read_bounded_png(&too_big), None);
+
+        #[cfg(unix)]
+        {
+            let link = dir.0.join("link.png");
+            std::os::unix::fs::symlink(&valid, &link).expect("create symlink");
+            assert_eq!(read_bounded_png(&link), None);
+        }
     }
 
     #[cfg(unix)]

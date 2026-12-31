@@ -516,11 +516,12 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 NetzZwergenWacht stays a **standalone-first**, evidence-driven tool that external orchestrators
 (such as Ravner) may invoke one way for deep, episodic audits ([ADR 0061](docs/adr/0061-standalone-tool-with-external-orchestrator-support.md)).
 All agentic trust, verification and lineage core ADRs (`0052`–`0057`, `0059`–`0060`, `0062`–`0063`) are
-`Accepted` with core implementations on `develop`, alongside `EvidenceStore` `SCHEMA_VERSION = 16`,
+`Accepted` with core implementations on `develop`, alongside `EvidenceStore` `SCHEMA_VERSION = 17`,
 `--format handoff` (`check`/`report` JSON envelopes, `scan` grouped Markdown batches), `Unique issues`
 clustered scan summaries and the read-only MCP tool `nzw_list_lifecycles`.
 
 The next architectural tier under epic `netzzwergenwacht-cmm` remains **`Proposed`** (with first vertical slices landed):
+- **Evidence-linked screenshot persistence (`netzzwergenwacht-p31`):** `MIGRATION_V17` (`screenshot_blobs`, `run_screenshots`) stores validated PNG viewport/full-page captures with SHA-256 deduplication, URL secret redaction and run-to-run historical comparison (`nzw evidence screenshots capture|list|diff`).
 - **Dual-graph asset & exploration architecture ([ADR 0065](docs/adr/0065-dual-graph-asset-and-exploration-architecture.md), `Proposed`):** persistent cross-run `AssetGraph` (`MIGRATION_V16`, live write-through on `nzw scan`), `LineageGraph` persistence and live `nzw investigate` write-through (`MIGRATION_V12`), bounded concurrent `PlannerWorkerCoordinator` (`AcquisitionScheduler::run_authorised_batch` with wake-fingerprint deduplication) and nonce-framed `asset_overview`/`coverage_gaps` projections.
 - **Deterministic remediation handoff & finding lifecycle ([ADR 0066](docs/adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `Proposed`):** `src/remediation.rs`, `MIGRATION_V15` (`finding_lifecycle`), `--format handoff`, `nzw_list_lifecycles` and `nzw_claim_finding` (strict claim transitions refusing direct `verified`/`regressed` closures).
 - **Optional source-repository correlation ([ADR 0067](docs/adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`):** opt-in, read-only, bounded adapter (`src/source_correlation.rs`) wired via `--source-repo <PATH>` on `nzw check|report --format handoff`, keeping the core engine strictly black-box and runtime observations authoritative (`unverified_by_runtime: true`).

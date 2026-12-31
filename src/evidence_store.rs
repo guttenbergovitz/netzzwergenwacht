@@ -30,6 +30,7 @@ mod lifecycle;
 mod lineage;
 mod records;
 mod schema;
+mod screenshots;
 
 use crate::brigade::DwarfId;
 use crate::discovery::{PageCrawlStatus, ResourceKind, ResourceObservation};
@@ -65,6 +66,10 @@ pub use self::records::StoredSystemicIssue;
 pub use self::records::StoredTrendBasis;
 pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
+pub use self::screenshots::{
+    MAX_SCREENSHOT_BYTES, ScreenshotDiffEntry, ScreenshotDiffStatus, ScreenshotMeta,
+    ScreenshotRecord, ScreenshotViewportKind,
+};
 
 mod cache;
 pub(crate) use self::cache::parse_cached_page_for_application;
@@ -75,7 +80,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 16;
+pub const SCHEMA_VERSION: i64 = 17;
 
 /// Maximum number of simultaneous write connections.
 ///

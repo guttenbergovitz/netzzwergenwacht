@@ -28,7 +28,7 @@ Each entry states the meaning as NetzZwergenWacht uses it, with links to the rel
 
 ## Crawling, storage and comparison
 
-**EvidenceStore.** The embedded Turso database under `.nzw/evidence/evidence.db` (`SCHEMA_VERSION = 16`) storing immutable runs, findings, subresources, systemic issues, verdicts and batched warm-scan validators.
+**EvidenceStore.** The embedded Turso database under `.nzw/evidence/evidence.db` (`SCHEMA_VERSION = 17`) storing immutable runs, findings, subresources, systemic issues, verdicts, batched warm-scan validators and content-addressed screenshots.
 
 **CACHE_RULES_VERSION.** Integer cache epoch (currently `3`) incremented whenever rule semantics change (such as splitting `such.meta.title_length`), invalidating incompatible cached page entries automatically.
 

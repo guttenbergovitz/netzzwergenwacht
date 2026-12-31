@@ -51,7 +51,7 @@ pub(super) async fn initialise(database: &Database) -> Result<(), StoreError> {
 
 /// Every migration in order. The position is the schema version it brings the store to, so
 /// adding one means appending here and raising `SCHEMA_VERSION`.
-pub(super) const MIGRATIONS: [&str; 16] = [
+pub(super) const MIGRATIONS: [&str; 17] = [
     SCHEMA_V1,
     MIGRATION_V2,
     MIGRATION_V3,
@@ -68,6 +68,7 @@ pub(super) const MIGRATIONS: [&str; 16] = [
     MIGRATION_V14,
     MIGRATION_V15,
     MIGRATION_V16,
+    MIGRATION_V17,
 ];
 
 pub(super) async fn read_user_version(connection: &turso::Connection) -> Result<i64, StoreError> {
@@ -418,4 +419,25 @@ CREATE TABLE IF NOT EXISTS targets_asset (
     PRIMARY KEY (lineage_node_id, asset_node_id)
 );
 CREATE INDEX IF NOT EXISTS targets_asset_by_asset ON targets_asset(asset_node_id);
+";
+
+/// Schema v17 adds content-addressed screenshot blobs and run links (`netzzwergenwacht-p31`).
+pub(super) const MIGRATION_V17: &str = "
+CREATE TABLE IF NOT EXISTS screenshot_blobs (
+    sha256 TEXT PRIMARY KEY,
+    byte_len INTEGER NOT NULL,
+    png_bytes BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS run_screenshots (
+    run_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    viewport_kind TEXT NOT NULL,
+    sha256 TEXT NOT NULL REFERENCES screenshot_blobs(sha256) ON DELETE CASCADE,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    captured_at_unix_secs INTEGER NOT NULL,
+    PRIMARY KEY (run_id, url, viewport_kind)
+);
+CREATE INDEX IF NOT EXISTS run_screenshots_by_sha ON run_screenshots(sha256);
 ";
