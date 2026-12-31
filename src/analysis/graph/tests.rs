@@ -15,6 +15,7 @@ fn page(url: &str) -> GraphPageInput {
         title: Some(format!("Title {url}")),
         meta_description: Some(format!("Desc {url}")),
         internal_links: Vec::new(),
+        internal_link_anchors: Vec::new(),
         hreflangs: Vec::new(),
         same_page_fragments: Vec::new(),
         all_ids: HashSet::new(),
@@ -410,4 +411,39 @@ fn flags_entity_identity_and_site_weak_caching() {
         .collect();
     assert!(ids.contains(&RULE_ENTITY_IDENTITY));
     assert!(ids.contains(&RULE_SITE_WEAK_CACHING));
+}
+
+#[test]
+fn flags_anchor_mismatch_oversized_js_and_oversized_images() {
+    let mut home = page("https://example.com/");
+    home.internal_links = vec!["https://example.com/pricing-plans".to_owned()];
+    home.internal_link_anchors = vec![(
+        "https://example.com/pricing-plans".to_owned(),
+        "Winter photography gallery".to_owned(),
+    )];
+    home.resources = vec![
+        GraphResourceInput {
+            url: "https://example.com/app.js".to_owned(),
+            status_code: Some(200),
+            transfer_size: Some(300 * 1024),
+            cache_control: None,
+        },
+        GraphResourceInput {
+            url: "https://example.com/hero.png".to_owned(),
+            status_code: Some(200),
+            transfer_size: Some(700 * 1024),
+            cache_control: None,
+        },
+    ];
+    let mut target = page("https://example.com/pricing-plans");
+    target.title = Some("Enterprise Pricing Plans".to_owned());
+    let graph = ApplicationGraph::from_pages(&[home, target], true);
+    let res = analyse(&graph);
+    let ids: Vec<&str> = res
+        .iter()
+        .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
+        .collect();
+    assert!(ids.contains(&RULE_ANCHOR_MISMATCH));
+    assert!(ids.contains(&RULE_OVERSIZED_JS));
+    assert!(ids.contains(&RULE_OVERSIZED_IMAGES));
 }
