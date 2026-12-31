@@ -13,6 +13,7 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 ## [Unreleased] - `develop`
 
 ### Added
+- Live mid-run operator control channel (`OperatorCommand`, bounded `mpsc::channel(64)`) connecting the TUI approval/steering modal (`src/tui/reducer.rs`, `src/tui/runtime.rs`) to `LoopAcquisition::drain_operator_commands` via `investigation::run_investigation_with_operator_rx` (ADR 0056). Approval decisions and optimistic-version steering commands (`Cancel`, `Reprioritise`) now execute against `AcquisitionScheduler` mid-run and record `ToolAuthorised`/`ToolRejected` events.
 - Shared `FindingLifecycleStatus` and `ScreenshotDiffView` / `VisualPixelDiffView` contracts (`crates/nzw-contracts`, `src/application/views.rs`, `src/application.rs`), populated directly from `finding_lifecycle` and `compare_run_screenshots` in `LocalWorkbench`.
 - Desktop Workbench (`nzw-ui`): persisted lifecycle badges/detail rows in `FindingsExplorer` and `Visual screenshot diffs` table inside `History` run comparisons (pixel diff %, dimensions, bounding box, byte delta).
 - Terminal Workbench (`nzw tui`): `Lifecycle` display in `0:Runs` finding details and `H` shortcut exporting single-URL remediation handoff Markdown (`nzw-handoff.md`) via `remediation::render_audit_handoffs_markdown`.

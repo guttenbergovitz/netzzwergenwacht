@@ -128,6 +128,10 @@ pub fn reduce(state: &mut AppState, action: AppAction) -> Vec<AppEffect> {
 }
 
 fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
+    if state.approvals.modal_open {
+        return reduce_approval_modal(state, action);
+    }
+
     // Handle Launcher modal actions when open.
     if state.launcher.open {
         return reduce_launcher_action(state, action);
@@ -139,10 +143,6 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
 
     if state.search_focused {
         return reduce_search_input(state, action);
-    }
-
-    if state.approvals.modal_open {
-        return reduce_approval_modal(state, action);
     }
 
     if !matches!(action, UserAction::Quit) {
@@ -341,42 +341,96 @@ fn scroll_finding_detail(state: &mut AppState, down: bool) {
 }
 
 /// Handles input while the Executive Domain Brief overlay is open on the overview.
+fn record_approval_effect(
+    state: &mut AppState,
+    outcome: crate::investigation::escalation::DecisionOutcome,
+    label: &str,
+    now_unix: i64,
+) -> Option<AppEffect> {
+    let d = state.approvals.decide_selected(outcome, now_unix).ok()?;
+    state.push_activity(&format!(
+        "L3 {label} {} recorded by {}",
+        d.decision_id, d.actor_principal
+    ));
+    Some(AppEffect::SendOperatorCommand(
+        crate::investigation::OperatorCommand::ApprovalDecision {
+            approval_id: d.approval_id,
+            principal: d.actor_principal,
+            outcome: d.outcome,
+            note: d.note,
+            decided_at_unix_secs: d.decided_at_unix_secs,
+        },
+    ))
+}
+
+fn steer_intent_effect(
+    state: &mut AppState,
+    op: crate::tui::state::IntentSteeringOp,
+) -> Option<AppEffect> {
+    use crate::investigation::OperatorCommand;
+    use crate::investigation::acquisition::SteeringAction;
+    use crate::tui::state::IntentSteeringOp;
+    let idx = state.approvals.selected_intent_index;
+    let target = state
+        .approvals
+        .intents
+        .get(idx)
+        .map(|r| (r.intent_id.clone(), r.content_version));
+    state.approvals.steer_selected_intent(op).ok()?;
+    let (intent_id, expected_version) = target?;
+    let action = match op {
+        IntentSteeringOp::Cancel => SteeringAction::Cancel {
+            intent_id,
+            expected_version,
+        },
+        IntentSteeringOp::RaisePriority | IntentSteeringOp::LowerPriority => {
+            let priority = state.approvals.intents.get(idx)?.priority;
+            SteeringAction::Reprioritise {
+                intent_id,
+                expected_version,
+                priority,
+            }
+        }
+        IntentSteeringOp::Pause | IntentSteeringOp::Resume => return None,
+    };
+    Some(AppEffect::SendOperatorCommand(OperatorCommand::Steer(
+        action,
+    )))
+}
+
 fn reduce_approval_modal(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {
     use crate::investigation::escalation::DecisionOutcome;
     use crate::tui::state::IntentSteeringOp;
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-    match action {
+    let effect = match action {
         UserAction::ToggleApprovalModal | UserAction::BackOrClose => {
             state.approvals.modal_open = false;
             state.approvals.last_error = None;
+            None
         }
-        UserAction::MoveDown => state.approvals.step_approval(1),
-        UserAction::MoveUp => state.approvals.step_approval(-1),
-        UserAction::MoveRight => state.approvals.step_intent(1),
-        UserAction::MoveLeft => state.approvals.step_intent(-1),
+        UserAction::MoveDown => {
+            state.approvals.step_approval(1);
+            None
+        }
+        UserAction::MoveUp => {
+            state.approvals.step_approval(-1);
+            None
+        }
+        UserAction::MoveRight => {
+            state.approvals.step_intent(1);
+            None
+        }
+        UserAction::MoveLeft => {
+            state.approvals.step_intent(-1);
+            None
+        }
         UserAction::ApproveSelectedRequest => {
-            if let Ok(d) = state
-                .approvals
-                .decide_selected(DecisionOutcome::Approved, now_unix)
-            {
-                state.push_activity(&format!(
-                    "L3 approval {} recorded by {}",
-                    d.decision_id, d.actor_principal
-                ));
-            }
+            record_approval_effect(state, DecisionOutcome::Approved, "approval", now_unix)
         }
         UserAction::RejectSelectedRequest => {
-            if let Ok(d) = state
-                .approvals
-                .decide_selected(DecisionOutcome::Rejected, now_unix)
-            {
-                state.push_activity(&format!(
-                    "L3 rejection {} recorded by {}",
-                    d.decision_id, d.actor_principal
-                ));
-            }
+            record_approval_effect(state, DecisionOutcome::Rejected, "rejection", now_unix)
         }
         UserAction::SteerIntentTogglePause => {
             let paused = state
@@ -390,25 +444,18 @@ fn reduce_approval_modal(state: &mut AppState, action: UserAction) -> Vec<AppEff
                 IntentSteeringOp::Pause
             };
             let _ = state.approvals.steer_selected_intent(op);
+            None
         }
-        UserAction::SteerIntentCancel => {
-            let _ = state
-                .approvals
-                .steer_selected_intent(IntentSteeringOp::Cancel);
-        }
+        UserAction::SteerIntentCancel => steer_intent_effect(state, IntentSteeringOp::Cancel),
         UserAction::SteerIntentPrioritise => {
-            let _ = state
-                .approvals
-                .steer_selected_intent(IntentSteeringOp::RaisePriority);
+            steer_intent_effect(state, IntentSteeringOp::RaisePriority)
         }
         UserAction::SteerIntentDeprioritise => {
-            let _ = state
-                .approvals
-                .steer_selected_intent(IntentSteeringOp::LowerPriority);
+            steer_intent_effect(state, IntentSteeringOp::LowerPriority)
         }
-        _ => {}
-    }
-    Vec::new()
+        _ => None,
+    };
+    effect.into_iter().collect()
 }
 
 fn reduce_brief_overlay(state: &mut AppState, action: UserAction) -> Vec<AppEffect> {

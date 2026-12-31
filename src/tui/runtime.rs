@@ -464,6 +464,8 @@ struct ActiveBackgroundTask {
     result_rx: mpsc::Receiver<Result<DiagnosticArtefacts, TuiError>>,
     /// Cooperative cancellation token observed by the background runner.
     cancel: watch::Sender<bool>,
+    /// Optional bounded channel delivering live L3 approval and steering commands to an investigation.
+    operator_tx: Option<mpsc::Sender<investigation::OperatorCommand>>,
     /// Deadline after which the runtime stops waiting for a cooperative shutdown.
     cancel_deadline: Option<Instant>,
 }
@@ -604,6 +606,27 @@ impl TuiRuntime<'_> {
                     if let Some(task) = &mut self.active_task {
                         task.request_cancellation();
                     }
+                }
+                AppEffect::SendOperatorCommand(cmd) => {
+                    let message = match self
+                        .active_task
+                        .as_ref()
+                        .and_then(|task| task.operator_tx.as_ref())
+                    {
+                        Some(tx) => match tx.try_send(cmd) {
+                            Ok(()) => "Queued live operator command for the active investigation.",
+                            Err(mpsc::error::TrySendError::Full(_)) => {
+                                "Operator command queue is full; try again shortly."
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                "Active investigation no longer accepts operator commands."
+                            }
+                        },
+                        None => {
+                            "No active investigation run is listening; decision recorded locally."
+                        }
+                    };
+                    self.state.push_activity(message);
                 }
                 AppEffect::TestConnection { spec, credential } => {
                     self.cancel_connection_probe();
@@ -893,9 +916,15 @@ fn spawn_background_run(
     let (sink, event_rx) = diagnostic_event_channel(run_id);
     let (result_tx, result_rx) = mpsc::channel(1);
     let (cancel_tx, cancel_rx) = watch::channel(false);
+    let (operator_tx, operator_rx) = if spec.mode == DiagnosticRunMode::AgenticInvestigation {
+        let (tx, rx) = mpsc::channel(64);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
 
     let handle = tokio::spawn(async move {
-        let outcome = Box::pin(execute_diagnostic_run_cancellable(
+        let outcome = Box::pin(execute_diagnostic_run_with_operator_rx(
             spec,
             policy,
             budget,
@@ -904,6 +933,7 @@ fn spawn_background_run(
             cancel_rx,
             &memory_dir,
             router,
+            operator_rx,
         ))
         .await;
         // The receiver is dropped when the operator quits mid-run; nobody is left to inform.
@@ -915,6 +945,7 @@ fn spawn_background_run(
         event_rx,
         result_rx,
         cancel: cancel_tx,
+        operator_tx,
         cancel_deadline: None,
     }
 }
@@ -1031,6 +1062,27 @@ pub async fn execute_diagnostic_run_cancellable(
     memory_dir: &Path,
     router: Arc<dyn crate::intelligence::ProviderRouter>,
 ) -> Result<DiagnosticArtefacts, TuiError> {
+    Box::pin(execute_diagnostic_run_with_operator_rx(
+        spec, policy, budget, objective, sink, cancel, memory_dir, router, None,
+    ))
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Live operator control runner threads the optional bounded command channel"
+)]
+async fn execute_diagnostic_run_with_operator_rx(
+    spec: RunLaunchSpec,
+    policy: TargetPolicy,
+    budget: ExecutionBudget,
+    objective: String,
+    sink: DiagnosticEventSink,
+    cancel: watch::Receiver<bool>,
+    memory_dir: &Path,
+    router: Arc<dyn crate::intelligence::ProviderRouter>,
+    operator_rx: Option<mpsc::Receiver<investigation::OperatorCommand>>,
+) -> Result<DiagnosticArtefacts, TuiError> {
     let start = Instant::now();
     let target_str = spec.target.as_str().to_owned();
     let target = AuditTarget::parse(&target_str, policy).map_err(TuiError::TargetBlocked)?;
@@ -1068,8 +1120,15 @@ pub async fn execute_diagnostic_run_cancellable(
             Box::pin(run_reconnaissance_crawl(request, start, &cancel, &sink)).await
         }
         DiagnosticRunMode::AgenticInvestigation => {
-            run_agentic_investigation(&ctx, target, objective, router.as_ref(), &spec.evidence_dir)
-                .await
+            run_agentic_investigation(
+                &ctx,
+                target,
+                objective,
+                router.as_ref(),
+                &spec.evidence_dir,
+                operator_rx,
+            )
+            .await
         }
         DiagnosticRunMode::AutonomousPatrol => {
             Box::pin(run_autonomous_patrol(
@@ -1200,6 +1259,7 @@ async fn run_agentic_investigation(
     objective: String,
     router: &dyn crate::intelligence::ProviderRouter,
     evidence_dir: &Path,
+    operator_rx: Option<mpsc::Receiver<investigation::OperatorCommand>>,
 ) -> Result<DiagnosticArtefacts, TuiError> {
     let RunContext {
         start,
@@ -1227,18 +1287,34 @@ async fn run_agentic_investigation(
         max_duration: run_deadline.work_budget(),
         ..InvestigationBudget::default()
     };
-    let mut inv_report = Box::pin(investigation::run_investigation_cancellable(
-        target,
-        objective,
-        policy,
-        inv_budget,
-        backend,
-        router,
-        Vec::new(),
-        sink,
-        &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
-    ))
-    .await;
+    let mut inv_report = if let Some(rx) = operator_rx {
+        Box::pin(investigation::run_investigation_with_operator_rx(
+            target,
+            objective,
+            policy,
+            inv_budget,
+            backend,
+            router,
+            Vec::new(),
+            sink,
+            &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
+            rx,
+        ))
+        .await
+    } else {
+        Box::pin(investigation::run_investigation_cancellable(
+            target,
+            objective,
+            policy,
+            inv_budget,
+            backend,
+            router,
+            Vec::new(),
+            sink,
+            &crate::cancellation::CancellationSignal::from_receiver(cancel.clone()),
+        ))
+        .await
+    };
     if inv_report.state == investigation::InvestigationState::Cancelled || *cancel.borrow() {
         return Err(TuiError::Cancelled {
             stage: "investigation",
