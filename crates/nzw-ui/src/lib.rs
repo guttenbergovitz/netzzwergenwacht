@@ -43,7 +43,9 @@ pub use crate::domains::QualityDomains;
 pub use crate::evidence::EvidenceExplorer;
 pub use crate::export::{ExportControl, ExportState};
 pub use crate::findings::{FindingsData, FindingsExplorer, FindingsState};
-pub use crate::history::{AuditHistory, ComparisonState, HistoryModel, HistoryState, OpenedState};
+pub use crate::history::{
+    AuditHistory, ComparisonState, HistoryModel, HistoryState, OpenedState, VerifyState,
+};
 pub use crate::hypotheses::{HypothesesBoard, InvestigationState, InvestigationWorkbench};
 pub use crate::overview::{OverviewState, ProductOverview};
 pub use crate::tools::{ToolsScreen, ToolsState};
@@ -212,6 +214,7 @@ pub fn Shell(
     onrecheck: EventHandler<()>,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
+    #[props(default)] onverify: Option<EventHandler<String>>,
     onchoose: EventHandler<RunRef>,
     onlatest: EventHandler<()>,
     export: ExportState,
@@ -267,7 +270,7 @@ pub fn Shell(
                     WorkbenchView::Evidence => rsx! { EvidenceExplorer { state: findings, onlatest } },
                     WorkbenchView::Tools => rsx! { ToolsScreen { state: tools, onrecheck } },
                     WorkbenchView::Brigade => rsx! { BrigadeScreen { brigade: brigade.clone(), findings } },
-                    WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose } },
+                    WorkbenchView::History => rsx! { AuditHistory { model: history, onopen, oncompare, onchoose, onverify } },
                     WorkbenchView::Audit => rsx! {
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
