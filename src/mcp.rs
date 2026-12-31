@@ -392,6 +392,40 @@ fn lifecycle_tool_definitions() -> Vec<Value> {
     ]
 }
 
+fn screenshot_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "nzw_list_screenshots",
+            "description": "List content-addressed viewport/full-page screenshot metadata (URL, kind, byte_len, SHA-256 — never raw PNG bytes) for a run in EvidenceStore [read-only, confined to configured evidence_dir].",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "run_id": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["run_id"]
+            }
+        }),
+        json!({
+            "name": "nzw_diff_screenshots",
+            "description": "Compare retained screenshots between two runs in EvidenceStore (returns unchanged, changed with byte_delta, added and missing_in_current — never raw PNG bytes) [read-only, confined to configured evidence_dir].",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "baseline_run_id": { "type": "string" },
+                    "current_run_id": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["baseline_run_id", "current_run_id"]
+            }
+        }),
+    ]
+}
+
 fn mcp_store_tool_definitions() -> Vec<Value> {
     let mut defs = vec![
         json!({
@@ -475,6 +509,7 @@ fn mcp_store_tool_definitions() -> Vec<Value> {
         }),
     ];
     defs.extend(lifecycle_tool_definitions());
+    defs.extend(screenshot_tool_definitions());
     defs
 }
 
@@ -615,6 +650,8 @@ fn is_store_tool(name: &str) -> bool {
             | "nzw_query_systemic_issues"
             | "nzw_query_graph_results"
             | "nzw_list_lifecycles"
+            | "nzw_list_screenshots"
+            | "nzw_diff_screenshots"
     )
 }
 
@@ -753,11 +790,19 @@ async fn handle_store_tool_call(
         };
     }
 
+    if name == "nzw_diff_screenshots" {
+        return handle_diff_screenshots_call(id, args, &store, limit).await;
+    }
+
     let Some(run_id) = args.get("run_id").and_then(Value::as_str) else {
         return err_response(id, -32602, "Missing required argument `run_id`".to_owned());
     };
 
     match name {
+        "nzw_list_screenshots" => match store.list_run_screenshots(run_id, limit).await {
+            Ok(records) => json_text_response(id, &records),
+            Err(err) => tool_error_response(id, &format!("store error: {err}")),
+        },
         "nzw_query_findings" => {
             let page_url = args.get("page_url").and_then(Value::as_str);
             let min_sev = args
@@ -798,6 +843,35 @@ async fn handle_store_tool_call(
             Err(err) => tool_error_response(id, &format!("store error: {err}")),
         },
         other => err_response(id, -32601, format!("Unknown tool: {other}")),
+    }
+}
+
+async fn handle_diff_screenshots_call(
+    id: Value,
+    args: &Value,
+    store: &EvidenceStore,
+    limit: usize,
+) -> JsonRpcResponse {
+    let Some(baseline_run_id) = args.get("baseline_run_id").and_then(Value::as_str) else {
+        return err_response(
+            id,
+            -32602,
+            "Missing required argument `baseline_run_id`".to_owned(),
+        );
+    };
+    let Some(current_run_id) = args.get("current_run_id").and_then(Value::as_str) else {
+        return err_response(
+            id,
+            -32602,
+            "Missing required argument `current_run_id`".to_owned(),
+        );
+    };
+    match store
+        .compare_run_screenshots(baseline_run_id, current_run_id, limit)
+        .await
+    {
+        Ok(entries) => json_text_response(id, &entries),
+        Err(err) => tool_error_response(id, &format!("store error: {err}")),
     }
 }
 
@@ -1118,6 +1192,123 @@ mod tests {
             "params": { "name": "nzw_claim_finding", "arguments": arguments }
         })
         .to_string()
+    }
+
+    async fn seed_screenshot_store(dir: &std::path::Path) {
+        use crate::evidence_store::{ScreenshotMeta, ScreenshotViewportKind};
+
+        let store = EvidenceStore::open(&dir.join("evidence.db")).await.unwrap();
+        let (v1, v2) = (
+            b"\x89PNG\r\n\x1a\nv1".as_slice(),
+            b"\x89PNG\r\n\x1a\nv2-longer".as_slice(),
+        );
+        for (run_id, url, viewport_kind, bytes) in [
+            (
+                "r1",
+                "https://example.org/",
+                ScreenshotViewportKind::Viewport,
+                v1,
+            ),
+            (
+                "r2",
+                "https://example.org/",
+                ScreenshotViewportKind::Viewport,
+                v1,
+            ),
+            (
+                "r1",
+                "https://example.org/p",
+                ScreenshotViewportKind::FullPage,
+                v1,
+            ),
+            (
+                "r2",
+                "https://example.org/p",
+                ScreenshotViewportKind::FullPage,
+                v2,
+            ),
+        ] {
+            let meta = ScreenshotMeta {
+                run_id,
+                url,
+                viewport_kind,
+                width: 1280,
+                height: 720,
+                captured_at_unix_secs: 1_700_000_000,
+            };
+            store.save_screenshot(meta, bytes).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn list_and_diff_screenshots_mcp_tools_return_metadata_without_png_bytes() {
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-mcp-shot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        seed_screenshot_store(&dir).await;
+
+        let options = McpOptions {
+            allow_private: false,
+            evidence_dir: dir.clone(),
+        };
+        let list_tools = handle_mcp_request_line_with(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            &options,
+        )
+        .await
+        .unwrap();
+        assert!(
+            list_tools.contains("nzw_list_screenshots")
+                && list_tools.contains("nzw_diff_screenshots")
+        );
+
+        let call = |id: u64, name: &str, arguments: Value| {
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            })
+            .to_string()
+        };
+        let list_raw = handle_mcp_request_line_with(
+            &call(2, "nzw_list_screenshots", json!({ "run_id": "r1" })),
+            &options,
+        )
+        .await
+        .unwrap();
+        let list_reply: Value = serde_json::from_str(&list_raw).unwrap();
+        let blocks = list_reply["result"]["content"].as_array().unwrap();
+        assert_eq!(blocks[1]["text"].as_str(), Some(UNTRUSTED_NOTICE));
+        let rows: Value = serde_json::from_str(blocks[0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert!(rows[0].get("png_bytes").is_none());
+
+        let diff_raw = handle_mcp_request_line_with(
+            &call(
+                3,
+                "nzw_diff_screenshots",
+                json!({ "baseline_run_id": "r1", "current_run_id": "r2" }),
+            ),
+            &options,
+        )
+        .await
+        .unwrap();
+        let diff_reply: Value = serde_json::from_str(&diff_raw).unwrap();
+        let diffs: Value =
+            serde_json::from_str(diff_reply["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(diffs[0]["status"]["status"], "unchanged");
+        assert_eq!(diffs[1]["status"]["status"], "changed");
+        assert_eq!(diffs[1]["status"]["byte_delta"], 7);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
