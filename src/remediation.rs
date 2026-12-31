@@ -500,7 +500,7 @@ pub fn build_audit_handoffs(
                 partial_capture,
             };
             let cli_command = format!(
-                "nzw verify --url {target_redacted} --rule {}",
+                "nzw verify --baseline <BASELINE_REPORT> {target_redacted} --rule {}",
                 finding.rule_id.as_str()
             );
             RemediationHandoff {
@@ -563,7 +563,7 @@ pub fn build_scan_handoff_batches(seed_url: &str, summary: &CrawlSummary) -> Vec
                 .map(|u| redacted_url(&u))
                 .collect();
             let verify_command = format!(
-                "nzw verify --url {seed_redacted} --rule {}",
+                "nzw verify --baseline <BASELINE_REPORT> {seed_redacted} --rule {}",
                 group.rule_id.as_str()
             );
             RemediationBatch {
