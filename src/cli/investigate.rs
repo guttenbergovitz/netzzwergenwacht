@@ -17,8 +17,54 @@ use super::args::{
 use super::output::{print_investigation_text, write_output_or_stdout};
 use super::tui::{load_tui_config, run_tui_cmd};
 
+enum VerifyBaseline {
+    File(Box<netzzwergenwacht::analysis::AuditReport>),
+    Stored(netzzwergenwacht::evidence_store::StoredAuditBaseline),
+}
+
+async fn load_verify_baseline(
+    baseline_path: Option<&Path>,
+    store_path: &Path,
+    target_url: &str,
+) -> Result<VerifyBaseline, ExitCode> {
+    if let Some(path) = baseline_path {
+        return persistence::load_latest_or_single(path)
+            .map(|report| VerifyBaseline::File(Box::new(report)))
+            .map_err(|err| {
+                eprintln!("failed to load baseline {}: {err}", path.display());
+                ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+            });
+    }
+    if !store_path.exists() {
+        eprintln!(
+            "no evidence store found at {}; run an audit first or pass --baseline <PATH>",
+            store_path.display()
+        );
+        return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+    }
+    let store = netzzwergenwacht::evidence_store::EvidenceStore::open(store_path)
+        .await
+        .map_err(|err| {
+            eprintln!("failed to open evidence store: {err}");
+            ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+        })?;
+    match store.latest_audit_baseline(target_url).await {
+        Ok(Some(baseline)) => Ok(VerifyBaseline::Stored(baseline)),
+        Ok(None) => {
+            eprintln!(
+                "no stored baseline with evaluated_rules found for {target_url}; run a fresh audit or pass --baseline <PATH>"
+            );
+            Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR))
+        }
+        Err(err) => {
+            eprintln!("failed to read stored baseline: {err}");
+            Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR))
+        }
+    }
+}
+
 pub(crate) async fn run_verify(
-    baseline_path: &Path,
+    baseline_path: Option<&Path>,
     url: &str,
     allow_private: bool,
     format: OutputFormat,
@@ -34,23 +80,25 @@ pub(crate) async fn run_verify(
             return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
         }
     };
-    let baseline = match persistence::load_latest_or_single(baseline_path) {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("failed to load baseline {}: {err}", baseline_path.display());
-            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-        }
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
+    let baseline = match load_verify_baseline(baseline_path, &store_path, target.as_str()).await {
+        Ok(b) => b,
+        Err(code) => return code,
     };
 
     let budget = netzzwergenwacht::domain::ExecutionBudget::default();
     let snap = collection::collect_http(&target, &budget, policy).await;
     let current = analysis::run_all(&snap);
-    let mut diff = persistence::diff_reports(&baseline, &current);
+    let mut diff = match &baseline {
+        VerifyBaseline::File(base) => persistence::diff_reports(base, &current),
+        VerifyBaseline::Stored(stored) => {
+            persistence::diff_against_stored_baseline(stored, &current)
+        }
+    };
     if let Some(rule_id) = rule_filter.map(str::trim).filter(|s| !s.is_empty()) {
         filter_regression_by_rule(&mut diff, rule_id);
     }
 
-    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let lifecycles = if matches!(current.http, CollectorOutcome::Failed { .. }) {
         Vec::new()
     } else {
@@ -596,6 +644,7 @@ async fn persist_verification_lifecycles(
 pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
     let VerifyArgs {
         baseline,
+        latest: _,
         url,
         allow_private,
         format,
@@ -609,7 +658,7 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         _ => None,
     };
     run_verify(
-        &baseline,
+        baseline.as_deref(),
         &url,
         allow_private,
         format,

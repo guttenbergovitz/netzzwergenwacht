@@ -561,8 +561,15 @@ impl From<EmbedderApiArg> for netzzwergenwacht::config::EmbedderApiKind {
 #[derive(Debug, clap::Args)]
 pub(crate) struct VerifyArgs {
     /// Path to baseline JSONL/JSON report file.
-    #[arg(long)]
-    pub(crate) baseline: PathBuf,
+    #[arg(long, conflicts_with = "latest", required_unless_present = "latest")]
+    pub(crate) baseline: Option<PathBuf>,
+    /// Compare against the newest stored run for this URL that persisted its `evaluated_rules`.
+    #[arg(
+        long,
+        conflicts_with = "baseline",
+        required_unless_present = "baseline"
+    )]
+    pub(crate) latest: bool,
     /// Target HTTP or HTTPS URL to re-investigate.
     pub(crate) url: String,
     /// Allow loopback and private network targets (for local testing only).

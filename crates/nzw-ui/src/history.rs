@@ -505,7 +505,7 @@ fn comparison_view(state: &ComparisonState, seed_url: &str) -> Element {
 }
 
 fn compared_view(compared: &ComparedRuns, seed_url: &str) -> Element {
-    let verify_cmd = format!("nzw verify --baseline <BASELINE_REPORT> {seed_url}");
+    let verify_cmd = format!("nzw verify --latest {seed_url}");
     rsx! {
         Panel { title: "Comparison".to_owned(),
             ul { class: "nzw-tally",
@@ -519,7 +519,7 @@ fn compared_view(compared: &ComparedRuns, seed_url: &str) -> Element {
                 "Unverified findings were in the baseline and are absent now, but the current run could not confirm they are gone. Findings not checked before are in the current run only, and the baseline could not have found them. Neither is counted as resolved or new."
             }
             p { class: "nzw-notice",
-                "Verify remediation against a saved baseline report: "
+                "Verify remediation against the latest stored run: "
                 code { "{verify_cmd}" }
             }
         }
@@ -1259,7 +1259,7 @@ mod tests {
         });
         let html = render(shown);
         for needle in [
-            "nzw verify --baseline &#60;BASELINE_REPORT&#62;",
+            "nzw verify --latest https://x.test/",
             "Topology, auth boundaries &#38; coverage gaps",
             "Auth boundaries: 2",
             "135",

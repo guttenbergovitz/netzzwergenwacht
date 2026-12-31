@@ -297,13 +297,14 @@ Options:
 ```text
 Re-audit a target and verify whether baseline findings are resolved or unverified
 
-Usage: nzw verify [OPTIONS] --baseline <BASELINE> <URL>
+Usage: nzw verify [OPTIONS] <--baseline <BASELINE>|--latest> <URL>
 
 Arguments:
   <URL>  Target HTTP or HTTPS URL to re-investigate
 
 Options:
       --baseline <BASELINE>                Path to baseline JSONL/JSON report file
+      --latest                             Compare against the newest stored run for this URL that persisted its `evaluated_rules`
       --allow-private                      Allow loopback and private network targets (for local testing only)
   -f, --format <FORMAT>                    Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>                    Optional file path to write the rendered verification report
