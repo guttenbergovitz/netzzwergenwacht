@@ -57,7 +57,7 @@ impl IntentControlRow {
             priority: intent.priority,
             content_version: intent.content_version(),
             reason: sanitize_line(&intent.reason, 120),
-            paused: false,
+            paused: intent.paused,
             cancelled: intent.state() == IntentState::Cancelled,
         }
     }
@@ -250,6 +250,7 @@ impl ApprovalQueueState {
         match op {
             IntentSteeringOp::Pause => {
                 row.paused = true;
+                row.content_version = row.content_version.saturating_add(1);
             }
             IntentSteeringOp::Resume => {
                 if row.rung == SafetyTier::L3 && row.state == IntentState::Blocked {
@@ -261,6 +262,7 @@ impl ApprovalQueueState {
                     return Err(msg);
                 }
                 row.paused = false;
+                row.content_version = row.content_version.saturating_add(1);
             }
             IntentSteeringOp::Cancel => {
                 row.paused = false;

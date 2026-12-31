@@ -519,6 +519,9 @@ pub struct AcquisitionIntent {
     /// Human-readable rejection detail (never carries secrets).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rejection_detail: Option<String>,
+    /// Whether an operator temporarily paused this non-running intent (never bypasses L3 approval).
+    #[serde(default)]
+    pub paused: bool,
     /// Current lifecycle state (private mutability).
     state: IntentState,
     /// Monotonic content/state revision for non-destructive steering.
@@ -551,6 +554,7 @@ impl AcquisitionIntent {
             blocked_reason: None,
             rejection_reason: None,
             rejection_detail: None,
+            paused: false,
             state: IntentState::Proposed,
             content_version: 1,
         }
@@ -623,6 +627,18 @@ impl AcquisitionIntent {
         self.content_version = self.content_version.saturating_add(1);
         Ok(())
     }
+
+    pub(crate) fn set_paused(&mut self, paused: bool) -> Result<(), TransitionError> {
+        if self.state.is_terminal() {
+            return Err(TransitionError::AlreadyTerminal(self.state));
+        }
+        if self.state == IntentState::Running {
+            return Err(TransitionError::AlreadyRunning);
+        }
+        self.paused = paused;
+        self.content_version = self.content_version.saturating_add(1);
+        Ok(())
+    }
 }
 
 impl fmt::Display for IntentState {
@@ -647,6 +663,20 @@ pub enum SteeringAction {
     },
     /// Cancel a not-yet-running intent.
     Cancel {
+        /// Target intent identifier.
+        intent_id: String,
+        /// Expected `content_version` of the intent.
+        expected_version: u64,
+    },
+    /// Pause a non-running intent without changing its underlying lifecycle state.
+    Pause {
+        /// Target intent identifier.
+        intent_id: String,
+        /// Expected `content_version` of the intent.
+        expected_version: u64,
+    },
+    /// Resume a previously paused intent (never unblocks `Blocked` Level 3 intents).
+    Resume {
         /// Target intent identifier.
         intent_id: String,
         /// Expected `content_version` of the intent.
