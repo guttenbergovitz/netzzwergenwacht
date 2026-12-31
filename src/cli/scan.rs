@@ -170,6 +170,7 @@ fn build_scan_report(
         quality_assessment: outcome.quality_assessment,
         acceptance: outcome.acceptance,
         external_link_checks: outcome.external_link_checks,
+        browser_sampling: summary.browser_sampling.take(),
         stored_at: outcome.stored_at,
         store_error: outcome.store_error,
         timings: outcome.timings,

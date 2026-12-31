@@ -36,6 +36,9 @@ pub struct ScanReport {
     /// Opt-in cross-origin link reachability checks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_link_checks: Vec<crate::collection::ExternalLinkCheck>,
+    /// Representative and anomaly-driven browser sampling accounting (ADR 0031).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_sampling: Option<crate::discovery::BrowserSamplingReport>,
     /// Where the evidence was retained, when it was.
     pub stored_at: Option<String>,
     /// Why evidence could not be retained, when it could not.
@@ -112,6 +115,7 @@ impl ScanReport {
             lines.push(format!("    [{:?}] {} ({detail})", res.status, res.url));
         }
         self.push_diagnostics_lines(&mut lines);
+        self.push_browser_sampling_lines(&mut lines);
         lines.push(String::new());
         lines.push(format!(
             "QUALITY ASSESSMENT: {}",
@@ -166,6 +170,43 @@ impl ScanReport {
             }
         }
         (distinct.len(), raw)
+    }
+
+    fn push_browser_sampling_lines(&self, lines: &mut Vec<String>) {
+        let Some(sampling) = &self.browser_sampling else {
+            return;
+        };
+        lines.push(String::new());
+        lines.push("BROWSER SAMPLING".to_owned());
+        lines.push(format!(
+            "  Representative:      {}",
+            sampling.representative_sampled.len()
+        ));
+        lines.push(format!(
+            "  Anomaly-driven:      {}",
+            sampling.anomaly_sampled.len()
+        ));
+        lines.push(format!(
+            "  Not deeply inspected: {}",
+            sampling.not_deeply_inspected.len()
+        ));
+        lines.push(format!(
+            "  Budget exhausted:    {}",
+            if sampling.budget_exhausted {
+                "yes"
+            } else {
+                "no"
+            }
+        ));
+        lines.push(format!(
+            "  App-wide rate valid: {}",
+            if sampling.can_derive_application_rate(crate::discovery::SampleOrigin::Representative)
+            {
+                "yes"
+            } else {
+                "no"
+            }
+        ));
     }
 
     fn push_diagnostics_lines(&self, lines: &mut Vec<String>) {
@@ -281,4 +322,63 @@ pub fn format_fix_first_table(
         ));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::{BrowserSamplingReport, CrawlCoverage};
+
+    #[test]
+    fn renders_browser_sampling_honestly_in_text_and_markdown() {
+        let report = ScanReport {
+            run_id: "scan-test".to_owned(),
+            application: "https://example.org".to_owned(),
+            seed_url: "https://example.org/".to_owned(),
+            coverage: CrawlCoverage::default(),
+            page_diagnostics: Vec::new(),
+            resources: Vec::new(),
+            systemic_issues: Vec::new(),
+            graph_results: Vec::new(),
+            quality_assessment: crate::analysis::assessment::QualityAssessment {
+                domains: Vec::new(),
+                overall_verdict: crate::analysis::assessment::DomainVerdict::InsufficientEvidence,
+                blockers: Vec::new(),
+                limitations: Vec::new(),
+                fix_first: Vec::new(),
+            },
+            acceptance: crate::config::PolicyEvaluation {
+                outcome: crate::config::AcceptanceOutcome::InsufficientEvidence,
+                passed: false,
+                violations: Vec::new(),
+                quality_assessment: None,
+                waived_findings: 0,
+                waived: Vec::new(),
+                expired_waivers: Vec::new(),
+            },
+            external_link_checks: Vec::new(),
+            browser_sampling: Some(BrowserSamplingReport {
+                representative_sampled: vec!["https://example.org/".to_owned()],
+                anomaly_sampled: vec!["https://example.org/checkout".to_owned()],
+                not_deeply_inspected: vec!["https://example.org/about".to_owned()],
+                budget_exhausted: true,
+                session_identity: crate::discovery::CaptureSessionIdentity::default(),
+            }),
+            stored_at: None,
+            store_error: None,
+            timings: ScanTimings::default(),
+        };
+        let text = report.render_lines().join("\n");
+        assert!(text.contains("BROWSER SAMPLING"));
+        assert!(text.contains("Not deeply inspected: 1"));
+        assert!(text.contains("Budget exhausted:    yes"));
+        let md = markdown::render(&report);
+        assert!(md.contains("### Browser sampling"));
+        assert!(md.contains("| Not deeply inspected | 1 |"));
+        let json = serde_json::to_value(&report).expect("serialise ScanReport");
+        assert_eq!(
+            json["browser_sampling"]["not_deeply_inspected"][0],
+            "https://example.org/about"
+        );
+    }
 }

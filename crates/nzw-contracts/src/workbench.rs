@@ -509,6 +509,27 @@ pub struct UnconfirmedView {
     pub limit: CheckLimit,
 }
 
+/// Coverage differences observed between the baseline and current run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverageDeltaView {
+    /// Fully observed pages in the baseline run.
+    pub baseline_observed_pages: usize,
+    /// Fully observed pages in the current run.
+    pub current_observed_pages: usize,
+    /// Observed pages present only in the current run.
+    pub pages_added: usize,
+    /// Observed pages present only in the baseline run.
+    pub pages_missing_in_current: usize,
+    /// Total unavailable checks across specialists in the baseline run.
+    pub baseline_unavailable_checks: usize,
+    /// Total unavailable checks across specialists in the current run.
+    pub current_unavailable_checks: usize,
+    /// Whether the baseline crawl completed its discovered surface.
+    pub baseline_complete: bool,
+    /// Whether the current crawl completed its discovered surface.
+    pub current_complete: bool,
+}
+
 /// How the findings of two comparable runs relate.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ComparedRuns {
@@ -522,6 +543,9 @@ pub struct ComparedRuns {
     pub unverified: Vec<UnconfirmedView>,
     /// In the current run only, and the baseline could not have found it.
     pub not_previously_checked: Vec<UnconfirmedView>,
+    /// Coverage differences between the two runs, when populated by the engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage_delta: Option<CoverageDeltaView>,
 }
 
 /// The comparison of two recorded runs.

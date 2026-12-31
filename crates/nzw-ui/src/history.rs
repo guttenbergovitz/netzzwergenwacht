@@ -504,11 +504,52 @@ fn compared_view(compared: &ComparedRuns) -> Element {
                 "Unverified findings were in the baseline and are absent now, but the current run could not confirm they are gone. Findings not checked before are in the current run only, and the baseline could not have found them. Neither is counted as resolved or new."
             }
         }
+        if let Some(delta) = &compared.coverage_delta {
+            {coverage_delta_panel(delta)}
+        }
         {changes("New findings", &compared.new)}
         {changes("Persistent findings", &compared.persistent)}
         {changes("Resolved findings", &compared.resolved)}
         {unconfirmed("Unverified", &compared.unverified, "current run")}
         {unconfirmed("Not checked before", &compared.not_previously_checked, "baseline")}
+    }
+}
+
+fn coverage_delta_panel(delta: &nzw_contracts::workbench::CoverageDeltaView) -> Element {
+    let base_complete = if delta.baseline_complete { "yes" } else { "no" };
+    let cur_complete = if delta.current_complete { "yes" } else { "no" };
+    rsx! {
+        Panel { title: "Coverage differences".to_owned(),
+            table { class: "nzw-table",
+                thead {
+                    tr {
+                        th { scope: "col", "Measure" }
+                        th { scope: "col", "Baseline" }
+                        th { scope: "col", "Current" }
+                    }
+                }
+                tbody {
+                    tr {
+                        td { "Observed pages" }
+                        td { "{delta.baseline_observed_pages}" }
+                        td { "{delta.current_observed_pages}" }
+                    }
+                    tr {
+                        td { "Unavailable checks" }
+                        td { "{delta.baseline_unavailable_checks}" }
+                        td { "{delta.current_unavailable_checks}" }
+                    }
+                    tr {
+                        td { "Crawl complete" }
+                        td { "{base_complete}" }
+                        td { "{cur_complete}" }
+                    }
+                }
+            }
+            p { class: "nzw-notice",
+                "Pages added in current: {delta.pages_added}. Pages missing from current: {delta.pages_missing_in_current}."
+            }
+        }
     }
 }
 
@@ -861,6 +902,16 @@ mod tests {
                 finding: change("c", None, Some(Severity::Low)),
                 limit: CheckLimit::ChecksUnavailable,
             }],
+            coverage_delta: Some(nzw_contracts::workbench::CoverageDeltaView {
+                baseline_observed_pages: 10,
+                current_observed_pages: 12,
+                pages_added: 3,
+                pages_missing_in_current: 1,
+                baseline_unavailable_checks: 5,
+                current_unavailable_checks: 2,
+                baseline_complete: false,
+                current_complete: true,
+            }),
         };
         let html = render(model(ComparisonState::Done(Box::new(
             RunComparisonView::Compared(compared),
@@ -871,6 +922,8 @@ mod tests {
             "Resolved: 1",
             "Unverified: 1",
             "Not checked before: 1",
+            "Coverage differences",
+            "Pages added in current: 3. Pages missing from current: 1.",
         ] {
             assert!(html.contains(count), "{count}: {html}");
         }
