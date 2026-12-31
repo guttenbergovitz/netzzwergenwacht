@@ -203,6 +203,9 @@ pub fn Shell(
     history: HistoryModel,
     audit: AuditProgress,
     investigation: InvestigationState,
+    #[props(default)] credential_source: Option<String>,
+    #[props(default)] on_save_session_key: Option<EventHandler<String>>,
+    #[props(default)] on_clear_session_key: Option<EventHandler<()>>,
     on_investigate: EventHandler<nzw_contracts::hypothesis::InvestigationLaunchRequest>,
     onstart: EventHandler<RunRequest>,
     oncancel: EventHandler<()>,
@@ -269,7 +272,13 @@ pub fn Shell(
                         AuditWorkbench { progress: audit, onstart, oncancel }
                     },
                     WorkbenchView::Investigate => rsx! {
-                        InvestigationWorkbench { state: investigation, on_launch: on_investigate }
+                        InvestigationWorkbench {
+                            state: investigation,
+                            credential_source,
+                            on_save_session_key,
+                            on_clear_session_key,
+                            on_launch: on_investigate,
+                        }
                     },
                 }
             }

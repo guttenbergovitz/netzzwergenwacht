@@ -364,6 +364,8 @@ fn app() -> Element {
     let mut chosen = use_signal(|| None::<RunRef>);
     let mut export = use_signal(ExportState::default);
     let investigation = use_signal(|| InvestigationState::Idle);
+    let mut session_creds = use_signal(netzzwergenwacht::credentials::SessionCredentialStore::new);
+    let cred_source = desktop_credential_source(&session_creds.read());
 
     let reader = workbench.clone();
     let overview = use_resource(move || {
@@ -432,7 +434,23 @@ fn app() -> Element {
             onrecheck: move |()| *recheck.write() += 1,
             audit: progress(),
             investigation: investigation(),
-            on_investigate: move |req| launch_desktop_investigation(investigation, req),
+            credential_source: Some(cred_source),
+            on_save_session_key: Some(EventHandler::new(move |raw: String| {
+                let spec = default_kommandant_spec();
+                if let Ok(secret) = netzzwergenwacht::credentials::SessionSecret::new(raw) {
+                    let scope = netzzwergenwacht::credentials::CredentialScope::for_model_spec(&spec);
+                    session_creds.write().insert(scope, secret);
+                }
+            })),
+            on_clear_session_key: Some(EventHandler::new(move |()| {
+                let spec = default_kommandant_spec();
+                let scope = netzzwergenwacht::credentials::CredentialScope::for_model_spec(&spec);
+                let _ = session_creds.write().remove(&scope);
+            })),
+            on_investigate: move |req| {
+                let resolved_cred = session_creds.read().resolve(&default_kommandant_spec());
+                launch_desktop_investigation(investigation, req, resolved_cred);
+            },
             onstart: move |request| {
                 let workbench = starter.clone();
                 spawn(async move {
@@ -463,9 +481,25 @@ fn app() -> Element {
     }
 }
 
+fn default_kommandant_spec() -> netzzwergenwacht::config::ModelSpec {
+    netzzwergenwacht::config::ModelRoutingConfig::default()
+        .resolve_for_dwarf(netzzwergenwacht::brigade::DwarfId::Kommandant)
+        .clone()
+}
+
+fn desktop_credential_source(
+    store: &netzzwergenwacht::credentials::SessionCredentialStore,
+) -> String {
+    let spec = default_kommandant_spec();
+    store
+        .resolve(&spec)
+        .map_or_else(|| "none".to_owned(), |r| r.source.label())
+}
+
 fn launch_desktop_investigation(
     mut investigation: Signal<InvestigationState>,
     req: nzw_contracts::hypothesis::InvestigationLaunchRequest,
+    resolved_cred: Option<netzzwergenwacht::credentials::ResolvedCredential>,
 ) {
     spawn(async move {
         investigation.set(InvestigationState::Running {
@@ -473,12 +507,13 @@ fn launch_desktop_investigation(
             active_detail: format!("Running investigation for {}...", req.target_url),
             partial_board: None,
         });
-        investigation.set(Box::pin(execute_desktop_investigation(req)).await);
+        investigation.set(Box::pin(execute_desktop_investigation(req, resolved_cred)).await);
     });
 }
 
 async fn execute_desktop_investigation(
     req: nzw_contracts::hypothesis::InvestigationLaunchRequest,
+    resolved_cred: Option<netzzwergenwacht::credentials::ResolvedCredential>,
 ) -> InvestigationState {
     use nzw_contracts::hypothesis::InvestigationHypothesisBoard;
 
@@ -489,7 +524,16 @@ async fn execute_desktop_investigation(
             return InvestigationState::Failed(format!("target refused by policy: {err}"));
         }
     };
-    let llm = match netzzwergenwacht::intelligence::OpenAiCompatibleProvider::from_env() {
+    let spec = default_kommandant_spec();
+    let llm_result = resolved_cred.as_ref().map_or_else(
+        netzzwergenwacht::intelligence::OpenAiCompatibleProvider::from_env,
+        |cred| {
+            netzzwergenwacht::intelligence::OpenAiCompatibleProvider::from_resolved_spec(
+                &spec, cred,
+            )
+        },
+    );
+    let llm = match llm_result {
         Ok(provider) => provider,
         Err(reason) => {
             let mut budget = ExecutionBudget::default();
