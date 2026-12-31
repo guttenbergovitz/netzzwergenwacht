@@ -87,6 +87,33 @@ impl EvidenceStore {
         }
     }
 
+    /// Marks active assets for `application` that were not observed in `latest_run_id`
+    /// as `unseen_in_latest` without deleting any row (ADR 0065).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the update fails.
+    pub async fn mark_unseen_assets(
+        &self,
+        application: &str,
+        latest_run_id: &str,
+    ) -> Result<(), StoreError> {
+        let _permit =
+            self.write_slots.acquire().await.map_err(|_| {
+                StoreError::Database("evidence store write semaphore closed".into())
+            })?;
+        let connection = self.database.connect()?;
+        connection
+            .execute(
+                "UPDATE asset_nodes
+                 SET state = 'unseen_in_latest'
+                 WHERE application = ?1 AND state = 'active' AND last_seen_run_id != ?2",
+                (application, latest_run_id),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Loads the retained [`AssetGraph`] for an application (bounded by `MAX_READ_ROWS`).
     ///
     /// # Errors
@@ -359,6 +386,8 @@ mod tests {
         graph.nodes.get_mut(&ep_id).unwrap().first_seen_run_id = "run-2".to_owned();
         graph.nodes.get_mut(&ep_id).unwrap().last_seen_run_id = "run-2".to_owned();
         store.save_asset_graph(&graph).await.unwrap();
+        // Origin stayed at run-1 so mark_unseen_assets must flag it without deleting it.
+        store.mark_unseen_assets("app-g", "run-2").await.unwrap();
 
         drop(store);
         let reopened = EvidenceStore::open(&path).await.unwrap();
@@ -368,6 +397,14 @@ mod tests {
         assert_eq!(loaded.target_links.len(), 1);
         assert_eq!(loaded.nodes.get(&ep_id).unwrap().first_seen_run_id, "run-1");
         assert_eq!(loaded.nodes.get(&ep_id).unwrap().last_seen_run_id, "run-2");
+        assert_eq!(
+            loaded
+                .nodes
+                .values()
+                .filter(|n| n.state == AssetObservationState::UnseenInLatest)
+                .count(),
+            1
+        );
         assert!(
             !loaded
                 .nodes

@@ -27,6 +27,7 @@ mod asset_graph;
 mod checkpoint;
 mod labels;
 mod lifecycle;
+mod lineage;
 mod records;
 mod schema;
 

@@ -1065,6 +1065,20 @@ pub async fn persist_crawl_run_if_not_cancelled(
                 cancel,
             )
             .await?;
+        // Live AssetGraph write-through (ADR 0065): keeps cross-run topology and
+        // coverage honest without aborting an already-committed crawl run.
+        let asset_graph = crate::investigation::asset_graph::AssetGraph::from_crawl_summary(
+            application,
+            run_id,
+            summary,
+            recorded_at_unix_secs,
+        );
+        if let Err(error) = store.save_asset_graph(&asset_graph).await {
+            tracing::warn!(%error, application, run_id, "completed crawl recorded but AssetGraph was not updated");
+        } else if let Err(error) = store.mark_unseen_assets(application, run_id).await {
+            tracing::warn!(%error, application, run_id, "AssetGraph saved but unseen assets were not marked");
+        }
+
         // Recovery state is removed only after the completed run is durable. A failure to
         // clear it is safe to ignore: the next scan resumes from a stale frontier and
         // re-acquires, which costs time but loses nothing.
