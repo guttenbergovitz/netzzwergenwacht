@@ -60,7 +60,8 @@ pub(crate) fn run_report_cmd(
             | OutputFormat::Junit
             | OutputFormat::Github
             | OutputFormat::Sitemap
-            | OutputFormat::Llms => {
+            | OutputFormat::Llms
+            | OutputFormat::Handoff => {
                 eprintln!(
                     "format `{format:?}` is not supported for investigation reports in `nzw report` (use json, markdown, llm or html)"
                 );
@@ -102,7 +103,8 @@ pub(crate) fn run_report_cmd(
                 OutputFormat::Junit
                 | OutputFormat::Github
                 | OutputFormat::Sitemap
-                | OutputFormat::Llms => {
+                | OutputFormat::Llms
+                | OutputFormat::Handoff => {
                     let rendered = render_audit_ci_or_llm(&audit, format);
                     if let Err(code) = write_output_or_stdout(output, &rendered) {
                         return code;
@@ -201,7 +203,8 @@ pub(crate) fn run_diff(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
             match write_output_or_stdout(output, &sarif) {
                 Ok(()) => code,

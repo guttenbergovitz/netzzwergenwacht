@@ -141,6 +141,7 @@ fn build_scan_report(
             | super::args::OutputFormat::Github
             | super::args::OutputFormat::Sitemap
             | super::args::OutputFormat::Llms
+            | super::args::OutputFormat::Handoff
     );
     let (page_diagnostics, resources, systemic_issues, graph_results) = if needs_summary_vecs {
         (

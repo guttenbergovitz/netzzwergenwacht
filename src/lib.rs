@@ -36,11 +36,13 @@ pub mod orchestration;
 pub mod patrol;
 pub mod persistence;
 pub mod probe;
+pub mod remediation;
 pub mod report_ci;
 pub mod report_html;
 pub mod report_llm;
 pub mod report_sarif;
 pub mod scan_report;
+pub mod source_correlation;
 pub mod tui;
 
 /// The run lifecycle state machine, defined in `nzw-contracts` so every interface shares it.

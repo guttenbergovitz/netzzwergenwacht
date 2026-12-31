@@ -145,9 +145,36 @@ impl ScanReport {
         lines
     }
 
+    /// Returns `(distinct_rule_issues, raw_finding_count)` across page and graph results.
+    ///
+    /// Keeps clustered root-cause counts visible alongside raw per-page totals so repeated
+    /// template issues do not read as hundreds of unrelated defects.
+    #[must_use]
+    pub fn finding_cluster_summary(&self) -> (usize, usize) {
+        let mut distinct = std::collections::BTreeSet::new();
+        let mut raw = 0_usize;
+        for page in &self.page_diagnostics {
+            for finding in &page.findings {
+                distinct.insert(finding.rule_id.as_str());
+                raw += 1;
+            }
+        }
+        for analyser in &self.graph_results {
+            for finding in &analyser.findings {
+                distinct.insert(finding.rule_id.as_str());
+                raw += 1;
+            }
+        }
+        (distinct.len(), raw)
+    }
+
     fn push_diagnostics_lines(&self, lines: &mut Vec<String>) {
+        let (unique_issues, raw_findings) = self.finding_cluster_summary();
         lines.push(String::new());
         lines.push("DIAGNOSTICS".to_owned());
+        lines.push(format!(
+            "  Unique issues:       {unique_issues} (from {raw_findings} raw finding(s))"
+        ));
         lines.push(format!(
             "  Systemic issues:     {}",
             self.systemic_issues.len()

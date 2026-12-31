@@ -1,8 +1,8 @@
 # NetzZwergenWacht Roadmap
 
-Current state on `develop`: **299 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **23 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`, plus a 40-tool dynamic catalogue with Rig-backed RAG (`search_tools`, `describe_tool`, `invoke_tool`, ADR 0060) for agentic tool selection, and typed L0–L3 acquisition intents with dual/deep budgets, loop guards and Level 3 operator approvals (`OperatorDecision`, ADR 0055/0056; bounded GET execution for approved L3, interactive approval UI still to come).
+Current state on `develop`: **299 registered diagnostic rules** across **Die Zwergenbrigade** and `ApplicationGraph`, the **Zwergenleitstand** Ratatui investigation workbench (`nzw tui`) with 19 Evidence categories, and **23 offline Evidence Query Engine** tools over a retained `EvidenceSnapshot`, plus a 40-tool dynamic catalogue with Rig-backed RAG (`search_tools`, `describe_tool`, `invoke_tool`, ADR 0060) for agentic tool selection, and typed L0–L3 acquisition intents with dual/deep budgets, loop guards and Level 3 operator approvals (`OperatorDecision`, ADR 0055/0056; bounded GET execution for approved L3 and TUI approval modal in `src/tui/views/approvals.rs`, live mid-run steering hook still to come).
 
-No capability in this repository has been empirically validated against real applications yet. Empirical evaluation, comparative benchmarking, and product effectiveness studies belong to a separate operation and are explicitly out of scope here.
+No capability in this repository has been empirically validated against real applications yet. Empirical evaluation, three-way comparative benchmarking (`SquirrelScan 0.0.199`, `SiteOne Crawler`) and real-world corpus validation are now explicitly tracked under Phase IV (`netzzwergenwacht-cmm.5`, `netzzwergenwacht-cmm.6`, `netzzwergenwacht-cmm.1`), not yet executed.
 
 ## Completed under Operation Zwergenleitstand (Waves ZL-0 – ZL-8)
 
@@ -80,7 +80,7 @@ The following are **not implemented**. They remain candidates for a later operat
 
 ## Next Horizons
 
-1. **Empirical validation**: real application audits, comparative analysis against Lighthouse/axe-core, and effectiveness studies — a separate operation, deliberately not started here.
+1. **Empirical validation**: real application audits, three-way comparative benchmarking (`SquirrelScan 0.0.199`, `SiteOne Crawler`), scale benchmarks (`CAP-11`) and effectiveness studies — tracked under Phase IV (`netzzwergenwacht-cmm.5`, `netzzwergenwacht-cmm.6`, `netzzwergenwacht-cmm.1`), not yet executed.
 2. **External Instrument Integrations (adapters implemented; optional host binaries)**: optional `testssl.sh` TLS protocol/cipher enumeration (`src/adapters/testssl.rs`) and Nu HTML Checker (`vnu`) conformance adapter (`src/adapters/vnu.rs`) are implemented behind `CollectorOutcome` and degrade honestly to `Unavailable` when the binaries are absent.
 3. **Interaction safety depth**: network-restricted behavioural probes with explicit authorisation policies, plus multi-state consent observation.
 4. **Historical evidence**: longitudinal comparison across observation families with explicit compatibility rules for differing coverage and fingerprint contracts.
@@ -104,5 +104,14 @@ A business-facing interface over the same diagnostic authority as the CLI, Ratat
 - **Milestone 2 — Investigation Workbench**: agent investigation UI, evidence navigation, hypotheses, targeted follow-ups, regression comparison.
 - **Milestone 3 — Managed desktop distribution**: instrument dependency audit, Runtime Manager, packaging, update documentation.
 - **Milestone 4 — External orchestrator integration** *(re-scoped under [ADR 0061](adr/0061-standalone-tool-with-external-orchestrator-support.md); replaces the former multi-tenant "Web deployment" scope of a remote Axum service, authentication and central store)*: documented non-interactive CLI/JSON and local MCP invocation contract for episodic calls from Ravner or another orchestrator (defaulting `require_complete_coverage = true` with explicit `require_collectors` for the commissioned profile so non-interactive calls fail closed on coverage gaps, while ad-hoc interactive CLI keeps the `false` default), explicit importer mapping for verdict and recheck states (preserving `Insufficient evidence` and `unverified`), version-aware fingerprint comparability notes, and handoff of verified evidence bundles (ADR 0059). A hosted multi-tenant service with authentication and central store is not an NZW core goal.
+
+## Phase IV: Competitive Leadership and Qualitative Edge (`Proposed`)
+
+Tracked under Beads epic `netzzwergenwacht-cmm`. Full competitive scope is retained across **SquirrelScan** (`0.0.199`), **SiteOne Crawler** and **ARTEX** (`0.7.3`, clean-room architectural inspiration only — no `AGPL-3.0` code copied). See [competitive-landscape.md](product/competitive-landscape.md).
+
+- **Dual-graph asset & exploration architecture (`Proposed`, [ADR 0065](adr/0065-dual-graph-asset-and-exploration-architecture.md))**: persistent cross-run `AssetGraph` coupled with live `LineageGraph` write-through (ADR 0057), bounded concurrent planner–worker orchestration over typed `AcquisitionIntent`s (ADRs 0055–0056), and redacted wire-pair `EvidenceRef`s.
+- **Deterministic remediation handoff & finding lifecycle (`Proposed`, [ADR 0066](adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `netzzwergenwacht-cmm.3`)**: compact, batchable CLI/MCP handoff envelope with exact `nzw verify` selectors and evidence-gated lifecycle transitions.
+- **Optional source-repository correlation (`Proposed`, [ADR 0067](adr/0067-optional-source-repository-correlation-adapter.md), `netzzwergenwacht-cmm.4`)**: opt-in, read-only, bounded post-analysis mapping of findings to candidate source files/routes/templates, keeping the core engine strictly black-box and runtime observations authoritative.
+- **Empirical benchmarks & distribution (`Open` in Beads)**: three-way fixture benchmark refresh against `SquirrelScan 0.0.199` and `SiteOne Crawler` (`netzzwergenwacht-cmm.5`, retaining `netzzwergenwacht-b9p` in full scope), authorised real-world audit corpus (`netzzwergenwacht-cmm.6`), 100 / 1,000 / 10,000-page scale benchmark (`netzzwergenwacht-cmm.1`, `CAP-11`), and zero-friction full-instrument onboarding (`netzzwergenwacht-cmm.2`).
 
 A working GUI is not production acceptance. Each milestone records its known limitations.

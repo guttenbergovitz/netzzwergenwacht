@@ -23,8 +23,11 @@
 //!   that produced them and read back unchanged. A missing run is `None`, never
 //!   a zeroed record.
 
+mod asset_graph;
 mod checkpoint;
 mod labels;
+mod lifecycle;
+mod lineage;
 mod records;
 mod schema;
 
@@ -72,7 +75,7 @@ mod write;
 ///
 /// Migrations are forward-only: a store written by a newer build is refused
 /// rather than partially understood.
-pub const SCHEMA_VERSION: i64 = 14;
+pub const SCHEMA_VERSION: i64 = 16;
 
 /// Maximum number of simultaneous write connections.
 ///

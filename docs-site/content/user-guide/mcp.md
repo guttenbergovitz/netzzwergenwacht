@@ -61,7 +61,7 @@ The server also retains lower-level tools from `ADR 0036`:
 - `nzw_validate_url` — checks a target against `TargetPolicy` without fetching.
 - `nzw_audit_url` — runs a single-page audit (honouring startup `--allow-private`).
 - `nzw_scan_site` — runs a bounded same-origin scan (honouring startup `--allow-private`).
-- `nzw_list_runs`, `nzw_query_findings`, `nzw_query_pages`, `nzw_query_resources`, `nzw_query_systemic_issues`, `nzw_query_graph_results` — direct read-only queries against `evidence_dir`.
+- `nzw_list_runs`, `nzw_query_findings`, `nzw_query_pages`, `nzw_query_resources`, `nzw_query_systemic_issues`, `nzw_query_graph_results`, `nzw_list_lifecycles` — direct read-only queries against `evidence_dir` (`nzw_list_lifecycles` returns persisted `ADR 0066` finding lifecycle records and immutable transition history).
 
 ## Resources and prompts
 

@@ -615,7 +615,9 @@ fn check_stale_copyright(
     let mut years = Vec::new();
     for marker in ["©", "copyright"] {
         for (idx, _) in lower.match_indices(marker) {
-            let tail = &sample[idx..sample.len().min(idx + 32)];
+            let start = sample.floor_char_boundary(idx);
+            let end = sample.floor_char_boundary(start.saturating_add(32));
+            let tail = &sample[start..end];
             for tok in tail.split(|c: char| !c.is_ascii_digit()) {
                 if tok.len() == 4
                     && let Ok(yr) = tok.parse::<u16>()

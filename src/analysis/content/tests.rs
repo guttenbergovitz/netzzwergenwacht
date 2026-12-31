@@ -265,3 +265,18 @@ fn flags_bloated_ax_token_weight() {
             .any(|f| f.rule_id.as_str() == RULE_AX_TOKEN_WEIGHT)
     );
 }
+
+#[test]
+fn stale_copyright_handles_multibyte_utf8_at_slice_boundary() {
+    // Place '—' (3 UTF-8 bytes) across byte offset idx + 32 from "©".
+    let padding = "a".repeat(28); // "© " (3 bytes) + 28 bytes = 31 -> '—' spans 31..34.
+    let html = format!("<html><body><p>© {padding}— 2020 Example</p></body></html>");
+    let (http, obs) = http_with_body(&html, Vec::new());
+    let res = analyse(&http, &obs);
+    assert!(res.checks.iter().any(|c| match c {
+        CheckStatus::Passed { rule_id, .. }
+        | CheckStatus::Failed { rule_id, .. }
+        | CheckStatus::Skipped { rule_id, .. }
+        | CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str() == RULE_STALE_COPYRIGHT,
+    }));
+}

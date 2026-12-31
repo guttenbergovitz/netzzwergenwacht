@@ -29,7 +29,7 @@ weight = 1
 
 ## Output formats and audience views
 
-Reports go to standard output unless `-o` / `--output` is supplied. `-f` / `--format` selects one of 10 formats:
+Reports go to standard output unless `-o` / `--output` is supplied. `-f` / `--format` selects one of 11 formats:
 
 | Format | Best for |
 | --- | --- |
@@ -43,6 +43,7 @@ Reports go to standard output unless `-o` / `--output` is supplied. `-f` / `--fo
 | `llm` | Compact evidence-first summary sized for language models |
 | `sitemap` | Discovered URL inventory |
 | `llms` | Machine-readable site overview for LLM tooling |
+| `handoff` | Deterministic remediation handoff envelopes (`check`/`report` JSON) or grouped fix batches (`scan` Markdown, `ADR 0066`) |
 
 Stakeholder `--audience` views (`pm`, `po`, `cto`, `technical`) are available on `nzw investigate`, `nzw patrol` and `nzw report`:
 

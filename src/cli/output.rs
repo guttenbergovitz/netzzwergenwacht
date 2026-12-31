@@ -53,7 +53,8 @@ pub(crate) fn render_stored_patrol(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             eprintln!(
                 "format `{format:?}` is not supported for stored patrol reports (use text, json, markdown, llm or html)"
             );
@@ -111,7 +112,8 @@ pub(crate) fn render_portfolio_patrol(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             eprintln!(
                 "format `{format:?}` is not supported for portfolio patrol reports (use text, json, markdown, llm or html)"
             );
@@ -216,7 +218,8 @@ pub(crate) fn render_patrol(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             return Err(format!(
                 "format `{format:?}` is not supported for `nzw patrol` (use text, json, markdown, llm or html)"
             ));
@@ -279,6 +282,16 @@ pub(crate) fn render_scan(
         }
         OutputFormat::Sitemap => netzzwergenwacht::report_ci::render_scan_sitemap_xml(summary),
         OutputFormat::Llms => netzzwergenwacht::report_ci::render_scan_llms_txt(summary),
+        OutputFormat::Handoff => {
+            let batches = netzzwergenwacht::remediation::build_scan_handoff_batches(
+                &report.seed_url,
+                summary,
+            );
+            netzzwergenwacht::remediation::render_handoff_batches_markdown(
+                &report.seed_url,
+                &batches,
+            )
+        }
     })
 }
 
@@ -384,6 +397,19 @@ pub(crate) fn emit_audit_output(
                 Err(err_code) => err_code,
             }
         }
+        OutputFormat::Handoff => {
+            let handoffs = netzzwergenwacht::remediation::build_audit_handoffs(report, 0, false);
+            match serde_json::to_string_pretty(&handoffs) {
+                Ok(json) => match write_output_or_stdout(output, &json) {
+                    Ok(()) => code,
+                    Err(err_code) => err_code,
+                },
+                Err(err) => {
+                    eprintln!("failed to serialise handoff JSON: {err}");
+                    ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
+                }
+            }
+        }
         OutputFormat::Github => {
             let ann = netzzwergenwacht::report_ci::render_audit_github_annotations(report);
             match write_output_or_stdout(output, &ann) {
@@ -398,6 +424,11 @@ pub(crate) fn render_audit_ci_or_llm(audit: &AuditReport, format: OutputFormat) 
     match format {
         OutputFormat::Junit => netzzwergenwacht::report_ci::render_audit_junit(audit),
         OutputFormat::Github => netzzwergenwacht::report_ci::render_audit_github_annotations(audit),
+        OutputFormat::Handoff => {
+            let handoffs = netzzwergenwacht::remediation::build_audit_handoffs(audit, 0, false);
+            serde_json::to_string_pretty(&handoffs)
+                .unwrap_or_else(|err| format!("{{\"error\":\"{err}\"}}"))
+        }
         _ => {
             let assessment = netzzwergenwacht::analysis::assessment::assess_audit_report(audit);
             netzzwergenwacht::report_llm::render_audit_llm(audit, &assessment)
@@ -492,7 +523,8 @@ pub(crate) fn render_batch_report(
         | OutputFormat::Junit
         | OutputFormat::Github
         | OutputFormat::Sitemap
-        | OutputFormat::Llms => {
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
             let reports: Vec<&AuditReport> = batch_report.items.iter().map(|i| &i.report).collect();
             let sarif = netzzwergenwacht::report_sarif::render_batch_sarif(&reports);
             match write_output_or_stdout(output, &sarif) {

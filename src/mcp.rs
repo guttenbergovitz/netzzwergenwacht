@@ -435,6 +435,19 @@ fn mcp_store_tool_definitions() -> Vec<Value> {
                 "required": ["run_id"]
             }
         }),
+        json!({
+            "name": "nzw_list_lifecycles",
+            "description": "List persisted ADR 0066 finding lifecycle states and immutable transition history for an application from EvidenceStore (read-only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "application": { "type": "string" },
+                    "db_path": { "type": "string" },
+                    "limit": { "type": "integer", "default": 25 }
+                },
+                "required": ["application"]
+            }
+        }),
     ]
 }
 
@@ -570,6 +583,7 @@ fn is_store_tool(name: &str) -> bool {
             | "nzw_query_resources"
             | "nzw_query_systemic_issues"
             | "nzw_query_graph_results"
+            | "nzw_list_lifecycles"
     )
 }
 
@@ -613,6 +627,20 @@ async fn handle_store_tool_call(
     if name == "nzw_list_runs" {
         return match store.runs(limit).await {
             Ok(runs) => json_text_response(id, &runs),
+            Err(err) => tool_error_response(id, &format!("store error: {err}")),
+        };
+    }
+
+    if name == "nzw_list_lifecycles" {
+        let Some(application) = args.get("application").and_then(Value::as_str) else {
+            return err_response(
+                id,
+                -32602,
+                "Missing required argument `application`".to_owned(),
+            );
+        };
+        return match store.list_finding_lifecycles(application, limit).await {
+            Ok(records) => json_text_response(id, &records),
             Err(err) => tool_error_response(id, &format!("store error: {err}")),
         };
     }
@@ -904,5 +932,73 @@ mod tests {
         assert!(exhausted.contains("budget exhausted"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn lists_persisted_finding_lifecycles_with_untrusted_notice() {
+        let dir = std::env::temp_dir().join(format!("nzw-mcp-lifecycles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = dir.join("evidence.db");
+        let store = EvidenceStore::open(&db).await.expect("open store");
+        let mut record = crate::remediation::LifecycleRecord::new(
+            crate::domain::FindingFingerprint("fp-mcp-1".to_owned()),
+            4,
+        );
+        crate::remediation::apply_claim_transition(
+            &mut record,
+            &crate::remediation::LifecycleTransitionInput {
+                target_state: crate::remediation::FindingLifecycleState::Claimed,
+                actor: crate::remediation::TransitionActor::CodingAgent,
+                actor_ref: "agent-1".to_owned(),
+                note: Some("Investigating header".to_owned()),
+                external_ref: None,
+            },
+        )
+        .expect("claim transition");
+        store
+            .save_finding_lifecycle("app-mcp", &record, 1_700_000_010)
+            .await
+            .expect("save lifecycle");
+        drop(store);
+
+        let options = McpOptions {
+            allow_private: false,
+            evidence_dir: dir.clone(),
+        };
+        let list_tools = handle_mcp_request_line_with(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            &options,
+        )
+        .await
+        .expect("tools/list");
+        assert!(list_tools.contains("nzw_list_lifecycles"));
+
+        let call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "nzw_list_lifecycles",
+                "arguments": {
+                    "application": "app-mcp",
+                    "db_path": db.to_string_lossy()
+                }
+            }
+        });
+        let reply = handle_mcp_request_line_with(&call.to_string(), &options)
+            .await
+            .expect("tool reply");
+        let parsed: Value = serde_json::from_str(&reply).expect("valid json");
+        let blocks = parsed["result"]["content"]
+            .as_array()
+            .expect("content array");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[1]["text"].as_str(), Some(UNTRUSTED_NOTICE));
+        let rows: Value =
+            serde_json::from_str(blocks[0]["text"].as_str().expect("json block")).expect("rows");
+        assert_eq!(rows[0]["finding_id"], "fp-mcp-1");
+        assert_eq!(rows[0]["state"], "claimed");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
