@@ -30,7 +30,7 @@ Target / Authorised probe file
   │
   ▼
 6. Persistence & Application Service (src/evidence_store/, src/persistence.rs, src/application/)
-   └─ Turso embedded DB (.nzw/evidence/evidence.db, SCHEMA_VERSION = 14)
+   └─ Turso embedded DB (.nzw/evidence/evidence.db, SCHEMA_VERSION = 16)
    └─ Disposable JSONL crawl staging (.staging/, 64-page batches, 24h TTL)
   │
   ▼
@@ -48,7 +48,7 @@ Target / Authorised probe file
 | `src/analysis/` | 299 deterministic rules grouped by dwarf competency and `ApplicationGraph` |
 | `src/probe/` | Scoped, `GET`-only, no-redirect cross-identity access-control probes (`ADR 0051`) |
 | `src/persistence.rs` | Report loading, symmetric `diff_reports` (`unverified_findings`) and verification contracts |
-| `src/evidence_store/` | Turso-backed store (`SCHEMA_VERSION = 14`), atomic run writes, batched `page_validators` (`256`), cache & staging JSONL |
+| `src/evidence_store/` | Turso-backed store (`SCHEMA_VERSION = 16`), atomic run writes, batched `page_validators` (`256`), cache & staging JSONL |
 | `src/evidence_bundle.rs` | Deterministic stored-ZIP exporter (`export_bundle_atomic`) and offline verifier (`ADR 0059`) |
 | `src/auth.rs`, `src/credentials.rs` | Non-secret `auth-profiles.toml` (`ADR 0064`), `CredentialScope` isolation and `command` resolution |
 | `src/intelligence/` | Optional Rig `0.47.2` provider routing, strict `is_opencode_host`, `OPENCODE_GO` header wiring and `NonceEnvelope` (`ADR 0052`) |

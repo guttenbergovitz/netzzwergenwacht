@@ -505,18 +505,17 @@ the stored verdicts are read back, never recomputed. The decisions are in ADR 00
 
 NetzZwergenWacht stays a **standalone-first**, evidence-driven tool that external orchestrators
 (such as Ravner) may invoke one way for deep, episodic audits ([ADR 0061](docs/adr/0061-standalone-tool-with-external-orchestrator-support.md)).
-Core agentic mechanics (`ADR 0052`, `0053`, `0055`, `0056`, `0060`) are implemented on `develop`; the next planned
-safeguards remain **`Proposed` and not yet implemented**:
-- **Operator control:** interactive Level 3 approval UI and per-intent steering in `Zwergenleitstand`,
-  plus cooperative cancellation for `investigate` and `patrol`.
-- **Empirical validation:** labelled corpus benchmarking over `Zwergenprüfstand` with black-box
-  prompts and shadow-mode autonomy metrics before expanding heuristics.
-- **Lineage, versioning and handoff:** probe lineage graph ([ADR 0057](docs/adr/0057-probe-lineage-graph-over-immutable-snapshots.md)),
-  evidence-version-bound reports ([ADR 0054](docs/adr/0054-evidence-version-bound-reports.md)) and
-  offline-verifiable evidence bundles ([ADR 0059](docs/adr/0059-exportable-evidence-manifest-and-offline-verifier.md)).
-- **Feedback loops and verification:** evidence-gated operational lessons in shadow mode
-  ([ADR 0062](docs/adr/0062-evidence-gated-operational-lessons-in-shadow-mode.md)) and clean-room
-  verification ([ADR 0063](docs/adr/0063-clean-room-verification-for-findings-and-probes.md)).
+All agentic trust, verification and lineage core ADRs (`0052`–`0057`, `0059`–`0060`, `0062`–`0063`) are
+`Accepted` with core implementations on `develop`, alongside `EvidenceStore` `SCHEMA_VERSION = 16`,
+`--format handoff` (`check`/`report` JSON envelopes, `scan` grouped Markdown batches), `Unique issues`
+clustered scan summaries and the read-only MCP tool `nzw_list_lifecycles`.
+
+The next architectural tier under epic `netzzwergenwacht-cmm` remains **`Proposed`** (with first vertical slices landed):
+- **Dual-graph asset & exploration architecture ([ADR 0065](docs/adr/0065-dual-graph-asset-and-exploration-architecture.md), `Proposed`):** persistent cross-run `AssetGraph` (`MIGRATION_V16`, live write-through on `nzw scan`), `LineageGraph` persistence (`MIGRATION_V12`), and upcoming live `investigate` write-through + planner–worker loop.
+- **Deterministic remediation handoff & finding lifecycle ([ADR 0066](docs/adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `Proposed`):** `src/remediation.rs`, `MIGRATION_V15` (`finding_lifecycle`), `--format handoff`, `nzw_list_lifecycles`; MCP claim/recheck mutations and live `evidence_version` forwarding remain open.
+- **Optional source-repository correlation ([ADR 0067](docs/adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`):** opt-in, read-only, bounded adapter (`src/source_correlation.rs`) keeping the core engine strictly black-box and runtime observations authoritative.
+- **Empirical validation & three-way benchmarks:** 15-scenario fixture benchmark refreshed against `SquirrelScan 0.0.199` and `SiteOne Crawler 2.5.1` (`docs/evaluation/fixture-benchmark.md`); formal real-world corpus validation (`netzzwergenwacht-cmm.6`) and 100/1k/10k competitor scale runs (`cmm.1`) remain open.
+- **Still pending from earlier ADRs:** live mid-run L3 steering hook (`ADR 0056`), OS keyring backend for `nzw auth` (`ADR 0064`), and DNS-pinning egress proxy for `axe-core`/`lighthouse` subresources.
 
 See the handbook's [status and roadmap](docs-site/content/developer-guide/status-and-roadmap.md) and
 [`docs/roadmap.md`](docs/roadmap.md) for the full breakdown.

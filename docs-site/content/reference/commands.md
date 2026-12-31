@@ -39,7 +39,7 @@ Options:
       --profile <PROFILE>
           Optional path to a versioned Application Quality Profile (`nzw-profile.toml`)
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>
           Optional file path to write the rendered output (`json`, `html`, `markdown`, `text`)
       --allow-private
@@ -90,7 +90,7 @@ Options:
       --config <CONFIG>
           Optional path to a TOML configuration file (`nzw.toml`)
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>
           Optional file path to write the rendered batch report (`json`, `html`, `sarif`, `markdown`, `text`)
       --allow-private
@@ -144,7 +144,7 @@ Usage: nzw doctor [OPTIONS]
 
 Options:
       --config <CONFIG>  Optional path to a TOML configuration file (`nzw.toml`)
-  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -h, --help             Print help
 ```
 
@@ -169,7 +169,7 @@ Options:
           Output format
 
           [default: text]
-          [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+          [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
 
       --allow-private
           Allow loopback and private network targets (for local testing only)
@@ -250,7 +250,7 @@ Arguments:
   <CURRENT>   Path to current JSON or JSONL report file
 
 Options:
-  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>  Optional file path to write the rendered diff (`json`, `html`, `sarif`, `markdown`, `text`)
   -h, --help             Print help
 ```
@@ -271,7 +271,7 @@ Options:
       --allow-private
           Allow loopback and private network targets (for local testing only)
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
       --audience <AUDIENCE>
           Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
       --events
@@ -303,7 +303,7 @@ Arguments:
 Options:
       --baseline <BASELINE>  Path to baseline JSONL/JSON report file
       --allow-private        Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>      Optional file path to write the rendered verification report
   -h, --help                 Print help
 ```
@@ -341,7 +341,7 @@ Options:
       --memory-dir <MEMORY_DIR>  Directory for persistent application memory (defaults to `.nzw/memory`) [default: .nzw/memory]
       --max-pages <MAX_PAGES>    Maximum pages actively inspected per patrol [default: 10]
       --allow-private            Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+  -f, --format <FORMAT>          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
       --audience <AUDIENCE>      Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
       --tui                      Launch the interactive Zwergenleitstand TUI workbench for this patrol
   -h, --help                     Print help
@@ -388,7 +388,7 @@ Arguments:
   <FILE>  Path to stored JSON or JSONL report file
 
 Options:
-  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms]
+  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
   -o, --output <OUTPUT>      Optional file path to write the rendered report
       --audience <AUDIENCE>  Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
   -h, --help                 Print help

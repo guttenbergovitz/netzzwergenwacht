@@ -16,30 +16,17 @@ python3 scripts/benchmark/run.py --self-test
 
 ## Fixture detection benchmark (15 scenarios)
 
-Cross-tool run (`2026-12-30`, commit `75d8a0c`, macOS `27.0.1` arm64, 8 CPUs, `3` repetitions per scenario, `--tools nzw,squirrel,siteone --reps 3`, identical scores across every repetition):
+Latest three-tool run (`2026-12-31`, commit `daaf7d2`, run ID `20261231T100435Z`, macOS `27.0.1` arm64, 8 CPUs, `3` repetitions per scenario, `--tools nzw,squirrel,siteone --reps 3`, identical scores across every repetition):
 
-| Tool | TP | FP | FN | Precision | Recall | F1 | Scenarios scored |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `nzw 0.5.0-alpha.1` (`75d8a0c`) | 23 | 2 | 0 | 0.92 | 1.00 | 0.96 | 15 of 15 |
-| `SquirrelScan 0.0.191` | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 14 of 15 (`spa_rendered_link` unverified: cloud rendering only) |
-| `SiteOne Crawler` | — | — | — | — | — | — | unverified (binary not installed on `PATH`) |
+| Tool | Scored classes | Scenarios scored | TP | FP | FN | Precision | Recall | F1 | `large_50_pages` wall / CPU / RSS | `warm_revalidation` `304` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` (`daaf7d2`) | 13 | 15 of 15 | 23 | 0 | 0 | 1.00 | 1.00 | 1.00 | 0.08 s / 0.07 s / 36.4 MiB | 3 |
+| `SquirrelScan 0.0.199` | 11 | 14 of 15 (`spa_rendered_link`: cloud only) | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 1.14 s / 1.87 s / 333.6 MiB | 5 |
+| `SiteOne Crawler 2.5.1.20260627` | 6 | 14 of 15 (`spa_rendered_link`: HTTP-only) | 12 | 0 | 1 | 1.00 | 0.92 | 0.96 | 7.02 s / 0.19 s / 23.4 MiB | 0 (no `304`) |
 
-> **Denominator note:** do **not** quote the headline F1 figures above head-to-head. `nzw` scores 15 scenarios and 13 classes; `SquirrelScan` scores 14 scenarios and the 11 classes with verified mappings (`spa_rendered_link`, `canonical_loop` and `noindex_canonical_conflict` are excluded for SquirrelScan). Over the **comparable subset** (14 shared scenarios, 11 shared classes at `75d8a0c`):
->
-> - `nzw 0.5.0-alpha.1`: TP `20` / FP `2` / FN `0` (precision `0.91`, recall `1.00`, F1 `0.95`).
-> - `SquirrelScan 0.0.191`: TP `18` / FP `1` / FN `2` (precision `0.95`, recall `0.90`, F1 `0.92`).
+> **Denominator note:** each tool is scored over the classes it emits with verifiable attribution (`nzw`: 13, `SquirrelScan`: 11, `SiteOne`: 6). Do **not** read the headline F1 values as identical denominators. `image_missing_alt` and `missing_lang` are not mapped for SiteOne because its JSON emits site-level aggregates only without per-page URLs. Both SquirrelScan and SiteOne skip 404 HTML bodies (`minimal_error_page` `/gone`).
 
-### Follow-up: `such.meta.title_length` split (`1aa89fe`)
-
-The two `nzw` false positives on `75d8a0c` (`seo_metadata` `/a`, `warm_revalidation` `/a`) came from `such.meta.title` sharing one rule ID for both missing `<title>` and suboptimal length. Splitting `such.meta.title_length` (`CACHE_RULES_VERSION = 3`, **299 rules**) eliminated both FPs on re-run:
-
-| Scenario | TP | FP | FN | Cold wall | RSS | Requests | Warm `304` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `seo_metadata` | 3 | 0 | 0 | 0.08 s | 28.1 MiB | 13 | — |
-| `warm_revalidation` | 3 | 0 | 0 | 0.04 s | 28.1 MiB | 13 | 3 |
-| `near_threshold` | 1 | 0 | 0 | 0.04 s | 27.9 MiB | 13 | — |
-
-Workloads also differ: SquirrelScan evaluates ~259 rules and makes ~36–41 requests per small site versus `nzw`'s 11–13 requests. Do not quote timing or RSS numbers from this fixture as a like-for-like speed benchmark.
+Workloads differ across tools (SquirrelScan evaluates 380+ rules and probes more paths; SiteOne uses low default RPS pacing). Do not quote fixture timing or RSS numbers as general real-world superiority. Earlier runs (`75d8a0c` vs `SquirrelScan 0.0.191` and `1aa89fe` `such.meta.title_length` split) are retained in `docs/evaluation/fixture-benchmark.md`.
 
 ## Crawl scale benchmark (100 / 1,000 / 10,000 pages)
 
