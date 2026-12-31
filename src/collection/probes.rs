@@ -48,6 +48,9 @@ pub struct OriginProbes {
     pub soft_404_baseline: Option<crate::analysis::network::Soft404Baseline>,
     /// Bounded well-known path probe outcomes.
     pub well_known: Vec<WellKnownPathProbe>,
+    /// Optional content-negotiation probe sending `Accept: text/markdown` to the origin root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_response: Option<CollectorOutcome<WellKnownProbeObservation>>,
 }
 
 /// Bounded origin probe collector enforcing request-count and payload-size caps.
@@ -66,6 +69,8 @@ pub(super) enum ClientSource<'a> {
     Fresh,
     /// A dedicated client configured with an explicit `User-Agent` header.
     FreshWithUserAgent(&'a str),
+    /// A dedicated client sending an explicit `Accept` header (for content negotiation probes).
+    FreshWithAccept(&'a str),
     /// A client reused for the crawl, keyed by host and pinned address set.
     Cached(&'a CrawlHttpCache),
 }
@@ -212,43 +217,61 @@ impl ProbeCollector {
             });
         }
 
+        let markdown_response = Some(
+            self.probe_markdown_response(origin_target, policy, budget)
+                .await,
+        );
+
         OriginProbes {
             origin,
             soft_404_baseline,
             well_known,
+            markdown_response,
         }
     }
 
-    pub(super) async fn probe_single_path(
+    async fn probe_markdown_response(
         &self,
         origin_target: &AuditTarget,
-        raw_path: &str,
         policy: TargetPolicy,
         budget: &ExecutionBudget,
     ) -> CollectorOutcome<WellKnownProbeObservation> {
-        let Ok(mut probe_url) = Url::parse(origin_target.as_str()) else {
+        let Ok(mut root_url) = Url::parse(origin_target.as_str()) else {
             return CollectorOutcome::Failed {
                 error: "invalid origin URL".to_owned(),
             };
         };
-        let normalised_path = if raw_path.starts_with('/') {
-            raw_path.to_owned()
-        } else {
-            format!("/{raw_path}")
-        };
-        probe_url.set_path(&normalised_path);
-        probe_url.set_query(None);
-        probe_url.set_fragment(None);
-
-        let Ok(probe_target) = AuditTarget::parse(probe_url.as_str(), policy) else {
+        root_url.set_path("/");
+        root_url.set_query(None);
+        root_url.set_fragment(None);
+        let Ok(root_target) = AuditTarget::parse(root_url.as_str(), policy) else {
             return CollectorOutcome::Skipped {
-                reason: "probe URL blocked by target policy".to_owned(),
+                reason: "markdown probe URL blocked by target policy".to_owned(),
             };
         };
+        self.run_probe_request(
+            origin_target,
+            &root_target,
+            policy,
+            budget,
+            ClientSource::FreshWithAccept("text/markdown"),
+            "markdown negotiation probe redirected cross-origin or downgraded scheme",
+        )
+        .await
+    }
 
+    async fn run_probe_request(
+        &self,
+        origin_target: &AuditTarget,
+        probe_target: &AuditTarget,
+        policy: TargetPolicy,
+        budget: &ExecutionBudget,
+        source: ClientSource<'_>,
+        cross_origin_reason: &'static str,
+    ) -> CollectorOutcome<WellKnownProbeObservation> {
         match tokio::time::timeout(
             budget.http_timeout,
-            execute_bounded_get(&probe_target, budget, policy, ClientSource::Fresh),
+            execute_bounded_get(probe_target, budget, policy, source),
         )
         .await
         {
@@ -259,8 +282,7 @@ impl ProbeCollector {
                     });
                 if !final_in_scope {
                     return CollectorOutcome::Skipped {
-                        reason: "well-known probe redirected cross-origin or downgraded scheme"
-                            .to_owned(),
+                        reason: cross_origin_reason.to_owned(),
                     };
                 }
                 let content_type = http
@@ -291,5 +313,43 @@ impl ProbeCollector {
                 ),
             },
         }
+    }
+
+    pub(super) async fn probe_single_path(
+        &self,
+        origin_target: &AuditTarget,
+        raw_path: &str,
+        policy: TargetPolicy,
+        budget: &ExecutionBudget,
+    ) -> CollectorOutcome<WellKnownProbeObservation> {
+        let Ok(mut probe_url) = Url::parse(origin_target.as_str()) else {
+            return CollectorOutcome::Failed {
+                error: "invalid origin URL".to_owned(),
+            };
+        };
+        let normalised_path = if raw_path.starts_with('/') {
+            raw_path.to_owned()
+        } else {
+            format!("/{raw_path}")
+        };
+        probe_url.set_path(&normalised_path);
+        probe_url.set_query(None);
+        probe_url.set_fragment(None);
+
+        let Ok(probe_target) = AuditTarget::parse(probe_url.as_str(), policy) else {
+            return CollectorOutcome::Skipped {
+                reason: "probe URL blocked by target policy".to_owned(),
+            };
+        };
+
+        self.run_probe_request(
+            origin_target,
+            &probe_target,
+            policy,
+            budget,
+            ClientSource::Fresh,
+            "well-known probe redirected cross-origin or downgraded scheme",
+        )
+        .await
     }
 }

@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 pub use self::rules::SiteLanguageConsistencyRule;
 pub use self::rules::SiteLlmsTxtRule;
+pub use self::rules::SiteMarkdownResponseRule;
 pub use self::rules::SiteMissingDescriptionPatternRule;
 pub use self::rules::SiteOriginProbesRule;
 pub use self::rules::SiteRobotsAiPolicyRule;
@@ -48,6 +49,9 @@ pub const RULE_SITE_ORIGIN_PROBES: &str = "site.origin.well_known_probes";
 
 /// Rule identifier for `llms.txt` well-formedness validation.
 pub const RULE_SITE_LLMS_TXT: &str = "site.origin.llms_txt";
+
+/// Rule identifier for `Accept: text/markdown` content-negotiation support.
+pub const RULE_SITE_MARKDOWN_RESPONSE: &str = "site.ax.markdown_response";
 
 /// Rule ID for template-level metadata consistency within a chrome cluster.
 pub const RULE_SITE_TEMPLATE_CONSISTENCY: &str = "site.seo.template_metadata_consistency";
@@ -497,6 +501,7 @@ impl SiteRuleRegistry {
         registry.register(Box::new(SiteSitemapHygieneRule));
         registry.register(Box::new(SiteOriginProbesRule));
         registry.register(Box::new(SiteLlmsTxtRule));
+        registry.register(Box::new(SiteMarkdownResponseRule));
         registry
     }
 
