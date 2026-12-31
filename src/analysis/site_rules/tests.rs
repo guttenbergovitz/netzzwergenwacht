@@ -139,10 +139,27 @@ fn site_rule_registry_passes_healthy_site_and_skips_small_samples() {
             .all(|c| matches!(c, CheckStatus::Skipped { .. }))
     );
 
+    let mut home = feature_row("https://example.com/");
+    home.classification = PageTypeClassification {
+        page_type: PageType::Homepage,
+        confidence: Confidence::High,
+        score_bps: 9_000,
+        signals: vec!["root".to_owned()],
+    };
+    home.schema_types = vec!["WebSite".to_owned()];
+    let mut contact = feature_row("https://example.com/contact");
+    contact.classification = PageTypeClassification {
+        page_type: PageType::Contact,
+        confidence: Confidence::High,
+        score_bps: 9_000,
+        signals: vec!["path:contact".to_owned()],
+    };
+    contact.schema_types = vec!["ContactPage".to_owned()];
     let healthy = PageFeaturesTable::from_pages([
-        feature_row("https://example.com/"),
+        home,
         feature_row("https://example.com/about"),
         feature_row("https://example.com/pricing"),
+        contact,
     ]);
     let healthy_ctx = SiteRuleContext {
         pages: &healthy,
@@ -522,4 +539,36 @@ fn sitemap_coverage_and_lastmod_churn_rules_flag_gaps_and_build_stamps() {
     let ids: Vec<&str> = f.iter().map(|x| x.rule_id.as_str()).collect();
     assert!(ids.contains(&RULE_SITE_SITEMAP_COVERAGE));
     assert!(ids.contains(&RULE_SITE_SITEMAP_LASTMOD_CHURN));
+}
+
+#[test]
+fn contact_page_and_expected_schema_type_rules_flag_missing_signals() {
+    let mut home = feature_row("https://example.com/");
+    home.classification = PageTypeClassification {
+        page_type: PageType::Homepage,
+        confidence: Confidence::High,
+        score_bps: 9_000,
+        signals: vec!["root".to_owned()],
+    };
+    home.schema_types = Vec::new();
+    let p2 = feature_row("https://example.com/about");
+    let p3 = feature_row("https://example.com/pricing");
+    let table = PageFeaturesTable::from_pages([home, p2, p3]);
+    let mut f = Vec::new();
+    let mut c = Vec::new();
+    SiteRule::evaluate(
+        &SiteContactPageRule,
+        &ctx_for(&table, None, &[], None),
+        &mut f,
+        &mut c,
+    );
+    SiteRule::evaluate(
+        &SiteExpectedSchemaTypeRule,
+        &ctx_for(&table, None, &[], None),
+        &mut f,
+        &mut c,
+    );
+    let ids: Vec<&str> = f.iter().map(|x| x.rule_id.as_str()).collect();
+    assert!(ids.contains(&RULE_SITE_CONTACT_PAGE));
+    assert!(ids.contains(&RULE_SITE_EXPECTED_SCHEMA_TYPE));
 }

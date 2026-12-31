@@ -17,6 +17,8 @@ use crate::domain::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub use self::rules::SiteContactPageRule;
+pub use self::rules::SiteExpectedSchemaTypeRule;
 pub use self::rules::SiteLanguageConsistencyRule;
 pub use self::rules::SiteLlmsTxtRule;
 pub use self::rules::SiteMarkdownResponseRule;
@@ -60,6 +62,12 @@ pub const RULE_SITE_SITEMAP_COVERAGE: &str = "site.sitemap.coverage";
 
 /// Rule identifier for synthetic identical `<lastmod>` build-date churn in `sitemap.xml`.
 pub const RULE_SITE_SITEMAP_LASTMOD_CHURN: &str = "site.sitemap.lastmod_churn";
+
+/// Rule identifier for missing contact page discovery across crawled pages.
+pub const RULE_SITE_CONTACT_PAGE: &str = "site.trust.contact_page";
+
+/// Rule identifier for high-confidence page types lacking expected Schema.org markup.
+pub const RULE_SITE_EXPECTED_SCHEMA_TYPE: &str = "site.schema.expected_type";
 
 /// Rule ID for template-level metadata consistency within a chrome cluster.
 pub const RULE_SITE_TEMPLATE_CONSISTENCY: &str = "site.seo.template_metadata_consistency";
@@ -512,6 +520,8 @@ impl SiteRuleRegistry {
         registry.register(Box::new(SiteMarkdownResponseRule));
         registry.register(Box::new(SiteSitemapCoverageRule));
         registry.register(Box::new(SiteSitemapLastmodChurnRule));
+        registry.register(Box::new(SiteContactPageRule));
+        registry.register(Box::new(SiteExpectedSchemaTypeRule));
         registry
     }
 

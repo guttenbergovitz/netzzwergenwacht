@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ApplicationGraph, GraphPageInput, RULE_HEAVY_SHARED_ASSET, RULE_SHARED_FAILED_DEPENDENCY,
-    RULE_THIRD_PARTY_CONCENTRATION,
+    RULE_SITE_WEAK_CACHING, RULE_THIRD_PARTY_CONCENTRATION,
 };
 
 pub(super) fn check_resource_graph_dependencies(
@@ -265,4 +265,61 @@ pub(super) fn is_weak_cache_control(raw: &str) -> bool {
         }
     }
     max_age_secs.is_none_or(|secs| secs < 3_600)
+}
+
+pub(super) fn check_site_weak_caching(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
+    for page in graph.pages.values() {
+        for res in &page.resources {
+            if let Some(cc) = res.cache_control.as_deref() {
+                seen.entry(res.url.as_str())
+                    .or_insert_with(|| is_weak_cache_control(cc));
+            }
+        }
+    }
+    if seen.len() < 5 {
+        checks.push(CheckStatus::skipped(
+            RULE_SITE_WEAK_CACHING,
+            EvidenceLevel::Rendered,
+            "fewer than 5 unique subresources with Cache-Control observed".to_owned(),
+        ));
+        return;
+    }
+    let total = seen.len();
+    let weak = seen.values().filter(|is_weak| **is_weak).count();
+    if weak.saturating_mul(5) >= total.saturating_mul(3) {
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_SITE_WEAK_CACHING),
+            category: FindingCategory::Performance,
+            evidence_level: EvidenceLevel::Rendered,
+            kind: FindingKind::Heuristic,
+            severity: Severity::Low,
+            confidence: Confidence::Medium,
+            title: format!("Site-wide weak subresource caching ({weak}/{total} assets)"),
+            summary: format!(
+                "{weak} of {total} unique subresource(s) with observed `Cache-Control` headers use `no-cache`, `no-store`, or `max-age < 3600`."
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::BrowserRuntime,
+                format!("weak_cached_assets={weak};total_assets={total}"),
+            )],
+            remediation: Some(
+                "Serve fingerprinted static assets with long-lived `Cache-Control: public, max-age=31536000, immutable`.".to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::failed(
+            RULE_SITE_WEAK_CACHING,
+            EvidenceLevel::Rendered,
+        ));
+    } else {
+        checks.push(CheckStatus::passed(
+            RULE_SITE_WEAK_CACHING,
+            EvidenceLevel::Rendered,
+        ));
+    }
 }

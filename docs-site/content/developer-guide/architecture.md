@@ -22,7 +22,7 @@ Target / Authorised probe file
 3. EvidenceSnapshot & EvidenceRef (raw http.body_text dropped before persistence)
   │
   ▼
-4. Deterministic Analysis (src/analysis/ — 316 rules across Die Zwergenbrigade + ApplicationGraph)
+4. Deterministic Analysis (src/analysis/ — 320 rules across Die Zwergenbrigade + ApplicationGraph)
    └─ Zero LLM dependencies
   │
   ├──► 5a. Optional Reasoning (src/intelligence/, src/investigation/, src/patrol/)
@@ -45,7 +45,7 @@ Target / Authorised probe file
 | `src/collection/` | Built-in HTTP, TLS, DoH CAA and origin soft-404 probe collectors |
 | `src/discovery/` | Same-origin crawl scheduler, sampling, compact check encoding (`CACHE_RULES_VERSION = 3`) and staged recovery |
 | `src/adapters/` | Bounded subprocess adapters for Chromium CDP, `axe-core`, Lighthouse, `vnu` and `testssl.sh`, plus `apply_restricted_environment` |
-| `src/analysis/` | 316 deterministic rules grouped by dwarf competency and `ApplicationGraph` |
+| `src/analysis/` | 320 deterministic rules grouped by dwarf competency and `ApplicationGraph` |
 | `src/probe/` | Scoped, `GET`-only, no-redirect cross-identity access-control probes (`ADR 0051`) |
 | `src/persistence.rs` | Report loading, symmetric `diff_reports` (`unverified_findings`) and verification contracts |
 | `src/evidence_store/` | Turso-backed store (`SCHEMA_VERSION = 17`), atomic run writes, batched `page_validators` (`256`), cache & staging JSONL, content-addressed screenshots |
