@@ -8,7 +8,7 @@ NetzZwergenWacht keeps captured observations, findings, verdicts and warm-scan c
 
 ## The local evidence store (`.nzw/evidence`)
 
-By default, `nzw check` and `nzw scan` record runs in `.nzw/evidence/evidence.db` (embedded Turso database, `SCHEMA_VERSION = 16`). Use `--evidence-dir <dir>` on `nzw scan` or `nzw mcp` to point at another directory.
+By default, `nzw check` and `nzw scan` record runs in `.nzw/evidence/evidence.db` (embedded Turso database, `SCHEMA_VERSION = 17`). Use `--evidence-dir <dir>` on `nzw scan` or `nzw mcp` to point at another directory.
 
 Key persistence guarantees:
 
