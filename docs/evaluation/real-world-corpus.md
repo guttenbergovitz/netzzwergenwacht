@@ -47,7 +47,8 @@ Verified directly against full rule IDs in each tool's JSON output (not substrin
 | Iframe title (`a11y.iframes.title`) | `— / — / —` | `Y / Y / —` | `— / — / —` | `— / — / —` | Matches SquirrelScan `a11y/frame-title` |
 | Version disclosure (`sec.headers.version_disclosure`) | `— / — / —` | `— / — / —` | `Y / Y / —` | `— / — / —` | Matches SquirrelScan `security/version-disclosure` |
 | Local Chromium runtime/behavioural defects | `Y / — / —` | `Y / — / —` | `Y / — / —` | `Y / — / —` | `nzw` only (`render: "off"` / HTTP-only baselines) |
-| Skipped heading levels (`heading-order`) | `— / — / —` | `— / Y / Y` | `— / Y / Y` | `— / Y / —` | Honest gap in `nzw` rule set (tracked for follow-up) |
+| Skipped heading levels (`str.headings.hierarchy`) | `— / — / —` | `Y / Y / Y` | `Y / Y / Y` | `Y / Y / —` | Exact agreement with SquirrelScan `a11y/heading-order` (classified under `StrukturZwerg`) |
+| Duplicate IDs (`str.doc.duplicate_ids`) | `— / — / —` | `— / — / —` | `— / Y / Y` | `Y / — / Y` | Caught on `site-D`; `site-C` had `a11y/duplicate-id-aria` in SquirrelScan |
 
 ## Limitations and next validation step
 
