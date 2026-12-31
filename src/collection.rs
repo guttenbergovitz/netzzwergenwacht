@@ -1035,8 +1035,24 @@ async fn send_get(
     client: &reqwest::Client,
     url: &str,
 ) -> Result<reqwest::Response, reqwest::Error> {
-    match client.get(url).send().await {
-        Err(err) if is_stale_pooled_connection(&err) => client.get(url).send().await,
+    send_get_with_accept(client, url, None).await
+}
+
+async fn send_get_with_accept(
+    client: &reqwest::Client,
+    url: &str,
+    accept: Option<&str>,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let build = || {
+        let req = client.get(url);
+        if let Some(value) = accept {
+            req.header(reqwest::header::ACCEPT, value)
+        } else {
+            req
+        }
+    };
+    match build().send().await {
+        Err(err) if is_stale_pooled_connection(&err) => build().send().await,
         other => other,
     }
 }
@@ -1145,7 +1161,9 @@ async fn execute_bounded_get(
                 last_dns_elapsed_ms = Some(dns_elapsed_ms);
                 client
             }
-            ClientSource::Fresh | ClientSource::FreshWithUserAgent(_) => {
+            ClientSource::Fresh
+            | ClientSource::FreshWithUserAgent(_)
+            | ClientSource::FreshWithAccept(_) => {
                 let ua = match source {
                     ClientSource::FreshWithUserAgent(ua) => ua,
                     _ => USER_AGENT,
@@ -1159,18 +1177,23 @@ async fn execute_bounded_get(
             }
         };
 
-        let mut response = match send_get(&client, current_target.as_str()).await {
-            Ok(resp) => resp,
-            Err(err) => {
-                return Err(handle_http_send_error(
-                    &current_target,
-                    policy,
-                    budget.http_timeout,
-                    &err,
-                )
-                .await);
-            }
+        let accept = match source {
+            ClientSource::FreshWithAccept(value) => Some(value),
+            _ => None,
         };
+        let mut response =
+            match send_get_with_accept(&client, current_target.as_str(), accept).await {
+                Ok(resp) => resp,
+                Err(err) => {
+                    return Err(handle_http_send_error(
+                        &current_target,
+                        policy,
+                        budget.http_timeout,
+                        &err,
+                    )
+                    .await);
+                }
+            };
 
         let status = response.status();
         if is_redirect_status(status) {

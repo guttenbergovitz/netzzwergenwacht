@@ -4026,6 +4026,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.3",
  "nzw-contracts",
+ "png 0.18.1",
  "ratatui",
  "reqwest 0.12.28",
  "rig-core",

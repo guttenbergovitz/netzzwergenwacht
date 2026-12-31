@@ -14,7 +14,10 @@ use crate::domain::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::{PageFeatures, PageFeaturesTable, RULE_SITE_LLMS_TXT, origin_finding};
+use super::{
+    PageFeatures, PageFeaturesTable, RULE_SITE_LLMS_TXT, RULE_SITE_MARKDOWN_RESPONSE,
+    origin_finding,
+};
 
 /// Reports `robots.txt` policies that block known AI crawlers.
 ///
@@ -610,6 +613,117 @@ impl SiteRule for SiteLlmsTxtRule {
                 CheckStatus::passed(rule_id, EvidenceLevel::Source)
             },
         );
+    }
+}
+
+/// Checks whether the origin responds with `text/markdown` when sent `Accept: text/markdown`.
+#[derive(Debug, Default)]
+pub struct SiteMarkdownResponseRule;
+
+impl SiteRule for SiteMarkdownResponseRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_MARKDOWN_RESPONSE
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Such
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        use crate::domain::CollectorOutcome;
+
+        let Some(probes) = ctx.origin_probes else {
+            return;
+        };
+        let Some(outcome) = probes.markdown_response.as_ref() else {
+            return;
+        };
+        let rule_id = RuleId::new(self.id());
+        let data = match outcome {
+            CollectorOutcome::Captured { data } | CollectorOutcome::Partial { data, .. } => data,
+            CollectorOutcome::Failed { error } => {
+                checks.push(CheckStatus::unavailable(
+                    RULE_SITE_MARKDOWN_RESPONSE,
+                    EvidenceLevel::Source,
+                    format!("markdown negotiation probe failed: {error}"),
+                ));
+                return;
+            }
+            CollectorOutcome::Unavailable { reason } => {
+                checks.push(CheckStatus::unavailable(
+                    RULE_SITE_MARKDOWN_RESPONSE,
+                    EvidenceLevel::Source,
+                    format!("markdown negotiation probe unavailable: {reason}"),
+                ));
+                return;
+            }
+            CollectorOutcome::Skipped { reason } => {
+                checks.push(CheckStatus::unavailable(
+                    RULE_SITE_MARKDOWN_RESPONSE,
+                    EvidenceLevel::Source,
+                    format!("markdown negotiation probe skipped: {reason}"),
+                ));
+                return;
+            }
+        };
+
+        let ct_lower = data
+            .content_type
+            .as_deref()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let is_2xx = (200..300).contains(&data.status_code);
+        if is_2xx && ct_lower.contains("text/markdown") {
+            checks.push(CheckStatus::passed(rule_id, EvidenceLevel::Source));
+            return;
+        }
+        if data.status_code >= 500 {
+            findings.push(origin_finding(
+                self.id(),
+                FindingCategory::Seo,
+                Severity::Low,
+                format!(
+                    "Origin returned HTTP {} on Accept: text/markdown",
+                    data.status_code
+                ),
+                format!(
+                    "GET / with `Accept: text/markdown` failed with HTTP {} instead of negotiating cleanly or falling back to HTML.",
+                    data.status_code
+                ),
+                EvidenceRef::new(
+                    EvidenceSource::HttpHeaders,
+                    format!("accept=text/markdown status={}", data.status_code),
+                ),
+                "Handle `Accept: text/markdown` gracefully by serving Markdown or falling back to `text/html` (never 5xx).",
+            ));
+        } else {
+            findings.push(origin_finding(
+                self.id(),
+                FindingCategory::Seo,
+                Severity::Info,
+                "Origin does not serve text/markdown via content negotiation".to_owned(),
+                format!(
+                    "GET / with `Accept: text/markdown` returned HTTP {} with `content-type: {}`. Serving clean Markdown is optional and helps automated agents consume content cheaply.",
+                    data.status_code,
+                    data.content_type.as_deref().unwrap_or("absent")
+                ),
+                EvidenceRef::new(
+                    EvidenceSource::HttpHeaders,
+                    format!(
+                        "accept=text/markdown status={} content-type={}",
+                        data.status_code,
+                        data.content_type.as_deref().unwrap_or("absent")
+                    ),
+                ),
+                "Consider supporting `Accept: text/markdown` on key pages or publishing an `/llms.txt` index.",
+            ));
+        }
+        checks.push(CheckStatus::failed(rule_id, EvidenceLevel::Source));
     }
 }
 

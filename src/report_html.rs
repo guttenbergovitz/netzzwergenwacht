@@ -387,6 +387,29 @@ pub fn render_batch_html(
 /// and resolved findings.
 #[must_use]
 pub fn render_diff_html(diff: &RegressionReport) -> String {
+    render_diff_html_with_lifecycle(diff, &[])
+}
+
+/// Renders a cross-run [`RegressionReport`] alongside optional persisted
+/// finding lifecycle records (`Verified`, `Regressed`, `Open`, `Unverified`)
+/// for PM/SRE acceptance sign-off.
+#[must_use]
+pub fn render_diff_html_with_lifecycle(
+    diff: &RegressionReport,
+    lifecycles: &[crate::remediation::LifecycleRecord],
+) -> String {
+    render_diff_html_with_context(diff, lifecycles, &[])
+}
+
+/// Renders a cross-run [`RegressionReport`] alongside optional persisted
+/// finding lifecycle records and pixel-level visual screenshot diffs for a
+/// single PM/SRE acceptance sign-off document.
+#[must_use]
+pub fn render_diff_html_with_context(
+    diff: &RegressionReport,
+    lifecycles: &[crate::remediation::LifecycleRecord],
+    screenshot_diffs: &[crate::evidence_store::ScreenshotDiffEntry],
+) -> String {
     let mut body = String::new();
     let s = &diff.summary;
     let has_regressions = s.new_count > 0 || s.reintroduced_count > 0 || s.worsened_count > 0;
@@ -455,6 +478,9 @@ pub fn render_diff_html(diff: &RegressionReport) -> String {
         s.unverified_count,
     );
 
+    render_lifecycle_section(&mut body, lifecycles);
+    render_screenshot_diff_section(&mut body, screenshot_diffs);
+
     render_diff_bucket(&mut body, "New Findings", &diff.new_findings);
     render_diff_bucket(
         &mut body,
@@ -468,6 +494,155 @@ pub fn render_diff_html(diff: &RegressionReport) -> String {
         &format!("NetzZwergenWacht Regression Diff — {}", diff.current_target),
         &body,
     )
+}
+
+fn render_lifecycle_section(out: &mut String, lifecycles: &[crate::remediation::LifecycleRecord]) {
+    use crate::remediation::FindingLifecycleState;
+    if lifecycles.is_empty() {
+        return;
+    }
+    let verified = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Verified)
+        .count();
+    let regressed = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Regressed)
+        .count();
+    let unverified = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Unverified)
+        .count();
+    let open = lifecycles
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.state,
+                FindingLifecycleState::Open
+                    | FindingLifecycleState::Claimed
+                    | FindingLifecycleState::FixedPendingVerification
+            )
+        })
+        .count();
+    let _ = writeln!(
+        out,
+        "<section class=\"panel\"><h2>Finding Lifecycle Sign-off</h2>\
+         <p>Verified: <strong>{verified}</strong> &middot; \
+            Regressed: <strong>{regressed}</strong> &middot; \
+            Open: <strong>{open}</strong> &middot; \
+            Unverified: <strong>{unverified}</strong></p>\
+         <table><thead><tr><th>Finding ID</th><th>State</th><th>Version</th><th>Transitions</th><th>Prior Verified</th></tr></thead><tbody>"
+    );
+    for rec in lifecycles.iter().take(100) {
+        let state_label = match rec.state {
+            FindingLifecycleState::Open => "open",
+            FindingLifecycleState::Claimed => "claimed",
+            FindingLifecycleState::FixedPendingVerification => "fixed_pending_verification",
+            FindingLifecycleState::Verified => "verified",
+            FindingLifecycleState::Unverified => "unverified",
+            FindingLifecycleState::Regressed => "regressed",
+            FindingLifecycleState::Waived => "waived",
+        };
+        let _ = writeln!(
+            out,
+            "<tr><td><code>{}</code></td><td>{state_label}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape_html(&rec.finding_id.0),
+            rec.evidence_version,
+            rec.history.len(),
+            if rec.was_ever_verified() { "yes" } else { "no" },
+        );
+    }
+    let _ = writeln!(out, "</tbody></table></section>");
+}
+
+fn render_screenshot_diff_section(
+    out: &mut String,
+    screenshot_diffs: &[crate::evidence_store::ScreenshotDiffEntry],
+) {
+    use crate::evidence_store::ScreenshotDiffStatus;
+    if screenshot_diffs.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "<section class=\"panel\"><h2>Visual Screenshot Diff</h2>\
+         <table><thead><tr><th>URL</th><th>Viewport</th><th>Status</th><th>Changed Pixels</th><th>Dimensions</th><th>Bounding Box</th><th>Byte Delta</th></tr></thead><tbody>"
+    );
+    for entry in screenshot_diffs.iter().take(100) {
+        let (status, changed, dims, bbox, byte_delta) = match &entry.status {
+            ScreenshotDiffStatus::Unchanged { .. } => (
+                "unchanged",
+                "0.00%".to_owned(),
+                "—".to_owned(),
+                "—".to_owned(),
+                "0".to_owned(),
+            ),
+            ScreenshotDiffStatus::Changed {
+                byte_delta,
+                pixel_diff,
+                ..
+            } => {
+                if let Some(px) = pixel_diff {
+                    let pct_whole = px.changed_ratio_bps / 100;
+                    let pct_frac = px.changed_ratio_bps % 100;
+                    let dims_str = if px.dimensions_changed {
+                        format!(
+                            "{}&times;{} &rarr; {}&times;{}",
+                            px.baseline_width,
+                            px.baseline_height,
+                            px.current_width,
+                            px.current_height
+                        )
+                    } else {
+                        format!("{}&times;{}", px.current_width, px.current_height)
+                    };
+                    let bbox_str = px
+                        .changed_bbox
+                        .map_or_else(|| "—".to_owned(), |[x, y, w, h]| format!("{x},{y},{w},{h}"));
+                    (
+                        "changed",
+                        format!(
+                            "{pct_whole}.{pct_frac:02}% ({}/{})",
+                            px.changed_pixels, px.compared_pixels
+                        ),
+                        dims_str,
+                        bbox_str,
+                        format!("{byte_delta:+}"),
+                    )
+                } else {
+                    (
+                        "changed",
+                        "unavailable".to_owned(),
+                        "—".to_owned(),
+                        "—".to_owned(),
+                        format!("{byte_delta:+}"),
+                    )
+                }
+            }
+            ScreenshotDiffStatus::Added { .. } => (
+                "added",
+                "—".to_owned(),
+                "—".to_owned(),
+                "—".to_owned(),
+                "—".to_owned(),
+            ),
+            ScreenshotDiffStatus::MissingInCurrent { .. } => (
+                "missing_in_current",
+                "—".to_owned(),
+                "—".to_owned(),
+                "—".to_owned(),
+                "—".to_owned(),
+            ),
+        };
+        let _ = writeln!(
+            out,
+            "<tr><td><code>{}</code></td><td>{}</td><td>{status}</td><td>{}</td><td>{dims}</td><td>{bbox}</td><td>{byte_delta}</td></tr>",
+            escape_html(&entry.url),
+            escape_html(entry.viewport_kind.as_str()),
+            escape_html(&changed),
+        );
+    }
+    let _ = writeln!(out, "</tbody></table></section>");
 }
 
 fn render_diff_bucket(out: &mut String, heading: &str, findings: &[Finding]) {

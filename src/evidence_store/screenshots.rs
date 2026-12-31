@@ -92,6 +92,36 @@ pub struct ScreenshotMeta<'a> {
     pub captured_at_unix_secs: i64,
 }
 
+/// Maximum pixel count decoded per image during visual diffing (4096 × 4096).
+const MAX_DIFF_PIXELS: u64 = 16_777_216;
+
+/// Per-channel RGBA delta above which a pixel is counted as visually changed.
+const PIXEL_CHANNEL_THRESHOLD: u8 = 4;
+
+/// Pixel-level visual comparison metrics between two decoded PNG captures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisualPixelDiff {
+    /// Baseline image width in pixels.
+    pub baseline_width: u32,
+    /// Baseline image height in pixels.
+    pub baseline_height: u32,
+    /// Current image width in pixels.
+    pub current_width: u32,
+    /// Current image height in pixels.
+    pub current_height: u32,
+    /// True when capture dimensions differ between runs.
+    pub dimensions_changed: bool,
+    /// Total pixel grid compared (`max(w1, w2) * max(h1, h2)`).
+    pub compared_pixels: u64,
+    /// Pixels differing beyond the per-channel threshold (`4`) or lying outside the shared region.
+    pub changed_pixels: u64,
+    /// Fraction of changed pixels in basis points (`0..=10_000`; `10_000` = `100.00%`).
+    pub changed_ratio_bps: u16,
+    /// Bounding box `[x, y, width, height]` enclosing all differing pixels, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_bbox: Option<[u32; 4]>,
+}
+
 /// Honest outcome comparing one `(url, viewport_kind)` capture between two runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -109,6 +139,9 @@ pub enum ScreenshotDiffStatus {
         current_sha256: String,
         /// Signed payload size delta (`current - baseline`).
         byte_delta: i64,
+        /// Decoded pixel-level visual diff metrics, or `None` when decoding failed or exceeded bounds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pixel_diff: Option<VisualPixelDiff>,
     },
     /// Capture exists only in the current run.
     Added {
@@ -334,10 +367,20 @@ impl EvidenceStore {
                 } else {
                     let base_len = i64::try_from(base.byte_len).unwrap_or(i64::MAX);
                     let cur_len = i64::try_from(cur.byte_len).unwrap_or(i64::MAX);
+                    let pixel_diff = match (
+                        self.load_blob_bytes(&base.sha256).await,
+                        self.load_blob_bytes(&cur.sha256).await,
+                    ) {
+                        (Ok(Some(base_png)), Ok(Some(cur_png))) => {
+                            compute_visual_pixel_diff(&base_png, &cur_png)
+                        }
+                        _ => None,
+                    };
                     ScreenshotDiffStatus::Changed {
                         baseline_sha256: base.sha256,
                         current_sha256: cur.sha256,
                         byte_delta: cur_len.saturating_sub(base_len),
+                        pixel_diff,
                     }
                 };
                 entries.push(ScreenshotDiffEntry {
@@ -418,6 +461,144 @@ async fn write_screenshot_once(
         return Err(classify(err));
     }
     Ok(())
+}
+
+impl EvidenceStore {
+    async fn load_blob_bytes(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT png_bytes FROM screenshot_blobs WHERE sha256 = ?1",
+                [sha256],
+            )
+            .await?;
+        let Some(row) = rows.next().await? else {
+            return Ok(None);
+        };
+        Ok(Some(row.get::<Vec<u8>>(0)?))
+    }
+}
+
+fn decode_png_rgba8(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    let width = info.width;
+    let height = info.height;
+    let pixels = u64::from(width).checked_mul(u64::from(height))?;
+    if width == 0 || height == 0 || pixels > MAX_DIFF_PIXELS {
+        return None;
+    }
+    let buf_len = reader.output_buffer_size()?;
+    let mut raw = vec![0u8; buf_len];
+    let frame = reader.next_frame(&mut raw).ok()?;
+    let data = &raw[..frame.buffer_size()];
+    let pixel_count = usize::try_from(pixels).ok()?;
+    let mut rgba = Vec::with_capacity(pixel_count.checked_mul(4)?);
+    match frame.color_type {
+        png::ColorType::Rgba => {
+            if data.len() < pixel_count.checked_mul(4)? {
+                return None;
+            }
+            rgba.extend_from_slice(&data[..pixel_count * 4]);
+        }
+        png::ColorType::Rgb => {
+            if data.len() < pixel_count.checked_mul(3)? {
+                return None;
+            }
+            for &[r, g, b] in data[..pixel_count * 3].as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            if data.len() < pixel_count {
+                return None;
+            }
+            for &g in &data[..pixel_count] {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            if data.len() < pixel_count.checked_mul(2)? {
+                return None;
+            }
+            for &[g, a] in data[..pixel_count * 2].as_chunks::<2>().0 {
+                rgba.extend_from_slice(&[g, g, g, a]);
+            }
+        }
+        png::ColorType::Indexed => return None,
+    }
+    Some((width, height, rgba))
+}
+
+/// Computes bounded pixel-level visual diff metrics between two PNG payloads.
+///
+/// Returns `None` when either payload cannot be decoded as PNG or exceeds
+/// the `4096 × 4096` pixel bound, never coercing an unreadable capture into zero change.
+#[must_use]
+pub fn compute_visual_pixel_diff(
+    baseline_png: &[u8],
+    current_png: &[u8],
+) -> Option<VisualPixelDiff> {
+    let (bw, bh, base) = decode_png_rgba8(baseline_png)?;
+    let (cw, ch, cur) = decode_png_rgba8(current_png)?;
+    let max_w = bw.max(cw);
+    let max_h = bh.max(ch);
+    let compared_pixels = u64::from(max_w).checked_mul(u64::from(max_h))?;
+    if compared_pixels == 0 {
+        return None;
+    }
+
+    let mut changed_pixels = 0u64;
+    let mut min_x = u32::MAX;
+    let mut min_y = u32::MAX;
+    let mut max_x = 0u32;
+    let mut max_y = 0u32;
+
+    for y in 0..max_h {
+        for x in 0..max_w {
+            let in_base = x < bw && y < bh;
+            let in_cur = x < cw && y < ch;
+            let differs = if in_base && in_cur {
+                let bi = usize::try_from(u64::from(y) * u64::from(bw) + u64::from(x)).ok()? * 4;
+                let ci = usize::try_from(u64::from(y) * u64::from(cw) + u64::from(x)).ok()? * 4;
+                (0..4).any(|c| base[bi + c].abs_diff(cur[ci + c]) > PIXEL_CHANNEL_THRESHOLD)
+            } else {
+                true
+            };
+            if differs {
+                changed_pixels = changed_pixels.saturating_add(1);
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+
+    let changed_ratio_bps = u16::try_from(
+        changed_pixels
+            .saturating_mul(10_000)
+            .checked_div(compared_pixels)
+            .unwrap_or(0)
+            .min(10_000),
+    )
+    .unwrap_or(10_000);
+    let changed_bbox =
+        (changed_pixels > 0).then(|| [min_x, min_y, max_x - min_x + 1, max_y - min_y + 1]);
+
+    Some(VisualPixelDiff {
+        baseline_width: bw,
+        baseline_height: bh,
+        current_width: cw,
+        current_height: ch,
+        dimensions_changed: bw != cw || bh != ch,
+        compared_pixels,
+        changed_pixels,
+        changed_ratio_bps,
+        changed_bbox,
+    })
 }
 
 #[cfg(test)]
@@ -592,5 +773,46 @@ mod tests {
         );
         drop(store);
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    fn encode_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(pixels).unwrap();
+        }
+        out
+    }
+
+    #[test]
+    fn computes_pixel_diff_ratio_and_bounding_box_for_real_pngs() {
+        let base_px = vec![255u8; 4 * 4 * 4];
+        let mut cur_px = base_px.clone();
+        for (x, y) in [(1usize, 1usize), (2, 3)] {
+            let i = (y * 4 + x) * 4;
+            cur_px[i] = 0;
+            cur_px[i + 1] = 0;
+            cur_px[i + 2] = 0;
+        }
+        let base_png = encode_rgba_png(4, 4, &base_px);
+        let cur_png = encode_rgba_png(4, 4, &cur_px);
+        let diff = compute_visual_pixel_diff(&base_png, &cur_png).unwrap();
+        assert!(!diff.dimensions_changed);
+        assert_eq!(diff.compared_pixels, 16);
+        assert_eq!(diff.changed_pixels, 2);
+        assert_eq!(diff.changed_ratio_bps, 1250);
+        assert_eq!(diff.changed_bbox, Some([1, 1, 2, 3]));
+
+        let wide_png = encode_rgba_png(6, 4, &[255u8; 6 * 4 * 4]);
+        let dim_diff = compute_visual_pixel_diff(&base_png, &wide_png).unwrap();
+        assert!(dim_diff.dimensions_changed);
+        assert_eq!(dim_diff.compared_pixels, 24);
+        assert_eq!(dim_diff.changed_pixels, 8);
+        assert_eq!(dim_diff.changed_bbox, Some([4, 0, 2, 4]));
+
+        assert!(compute_visual_pixel_diff(b"not-a-png", &cur_png).is_none());
     }
 }

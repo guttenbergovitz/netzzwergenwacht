@@ -239,6 +239,7 @@ fn origin_probe_rule_flags_exposed_env_but_ignores_failed_probes() {
                 },
             },
         ],
+        markdown_response: None,
     };
     let ids = finding_ids(&ctx_for(&table, None, &[], Some(&probes)));
     assert_eq!(
@@ -408,6 +409,7 @@ fn llms_probes(
             path: "/llms.txt".to_owned(),
             outcome,
         }],
+        markdown_response: None,
     }
 }
 
@@ -424,4 +426,51 @@ fn eval_llms_rule(
         &mut checks,
     );
     (findings, checks)
+}
+
+#[test]
+fn markdown_response_rule_distinguishes_markdown_html_5xx_and_failed() {
+    let table = PageFeaturesTable::from_pages([]);
+    let run = |outcome: CollectorOutcome<crate::collection::WellKnownProbeObservation>| {
+        let probes = crate::collection::OriginProbes {
+            origin: "https://example.com".to_owned(),
+            soft_404_baseline: None,
+            well_known: Vec::new(),
+            markdown_response: Some(outcome),
+        };
+        let mut findings = Vec::new();
+        let mut checks = Vec::new();
+        SiteRule::evaluate(
+            &SiteMarkdownResponseRule,
+            &ctx_for(&table, None, &[], Some(&probes)),
+            &mut findings,
+            &mut checks,
+        );
+        (findings, checks)
+    };
+
+    let (f_ok, c_ok) = run(CollectorOutcome::Captured {
+        data: llms_observation(200, Some("text/markdown; charset=utf-8"), 128, "# Home"),
+    });
+    assert_eq!(f_ok, []);
+    assert!(matches!(c_ok[0], CheckStatus::Passed { .. }));
+
+    let (f_html, _) = run(CollectorOutcome::Captured {
+        data: llms_observation(200, Some("text/html"), 512, "<html></html>"),
+    });
+    assert_eq!(f_html.len(), 1);
+    assert_eq!(f_html[0].rule_id.as_str(), RULE_SITE_MARKDOWN_RESPONSE);
+    assert_eq!(f_html[0].severity, Severity::Info);
+
+    let (f_500, _) = run(CollectorOutcome::Captured {
+        data: llms_observation(500, Some("text/plain"), 12, "error"),
+    });
+    assert_eq!(f_500.len(), 1);
+    assert_eq!(f_500[0].severity, Severity::Low);
+
+    let (f_err, c_err) = run(CollectorOutcome::Failed {
+        error: "timeout".to_owned(),
+    });
+    assert_eq!(f_err, []);
+    assert!(matches!(c_err[0], CheckStatus::Unavailable { .. }));
 }
