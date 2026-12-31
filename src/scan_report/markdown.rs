@@ -85,6 +85,26 @@ fn render_assessment(out: &mut String, report: &ScanReport) {
         coverage.max_depth,
         if coverage.complete { "yes" } else { "no" },
     );
+    if let Some(sampling) = &report.browser_sampling {
+        let _ = writeln!(
+            out,
+            "\n### Browser sampling\n\n| Measure | Observed |\n| --- | ---: |\n| Representative sampled | {} |\n| Anomaly-driven sampled | {} |\n| Not deeply inspected | {} |\n| Budget exhausted | {} |\n| App-wide rate valid | {} |",
+            sampling.representative_sampled.len(),
+            sampling.anomaly_sampled.len(),
+            sampling.not_deeply_inspected.len(),
+            if sampling.budget_exhausted {
+                "yes"
+            } else {
+                "no"
+            },
+            if sampling.can_derive_application_rate(crate::discovery::SampleOrigin::Representative)
+            {
+                "yes"
+            } else {
+                "no"
+            },
+        );
+    }
     let _ = writeln!(
         out,
         "\n## Quality assessment\n\n| Domain | Verdict | Explanation |\n| --- | --- | --- |"
