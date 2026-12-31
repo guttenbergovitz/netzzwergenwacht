@@ -5,6 +5,7 @@
 
 mod agent;
 mod csv;
+mod handoff;
 mod header;
 mod html;
 mod json;
@@ -58,6 +59,10 @@ pub(super) fn build(
         ExportFormat::AgentMarkdown => (
             "text/markdown; charset=utf-8",
             agent::render(&facts, detail, summary, &selected).into_bytes(),
+        ),
+        ExportFormat::HandoffMarkdown => (
+            "text/markdown; charset=utf-8",
+            handoff::render(&facts, &selected).into_bytes(),
         ),
     };
     Ok(ExportFile {

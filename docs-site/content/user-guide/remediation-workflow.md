@@ -70,12 +70,12 @@ to one rule with `--rule` and attach pixel-level screenshot diffs with `--baseli
 # Capture post-fix screenshots for visual comparison
 nzw evidence screenshots capture --run-id run-after --full-page https://example.org
 
-# Verify fixes, persist lifecycle outcomes and render a single HTML sign-off document
+# Verify fixes, persist lifecycle outcomes and render a single HTML sign-off document.
+# When two screenshot runs exist for the target URL, the latest pair is attached automatically
+# (pass --baseline-run-id / --current-run-id to override).
 nzw verify \
   --baseline baseline.json \
   https://example.org \
-  --baseline-run-id run-before \
-  --current-run-id run-after \
   --format html \
   -o sign-off.html
 
