@@ -375,3 +375,39 @@ fn flags_local_business_repeated_on_most_indexable_pages() {
             .any(|f| f.rule_id.as_str() == RULE_LOCAL_BUSINESS_PER_PAGE)
     );
 }
+
+#[test]
+fn flags_entity_identity_and_site_weak_caching() {
+    let mut p1 = page("https://example.com/a");
+    p1.entities = vec![SchemaEntitySummary {
+        id: None,
+        entity_types: vec!["Organization".to_owned()],
+        name: Some("Acme Corp".to_owned()),
+        same_as: Vec::new(),
+        referenced_ids: Vec::new(),
+    }];
+    p1.resources = (0..5)
+        .map(|i| GraphResourceInput {
+            url: format!("https://example.com/assets/app-{i}.js"),
+            status_code: Some(200),
+            transfer_size: Some(1_024),
+            cache_control: Some("max-age=60".to_owned()),
+        })
+        .collect();
+    let mut p2 = page("https://example.com/b");
+    p2.entities = vec![SchemaEntitySummary {
+        id: None,
+        entity_types: vec!["Organization".to_owned()],
+        name: Some("Acme Corp".to_owned()),
+        same_as: Vec::new(),
+        referenced_ids: Vec::new(),
+    }];
+    let graph = ApplicationGraph::from_pages(&[p1, p2], true);
+    let res = analyse(&graph);
+    let ids: Vec<&str> = res
+        .iter()
+        .flat_map(|r| r.findings.iter().map(|f| f.rule_id.as_str()))
+        .collect();
+    assert!(ids.contains(&RULE_ENTITY_IDENTITY));
+    assert!(ids.contains(&RULE_SITE_WEAK_CACHING));
+}

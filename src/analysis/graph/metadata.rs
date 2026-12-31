@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use super::{
     ApplicationGraph, RULE_DANGLING_ENTITIES, RULE_DUPLICATE_METADATA, RULE_ENTITY_CONFLICTS,
-    RULE_LOCAL_BUSINESS_PER_PAGE, RULE_SITEMAP_NON_INDEXABLE,
+    RULE_ENTITY_IDENTITY, RULE_LOCAL_BUSINESS_PER_PAGE, RULE_SITEMAP_NON_INDEXABLE,
 };
 
 pub(super) fn check_duplicate_metadata(
@@ -401,4 +401,101 @@ pub(super) fn check_local_business_per_page(
             EvidenceLevel::Source,
         ));
     }
+}
+
+pub(super) fn check_entity_identity_graph(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    type EntityIdentityStats<'a> = (usize, std::collections::BTreeSet<Option<&'a str>>);
+    const IDENTITY_TYPES: &[&str] = &["Organization", "LocalBusiness", "Person", "WebSite"];
+    let mut by_key: BTreeMap<(String, String), EntityIdentityStats<'_>> = BTreeMap::new();
+    let mut saw_identity = false;
+    for page in graph.pages.values().filter(|p| p.indexable) {
+        for entity in &page.entities {
+            let Some(kind) = entity
+                .entity_types
+                .iter()
+                .find(|t| IDENTITY_TYPES.contains(&t.as_str()))
+            else {
+                continue;
+            };
+            let Some(name) = entity
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            saw_identity = true;
+            let entry = by_key
+                .entry((kind.clone(), name.to_ascii_lowercase()))
+                .or_default();
+            entry.0 += 1;
+            entry.1.insert(
+                entity
+                    .id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            );
+        }
+    }
+    if !saw_identity {
+        checks.push(CheckStatus::skipped(
+            RULE_ENTITY_IDENTITY,
+            EvidenceLevel::Source,
+            "no named Organization, LocalBusiness, Person or WebSite entities observed".to_owned(),
+        ));
+        return;
+    }
+    let issues: Vec<String> = by_key
+        .into_iter()
+        .filter_map(|((kind, name), (count, ids))| {
+            if count < 2 {
+                return None;
+            }
+            if ids.len() == 1 && ids.contains(&None) {
+                Some(format!("{kind} `{name}` repeated {count}x without `@id`"))
+            } else if ids.len() > 1 {
+                Some(format!(
+                    "{kind} `{name}` uses {} distinct `@id` values across {count} occurrences",
+                    ids.len()
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if issues.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_ENTITY_IDENTITY,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_ENTITY_IDENTITY),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!("Inconsistent entity identity across pages ({})", issues.len()),
+        summary: issues.iter().take(4).cloned().collect::<Vec<_>>().join("; "),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("entity_identity_issues={}", issues.len()),
+        )],
+        remediation: Some(
+            "Assign one stable canonical `@id` URI to recurring `Organization`, `LocalBusiness`, `Person` and `WebSite` entities and reference it consistently across pages.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_ENTITY_IDENTITY,
+        EvidenceLevel::Source,
+    ));
 }

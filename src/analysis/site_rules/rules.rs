@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::{
-    PageFeatures, PageFeaturesTable, RULE_SITE_LLMS_TXT, RULE_SITE_MARKDOWN_RESPONSE,
-    RULE_SITE_SITEMAP_COVERAGE, RULE_SITE_SITEMAP_LASTMOD_CHURN, origin_finding,
+    PageFeatures, PageFeaturesTable, RULE_SITE_CONTACT_PAGE, RULE_SITE_EXPECTED_SCHEMA_TYPE,
+    RULE_SITE_LLMS_TXT, RULE_SITE_MARKDOWN_RESPONSE, RULE_SITE_SITEMAP_COVERAGE,
+    RULE_SITE_SITEMAP_LASTMOD_CHURN, origin_finding,
 };
 
 /// Reports `robots.txt` policies that block known AI crawlers.
@@ -870,6 +871,145 @@ impl SiteRule for SiteSitemapLastmodChurnRule {
         } else {
             checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
         }
+    }
+}
+
+/// Checks whether at least one crawled page is classified as a contact page.
+#[derive(Debug, Default)]
+pub struct SiteContactPageRule;
+
+impl SiteRule for SiteContactPageRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_CONTACT_PAGE
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Inhalts
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        if ctx.pages.len() < 3 {
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "fewer than 3 crawled pages available for contact-page detection".to_owned(),
+            ));
+            return;
+        }
+        let has_contact = ctx
+            .pages
+            .iter()
+            .any(|p| p.classification.page_type == PageType::Contact);
+        if has_contact {
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
+            return;
+        }
+        findings.push(origin_finding(
+            self.id(),
+            FindingCategory::Content,
+            Severity::Info,
+            "No contact page detected among crawled pages".to_owned(),
+            format!(
+                "None of the {} crawled page(s) matched the contact-page classifier (`PageType::Contact`). Clear contact details strengthen trust signals (E-E-A-T).",
+                ctx.pages.len()
+            ),
+            EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("contact_pages=0;crawled_pages={}", ctx.pages.len()),
+            ),
+            "Ensure a reachable contact page with clear contact methods is linked from site navigation or the footer.",
+        ));
+        checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
+    }
+}
+
+/// Checks whether high-confidence classified pages include matching Schema.org types.
+#[derive(Debug, Default)]
+pub struct SiteExpectedSchemaTypeRule;
+
+impl SiteRule for SiteExpectedSchemaTypeRule {
+    fn id(&self) -> &'static str {
+        RULE_SITE_EXPECTED_SCHEMA_TYPE
+    }
+
+    fn dwarf(&self) -> DwarfId {
+        DwarfId::Such
+    }
+
+    fn evaluate(
+        &self,
+        ctx: &SiteRuleContext<'_>,
+        findings: &mut Vec<Finding>,
+        checks: &mut Vec<CheckStatus>,
+    ) {
+        let mut evaluated = 0usize;
+        let mut missing: Vec<String> = Vec::new();
+        for page in ctx.pages.iter().filter(|p| p.indexable) {
+            if page.classification.confidence != Confidence::High {
+                continue;
+            }
+            let expected: &[&str] = match page.classification.page_type {
+                PageType::Homepage => &["WebSite", "Organization", "LocalBusiness"],
+                PageType::Contact => &["ContactPage", "Organization", "LocalBusiness"],
+                PageType::Article => &["Article", "BlogPosting", "NewsArticle", "TechArticle"],
+                _ => continue,
+            };
+            evaluated += 1;
+            let matched = page
+                .schema_types
+                .iter()
+                .any(|t| expected.iter().any(|e| t.eq_ignore_ascii_case(e)));
+            if !matched {
+                missing.push(format!(
+                    "{} (expected one of {})",
+                    page.url,
+                    expected.join("/")
+                ));
+            }
+        }
+        if evaluated == 0 {
+            checks.push(CheckStatus::skipped(
+                self.id(),
+                EvidenceLevel::Source,
+                "no high-confidence indexable homepage, contact or article pages observed"
+                    .to_owned(),
+            ));
+            return;
+        }
+        if missing.is_empty() {
+            checks.push(CheckStatus::passed(self.id(), EvidenceLevel::Source));
+            return;
+        }
+        let sample = missing
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("; ");
+        findings.push(origin_finding(
+            self.id(),
+            FindingCategory::Seo,
+            Severity::Info,
+            format!(
+                "High-confidence pages missing expected Schema.org type ({}/{evaluated})",
+                missing.len()
+            ),
+            format!(
+                "{} of {evaluated} high-confidence classified page(s) lack matching JSON-LD schema: {sample}.",
+                missing.len()
+            ),
+            EvidenceRef::new(
+                EvidenceSource::HttpBody,
+                format!("schema_type_missing={};evaluated={evaluated}", missing.len()),
+            ),
+            "Add matching JSON-LD structured data (`WebSite`/`Organization`, `ContactPage`, or `Article`) for key page types.",
+        ));
+        checks.push(CheckStatus::failed(self.id(), EvidenceLevel::Source));
     }
 }
 
