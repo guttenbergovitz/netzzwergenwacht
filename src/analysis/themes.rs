@@ -37,21 +37,23 @@ pub fn theme_for_rule(rule_id: &str) -> Theme {
             Theme::WebVitalsAndRuntime
         }
         "a11y.images" | "a11y.media" => Theme::TextAlternativesAndMedia,
-        "a11y.focus" | "a11y.interactive" | "a11y.behavioural" => Theme::KeyboardAndInteraction,
+        "a11y.focus" | "a11y.interactive" | "a11y.behavioural" | "a11y.motion" => {
+            Theme::KeyboardAndInteraction
+        }
         "a11y.forms" => Theme::FormsAndLabels,
         "a11y.doc" | "a11y.tables" | "a11y.links" | "a11y.iframes" | "a11y.aria"
-        | "a11y.rendered" | "a11y.ax" => Theme::StructureAndSemantics,
+        | "a11y.rendered" | "a11y.ax" | "a11y.structure" => Theme::StructureAndSemantics,
         "str.doc" | "str.forms" | "str.headings" | "str.html" | "str.interactive"
         | "str.landmarks" | "str.nav" | "str.resources" | "str.tech" => Theme::HtmlStructure,
         "such.meta" | "such.canonical" | "such.social" | "such.schema" | "graph.schema"
-        | "graph.seo" | "site.seo" | "such.ax" => Theme::SearchMetadata,
-        "such.indexability" | "such.crawl" | "such.feeds" | "such.url" | "site.robots"
-        | "site.sitemap" | "site.origin" => Theme::IndexingAndCrawling,
+        | "graph.seo" | "site.seo" | "site.schema" | "such.ax" | "site.ax" => Theme::SearchMetadata,
+        "such.indexability" | "such.crawl" | "such.feeds" | "such.url" | "graph.url"
+        | "site.robots" | "site.sitemap" | "site.origin" => Theme::IndexingAndCrawling,
         "such.i18n" | "inh.i18n" | "inh.language" | "graph.i18n" | "site.i18n" => {
             Theme::LanguageAndLocalisation
         }
-        "inh.content" | "inh.integrity" | "inh.trust" | "inh.ax" | "graph.content"
-        | "site.content" => Theme::ContentQuality,
+        "inh.content" | "inh.integrity" | "inh.trust" | "site.trust" | "inh.ax"
+        | "graph.content" | "site.content" => Theme::ContentQuality,
         "vis.layout" | "vis.mobile" | "vis.rendered" | "browser.layout" => {
             Theme::LayoutAndResponsiveness
         }

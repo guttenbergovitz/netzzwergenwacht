@@ -126,12 +126,12 @@ weight = 3
 ## Page weight and assets
 
 - `perf.assets.font_display_swap`
-- `perf.images.lcp_fetchpriority`
 - `perf.assets.lazy_loading`
 - `perf.assets.preconnect`
 - `perf.css.unused_code_ratio`
 - `perf.font.excessive_webfonts`
 - `perf.font.legacy_format`
+- `perf.images.lcp_fetchpriority`
 - `perf.images.unbounded_image_weight`
 - `perf.js.cpu_execution_budget`
 - `perf.js.long_tasks`
@@ -183,6 +183,7 @@ weight = 3
 ## Text alternatives and media
 
 - `a11y.images.alt`
+- `a11y.images.redundant_alt`
 - `a11y.images.suspicious_alternative_text`
 - `a11y.media.autoplay_unmuted`
 - `a11y.media.missing_caption_track`
@@ -201,6 +202,7 @@ weight = 3
 - `a11y.focus.positive_tabindex`
 - `a11y.interactive.accessible_name`
 - `a11y.interactive.label_in_name`
+- `a11y.motion.reduced_motion`
 
 ## Forms and labels
 
@@ -220,10 +222,8 @@ weight = 3
 - `a11y.doc.lang`
 - `a11y.doc.title_presence`
 - `a11y.iframes.title`
-- `a11y.images.redundant_alt`
 - `a11y.links.ambiguous_accessible_name`
 - `a11y.links.identical_text_different_dest`
-- `a11y.motion.reduced_motion`
 - `a11y.rendered.contrast_and_axe`
 - `a11y.rendered.native_contrast`
 - `a11y.structure.list_nesting`
@@ -260,7 +260,8 @@ weight = 3
 - `graph.seo.http_https_mixed_pages`
 - `graph.seo.sitemap_non_indexable`
 - `graph.seo.trailing_slash_inconsistency`
-- `graph.url.slug_convention`
+- `site.ax.markdown_response`
+- `site.schema.expected_type`
 - `site.seo.missing_meta_description_pattern`
 - `site.seo.template_metadata_consistency`
 - `such.ax.content_without_js`
@@ -286,15 +287,13 @@ weight = 3
 
 ## Indexing and crawling
 
-- `site.ax.markdown_response`
+- `graph.url.slug_convention`
 - `site.origin.llms_txt`
 - `site.origin.well_known_probes`
 - `site.robots.ai_crawler_policy`
-- `site.schema.expected_type`
 - `site.sitemap.coverage`
 - `site.sitemap.hygiene`
 - `site.sitemap.lastmod_churn`
-- `site.trust.contact_page`
 - `such.crawl.rendered_signal_mismatch`
 - `such.feeds.autodiscovery`
 - `such.indexability.noindex_canonical_conflict`
@@ -345,6 +344,7 @@ weight = 3
 - `inh.trust.author_or_date`
 - `inh.trust.legal_links`
 - `site.content.thin_page_concentration`
+- `site.trust.contact_page`
 
 ## Layout and responsiveness
 

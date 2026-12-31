@@ -31,51 +31,89 @@ Run a bounded deterministic audit against a target URL
 Usage: nzw check [OPTIONS] <URL>
 
 Arguments:
-  <URL>  Target HTTP or HTTPS URL to audit
+  <URL>
+          Target HTTP or HTTPS URL to audit
 
 Options:
       --config <CONFIG>
           Optional path to a TOML configuration file (`nzw.toml`)
+
       --profile <PROFILE>
           Optional path to a versioned Application Quality Profile (`nzw-profile.toml`)
+
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
   -o, --output <OUTPUT>
           Optional file path to write the rendered output (`json`, `html`, `markdown`, `text`)
+
       --allow-private
           Allow loopback and private network targets (for local testing only)
+
       --timeout-secs <TIMEOUT_SECS>
           Per-request HTTP timeout in seconds
+
       --audit-timeout-secs <AUDIT_TIMEOUT_SECS>
           End-to-end collection deadline in seconds (including DNS and redirects)
+
       --max-redirects <MAX_REDIRECTS>
           Maximum number of HTTP redirects to follow
+
       --fail-on <FAIL_ON>
-          Fail quality gate if any finding has severity >= this threshold [possible values: critical, high, medium, low, info]
+          Fail quality gate if any finding has severity >= this threshold
+
+          [possible values: critical, high, medium, low, info]
+
       --history <HISTORY>
           Optional JSONL file path to append this audit report for history/regression tracking
+
       --evidence-dir <EVIDENCE_DIR>
           Directory for the evidence store (defaults to `.nzw/evidence`)
+
       --no-store
           Skip recording the run in the evidence store (leaves no `.nzw/` directory behind)
+
       --source-repo <SOURCE_REPO>
           Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067)
+
       --lighthouse
           Run optional Level 2 Lighthouse subprocess adapter for Core Web Vitals
+
       --browser
           Run optional Level 2 headless Chromium subprocess adapter (`BrowserZwerg` & `GestaltungsZwerg`)
+
       --axe
           Run optional Level 2 `axe-core` subprocess adapter (`ZugänglichkeitsZwerg`)
+
       --auto-instruments
           Automatically select and run available diagnostic adapters (`browser`, `lighthouse`, `axe`, `vnu`, `testssl.sh`) based on target and budget
+
       --user-agent-comparison
           Opt in to bounded same-origin user-agent comparison re-fetches under the shared audit deadline (ADR 0035)
+
       --ai
           Run optional `KommandantZwerg` AI synthesis (requires `NZW_LLM_API_KEY`)
+
       --tui
           Launch the interactive Zwergenleitstand TUI workbench for this check
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw batch
@@ -86,25 +124,50 @@ Run a bounded deterministic audit over a list of URLs (one per line, `#` comment
 Usage: nzw batch [OPTIONS] <TARGETS_FILE>
 
 Arguments:
-  <TARGETS_FILE>  Path to a file containing target URLs
+  <TARGETS_FILE>
+          Path to a file containing target URLs
 
 Options:
       --config <CONFIG>
           Optional path to a TOML configuration file (`nzw.toml`)
+
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
   -o, --output <OUTPUT>
           Optional file path to write the rendered batch report (`json`, `html`, `sarif`, `markdown`, `text`)
+
       --allow-private
           Allow loopback and private network targets (for local testing only)
+
       --max-concurrency <MAX_CONCURRENCY>
           Maximum concurrent targets
+
       --fail-on <FAIL_ON>
-          Fail quality gate if any target has a finding with severity >= this threshold [possible values: critical, high, medium, low, info]
+          Fail quality gate if any target has a finding with severity >= this threshold
+
+          [possible values: critical, high, medium, low, info]
+
       --history <HISTORY>
           Optional JSONL file path to append all generated audit reports
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw config
@@ -145,9 +208,29 @@ Report which local instruments and configuration are available
 Usage: nzw doctor [OPTIONS]
 
 Options:
-      --config <CONFIG>  Optional path to a TOML configuration file (`nzw.toml`)
-  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-  -h, --help             Print help
+      --config <CONFIG>
+          Optional path to a TOML configuration file (`nzw.toml`)
+
+  -f, --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw scan
@@ -170,8 +253,20 @@ Options:
   -f, --format <FORMAT>
           Output format
 
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
           [default: text]
-          [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
 
       --allow-private
           Allow loopback and private network targets (for local testing only)
@@ -248,13 +343,36 @@ Compare a baseline and current audit report (JSON or JSONL) for regressions
 Usage: nzw diff [OPTIONS] <BASELINE> <CURRENT>
 
 Arguments:
-  <BASELINE>  Path to baseline JSON or JSONL report file
-  <CURRENT>   Path to current JSON or JSONL report file
+  <BASELINE>
+          Path to baseline JSON or JSONL report file
+
+  <CURRENT>
+          Path to current JSON or JSONL report file
 
 Options:
-  -f, --format <FORMAT>  Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-  -o, --output <OUTPUT>  Optional file path to write the rendered diff (`json`, `html`, `sarif`, `markdown`, `text`)
-  -h, --help             Print help
+  -f, --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
+  -o, --output <OUTPUT>
+          Optional file path to write the rendered diff (`json`, `html`, `sarif`, `markdown`, `text`)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw investigate
@@ -265,31 +383,64 @@ Run a hypothesis-driven `KommandantZwerg` investigation (requires `NZW_LLM_API_K
 Usage: nzw investigate [OPTIONS] <URL>
 
 Arguments:
-  <URL>  Target HTTP or HTTPS URL to investigate
+  <URL>
+          Target HTTP or HTTPS URL to investigate
 
 Options:
       --objective <OBJECTIVE>
-          Stakeholder objective guiding the investigation [default: "Assess overall web quality and release readiness"]
+          Stakeholder objective guiding the investigation
+
+          [default: "Assess overall web quality and release readiness"]
+
       --allow-private
           Allow loopback and private network targets (for local testing only)
+
   -f, --format <FORMAT>
-          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
       --audience <AUDIENCE>
-          Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
+          Target stakeholder perspective for Markdown output
+
+          [default: technical]
+          [possible values: pm, po, cto, technical]
+
       --events
           Include chronological `InvestigationEvent` trace in text output
+
       --tui
           Launch the interactive Zwergenleitstand TUI workbench for this investigation
+
       --config <CONFIG>
           Path to a TOML configuration file (optional in CLI and TUI modes)
+
       --embedder-url <EMBEDDER_URL>
           Optional loopback-only HTTP embedder base URL for the tool catalogue (ADR 0060)
+
       --embedder-model <EMBEDDER_MODEL>
           Model identifier for `--embedder-url`
+
       --embedder-api <EMBEDDER_API>
-          Wire API for `--embedder-url` (`ollama` or `openai-compatible`) [possible values: ollama, open-ai-compatible]
+          Wire API for `--embedder-url` (`ollama` or `openai-compatible`)
+
+          [possible values: ollama, open-ai-compatible]
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw verify
@@ -297,21 +448,54 @@ Options:
 ```text
 Re-audit a target and verify whether baseline findings are resolved or unverified
 
-Usage: nzw verify [OPTIONS] <--baseline <BASELINE>|--latest> <URL>
+Usage: nzw verify [OPTIONS] <URL>
 
 Arguments:
-  <URL>  Target HTTP or HTTPS URL to re-investigate
+  <URL>
+          Target HTTP or HTTPS URL to re-investigate
 
 Options:
-      --baseline <BASELINE>                Path to baseline JSONL/JSON report file
-      --latest                             Compare against the newest stored run for this URL that persisted its `evaluated_rules`
-      --allow-private                      Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>                    Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-  -o, --output <OUTPUT>                    Optional file path to write the rendered verification report
-      --rule <RULE>                        Optional rule identifier filter to scope verification to a single rule
-      --baseline-run-id <BASELINE_RUN_ID>  Optional baseline run ID for attaching visual screenshot pixel diffs from the evidence store
-      --current-run-id <CURRENT_RUN_ID>    Optional current run ID for attaching visual screenshot pixel diffs from the evidence store
-  -h, --help                               Print help
+      --baseline <BASELINE>
+          Path to baseline JSONL/JSON report file
+
+      --latest
+          Compare against the newest stored run for this URL that persisted its `evaluated_rules`
+
+      --allow-private
+          Allow loopback and private network targets (for local testing only)
+
+  -f, --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
+  -o, --output <OUTPUT>
+          Optional file path to write the rendered verification report
+
+      --rule <RULE>
+          Optional rule identifier filter to scope verification to a single rule
+
+      --baseline-run-id <BASELINE_RUN_ID>
+          Optional baseline run ID for attaching visual screenshot pixel diffs from the evidence store
+
+      --current-run-id <CURRENT_RUN_ID>
+          Optional current run ID for attaching visual screenshot pixel diffs from the evidence store
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw evidence
@@ -322,8 +506,9 @@ Inspect and verify exported evidence bundles offline
 Usage: nzw evidence <COMMAND>
 
 Commands:
-  verify  Verify an exported evidence bundle offline without extracting it
-  help    Print this message or the help of the given subcommand(s)
+  verify       Verify an exported evidence bundle offline without extracting it
+  screenshots  Capture, list and compare content-addressed screenshots retained in the evidence store
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help  Print help
@@ -337,20 +522,64 @@ Run an autonomous recurring web quality patrol requiring only a target URL or `-
 Usage: nzw patrol [OPTIONS] [URL]
 
 Arguments:
-  [URL]  Target HTTP or HTTPS URL to patrol (omit when using `--targets`)
+  [URL]
+          Target HTTP or HTTPS URL to patrol (omit when using `--targets`)
 
 Options:
-  -c, --config <CONFIG>          Optional TOML configuration file (`[budget]`, `[policy]`, `[models]`)
-      --targets <TARGETS>        Path to a portfolio TOML file (`applications.toml`)
-      --browser                  Enable selective Level 2 headless browser diagnostics on deep samples
-      --ai                       Opt in to AI specialist and `KommandantZwerg` escalation (never enabled by ambient API keys)
-      --memory-dir <MEMORY_DIR>  Directory for persistent application memory (defaults to `.nzw/memory`) [default: .nzw/memory]
-      --max-pages <MAX_PAGES>    Maximum pages actively inspected per patrol [default: 10]
-      --allow-private            Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>          Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-      --audience <AUDIENCE>      Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
-      --tui                      Launch the interactive Zwergenleitstand TUI workbench for this patrol
-  -h, --help                     Print help
+  -c, --config <CONFIG>
+          Optional TOML configuration file (`[budget]`, `[policy]`, `[models]`)
+
+      --targets <TARGETS>
+          Path to a portfolio TOML file (`applications.toml`)
+
+      --browser
+          Enable selective Level 2 headless browser diagnostics on deep samples
+
+      --ai
+          Opt in to AI specialist and `KommandantZwerg` escalation (never enabled by ambient API keys)
+
+      --memory-dir <MEMORY_DIR>
+          Directory for persistent application memory (defaults to `.nzw/memory`)
+
+          [default: .nzw/memory]
+
+      --max-pages <MAX_PAGES>
+          Maximum pages actively inspected per patrol
+
+          [default: 10]
+
+      --allow-private
+          Allow loopback and private network targets (for local testing only)
+
+  -f, --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
+      --audience <AUDIENCE>
+          Target stakeholder perspective for Markdown output
+
+          [default: technical]
+          [possible values: pm, po, cto, technical]
+
+      --tui
+          Launch the interactive Zwergenleitstand TUI workbench for this patrol
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw probe
@@ -391,14 +620,42 @@ Present a stored Patrol, Investigation, or Audit JSON/JSONL report
 Usage: nzw report [OPTIONS] <FILE>
 
 Arguments:
-  <FILE>  Path to stored JSON or JSONL report file
+  <FILE>
+          Path to stored JSON or JSONL report file
 
 Options:
-  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-  -o, --output <OUTPUT>      Optional file path to write the rendered report
-      --audience <AUDIENCE>      Target stakeholder perspective for Markdown output [default: technical] [possible values: pm, po, cto, technical]
-      --source-repo <SOURCE_REPO>  Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067)
-  -h, --help                 Print help
+  -f, --format <FORMAT>
+          Output format
+
+          Possible values:
+          - text
+          - json
+          - markdown
+          - html
+          - sarif
+          - llm
+          - junit
+          - github
+          - sitemap
+          - llms
+          - handoff:  Deterministic remediation handoff envelopes / grouped fix batches (ADR 0066)
+
+          [default: text]
+
+  -o, --output <OUTPUT>
+          Optional file path to write the rendered report
+
+      --audience <AUDIENCE>
+          Target stakeholder perspective for Markdown output
+
+          [default: technical]
+          [possible values: pm, po, cto, technical]
+
+      --source-repo <SOURCE_REPO>
+          Optional local source repository root for read-only, bounded correlation on `--format handoff` (ADR 0067)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## nzw tui
