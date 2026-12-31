@@ -211,8 +211,35 @@ fn emit_screenshot_diffs(entries: &[ScreenshotDiffEntry], format: EvidenceFormat
                     ScreenshotDiffStatus::Unchanged { sha256 } => {
                         format!("unchanged sha256={sha256}")
                     }
-                    ScreenshotDiffStatus::Changed { byte_delta, .. } => {
-                        format!("changed byte_delta={byte_delta:+}")
+                    ScreenshotDiffStatus::Changed {
+                        byte_delta,
+                        pixel_diff,
+                        ..
+                    } => {
+                        if let Some(px) = pixel_diff {
+                            let pct_whole = px.changed_ratio_bps / 100;
+                            let pct_frac = px.changed_ratio_bps % 100;
+                            let dims = if px.dimensions_changed {
+                                format!(
+                                    " dims={}x{}->{}x{}",
+                                    px.baseline_width,
+                                    px.baseline_height,
+                                    px.current_width,
+                                    px.current_height
+                                )
+                            } else {
+                                String::new()
+                            };
+                            let bbox = px.changed_bbox.map_or_else(String::new, |[x, y, w, h]| {
+                                format!(" bbox={x},{y},{w},{h}")
+                            });
+                            format!(
+                                "changed {pct_whole}.{pct_frac:02}% pixels ({}/{}){dims}{bbox} byte_delta={byte_delta:+}",
+                                px.changed_pixels, px.compared_pixels
+                            )
+                        } else {
+                            format!("changed byte_delta={byte_delta:+} pixel_diff=unavailable")
+                        }
                     }
                     ScreenshotDiffStatus::Added { current_sha256 } => {
                         format!("added sha256={current_sha256}")

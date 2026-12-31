@@ -68,7 +68,7 @@ pub use self::records::StoredVerdicts;
 use self::schema::{initialise, read_user_version};
 pub use self::screenshots::{
     MAX_SCREENSHOT_BYTES, ScreenshotDiffEntry, ScreenshotDiffStatus, ScreenshotMeta,
-    ScreenshotRecord, ScreenshotViewportKind,
+    ScreenshotRecord, ScreenshotViewportKind, VisualPixelDiff, compute_visual_pixel_diff,
 };
 
 mod cache;
