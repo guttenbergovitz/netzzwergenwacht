@@ -348,6 +348,12 @@ fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
         RULE_SHARED_FAILED_DEPENDENCY,
         RULE_THIRD_PARTY_CONCENTRATION,
         RULE_HEAVY_SHARED_ASSET,
+        RULE_SITE_WEAK_CACHING,
+        RULE_OVERSIZED_JS,
+        RULE_OVERSIZED_IMAGES,
+        RULE_DEAD_END_PAGES,
+        RULE_RESOURCE_BLAST_RADIUS,
+        RULE_SENSITIVE_ROUTE_DISCOVERED,
     ];
     let such_rules = [
         RULE_LINKS_TO_NON_INDEXABLE,
@@ -359,8 +365,11 @@ fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
         RULE_SITEMAP_NON_INDEXABLE,
         RULE_TRAILING_SLASH_INCONSISTENCY,
         RULE_HTTP_HTTPS_MIXED_PAGES,
+        RULE_SLUG_CONVENTION,
+        RULE_LOCAL_BUSINESS_PER_PAGE,
+        RULE_ENTITY_IDENTITY,
     ];
-    let str_rules = [RULE_BROKEN_ANCHORS];
+    let str_rules = [RULE_BROKEN_ANCHORS, RULE_ANCHOR_MISMATCH];
     let inh_rules = [
         RULE_DUPLICATE_METADATA,
         RULE_NEAR_DUPLICATE_SIMHASH,
