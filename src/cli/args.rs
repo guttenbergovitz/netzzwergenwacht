@@ -587,6 +587,75 @@ pub(crate) struct EvidenceArgs {
 pub(crate) enum EvidenceAction {
     /// Verify an exported evidence bundle offline without extracting it.
     Verify(EvidenceVerifyArgs),
+    /// Capture, list and compare content-addressed screenshots retained in the evidence store.
+    Screenshots(EvidenceScreenshotsArgs),
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct EvidenceScreenshotsArgs {
+    /// Screenshot action to perform.
+    #[command(subcommand)]
+    pub(crate) action: ScreenshotAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum ScreenshotAction {
+    /// Capture viewport (and optional full-page) PNG screenshot(s) into the evidence store.
+    Capture(ScreenshotCaptureArgs),
+    /// List stored screenshot metadata for one run.
+    List(ScreenshotListArgs),
+    /// Compare retained screenshots between two runs.
+    Diff(ScreenshotDiffArgs),
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ScreenshotCaptureArgs {
+    /// Target HTTP or HTTPS URL to render and capture.
+    pub(crate) url: String,
+    /// Run identifier linking the screenshot(s) in the evidence store.
+    #[arg(long)]
+    pub(crate) run_id: String,
+    /// Also capture a full scrolled document screenshot (`captureBeyondViewport`).
+    #[arg(long)]
+    pub(crate) full_page: bool,
+    /// Allow loopback and private network targets (for local testing only).
+    #[arg(long)]
+    pub(crate) allow_private: bool,
+    /// Browser capture timeout in seconds.
+    #[arg(long, default_value_t = 30)]
+    pub(crate) timeout_secs: u64,
+    /// Directory for the evidence store (defaults to `.nzw/evidence`).
+    #[arg(long)]
+    pub(crate) evidence_dir: Option<PathBuf>,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = EvidenceFormat::Text)]
+    pub(crate) format: EvidenceFormat,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ScreenshotListArgs {
+    /// Run identifier to list screenshots for.
+    pub(crate) run_id: String,
+    /// Directory for the evidence store (defaults to `.nzw/evidence`).
+    #[arg(long)]
+    pub(crate) evidence_dir: Option<PathBuf>,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = EvidenceFormat::Text)]
+    pub(crate) format: EvidenceFormat,
+}
+
+#[derive(Debug, clap::Args)]
+pub(crate) struct ScreenshotDiffArgs {
+    /// Baseline run identifier.
+    pub(crate) baseline_run_id: String,
+    /// Current run identifier.
+    pub(crate) current_run_id: String,
+    /// Directory for the evidence store (defaults to `.nzw/evidence`).
+    #[arg(long)]
+    pub(crate) evidence_dir: Option<PathBuf>,
+    /// Output format.
+    #[arg(short, long, value_enum, default_value_t = EvidenceFormat::Text)]
+    pub(crate) format: EvidenceFormat,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

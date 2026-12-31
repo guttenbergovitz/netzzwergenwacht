@@ -1517,14 +1517,36 @@ function removeProfile(dir) {
       };
     } catch {}
     let screenshotByteLen = 0;
+    const maxShotBytes = 5 * 1024 * 1024;
     try {
       const shotRes = await call('Page.captureScreenshot', { format: 'png' });
       if (typeof shotRes?.data === 'string' && shotRes.data.length > 0) {
         const buf = Buffer.from(shotRes.data, 'base64');
         screenshotByteLen = buf.length;
         screenshotSha256 = createHash('sha256').update(buf).digest('hex');
+        const shotOutPath = process.env.NZW_SCREENSHOT_OUT_PATH;
+        if (shotOutPath && buf.length > 0 && buf.length <= maxShotBytes) {
+          try {
+            fs.writeFileSync(shotOutPath, buf, { flag: 'wx', mode: 0o600 });
+          } catch {}
+        }
       }
     } catch {}
+    const fullShotOutPath = process.env.NZW_SCREENSHOT_FULL_PAGE_OUT_PATH;
+    if (fullShotOutPath) {
+      try {
+        const fullRes = await call('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+        });
+        if (typeof fullRes?.data === 'string' && fullRes.data.length > 0) {
+          const fullBuf = Buffer.from(fullRes.data, 'base64');
+          if (fullBuf.length > 0 && fullBuf.length <= maxShotBytes) {
+            fs.writeFileSync(fullShotOutPath, fullBuf, { flag: 'wx', mode: 0o600 });
+          }
+        }
+      } catch {}
+    }
     let indexedDbInfo = { databases: [], enumerated: false };
     try {
       const idbRes = await call('Runtime.evaluate', {

@@ -46,7 +46,14 @@ const SUBPROCESS_ENV_ALLOW_LIST: &[&str] = &[
     "NZW_TIMEOUT_MS",
 ];
 
-/// Restricts `cmd` to [`SUBPROCESS_ENV_ALLOW_LIST`].
+/// Environment keys accepted ONLY when set explicitly by the Rust parent on `Command`.
+/// Never inherited from the ambient process environment.
+const PARENT_ONLY_ENV_KEYS: &[&str] = &[
+    "NZW_SCREENSHOT_OUT_PATH",
+    "NZW_SCREENSHOT_FULL_PAGE_OUT_PATH",
+];
+
+/// Restricts `cmd` to [`SUBPROCESS_ENV_ALLOW_LIST`] plus explicit [`PARENT_ONLY_ENV_KEYS`].
 ///
 /// The child starts from an empty environment, so any variable not on the list —
 /// including API keys and session credentials — is absent rather than merely
@@ -57,7 +64,10 @@ fn apply_restricted_environment(cmd: &mut Command) {
         .get_envs()
         .filter_map(|(key, val)| {
             let key_str = key.to_str()?;
-            let &allowed = SUBPROCESS_ENV_ALLOW_LIST.iter().find(|&&n| n == key_str)?;
+            let &allowed = SUBPROCESS_ENV_ALLOW_LIST
+                .iter()
+                .chain(PARENT_ONLY_ENV_KEYS.iter())
+                .find(|&&n| n == key_str)?;
             Some((allowed, val?.to_os_string()))
         })
         .collect();
