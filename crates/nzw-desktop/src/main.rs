@@ -594,12 +594,17 @@ async fn execute_desktop_investigation(
     .await;
     let ev_dir = std::env::var_os(EVIDENCE_DIR_VARIABLE).map(PathBuf::from);
     let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(ev_dir.as_deref());
-    let _ =
+    let board = netzzwergenwacht::investigation::reporting::hypothesis_board_view(&report);
+    if let Err(err) =
         netzzwergenwacht::orchestration::persist_investigation_run(&store_path, &report, deadline)
-            .await;
-    InvestigationState::Done(
-        netzzwergenwacht::investigation::reporting::hypothesis_board_view(&report),
-    )
+            .await
+    {
+        return InvestigationState::Failed(format!(
+            "Investigation produced {} hypothesis/hypotheses, but saving evidence failed: {err}",
+            board.hypotheses.len()
+        ));
+    }
+    InvestigationState::Done(board)
 }
 
 fn main() {

@@ -88,6 +88,34 @@ impl BudgetPool {
         }
         None
     }
+
+    fn reserve(&mut self, est: &CostEstimate) {
+        self.used_duration = self.used_duration.saturating_add(est.wall_time);
+        self.used_acquisitions = self.used_acquisitions.saturating_add(1);
+        self.used_pages = self.used_pages.saturating_add(est.pages);
+        self.used_renders = self.used_renders.saturating_add(est.browser_renders);
+    }
+
+    fn reconcile(
+        &mut self,
+        reserved: &CostEstimate,
+        actual_duration: Duration,
+        actual_pages: usize,
+        actual_renders: usize,
+    ) {
+        self.used_duration = self
+            .used_duration
+            .saturating_sub(reserved.wall_time)
+            .saturating_add(actual_duration);
+        self.used_pages = self
+            .used_pages
+            .saturating_sub(reserved.pages)
+            .saturating_add(actual_pages);
+        self.used_renders = self
+            .used_renders
+            .saturating_sub(reserved.browser_renders)
+            .saturating_add(actual_renders);
+    }
 }
 
 /// Typed reason follow-up work cannot proceed within budget.
@@ -194,6 +222,33 @@ impl DualBudget {
                 .max_duration
                 .saturating_sub(self.followup.used_duration),
         )
+    }
+
+    /// Atomically reserves estimated follow-up budget prior to dispatching a worker.
+    ///
+    /// Returns `Some(reason)` without mutating the pool if any cap or the shared deadline
+    /// would be exceeded, preventing concurrent batches from over-committing shared limits.
+    pub fn reserve_followup(
+        &mut self,
+        now: Instant,
+        est: &CostEstimate,
+    ) -> Option<ExhaustionReason> {
+        if let Some(reason) = self.check_followup(now, est) {
+            return Some(reason);
+        }
+        self.followup.reserve(est);
+        None
+    }
+
+    /// Reconciles an earlier [`Self::reserve_followup`] reservation against actual execution spend.
+    pub fn reconcile_followup(
+        &mut self,
+        reserved: &CostEstimate,
+        duration: Duration,
+        pages: usize,
+        renders: usize,
+    ) {
+        self.followup.reconcile(reserved, duration, pages, renders);
     }
 
     /// Records actual follow-up spend AFTER execution completes.

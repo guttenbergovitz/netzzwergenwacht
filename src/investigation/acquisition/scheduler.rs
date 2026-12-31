@@ -21,8 +21,8 @@ use super::super::escalation::{
 };
 use super::budget::{DualBudget, ExhaustionReason, FollowUpBudgetLimits, FollowUpBudgetSnapshot};
 use super::types::{
-    AcquisitionIntent, AcquisitionRequest, EvidenceQuerySpec, IntentObservation, IntentOrigin,
-    IntentState, RejectionReason, SteeringAction, TransitionError,
+    AcquisitionIntent, AcquisitionRequest, CostEstimate, EvidenceQuerySpec, IntentObservation,
+    IntentOrigin, IntentState, RejectionReason, SteeringAction, TransitionError,
 };
 use super::validate::{ValidationContext, validate_request};
 
@@ -65,6 +65,7 @@ struct PreparedIntent {
     intent_id: String,
     req: AcquisitionRequest,
     budget_class: BudgetClass,
+    reserved: Option<CostEstimate>,
     remaining: Duration,
     call_label: String,
     args_value: Value,
@@ -740,12 +741,21 @@ impl AcquisitionScheduler {
 
         let mut immediate = Vec::new();
         let mut ready = Vec::new();
+        let mut followup_exhausted = false;
         for (order_idx, id) in ordered_ids.into_iter().enumerate() {
             match self.prepare_intent_for_run(&id, order_idx, vctx) {
                 PrepareResult::Ready(prep) => ready.push(prep),
-                PrepareResult::Terminal(obs) => immediate.push((order_idx, obs)),
+                PrepareResult::Terminal(obs) => {
+                    if obs.state == IntentState::Exhausted {
+                        followup_exhausted = true;
+                    }
+                    immediate.push((order_idx, obs));
+                }
                 PrepareResult::Skip => {}
             }
+        }
+        if followup_exhausted {
+            self.expire_open_intents();
         }
 
         let concurrency = max_concurrency.max(1);
@@ -791,12 +801,8 @@ impl AcquisitionScheduler {
         }
         let now = Instant::now();
         if let Some(label) = self.admission_exhaustion(pos, now) {
-            let budget_class = self.intents[pos].budget_class;
             let _ = self.intents[pos].transition(IntentState::Exhausted, None, None);
             self.intents[pos].set_exhaustion_reason(label);
-            if budget_class == BudgetClass::FollowUp {
-                self.expire_open_intents();
-            }
             let obs = self.build_observation(pos, IntentState::Exhausted, failure_raw(label), 0);
             self.observations.push(obs.clone());
             return PrepareResult::Terminal(obs);
@@ -835,16 +841,67 @@ impl AcquisitionScheduler {
                 Duration::from_secs(60)
             },
         );
+        let reserved = match self.reserve_intent_budget(pos, now, budget_class) {
+            Ok(est) => est,
+            Err(obs) => return PrepareResult::Terminal(obs),
+        };
         PrepareResult::Ready(PreparedIntent {
             order_idx,
             pos,
             intent_id: intent_id.to_owned(),
             req,
             budget_class,
+            reserved,
             remaining,
             call_label,
             args_value,
         })
+    }
+
+    fn reserve_intent_budget(
+        &mut self,
+        pos: usize,
+        now: Instant,
+        budget_class: BudgetClass,
+    ) -> Result<Option<CostEstimate>, IntentObservation> {
+        let est = self.intents[pos].request.estimate();
+        // Reserve budget atomically before dispatching concurrent workers so a batch
+        // cannot overshoot shared caps via check-before/spend-after races.
+        match budget_class {
+            BudgetClass::Offline => Ok(None),
+            BudgetClass::Deep => {
+                if !self.deep_budget.try_reserve(
+                    now,
+                    self.budgets.deadline(),
+                    est.wall_time,
+                    est.browser_renders,
+                ) {
+                    let _ = self.intents[pos].transition(IntentState::Exhausted, None, None);
+                    self.intents[pos].set_exhaustion_reason("deep_budget");
+                    let obs = self.build_observation(
+                        pos,
+                        IntentState::Exhausted,
+                        failure_raw("deep_budget"),
+                        0,
+                    );
+                    self.observations.push(obs.clone());
+                    return Err(obs);
+                }
+                Ok(Some(est))
+            }
+            BudgetClass::FollowUp => {
+                if let Some(reason) = self.budgets.reserve_followup(now, &est) {
+                    let label = exhaustion_label(reason);
+                    let _ = self.intents[pos].transition(IntentState::Exhausted, None, None);
+                    self.intents[pos].set_exhaustion_reason(label);
+                    let obs =
+                        self.build_observation(pos, IntentState::Exhausted, failure_raw(label), 0);
+                    self.observations.push(obs.clone());
+                    return Err(obs);
+                }
+                Ok(Some(est))
+            }
+        }
     }
 
     fn commit_executed_intent(
@@ -855,7 +912,7 @@ impl AcquisitionScheduler {
         branch_key: Option<&str>,
     ) -> IntentObservation {
         let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        self.record_spend(prep.budget_class, elapsed, &raw);
+        self.reconcile_spend(prep.budget_class, prep.reserved.as_ref(), elapsed, &raw);
 
         let semantic_value: Option<Value> = serde_json::from_str(&raw.detail_json).ok();
         let guard_outcome = self.loop_guards.record_tool_outcome(&ToolOutcomeInput {
@@ -897,7 +954,12 @@ impl AcquisitionScheduler {
     ) -> Option<IntentObservation> {
         let prep = match self.prepare_intent_for_run(intent_id, 0, vctx) {
             PrepareResult::Ready(p) => p,
-            PrepareResult::Terminal(obs) => return Some(obs),
+            PrepareResult::Terminal(obs) => {
+                if obs.state == IntentState::Exhausted {
+                    self.expire_open_intents();
+                }
+                return Some(obs);
+            }
             PrepareResult::Skip => return None,
         };
         let started = Instant::now();
@@ -906,11 +968,29 @@ impl AcquisitionScheduler {
         Some(self.commit_executed_intent(&prep, elapsed, raw, inputs.branch_key.as_deref()))
     }
 
-    fn record_spend(&mut self, budget_class: BudgetClass, elapsed: Duration, raw: &RawExecution) {
-        match budget_class {
-            BudgetClass::Offline => {}
-            BudgetClass::Deep => self.deep_budget.spend(elapsed, raw.renders_done),
-            BudgetClass::FollowUp => {
+    fn reconcile_spend(
+        &mut self,
+        budget_class: BudgetClass,
+        reserved: Option<&CostEstimate>,
+        elapsed: Duration,
+        raw: &RawExecution,
+    ) {
+        match (budget_class, reserved) {
+            (BudgetClass::Offline, _) => {}
+            (BudgetClass::Deep, Some(est)) => {
+                self.deep_budget.reconcile(
+                    est.wall_time,
+                    est.browser_renders,
+                    elapsed,
+                    raw.renders_done,
+                );
+            }
+            (BudgetClass::Deep, None) => self.deep_budget.spend(elapsed, raw.renders_done),
+            (BudgetClass::FollowUp, Some(est)) => {
+                self.budgets
+                    .reconcile_followup(est, elapsed, raw.pages_done, raw.renders_done);
+            }
+            (BudgetClass::FollowUp, None) => {
                 self.budgets
                     .record_followup_spend(elapsed, raw.pages_done, raw.renders_done);
             }

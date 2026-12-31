@@ -8,7 +8,7 @@
 
 use crate::intelligence::NonceEnvelope;
 use crate::investigation::acquisition::{
-    AcquisitionRequest, AcquisitionScheduler, ExecutionContext, IntentObservation,
+    AcquisitionRequest, AcquisitionScheduler, ExecutionContext, IntentObservation, IntentState,
     ValidationContext,
 };
 use crate::investigation::asset_graph::{
@@ -101,11 +101,17 @@ impl PlannerWorkerCoordinator {
             let Some(raw_url) = request_target_url(&intent.request) else {
                 continue;
             };
+            // Never mark an asset Active after a failed, blocked, exhausted or cancelled attempt.
+            if obs.state != IntentState::Satisfied {
+                continue;
+            }
             let canonical_key = sanitise_canonical_key(raw_url);
             if canonical_key.is_empty() {
                 continue;
             }
             let node_id = asset_node_id(scope.application, AssetNodeKind::Endpoint, &canonical_key);
+            let evidence_snapshot_id = (!obs.evidence_refs.is_empty())
+                .then(|| format!("{}:{}", scope.run_id, obs.intent_id));
             let node = AssetNode {
                 node_id: node_id.clone(),
                 application: scope.application.to_owned(),
@@ -114,7 +120,7 @@ impl PlannerWorkerCoordinator {
                 canonical_key,
                 first_seen_run_id: scope.run_id.to_owned(),
                 last_seen_run_id: scope.run_id.to_owned(),
-                evidence_snapshot_id: None,
+                evidence_snapshot_id,
                 content_hash: None,
                 updated_at_unix_secs: scope.recorded_at_unix_secs,
             };
@@ -234,10 +240,40 @@ mod tests {
         }
     }
 
+    fn captured_snapshot(target: &AuditTarget) -> EvidenceSnapshot {
+        use crate::domain::{HttpEvidence, Measurement, MeasurementUnit};
+        EvidenceSnapshot {
+            target: target.clone(),
+            captured_at_unix_secs: 1_700_000_000,
+            http: CollectorOutcome::Captured {
+                data: HttpEvidence {
+                    final_url: target.as_str().to_owned(),
+                    status_code: 200,
+                    redirect_chain: Vec::new(),
+                    headers: Vec::new(),
+                    elapsed_ms: Measurement::Measured {
+                        value: 12,
+                        unit: MeasurementUnit::Milliseconds,
+                    },
+                    body_bytes: 16,
+                    body_truncated: false,
+                    body_text: "<html></html>".to_owned(),
+                },
+            },
+            tls: CollectorOutcome::default(),
+            browser: CollectorOutcome::default(),
+            lighthouse: CollectorOutcome::default(),
+            axe: CollectorOutcome::default(),
+            external_links: CollectorOutcome::default(),
+            user_agent_comparisons: CollectorOutcome::default(),
+        }
+    }
+
     struct ConcurrencyTrackingBackend {
         in_flight: Arc<AtomicUsize>,
         peak: Arc<AtomicUsize>,
         delay: Duration,
+        succeed: bool,
     }
 
     impl DiagnosticBackend for ConcurrencyTrackingBackend {
@@ -250,13 +286,19 @@ mod tests {
             let in_flight = Arc::clone(&self.in_flight);
             let peak = Arc::clone(&self.peak);
             let delay = self.delay;
+            let succeed = self.succeed;
             let url = target.as_str().to_owned();
             Box::pin(async move {
                 let current = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(current, Ordering::SeqCst);
                 tokio::time::sleep(delay).await;
                 in_flight.fetch_sub(1, Ordering::SeqCst);
-                empty_snapshot(&AuditTarget::parse(&url, TargetPolicy::PublicOnly).unwrap())
+                let parsed = AuditTarget::parse(&url, TargetPolicy::PublicOnly).unwrap();
+                if succeed {
+                    captured_snapshot(&parsed)
+                } else {
+                    empty_snapshot(&parsed)
+                }
             })
         }
 
@@ -364,7 +406,10 @@ mod tests {
     async fn executes_bounded_concurrent_batch_and_deduplicates_wake_fingerprint() {
         let seed = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
         let inv_budget = InvestigationBudget::default();
-        let limits = FollowUpBudgetLimits::for_investigation(&inv_budget);
+        let mut limits = FollowUpBudgetLimits::for_investigation(&inv_budget);
+        // Ensure the 4+1 test exercises concurrency and wake deduplication rather than the
+        // conservative default 45 s follow-up wall-time estimate (15 s * 3).
+        limits.max_followup_duration_secs = 120;
         let mut scheduler = AcquisitionScheduler::new(&inv_budget, limits, Instant::now());
         let vctx = make_vctx(&seed);
 
@@ -383,6 +428,7 @@ mod tests {
             in_flight: Arc::clone(&in_flight),
             peak: Arc::clone(&peak),
             delay: Duration::from_millis(40),
+            succeed: true,
         });
         let snapshot = empty_snapshot(&seed);
         let exec_ctx = ExecutionContext {
@@ -420,7 +466,7 @@ mod tests {
             asset_graph
                 .nodes
                 .values()
-                .all(|n| !n.canonical_key.contains("secret"))
+                .all(|n| !n.canonical_key.contains("secret") && n.evidence_snapshot_id.is_some())
         );
 
         // Idle second round: no new authorised intents and no graph change -> no wake.
@@ -462,6 +508,75 @@ mod tests {
 
         // Partial coverage marks earlier unseen endpoints without deleting them.
         assert_eq!(asset_graph.mark_unseen_after_run("run-2"), 4);
+    }
+
+    #[tokio::test]
+    async fn failed_acquisition_never_marks_asset_active_and_caps_concurrent_budget() {
+        let seed = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let inv_budget = InvestigationBudget::default();
+        let mut limits = FollowUpBudgetLimits::for_investigation(&inv_budget);
+        limits.max_followup_duration_secs = 120;
+        limits.max_acquisitions = 2;
+        limits.max_pages = 2;
+        let mut scheduler = AcquisitionScheduler::new(&inv_budget, limits, Instant::now());
+        let vctx = make_vctx(&seed);
+        for idx in 0..4 {
+            propose_fetch(
+                &mut scheduler,
+                &vctx,
+                &format!("https://example.org/fail-{idx}"),
+                100 - u32::try_from(idx).unwrap(),
+            );
+        }
+
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let backend: Arc<dyn DiagnosticBackend> = Arc::new(ConcurrencyTrackingBackend {
+            in_flight: Arc::clone(&in_flight),
+            peak: Arc::clone(&peak),
+            delay: Duration::from_millis(20),
+            succeed: false,
+        });
+        let snapshot = empty_snapshot(&seed);
+        let exec_ctx = ExecutionContext {
+            backend,
+            policy: TargetPolicy::PublicOnly,
+            snapshot: &snapshot,
+            current_report: None,
+            baseline_report: None,
+            cancel: CancellationSignal::never(),
+            branch_key: None,
+        };
+        let mut asset_graph = AssetGraph::new();
+        let mut coord = PlannerWorkerCoordinator::new(4);
+        let report = coord
+            .run_round(
+                &mut scheduler,
+                &mut asset_graph,
+                &vctx,
+                &exec_ctx,
+                PlannerRoundScope {
+                    application: "app-1",
+                    run_id: "run-fail",
+                    recorded_at_unix_secs: 1_700_000_000,
+                },
+            )
+            .await;
+
+        assert_eq!(report.asset_nodes_upserted, 0);
+        assert_eq!(report.target_links_added, 0);
+        assert!(asset_graph.nodes.is_empty());
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            2,
+            "concurrent batch must reserve budget before dispatch so at most 2 workers run"
+        );
+        let exhausted = report
+            .observations
+            .iter()
+            .filter(|o| o.state == IntentState::Exhausted)
+            .count();
+        assert_eq!(exhausted, 2);
     }
 
     #[test]
