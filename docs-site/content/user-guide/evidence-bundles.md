@@ -22,7 +22,7 @@ Key persistence guarantees:
 During `nzw scan`, completed pages are buffered and flushed every `STAGE_BATCH_SIZE = 64` pages to an owner-only disposable JSONL file under `<evidence_dir>/.staging/`.
 
 - **Unique staging per run:** each scan derives its own staging identifier (`scan_run_id(&seed)`) so parallel scans of the same target do not mix staging files.
-- **Freshness TTL:** restored staged pages must be within **24 hours** (`STAGED_PAGE_TTL_SECS = 86_400`), match the current target scope and match `CACHE_RULES_VERSION = 3`.
+- **Freshness TTL:** restored staged pages must be within **24 hours** (`STAGED_PAGE_TTL_SECS = 86_400`), match the current target scope and match `CACHE_RULES_VERSION = 10`.
 - **Honest validation on restore:** `PartiallyInvestigated` entries and entries with `report: None` are skipped, final URLs are deduplicated, and `checkpoint_progress` never advances after a failed flush.
 - **Corrupt JSONL handling:** only a corrupt **trailing** line (a mid-write `SIGKILL` torn tail) is tolerated during restore. Any corrupt **interior** line fails loudly (`InvalidData`) instead of silently dropping evidence.
 - **Automatic cleanup:** staging files are unlinked after final run persistence commits.
@@ -32,7 +32,7 @@ During `nzw scan`, completed pages are buffered and flushed every `STAGE_BATCH_S
 Subsequent `nzw scan` runs against the same store reuse cached page validators (`ETag` / `Last-Modified`) and send conditional requests:
 
 - Unchanged pages returning `304 Not Modified` preserve their cached evidence and skip rewriting unchanged `cached_page_json` rows.
-- Whenever rule semantics change (for example splitting `such.meta.title_length` from `such.meta.title`), `CACHE_RULES_VERSION` is bumped (currently `3`), invalidating incompatible cached entries automatically.
+- Whenever rule semantics change (for example splitting `such.meta.title_length` from `such.meta.title`), `CACHE_RULES_VERSION` is bumped (currently `10`), invalidating incompatible cached entries automatically.
 
 ## Verifiable evidence bundles (`ADR 0059`)
 
@@ -69,9 +69,16 @@ nzw evidence screenshots capture --run-id run-1 --full-page https://example.org
 # List retained screenshots for one run
 nzw evidence screenshots list run-1 --format json
 
-# Compare screenshots between two runs (unchanged / changed / added / missing_in_current)
+# Compare screenshots between two runs (unchanged / changed with VisualPixelDiff / added / missing_in_current)
 nzw evidence screenshots diff run-1 run-2
 ```
+
+When two captures differ by SHA-256, `compare_run_screenshots` decodes both PNGs with pure-Rust
+`png = "0.18.1"` (bounded to `4096 × 4096` pixels, per-channel RGBA threshold `4`) and reports
+`VisualPixelDiff`: `dimensions_changed`, `compared_pixels`, `changed_pixels`,
+`changed_ratio_bps` (`0..=10_000`) and `changed_bbox` (`[x, y, width, height]`). Unreadable or
+oversized images report `pixel_diff: null` (`unavailable`) instead of zero change. Raw PNG bytes
+never enter LLM/MCP context.
 
 ### Exit codes for `nzw evidence verify`
 

@@ -185,6 +185,19 @@ store that cannot be read says so instead of showing an empty product.
 Automated accessibility checks cannot prove conformance with WCAG or the European Accessibility
 Act, and the Domains screen says so beside the accessibility domain.
 
+**Investigate** (alpha) runs a live hypothesis-driven `KommandantZwerg` investigation against an
+explicit target URL and objective directly from the desktop Workbench:
+
+- Accepts a session-only API key via a masked password input (`<input type="password" autocomplete="off">`)
+  stored exclusively inside the host process's zeroizing `SessionCredentialStore` — cleared from the
+  UI field immediately on submit and never written to disk, reports, history or logs.
+- Displays the active credential source (`session`, `env`, or `none`) and keeps advisory
+  hypotheses visually separated from deterministic findings inside `HypothesesBoard` (with cited
+  supporting/contradictory evidence, missing-evidence gaps and ADR 0053 gate downgrades).
+- Executes via `run_investigation_with_embedder`, persists to `.nzw/evidence`, and surfaces any
+  `persist_investigation_run` failure honestly as `InvestigationState::Failed` rather than showing
+  a completed run after losing evidence.
+
 ## Keyboard
 
 `Tab` and `Shift+Tab` move between controls, and the arrow keys move between tabs. The focus
@@ -194,9 +207,9 @@ yet connected to a screen.
 
 ## Not yet there
 
-A findings explorer, an evidence explorer, a history view and comparison between runs, an
-investigation interface, crawl strategy, instrument and budget settings beyond pages and depth, and
-a managed installation of the diagnostic instruments. The roadmap is in `docs/roadmap.md` (Phase III).
+Full history navigation across arbitrary stored runs, interactive crawl-strategy/instrument/budget
+settings beyond pages and depth, and managed installation of external diagnostic instruments.
+The roadmap is in `docs/roadmap.md` (Phase III).
 
 The demonstration script, the acceptance record and the known limitations of milestone 1 are in
 `docs/product/workbench-m1-acceptance.md`.

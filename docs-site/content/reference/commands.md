@@ -303,11 +303,14 @@ Arguments:
   <URL>  Target HTTP or HTTPS URL to re-investigate
 
 Options:
-      --baseline <BASELINE>  Path to baseline JSONL/JSON report file
-      --allow-private        Allow loopback and private network targets (for local testing only)
-  -f, --format <FORMAT>      Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
-  -o, --output <OUTPUT>      Optional file path to write the rendered verification report
-  -h, --help                 Print help
+      --baseline <BASELINE>                Path to baseline JSONL/JSON report file
+      --allow-private                      Allow loopback and private network targets (for local testing only)
+  -f, --format <FORMAT>                    Output format [default: text] [possible values: text, json, markdown, html, sarif, llm, junit, github, sitemap, llms, handoff]
+  -o, --output <OUTPUT>                    Optional file path to write the rendered verification report
+      --rule <RULE>                        Optional rule identifier filter to scope verification to a single rule
+      --baseline-run-id <BASELINE_RUN_ID>  Optional baseline run ID for attaching visual screenshot pixel diffs from the evidence store
+      --current-run-id <CURRENT_RUN_ID>    Optional current run ID for attaching visual screenshot pixel diffs from the evidence store
+  -h, --help                               Print help
 ```
 
 ## nzw evidence
