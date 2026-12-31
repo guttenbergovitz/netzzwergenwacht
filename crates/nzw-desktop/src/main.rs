@@ -26,7 +26,7 @@ use nzw_ui::resources::RESOURCE_READ_LIMIT;
 use nzw_ui::{
     AuditProgress, ComparisonState, ExportState, FindingsData, FindingsState, HistoryModel,
     HistoryState, InvestigationState, OpenedState, OverviewState, Shell, SummaryState, ToolsState,
-    TrendState,
+    TrendState, VerifyState,
 };
 
 /// Environment variable that names the evidence directory.
@@ -315,6 +315,7 @@ fn use_history_model(
     opened: Signal<Option<RunRef>>,
     compared: Signal<Option<(RunRef, RunRef)>>,
     chosen: Signal<Option<RunRef>>,
+    verify: Signal<VerifyState>,
 ) -> HistoryModel {
     let history_reader = workbench.clone();
     let history = use_resource(move || {
@@ -372,6 +373,7 @@ fn use_history_model(
         comparison: comparison_state(compared().is_some(), comparison.read().as_ref()),
         chosen: chosen(),
         topology_risk: resolved_risk,
+        verify: verify(),
     }
 }
 
@@ -385,6 +387,7 @@ fn app() -> Element {
     let mut compared = use_signal(|| None::<(RunRef, RunRef)>);
     let mut chosen = use_signal(|| None::<RunRef>);
     let mut export = use_signal(ExportState::default);
+    let mut verify = use_signal(VerifyState::default);
     let investigation = use_signal(|| InvestigationState::Idle);
     let mut session_creds = use_signal(netzzwergenwacht::credentials::SessionCredentialStore::new);
     let cred_source = desktop_credential_source(&session_creds.read());
@@ -427,9 +430,10 @@ fn app() -> Element {
         let workbench = tools_reader.clone();
         async move { workbench.tools().await }
     });
-    let history = use_history_model(&workbench, refresh, opened, compared, chosen);
+    let history = use_history_model(&workbench, refresh, opened, compared, chosen, verify);
 
     let exporter = workbench.clone();
+    let verifier = workbench.clone();
     let starter = workbench.clone();
     let canceller = workbench;
     rsx! {
@@ -443,6 +447,19 @@ fn app() -> Element {
             history,
             onopen: move |run| opened.set(Some(run)),
             oncompare: move |pair| compared.set(Some(pair)),
+            onverify: Some(EventHandler::new(move |url: String| {
+                let workbench = verifier.clone();
+                spawn(async move {
+                    verify.set(VerifyState::Running);
+                    match workbench.verify_latest(&url, false).await {
+                        Ok(summary) => {
+                            verify.set(VerifyState::Done(summary));
+                            *refresh.write() += 1;
+                        }
+                        Err(err) => verify.set(VerifyState::Failed(err.to_string())),
+                    }
+                });
+            })),
             onchoose: move |run| chosen.set(Some(run)),
             onlatest: move |()| chosen.set(None),
             export: export(),

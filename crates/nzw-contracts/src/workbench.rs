@@ -699,6 +699,25 @@ pub struct TopologyRiskSummaryView {
     pub top_blast_radius: Vec<BlastRadiusView>,
 }
 
+/// Summary returned by an interactive `verify_latest` replay against the newest stored baseline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifyLatestResultView {
+    /// Stored baseline run ID compared against.
+    pub baseline_run_id: String,
+    /// Redacted verified target URL.
+    pub target_url: String,
+    /// Findings confirmed absent because the rule ran cleanly.
+    pub resolved: usize,
+    /// Findings still reproduced.
+    pub persisting: usize,
+    /// Findings newly introduced on rules that ran in the baseline.
+    pub new: usize,
+    /// Findings whose verification could not be established.
+    pub unverified: usize,
+    /// Number of `finding_lifecycle` records updated in the store.
+    pub lifecycle_updates: usize,
+}
+
 /// Which findings of a run to list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindingQuery {

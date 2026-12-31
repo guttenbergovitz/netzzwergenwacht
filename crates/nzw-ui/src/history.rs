@@ -63,6 +63,20 @@ pub enum ComparisonState {
     Done(Box<RunComparisonView>),
 }
 
+/// State of an interactive one-click `verify_latest` action on the History screen.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum VerifyState {
+    /// No verification run requested yet.
+    #[default]
+    Idle,
+    /// Re-audit against the latest stored baseline is running.
+    Running,
+    /// Verification completed and persisted updated lifecycle records.
+    Done(nzw_contracts::workbench::VerifyLatestResultView),
+    /// Verification could not run or complete.
+    Failed(String),
+}
+
 /// Everything the History screen shows, so the shell passes one value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryModel {
@@ -76,6 +90,8 @@ pub struct HistoryModel {
     pub chosen: Option<RunRef>,
     /// Ranked `AssetGraph` coverage gaps, `AuthBoundary` counts and blast radius for the site.
     pub topology_risk: Option<nzw_contracts::workbench::TopologyRiskSummaryView>,
+    /// Outcome of the latest one-click `Verify latest fix` action.
+    pub verify: VerifyState,
 }
 
 impl HistoryModel {
@@ -88,6 +104,7 @@ impl HistoryModel {
             comparison: ComparisonState::Idle,
             chosen: None,
             topology_risk: None,
+            verify: VerifyState::Idle,
         }
     }
 }
@@ -139,6 +156,7 @@ pub fn AuditHistory(
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
     onchoose: EventHandler<RunRef>,
+    #[props(default)] onverify: Option<EventHandler<String>>,
 ) -> Element {
     match model.runs {
         HistoryState::Loading => rsx! {
@@ -163,9 +181,11 @@ pub fn AuditHistory(
                 comparison: model.comparison,
                 chosen: model.chosen,
                 topology_risk: model.topology_risk,
+                verify: model.verify,
                 onopen,
                 oncompare,
                 onchoose,
+                onverify,
             }
         },
     }
@@ -203,9 +223,11 @@ fn Runs(
     comparison: ComparisonState,
     chosen: Option<RunRef>,
     topology_risk: Option<nzw_contracts::workbench::TopologyRiskSummaryView>,
+    verify: VerifyState,
     onopen: EventHandler<RunRef>,
     oncompare: EventHandler<(RunRef, RunRef)>,
     onchoose: EventHandler<RunRef>,
+    onverify: Option<EventHandler<String>>,
 ) -> Element {
     let all_sites = sites(&runs);
     let lengths: Vec<usize> = all_sites.iter().map(|s| s.runs.len()).collect();
@@ -359,6 +381,8 @@ fn Runs(
                 .runs
                 .first()
                 .map_or(shown.application.as_str(), |r| r.seed_url.as_str()),
+            &verify,
+            onverify,
         )}
         if let Some(risk) = &topology_risk {
             {topology_risk_panel(risk)}
@@ -472,7 +496,12 @@ fn opened_detail(
     }
 }
 
-fn comparison_view(state: &ComparisonState, seed_url: &str) -> Element {
+fn comparison_view(
+    state: &ComparisonState,
+    seed_url: &str,
+    verify: &VerifyState,
+    onverify: Option<EventHandler<String>>,
+) -> Element {
     match state {
         ComparisonState::Idle => rsx! {},
         ComparisonState::Loading => rsx! {
@@ -499,13 +528,22 @@ fn comparison_view(state: &ComparisonState, seed_url: &str) -> Element {
                     }
                 }
             },
-            RunComparisonView::Compared(compared) => compared_view(compared, seed_url),
+            RunComparisonView::Compared(compared) => {
+                compared_view(compared, seed_url, verify, onverify)
+            }
         },
     }
 }
 
-fn compared_view(compared: &ComparedRuns, seed_url: &str) -> Element {
+fn compared_view(
+    compared: &ComparedRuns,
+    seed_url: &str,
+    verify: &VerifyState,
+    onverify: Option<EventHandler<String>>,
+) -> Element {
     let verify_cmd = format!("nzw verify --latest {seed_url}");
+    let target_for_verify = seed_url.to_owned();
+    let verify_busy = *verify == VerifyState::Running;
     rsx! {
         Panel { title: "Comparison".to_owned(),
             ul { class: "nzw-tally",
@@ -521,6 +559,29 @@ fn compared_view(compared: &ComparedRuns, seed_url: &str) -> Element {
             p { class: "nzw-notice",
                 "Verify remediation against the latest stored run: "
                 code { "{verify_cmd}" }
+            }
+            if let Some(handler) = onverify {
+                div { class: "nzw-actions",
+                    Button {
+                        label: if verify_busy { "Verifying…".to_owned() } else { "Verify latest fix".to_owned() },
+                        disabled: verify_busy,
+                        onclick: move |()| handler.call(target_for_verify.clone()),
+                    }
+                }
+            }
+            match verify {
+                VerifyState::Idle => rsx! {},
+                VerifyState::Running => rsx! {
+                    p { role: "status", "Re-auditing target against the latest stored baseline…" }
+                },
+                VerifyState::Done(summary) => rsx! {
+                    p { class: "nzw-notice", role: "status",
+                        "Verified against run {summary.baseline_run_id}: {summary.resolved} resolved, {summary.persisting} persisting, {summary.new} new, {summary.unverified} unverified ({summary.lifecycle_updates} lifecycle record(s) updated)."
+                    }
+                },
+                VerifyState::Failed(reason) => rsx! {
+                    p { class: "nzw-notice", role: "alert", "Verification failed: {reason}" }
+                },
             }
         }
         if let Some(delta) = &compared.coverage_delta {
@@ -830,6 +891,7 @@ mod tests {
             comparison,
             chosen: None,
             topology_risk: None,
+            verify: VerifyState::Idle,
         }
     }
 
@@ -863,6 +925,7 @@ mod tests {
             comparison: ComparisonState::Idle,
             chosen,
             topology_risk: None,
+            verify: VerifyState::Idle,
         }
     }
 
@@ -1157,6 +1220,7 @@ mod tests {
                 comparison: ComparisonState::Idle,
                 chosen: None,
                 topology_risk: None,
+                verify: VerifyState::Idle,
             });
             assert!(html.contains(words), "{html}");
             assert!(!html.contains("Compare two runs"), "{html}");
@@ -1268,5 +1332,28 @@ mod tests {
         ] {
             assert!(html.contains(needle), "missing `{needle}` in: {html}");
         }
+    }
+
+    #[test]
+    fn verify_state_outcome_renders_honestly_on_comparison_screen() {
+        let mut shown = model(ComparisonState::Done(Box::new(
+            RunComparisonView::Compared(ComparedRuns::default()),
+        )));
+        shown.verify = VerifyState::Done(nzw_contracts::workbench::VerifyLatestResultView {
+            baseline_run_id: "run-42".to_owned(),
+            target_url: "https://x.test/".to_owned(),
+            resolved: 3,
+            persisting: 1,
+            new: 0,
+            unverified: 2,
+            lifecycle_updates: 6,
+        });
+        let html = render(shown);
+        assert!(
+            html.contains(
+                "Verified against run run-42: 3 resolved, 1 persisting, 0 new, 2 unverified (6 lifecycle record(s) updated)."
+            ),
+            "{html}"
+        );
     }
 }

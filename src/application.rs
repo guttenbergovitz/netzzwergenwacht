@@ -586,6 +586,154 @@ impl LocalWorkbench {
         Ok(Some(views::topology_risk(&graph)))
     }
 
+    /// Re-audits `url` deterministically against the newest stored baseline that persisted
+    /// `evaluated_rules` (`SCHEMA_VERSION >= 18`), updates `finding_lifecycle` records when
+    /// HTTP acquisition succeeds, and returns a compact summary for UI display.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ServiceError::InvalidTarget`] when `url` violates the target policy,
+    /// [`ServiceError::Store`] when the store cannot be read/written, or
+    /// [`ServiceError::Recheck`] when no suitable baseline exists or HTTP collection fails.
+    pub async fn verify_latest(
+        &self,
+        url: &str,
+        allow_private: bool,
+    ) -> Result<nzw_contracts::workbench::VerifyLatestResultView, ServiceError> {
+        let policy = if allow_private {
+            TargetPolicy::AllowPrivate
+        } else {
+            TargetPolicy::PublicOnly
+        };
+        let target = AuditTarget::parse(url, policy)?;
+        let Some(store) = self.open_store().await? else {
+            return Err(ServiceError::Recheck(
+                "No evidence store found yet; run an audit first.".to_owned(),
+            ));
+        };
+        let Some(baseline) = store.latest_audit_baseline(target.as_str()).await? else {
+            return Err(ServiceError::Recheck(
+                "No stored baseline with evaluated_rules found for this URL; run a fresh audit first."
+                    .to_owned(),
+            ));
+        };
+        let snap = crate::collection::collect_http(&target, &self.config.budget, policy).await;
+        let current = crate::analysis::run_all(&snap);
+        if matches!(current.http, crate::domain::CollectorOutcome::Failed { .. }) {
+            return Err(ServiceError::Recheck(
+                "HTTP collection failed during verification; existing lifecycle states were left unchanged."
+                    .to_owned(),
+            ));
+        }
+        let diff = crate::persistence::diff_against_stored_baseline(&baseline, &current);
+        let now_unix_secs = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        )
+        .unwrap_or(i64::MAX);
+        let store_path = default_evidence_db_path(Some(&self.config.evidence_dir));
+        let updates =
+            persist_verification_lifecycles(&store_path, target.host(), &diff, now_unix_secs)
+                .await
+                .map_err(ServiceError::Recheck)?;
+        Ok(nzw_contracts::workbench::VerifyLatestResultView {
+            baseline_run_id: baseline.run_id,
+            target_url: target.as_str().to_owned(),
+            resolved: diff.summary.resolved_count,
+            persisting: diff.summary.persisting_count,
+            new: diff.summary.new_count,
+            unverified: diff.summary.unverified_count,
+            lifecycle_updates: updates.len(),
+        })
+    }
+}
+
+/// Applies verification outcomes from `diff` to persisted `finding_lifecycle` records.
+///
+/// Shared between `nzw verify` CLI and `LocalWorkbench::verify_latest` so both enforce the exact
+/// same state-machine rules and never skip immutable history records.
+///
+/// # Errors
+///
+/// Returns a human-readable error string when opening, reading, transitioning or saving fails.
+pub async fn persist_verification_lifecycles(
+    store_path: &std::path::Path,
+    application: &str,
+    diff: &crate::persistence::RegressionReport,
+    recorded_at_unix_secs: i64,
+) -> Result<Vec<crate::remediation::LifecycleRecord>, String> {
+    use crate::investigation::clean_room::{
+        VerificationOutcome, VerificationSource, VerificationVerdict,
+    };
+    use crate::remediation::{LifecycleRecord, apply_verification_outcome};
+
+    let store = EvidenceStore::open(store_path)
+        .await
+        .map_err(|err| format!("failed to open evidence store: {err}"))?;
+
+    let mut updates: Vec<(&crate::domain::Finding, VerificationVerdict, &str)> = Vec::new();
+    for f in &diff.resolved_findings {
+        updates.push((
+            f,
+            VerificationVerdict::Gone,
+            "resolved in deterministic nzw verify replay",
+        ));
+    }
+    for f in diff
+        .persisting_findings
+        .iter()
+        .chain(diff.changed_findings.iter())
+        .chain(diff.worsened_findings.iter())
+        .chain(diff.improved_findings.iter())
+        .chain(diff.reintroduced_findings.iter())
+    {
+        updates.push((
+            f,
+            VerificationVerdict::Reproduced,
+            "still reproduced in deterministic nzw verify replay",
+        ));
+    }
+    for f in &diff.unverified_findings {
+        updates.push((
+            f,
+            VerificationVerdict::NotEstablished,
+            "rule skipped, unavailable, or coverage incomplete during nzw verify",
+        ));
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut persisted = Vec::new();
+    for (finding, verdict, reason) in updates {
+        let fid = finding.fingerprint.0.trim();
+        if fid.is_empty() || !seen.insert(fid) {
+            continue;
+        }
+        let mut record = store
+            .load_finding_lifecycle(application, fid)
+            .await
+            .map_err(|err| format!("failed to load lifecycle for {fid}: {err}"))?
+            .unwrap_or_else(|| LifecycleRecord::new(finding.fingerprint.clone(), 1));
+        let expected_version = record.evidence_version;
+        let outcome = VerificationOutcome {
+            verdict,
+            source: VerificationSource::DeterministicReplay,
+            reason: reason.to_owned(),
+            marker_verified: false,
+            fresh_evidence_refs: finding.evidence_refs.clone(),
+        };
+        apply_verification_outcome(&mut record, &outcome, expected_version, expected_version)
+            .map_err(|err| format!("failed to apply verification outcome for {fid}: {err}"))?;
+        store
+            .save_finding_lifecycle(application, &record, recorded_at_unix_secs)
+            .await
+            .map_err(|err| format!("failed to persist lifecycle for {fid}: {err}"))?;
+        persisted.push(record);
+    }
+    Ok(persisted)
+}
+
+impl LocalWorkbench {
     /// Which instruments the engine drives can be used on this machine, in presentation order.
     ///
     /// The answer is the doctor's, so it agrees with `nzw doctor` and the terminal workbench. The
