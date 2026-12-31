@@ -211,8 +211,9 @@ Every FP and FN is explained by a concrete rule or threshold difference:
 
 Workloads still differ (SquirrelScan evaluates ~259 rules and makes more requests per site), so
 timing and RSS numbers describe each tool doing its own work on loopback fixtures, not a
-like-for-like speed claim. `netzzwergenwacht-b9p` stays open until SiteOne Crawler is available or
-explicitly descoped.
+like-for-like speed claim. `netzzwergenwacht-b9p` stays open until `SiteOne Crawler` is installed,
+mapped and run head-to-head (explicitly retained in scope — not descoped; tracked alongside
+`SquirrelScan 0.0.199` under `netzzwergenwacht-cmm.5`).
 
 #### Follow-up: `such.meta.title_length` split (2026-12-30, `netzzwergenwacht-1df`)
 

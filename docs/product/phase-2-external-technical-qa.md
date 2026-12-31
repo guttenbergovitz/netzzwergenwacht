@@ -31,7 +31,7 @@ NetzZwergenWacht does not replace engineering or QA roles; it automates diagnost
 ### Out of Scope
 
 - Project/schedule management, developer productivity analytics, or standalone backlog management.
-- Internal source-code architecture or internal cloud infrastructure auditing.
+- Internal cloud infrastructure auditing and internal source-code architecture audits inside the black-box core. *(Optional, opt-in, read-only post-analysis source-repository correlation for mapping external findings to candidate files/routes/templates is in scope under Phase IV / [ADR 0067](../adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`, keeping runtime observation authoritative.)*
 - Autonomous modification of target applications.
 - Full-scale penetration testing or formal legal compliance certification.
 

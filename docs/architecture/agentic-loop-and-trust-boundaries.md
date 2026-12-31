@@ -26,7 +26,7 @@ The investigation orchestrator combines deterministic collection with Rig-backed
 
 | Boundary | Enforced today | Known gap |
 | --- | --- | --- |
-| Model → network | Every request passes `TargetPolicy` validation and DNS pinning at dial time (`build_pinned_client` / `resolve_and_validate`). Private/loopback targets require explicit `--allow-private`. | Interactive L3 approval UX in `Zwergenleitstand` is not built yet. |
+| Model → network | Every request passes `TargetPolicy` validation and DNS pinning at dial time (`build_pinned_client` / `resolve_and_validate`). Private/loopback targets require explicit `--allow-private`. | Live mid-run steering hook from the TUI L3 approvals modal into running agent loops awaits cooperative cancellation wiring (`e34.1.13`). |
 | Model → tool catalogue | Tool RAG only selects candidates; Rust code constructs `CatalogueTool::init(state, context)` with trusted `Arc<ToolRunContext>`. Unknown fields are rejected. | Loopback embedder settings are configurable via `[embedder]` TOML and `--embedder-{url,model,api}`; public hosts are rejected. |
 | Untrusted content → model | Per-run 128-bit `NonceEnvelope` delimiters (`src/intelligence/framing.rs`), control/`BiDi` stripping, `boundary_spoof_attempts` counter, `8 KiB`/`32 KiB` byte caps with explicit truncation metadata, and static specialist system prompts. | Structural escape prevention only — persuasive text inside the envelope remains untrusted data; MCP JSON contract marks `untrusted` fields without per-run tags. |
 | Model verdict → hypothesis status | Pure `evaluate_evidence_gate` (`src/investigation/evidence_gate.rs`) covers all offline and non-offline follow-up tools, derives real `BaselineContrast` (`src_words` vs `dom_words` or paired refs) and `NegativeControl` (`ProbeExchange`/control refs) lookups via `requirement_for_tool`/`lookup_from_evidence`, checks `required_collector_captured`, records `gate_reason` and `missing_evidence`, and forces `Inconclusive` on uncited/failed/skipped/unavailable claims. | Full multi-step probe lineage links arrive with [ADR 0057](../adr/0057-probe-lineage-graph-over-immutable-snapshots.md) and clean-room verification with [ADR 0063](../adr/0063-clean-room-verification-for-findings-and-probes.md). |
@@ -38,9 +38,16 @@ All agentic trust, verification and feedback ADRs (`0052`, `0053`, `0054`, `0057
 
 - Wiring `LineageGraph` write-through into `EvidenceStore` during live investigation runs and surfacing `NarrativeFreshness` stale badges in TUI/Workbench (ADRs 0054, 0057).
 - Wiring `export_bundle_atomic` into Workbench export actions and `EvidenceStore` snapshot packagers (ADR 0059).
-- Expanding the labelled corpus benchmark harness (`src/benchmark.rs`, `tests/benchmark_harness.rs`) beyond synthetic localhost fixtures to real-world empirical validation studies.
-- Exposing optional loopback HTTP embedder configuration in TOML and CLI (ADR 0060).
+- Expanding the benchmark suite beyond synthetic localhost fixtures to a real-world corpus across NZW, `SquirrelScan 0.0.199` and `SiteOne Crawler` (`netzzwergenwacht-cmm.5`, `netzzwergenwacht-cmm.6`).
 - External orchestrator invocation guide and contract test (ADR 0061).
+
+## 4. Proposed next architectural tier (`Proposed` — not yet implemented)
+
+The following `Proposed` ADRs expand NZW's graph-driven exploration, remediation workflow and optional source correlation without weakening existing trust boundaries or NZW's MIT clean-room baseline (epic `netzzwergenwacht-cmm`):
+
+- **Dual-graph asset & exploration architecture with planner–worker orchestration ([ADR 0065](../adr/0065-dual-graph-asset-and-exploration-architecture.md), `Proposed`)**: adds a persistent cross-run `AssetGraph` coupled to ADR 0057's live `LineageGraph`, plus bounded concurrent workers executing typed `AcquisitionIntent`s under single-writer Rust authority and redacted wire-pair references.
+- **Deterministic remediation handoff & finding lifecycle ([ADR 0066](../adr/0066-deterministic-remediation-handoff-and-finding-lifecycle.md), `Proposed`)**: compact CLI/MCP handoff envelope binding `EvidenceRef`, `evidence_version`, verification selectors and evidence-gated transitions (`open | claimed | fixed_pending_verification | verified | unverified | regressed | waived`).
+- **Optional source-repository correlation adapter ([ADR 0067](../adr/0067-optional-source-repository-correlation-adapter.md), `Proposed`)**: read-only, bounded, opt-in post-analysis correlation mapping external findings to candidate source files/routes/templates while keeping the core engine strictly black-box and runtime observations authoritative.
 
 ## 4. Deliberate non-goals
 
