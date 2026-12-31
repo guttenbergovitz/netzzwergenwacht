@@ -4,7 +4,7 @@ description = "Every rule identifier, grouped by theme."
 weight = 3
 +++
 
-299 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
+304 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
 
 ## Security headers
 
@@ -22,6 +22,7 @@ weight = 3
 - `sec.headers.debug_headers`
 - `sec.headers.hsts`
 - `sec.headers.hsts_duration`
+- `sec.headers.hsts_preload`
 - `sec.headers.permissions_policy`
 - `sec.headers.referrer_policy`
 - `sec.headers.sensitive_cache`
@@ -195,11 +196,14 @@ weight = 3
 
 ## Forms and labels
 
+- `a11y.forms.autocomplete`
+- `a11y.forms.input_types`
 - `a11y.forms.labels`
 
 ## Structure and semantics
 
 - `a11y.aria.broken_references`
+- `a11y.aria.hidden_focus`
 - `a11y.aria.spec_compliance`
 - `a11y.ax.hidden_focusable_element`
 - `a11y.ax.high_ignored_ratio`
@@ -211,6 +215,7 @@ weight = 3
 - `a11y.links.ambiguous_accessible_name`
 - `a11y.rendered.contrast_and_axe`
 - `a11y.rendered.native_contrast`
+- `a11y.structure.list_nesting`
 - `a11y.tables.headers`
 
 ## HTML structure

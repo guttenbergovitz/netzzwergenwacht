@@ -196,6 +196,10 @@ pub struct FormControlObs {
     pub aria_label: Option<String>,
     /// Non-empty `aria-labelledby` attribute.
     pub aria_labelledby: Option<String>,
+    /// Non-empty `name` attribute.
+    pub name: Option<String>,
+    /// Non-empty `autocomplete` attribute.
+    pub autocomplete: Option<String>,
 }
 
 /// Observed ARIA ID-reference attribute (`aria-labelledby` or `aria-describedby`).
@@ -285,6 +289,10 @@ pub struct DocumentObservations {
     pub nested_interactive_count: usize,
     /// Observed `aria-labelledby` / `aria-describedby` references.
     pub aria_refs: Vec<AriaRefObs>,
+    /// Focusable controls nested inside `aria-hidden="true"` without `disabled` or negative `tabindex`.
+    pub aria_hidden_focusables: usize,
+    /// Invalid `<ul>`/`<ol>` direct element children or orphan `<li>` elements outside list containers.
+    pub list_nesting_issues: usize,
     /// Count of `<div>` elements.
     pub div_count: usize,
     /// Count of `<span>` elements.
@@ -935,6 +943,10 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
         }
     }
 
+    extract_form_controls(doc, obs);
+}
+
+fn extract_form_controls(doc: &Html, obs: &mut DocumentObservations) {
     if let Ok(ctrl_sel) = Selector::parse("input, select, textarea") {
         for el in doc.select(&ctrl_sel) {
             let tag = el.value().name().to_owned();
@@ -961,6 +973,8 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
                 has_wrapping_label,
                 aria_label: non_empty_attr(&el, "aria-label"),
                 aria_labelledby: non_empty_attr(&el, "aria-labelledby"),
+                name: non_empty_attr(&el, "name"),
+                autocomplete: non_empty_attr(&el, "autocomplete"),
             });
         }
     }
@@ -1045,6 +1059,63 @@ fn extract_interactive_and_aria(doc: &Html, obs: &mut DocumentObservations) {
                         });
                     }
                 }
+            }
+        }
+    }
+
+    extract_aria_hidden_focusables(doc, obs);
+    extract_list_nesting_issues(doc, obs);
+}
+
+fn extract_aria_hidden_focusables(doc: &Html, obs: &mut DocumentObservations) {
+    let Ok(sel) = Selector::parse(
+        r#"[aria-hidden="true"] a[href], [aria-hidden="true"] button, [aria-hidden="true"] input, [aria-hidden="true"] select, [aria-hidden="true"] textarea, [aria-hidden="true"] [tabindex]"#,
+    ) else {
+        return;
+    };
+    for el in doc.select(&sel) {
+        if el.value().attr("disabled").is_some() {
+            continue;
+        }
+        if el.value().name() == "input"
+            && el
+                .value()
+                .attr("type")
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case("hidden"))
+        {
+            continue;
+        }
+        let tabindex = el
+            .value()
+            .attr("tabindex")
+            .and_then(|t| t.trim().parse::<i32>().ok());
+        if tabindex.is_some_and(|t| t < 0) {
+            continue;
+        }
+        obs.aria_hidden_focusables += 1;
+    }
+}
+
+fn extract_list_nesting_issues(doc: &Html, obs: &mut DocumentObservations) {
+    if let Ok(list_sel) = Selector::parse("ul, ol") {
+        for list in doc.select(&list_sel) {
+            for child in list.children() {
+                if let Some(el) = ElementRef::wrap(child)
+                    && !matches!(el.value().name(), "li" | "script" | "template")
+                {
+                    obs.list_nesting_issues += 1;
+                }
+            }
+        }
+    }
+    if let Ok(li_sel) = Selector::parse("li") {
+        for li in doc.select(&li_sel) {
+            let valid_parent = li
+                .parent()
+                .and_then(ElementRef::wrap)
+                .is_some_and(|p| matches!(p.value().name(), "ul" | "ol" | "menu"));
+            if !valid_parent {
+                obs.list_nesting_issues += 1;
             }
         }
     }

@@ -73,7 +73,10 @@ fn passes_all_checks_when_https_and_valid_headers_present() {
     let snap = snapshot_with_headers(
         "https://example.com/",
         vec![
-            ("strict-transport-security", "max-age=31536000"),
+            (
+                "strict-transport-security",
+                "max-age=31536000; includeSubDomains; preload",
+            ),
             (
                 "content-security-policy",
                 "default-src 'self'; object-src 'none'; base-uri 'self'",
@@ -938,4 +941,40 @@ fn testssl_unavailable_collector_maps_to_unavailable_check_not_skipped() {
         checks.as_slice(),
         [CheckStatus::Unavailable { .. }]
     ));
+}
+
+#[test]
+fn checks_hsts_preload_eligibility_honestly() {
+    let missing = snapshot_with_headers(
+        "https://example.com/",
+        vec![("strict-transport-security", "max-age=31536000")],
+    );
+    let res = analyse(&missing);
+    assert!(
+        res.findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_HSTS_PRELOAD)
+    );
+
+    let full = snapshot_with_headers(
+        "https://example.com/",
+        vec![(
+            "strict-transport-security",
+            "max-age=31536000; includeSubDomains; preload",
+        )],
+    );
+    let full_res = analyse(&full);
+    assert!(
+        !full_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_HSTS_PRELOAD)
+    );
+
+    let absent = snapshot_with_headers("https://example.com/", vec![]);
+    let absent_res = analyse(&absent);
+    assert!(absent_res.checks.iter().any(|c| matches!(
+        c,
+        CheckStatus::Skipped { rule_id, .. } if rule_id.as_str() == RULE_HSTS_PRELOAD
+    )));
 }

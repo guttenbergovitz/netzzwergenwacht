@@ -10,8 +10,8 @@ use crate::domain::{
 use super::dom::redacted_url;
 use super::{
     RULE_CORS, RULE_CROSS_ORIGIN_ISOLATION, RULE_DEBUG_HEADERS, RULE_HSTS, RULE_HSTS_DURATION,
-    RULE_PERMISSIONS_POLICY, RULE_REFERRER, RULE_SENSITIVE_CACHE, RULE_VERSION_DISCLOSURE,
-    RULE_XCTO, RULE_XFO, VALID_REFERRER_POLICIES,
+    RULE_HSTS_PRELOAD, RULE_PERMISSIONS_POLICY, RULE_REFERRER, RULE_SENSITIVE_CACHE,
+    RULE_VERSION_DISCLOSURE, RULE_XCTO, RULE_XFO, VALID_REFERRER_POLICIES,
 };
 
 pub(super) fn check_hsts(
@@ -487,6 +487,80 @@ pub(super) fn check_sensitive_cache(
         });
         checks.push(CheckStatus::failed(
             RULE_SENSITIVE_CACHE,
+            EvidenceLevel::Source,
+        ));
+    }
+}
+
+pub(super) fn check_hsts_preload(
+    http: &HttpEvidence,
+    uses_https: bool,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    const PRELOAD_MIN_MAX_AGE_SECS: u64 = 31_536_000; // 1 year
+    if !uses_https {
+        checks.push(CheckStatus::skipped(
+            RULE_HSTS_PRELOAD,
+            EvidenceLevel::Source,
+            "target did not use HTTPS".to_owned(),
+        ));
+        return;
+    }
+    let Some(hsts) = header_value(http, "strict-transport-security") else {
+        checks.push(CheckStatus::skipped(
+            RULE_HSTS_PRELOAD,
+            EvidenceLevel::Source,
+            "Strict-Transport-Security header absent".to_owned(),
+        ));
+        return;
+    };
+    let lower = hsts.to_ascii_lowercase();
+    let directives: Vec<&str> = lower.split(';').map(str::trim).collect();
+    let max_age = directives.iter().find_map(|part| {
+        part.strip_prefix("max-age=")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+    });
+    let mut missing = Vec::new();
+    if max_age.is_none_or(|age| age < PRELOAD_MIN_MAX_AGE_SECS) {
+        missing.push("max-age>=31536000");
+    }
+    if !directives.contains(&"includesubdomains") {
+        missing.push("includeSubDomains");
+    }
+    if !directives.contains(&"preload") {
+        missing.push("preload");
+    }
+    if missing.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_HSTS_PRELOAD,
+            EvidenceLevel::Source,
+        ));
+    } else {
+        let joined = missing.join(", ");
+        findings.push(Finding {
+            fingerprint: FindingFingerprint::default(),
+            rule_id: RuleId::new(RULE_HSTS_PRELOAD),
+            category: FindingCategory::Security,
+            evidence_level: EvidenceLevel::Source,
+            kind: FindingKind::Deterministic,
+            severity: Severity::Info,
+            confidence: Confidence::High,
+            title: "HSTS header is not eligible for preload".to_owned(),
+            summary: format!(
+                "Strict-Transport-Security is present but lacks preload directive requirement(s): {joined}."
+            ),
+            evidence_refs: vec![EvidenceRef::new(
+                EvidenceSource::HttpHeaders,
+                format!("hsts_preload_missing={joined}"),
+            )],
+            remediation: Some(
+                "Add `max-age=31536000; includeSubDomains; preload` only after confirming every subdomain serves HTTPS."
+                    .to_owned(),
+            ),
+        });
+        checks.push(CheckStatus::failed(
+            RULE_HSTS_PRELOAD,
             EvidenceLevel::Source,
         ));
     }

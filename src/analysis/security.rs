@@ -31,7 +31,7 @@ use self::dom::{
 };
 use self::headers::{
     check_cors, check_cross_origin_isolation, check_debug_headers, check_hsts, check_hsts_duration,
-    check_permissions_policy, check_referrer_policy, check_sensitive_cache,
+    check_hsts_preload, check_permissions_policy, check_referrer_policy, check_sensitive_cache,
     check_version_disclosure, check_xcto, check_xfo,
 };
 use self::integrity::{check_site_integrity_inline_indicators, check_site_integrity_ua_divergence};
@@ -93,6 +93,8 @@ const RULE_FORM_CROSS_ORIGIN: &str = "sec.forms.cross_origin_submission";
 const RULE_SENSITIVE_URL_PARAMS: &str = "sec.exposure.sensitive_url_parameters";
 
 const RULE_HSTS_DURATION: &str = "sec.headers.hsts_duration";
+
+const RULE_HSTS_PRELOAD: &str = "sec.headers.hsts_preload";
 
 const RULE_SENSITIVE_GET_FORM: &str = "sec.forms.sensitive_get_submission";
 
@@ -167,6 +169,7 @@ const ALL_RULES: &[&str] = &[
     RULE_FORM_CROSS_ORIGIN,
     RULE_SENSITIVE_URL_PARAMS,
     RULE_HSTS_DURATION,
+    RULE_HSTS_PRELOAD,
     RULE_SENSITIVE_GET_FORM,
     RULE_PRIVACY_STORAGE,
     RULE_PRIVACY_THIRD_PARTY_FLOW,
@@ -308,6 +311,16 @@ pub fn analyse(snapshot: &EvidenceSnapshot) -> AnalyserResult {
     analyse_with_document(snapshot, None)
 }
 
+fn check_hsts_policies(
+    http: &crate::domain::HttpEvidence,
+    uses_https: bool,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    check_hsts_duration(http, uses_https, findings, checks);
+    check_hsts_preload(http, uses_https, findings, checks);
+}
+
 /// Evaluates passive HTTPS, HTTP security headers, and optional source-DOM security checks.
 #[must_use]
 pub fn analyse_with_document(
@@ -372,7 +385,7 @@ pub fn analyse_with_document(
     check_cookie_attributes(http, &mut findings, &mut checks);
     check_session_cookie_httponly(http, &mut findings, &mut checks);
     check_sensitive_url_params(http, &mut findings, &mut checks);
-    check_hsts_duration(http, uses_https, &mut findings, &mut checks);
+    check_hsts_policies(http, uses_https, &mut findings, &mut checks);
     check_privacy_browser_signals(&snapshot.browser, &mut findings, &mut checks);
     check_stack_trace_leak(http, &mut findings, &mut checks);
     check_debug_headers(http, &mut findings, &mut checks);

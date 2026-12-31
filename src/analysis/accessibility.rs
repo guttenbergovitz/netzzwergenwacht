@@ -34,6 +34,10 @@ const RULE_DOC_TITLE_PRESENCE: &str = "a11y.doc.title_presence";
 const RULE_GENERIC_PAGE_TITLE: &str = "a11y.doc.generic_page_title";
 const RULE_ARIA_SPEC_COMPLIANCE: &str = "a11y.aria.spec_compliance";
 const RULE_LABEL_IN_NAME: &str = "a11y.interactive.label_in_name";
+const RULE_ARIA_HIDDEN_FOCUS: &str = "a11y.aria.hidden_focus";
+const RULE_FORM_AUTOCOMPLETE: &str = "a11y.forms.autocomplete";
+const RULE_FORM_INPUT_TYPES: &str = "a11y.forms.input_types";
+const RULE_LIST_NESTING: &str = "a11y.structure.list_nesting";
 const RULE_AX_HIGH_IGNORED_RATIO: &str = "a11y.ax.high_ignored_ratio";
 const RULE_BEHAVIOURAL_FOCUS_TRAP: &str = "a11y.behavioural.focus_trap";
 const RULE_BEHAVIOURAL_FOCUS_INDICATOR: &str = "a11y.behavioural.missing_focus_indicator";
@@ -63,6 +67,10 @@ pub const SOURCE_RULES: &[&str] = &[
     RULE_GENERIC_PAGE_TITLE,
     RULE_ARIA_SPEC_COMPLIANCE,
     RULE_LABEL_IN_NAME,
+    RULE_ARIA_HIDDEN_FOCUS,
+    RULE_FORM_AUTOCOMPLETE,
+    RULE_FORM_INPUT_TYPES,
+    RULE_LIST_NESTING,
 ];
 
 /// Evaluates source-level accessibility checks and records higher-level gaps.
@@ -109,6 +117,10 @@ pub fn analyse_with_browser(
     check_doc_title_accessibility(obs, &mut findings, &mut checks);
     check_aria_spec_compliance(obs, &mut findings, &mut checks);
     check_label_in_name(obs, &mut findings, &mut checks);
+    check_aria_hidden_focus(obs, &mut findings, &mut checks);
+    check_form_autocomplete(obs, &mut findings, &mut checks);
+    check_form_input_types(obs, &mut findings, &mut checks);
+    check_list_nesting(obs, &mut findings, &mut checks);
 
     check_axe_violations(axe, &mut findings, &mut checks);
     check_ax_tree(browser, &mut findings, &mut checks);
@@ -1451,6 +1463,238 @@ fn check_ax_ignored_ratio(
             EvidenceLevel::Rendered,
         ));
     }
+}
+
+fn check_aria_hidden_focus(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if obs.aria_hidden_focusables == 0 {
+        checks.push(CheckStatus::passed(
+            RULE_ARIA_HIDDEN_FOCUS,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_ARIA_HIDDEN_FOCUS),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::High,
+        confidence: Confidence::High,
+        title: format!(
+            "Focusable control(s) inside aria-hidden=\"true\" ({})",
+            obs.aria_hidden_focusables
+        ),
+        summary: "Interactive elements inside an `aria-hidden=\"true\"` container remain keyboard-focusable but are hidden from assistive technologies (WCAG 4.1.2 / 2.4.3).".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("aria_hidden_focusables={}", obs.aria_hidden_focusables),
+        )],
+        remediation: Some(
+            "Remove `aria-hidden=\"true\"` from containers holding interactive controls, or add `tabindex=\"-1\"` / `disabled` / `inert`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_ARIA_HIDDEN_FOCUS,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn is_identity_autocomplete_target(ctrl: &crate::analysis::document::FormControlObs) -> bool {
+    if matches!(
+        ctrl.control_type.as_deref(),
+        Some("email" | "tel" | "password")
+    ) {
+        return true;
+    }
+    let key = ctrl
+        .name
+        .as_deref()
+        .or(ctrl.id.as_deref())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    [
+        "email",
+        "phone",
+        "tel",
+        "first_name",
+        "firstname",
+        "last_name",
+        "lastname",
+        "postal",
+        "zip",
+        "username",
+        "password",
+    ]
+    .iter()
+    .any(|token| key.contains(token))
+}
+
+fn check_form_autocomplete(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let missing: Vec<&str> = obs
+        .form_controls
+        .iter()
+        .filter(|c| {
+            c.tag == "input" && c.autocomplete.is_none() && is_identity_autocomplete_target(c)
+        })
+        .map(|c| c.name.as_deref().or(c.id.as_deref()).unwrap_or("input"))
+        .collect();
+    if missing.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_FORM_AUTOCOMPLETE,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = missing
+        .iter()
+        .take(5)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_FORM_AUTOCOMPLETE),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!("Identity input(s) missing autocomplete ({})", missing.len()),
+        summary: format!(
+            "Personal-data form field(s) lack an `autocomplete` token (WCAG 1.3.5): {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("missing_autocomplete={sample}"),
+        )],
+        remediation: Some(
+            "Add appropriate HTML `autocomplete` tokens (such as `email`, `tel`, `given-name`, `family-name`, `postal-code`, or `current-password`).".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_FORM_AUTOCOMPLETE,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_form_input_types(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut mismatches = Vec::new();
+    for ctrl in &obs.form_controls {
+        if ctrl.tag != "input" {
+            continue;
+        }
+        let is_plain_text = ctrl.control_type.as_deref().is_none_or(|t| t == "text");
+        if !is_plain_text {
+            continue;
+        }
+        let key = ctrl
+            .name
+            .as_deref()
+            .or(ctrl.id.as_deref())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let expected = if key.contains("email") || key == "e-mail" {
+            Some("email")
+        } else if key.contains("phone") || key.contains("tel") || key.contains("mobile") {
+            Some("tel")
+        } else if key.contains("website") || key == "url" {
+            Some("url")
+        } else {
+            None
+        };
+        if let Some(kind) = expected {
+            mismatches.push(format!("{key}->type=\"{kind}\""));
+        }
+    }
+    if mismatches.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_FORM_INPUT_TYPES,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = mismatches
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_FORM_INPUT_TYPES),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Plain text input(s) could use semantic type ({})",
+            mismatches.len()
+        ),
+        summary: format!(
+            "Text input(s) appear to collect structured data without the matching HTML5 input type: {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("input_type_mismatches={sample}"),
+        )],
+        remediation: Some(
+            "Use semantic HTML5 input types (`email`, `tel`, `url`) to improve assistive-technology hints and mobile keyboards.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_FORM_INPUT_TYPES,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_list_nesting(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if obs.list_nesting_issues == 0 {
+        checks.push(CheckStatus::passed(
+            RULE_LIST_NESTING,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_LIST_NESTING),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!("Invalid HTML list nesting ({})", obs.list_nesting_issues),
+        summary: "Lists (`<ul>`/`<ol>`) contain disallowed direct element children, or `<li>` elements appear outside a list container (WCAG 1.3.1).".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("list_nesting_issues={}", obs.list_nesting_issues),
+        )],
+        remediation: Some(
+            "Ensure `<ul>`/`<ol>` directly contain only `<li>` (or `<script>`/`<template>`) elements, and wrap orphan `<li>` items in `<ul>`, `<ol>` or `<menu>`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_LIST_NESTING,
+        EvidenceLevel::Source,
+    ));
 }
 
 #[cfg(test)]
