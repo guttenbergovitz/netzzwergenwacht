@@ -748,31 +748,75 @@ pub fn skipped_source_result(reason: &str) -> AnalyserResult {
     }
 }
 
+fn is_valid_bcp47_tag(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('_') {
+        return false;
+    }
+    let mut parts = trimmed.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    if !matches!(primary.len(), 2 | 3) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    parts.all(|sub| {
+        !sub.is_empty() && sub.len() <= 8 && sub.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 fn check_doc_lang(
     obs: &DocumentObservations,
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    if obs.html_lang.is_some() {
-        checks.push(CheckStatus::passed(RULE_DOC_LANG, EvidenceLevel::Source));
-    } else {
-        findings.push(Finding {
-            fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId::new(RULE_DOC_LANG),
-            category: FindingCategory::Accessibility,
-            evidence_level: EvidenceLevel::Source,
-            kind: FindingKind::Deterministic,
-            severity: Severity::Medium,
-            confidence: Confidence::High,
-            title: "Missing <html lang> attribute".to_owned(),
-            summary: "Document root `<html>` lacks a non-empty `lang` attribute for assistive technologies.".to_owned(),
-            evidence_refs: vec![EvidenceRef::new(
-                EvidenceSource::HttpBody,
-                "html.lang=absent_or_empty",
-            )],
-            remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
-        });
-        checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+    match obs.html_lang.as_deref() {
+        Some(lang) if is_valid_bcp47_tag(lang) => {
+            checks.push(CheckStatus::passed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
+        Some(lang) => {
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId::new(RULE_DOC_LANG),
+                category: FindingCategory::Accessibility,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Deterministic,
+                severity: Severity::Medium,
+                confidence: Confidence::High,
+                title: format!("Invalid <html lang> tag (`{}`)", lang.trim()),
+                summary: format!(
+                    "Document root `<html lang=\"{}\">` is not a syntactically valid BCP 47 language tag (WCAG 3.1.1).",
+                    lang.trim()
+                ),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    format!("html.lang={}", lang.trim()),
+                )],
+                remediation: Some(
+                    "Use a valid BCP 47 tag with hyphens (not underscores), e.g. `<html lang=\"en-GB\">` or `<html lang=\"pl\">`.".to_owned(),
+                ),
+            });
+            checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
+        None => {
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId::new(RULE_DOC_LANG),
+                category: FindingCategory::Accessibility,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Deterministic,
+                severity: Severity::Medium,
+                confidence: Confidence::High,
+                title: "Missing <html lang> attribute".to_owned(),
+                summary: "Document root `<html>` lacks a non-empty `lang` attribute for assistive technologies.".to_owned(),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    "html.lang=absent_or_empty",
+                )],
+                remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
+            });
+            checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
     }
 }
 

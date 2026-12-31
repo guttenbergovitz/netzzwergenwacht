@@ -321,3 +321,32 @@ fn computes_bfs_click_depth_from_home_ignoring_sitemap_shortcut() {
         .collect();
     assert!(ids.contains(&RULE_DEEP_CRAWL_DEPTH));
 }
+
+#[test]
+fn flags_inconsistent_url_slug_conventions() {
+    let p1 = page("https://example.com/about-us");
+    let p2 = page("https://example.com/our_team");
+    let p3 = page("https://example.com/contactPage");
+    let p4 = page("https://example.com/privacy-policy");
+    let graph = ApplicationGraph::from_pages(&[p1, p2, p3, p4], true);
+    let results = analyse(&graph);
+    assert!(
+        results
+            .iter()
+            .flat_map(|r| &r.findings)
+            .any(|f| f.rule_id.as_str() == RULE_SLUG_CONVENTION)
+    );
+
+    let c1 = page("https://example.com/about-us");
+    let c2 = page("https://example.com/our-team");
+    let c3 = page("https://example.com/contact-page");
+    let c4 = page("https://example.com/privacy-policy");
+    let clean_graph = ApplicationGraph::from_pages(&[c1, c2, c3, c4], true);
+    let clean_results = analyse(&clean_graph);
+    assert!(
+        !clean_results
+            .iter()
+            .flat_map(|r| &r.findings)
+            .any(|f| f.rule_id.as_str() == RULE_SLUG_CONVENTION)
+    );
+}

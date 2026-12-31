@@ -24,7 +24,8 @@ use self::links::{
     check_broken_anchors, check_broken_internal_links, check_canonical_graph,
     check_crawl_trap_candidates, check_deep_crawl_depth, check_excessive_internal_redirects,
     check_hreflang_reciprocity, check_hreflang_targets, check_links_to_non_indexable,
-    check_links_to_redirects, check_orphan_candidates, check_trailing_slash_and_scheme_consistency,
+    check_links_to_redirects, check_orphan_candidates, check_slug_convention_consistency,
+    check_trailing_slash_and_scheme_consistency,
 };
 use self::metadata::{check_duplicate_metadata, check_entity_graph, check_sitemap_non_indexable};
 use self::resources::{check_heavy_shared_assets, check_resource_graph_dependencies};
@@ -73,6 +74,8 @@ const RULE_NEAR_DUPLICATE_SIMHASH: &str = "graph.content.near_duplicate_simhash"
 
 const RULE_EXACT_DUPLICATE_CONTENT: &str = "graph.content.exact_duplicate";
 
+const RULE_SLUG_CONVENTION: &str = "graph.url.slug_convention";
+
 /// All rule identifiers evaluated by the Application Graph engine.
 pub const ALL_RULES: &[&str] = &[
     RULE_BROKEN_INTERNAL_LINKS,
@@ -97,6 +100,7 @@ pub const ALL_RULES: &[&str] = &[
     RULE_HEAVY_SHARED_ASSET,
     RULE_NEAR_DUPLICATE_SIMHASH,
     RULE_EXACT_DUPLICATE_CONTENT,
+    RULE_SLUG_CONVENTION,
 ];
 
 /// Compact subresource record attached to a [`GraphPageInput`] for `ResourceGraph` projection.
@@ -284,6 +288,7 @@ pub const ALL_GRAPH_RULES: &[&str] = &[
     RULE_HEAVY_SHARED_ASSET,
     RULE_NEAR_DUPLICATE_SIMHASH,
     RULE_EXACT_DUPLICATE_CONTENT,
+    RULE_SLUG_CONVENTION,
 ];
 
 fn unavailable_graph_results(reason: &str) -> Vec<AnalyserResult> {
@@ -402,6 +407,7 @@ pub fn analyse_with_site_evidence(
     check_entity_graph(graph, &mut such_findings, &mut such_checks);
     check_sitemap_non_indexable(graph, &mut such_findings, &mut such_checks);
     check_trailing_slash_and_scheme_consistency(graph, &mut such_findings, &mut such_checks);
+    check_slug_convention_consistency(graph, &mut such_findings, &mut such_checks);
 
     check_broken_anchors(graph, &mut str_findings, &mut str_checks);
     check_duplicate_metadata(graph, &mut inh_findings, &mut inh_checks);

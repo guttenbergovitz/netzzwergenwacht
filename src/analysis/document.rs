@@ -202,6 +202,18 @@ pub struct FormControlObs {
     pub autocomplete: Option<String>,
 }
 
+/// Whether the first likely hero/LCP `<img>` carries an eager fetch-priority hint or preload.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeroImageHint {
+    /// No non-icon eager `<img>` candidate was found in source HTML.
+    #[default]
+    Absent,
+    /// Candidate declares `fetchpriority="high"` or `<link rel="preload" as="image">` exists.
+    Prioritised,
+    /// Candidate is eager (not `loading="lazy"`) without `fetchpriority="high"` or image preload.
+    Unprioritised,
+}
+
 /// Observed inline `<style>` motion rules relative to `prefers-reduced-motion`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InlineMotionCss {
@@ -309,6 +321,8 @@ pub struct DocumentObservations {
     pub redundant_image_alt_count: usize,
     /// Whether inline `<style>` blocks declare motion rules and whether a `prefers-reduced-motion` guard is present.
     pub inline_motion_css: InlineMotionCss,
+    /// Whether the first non-icon eager `<img>` carries `fetchpriority="high"` or `<link rel="preload" as="image">`.
+    pub hero_image_hint: HeroImageHint,
     /// Count of `<div>` elements.
     pub div_count: usize,
     /// Count of `<span>` elements.
@@ -884,6 +898,8 @@ fn is_non_focusable_aria_hidden(el: &scraper::ElementRef<'_>) -> bool {
 }
 
 fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
+    let has_image_preload = count_selector(doc, r#"link[rel="preload"][as="image"]"#) > 0;
+    let mut hero_seen = false;
     if let Ok(img_sel) = Selector::parse("img") {
         for el in doc.select(&img_sel) {
             if let Some(srcset) = non_empty_attr(&el, "srcset") {
@@ -891,12 +907,38 @@ fn extract_images_and_forms(doc: &Html, obs: &mut DocumentObservations) {
             }
             let has_srcset = non_empty_attr(&el, "srcset").is_some()
                 || has_ancestor_with_selector(&el, "picture", "source[srcset]");
+            let width = non_empty_attr(&el, "width");
+            let height = non_empty_attr(&el, "height");
+            let loading = non_empty_attr(&el, "loading");
+            if !hero_seen {
+                let is_lazy = loading
+                    .as_deref()
+                    .is_some_and(|l| l.eq_ignore_ascii_case("lazy"));
+                let small_width = width
+                    .as_deref()
+                    .and_then(|w| w.trim_end_matches("px").parse::<u32>().ok())
+                    .is_some_and(|w| w > 0 && w < 150);
+                let small_height = height
+                    .as_deref()
+                    .and_then(|h| h.trim_end_matches("px").parse::<u32>().ok())
+                    .is_some_and(|h| h > 0 && h < 150);
+                if !is_lazy && !small_width && !small_height {
+                    hero_seen = true;
+                    let high_priority = non_empty_attr(&el, "fetchpriority")
+                        .is_some_and(|p| p.eq_ignore_ascii_case("high"));
+                    obs.hero_image_hint = if high_priority || has_image_preload {
+                        HeroImageHint::Prioritised
+                    } else {
+                        HeroImageHint::Unprioritised
+                    };
+                }
+            }
             obs.images.push(ImageObs {
                 src: el.value().attr("src").map(str::to_owned),
                 alt: el.value().attr("alt").map(str::to_owned),
-                width: non_empty_attr(&el, "width"),
-                height: non_empty_attr(&el, "height"),
-                loading: non_empty_attr(&el, "loading"),
+                width,
+                height,
+                loading,
                 has_srcset,
             });
         }

@@ -341,3 +341,31 @@ fn flags_redundant_alt_identical_links_reduced_motion_and_aria_controls() {
     assert!(!clean_ids.contains(&RULE_REDUCED_MOTION));
     assert!(!clean_ids.contains(&RULE_ARIA_REFS));
 }
+
+#[test]
+fn validates_bcp47_html_lang_syntax() {
+    for bad in ["english", "en_GB", "123", "en-", "e"] {
+        let html = format!(
+            r#"<!doctype html><html lang="{bad}"><head><title>T</title></head><body></body></html>"#
+        );
+        let res = analyse(&DocumentObservations::from_html(&html));
+        let lang_finding = res
+            .findings
+            .iter()
+            .find(|f| f.rule_id.as_str() == RULE_DOC_LANG)
+            .expect("invalid BCP-47 lang must fail");
+        assert!(lang_finding.title.contains("Invalid"));
+    }
+    for good in ["en", "en-GB", "de-DE", "pl", "zh-Hant-TW"] {
+        let html = format!(
+            r#"<!doctype html><html lang="{good}"><head><title>T</title></head><body></body></html>"#
+        );
+        let res = analyse(&DocumentObservations::from_html(&html));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_DOC_LANG),
+            "expected valid BCP-47 tag `{good}` to pass"
+        );
+    }
+}

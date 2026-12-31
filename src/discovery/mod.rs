@@ -566,7 +566,7 @@ pub async fn crawl(request: CrawlRequest<'_>) -> CrawlSummary {
 ///
 /// Bumping this invalidates persisted `304 Not Modified` snapshots after rule or cache-encoding
 /// changes.
-pub const CACHE_RULES_VERSION: u32 = 5;
+pub const CACHE_RULES_VERSION: u32 = 6;
 
 /// Default freshness window (in seconds) for cached browser runtime evidence.
 pub const DEFAULT_BROWSER_FRESHNESS_SECS: u64 = 3600;
