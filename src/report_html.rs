@@ -387,6 +387,17 @@ pub fn render_batch_html(
 /// and resolved findings.
 #[must_use]
 pub fn render_diff_html(diff: &RegressionReport) -> String {
+    render_diff_html_with_lifecycle(diff, &[])
+}
+
+/// Renders a cross-run [`RegressionReport`] alongside optional persisted
+/// finding lifecycle records (`Verified`, `Regressed`, `Open`, `Unverified`)
+/// for PM/SRE acceptance sign-off.
+#[must_use]
+pub fn render_diff_html_with_lifecycle(
+    diff: &RegressionReport,
+    lifecycles: &[crate::remediation::LifecycleRecord],
+) -> String {
     let mut body = String::new();
     let s = &diff.summary;
     let has_regressions = s.new_count > 0 || s.reintroduced_count > 0 || s.worsened_count > 0;
@@ -455,6 +466,8 @@ pub fn render_diff_html(diff: &RegressionReport) -> String {
         s.unverified_count,
     );
 
+    render_lifecycle_section(&mut body, lifecycles);
+
     render_diff_bucket(&mut body, "New Findings", &diff.new_findings);
     render_diff_bucket(
         &mut body,
@@ -468,6 +481,65 @@ pub fn render_diff_html(diff: &RegressionReport) -> String {
         &format!("NetzZwergenWacht Regression Diff — {}", diff.current_target),
         &body,
     )
+}
+
+fn render_lifecycle_section(out: &mut String, lifecycles: &[crate::remediation::LifecycleRecord]) {
+    use crate::remediation::FindingLifecycleState;
+    if lifecycles.is_empty() {
+        return;
+    }
+    let verified = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Verified)
+        .count();
+    let regressed = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Regressed)
+        .count();
+    let unverified = lifecycles
+        .iter()
+        .filter(|r| r.state == FindingLifecycleState::Unverified)
+        .count();
+    let open = lifecycles
+        .iter()
+        .filter(|r| {
+            matches!(
+                r.state,
+                FindingLifecycleState::Open
+                    | FindingLifecycleState::Claimed
+                    | FindingLifecycleState::FixedPendingVerification
+            )
+        })
+        .count();
+    let _ = writeln!(
+        out,
+        "<section class=\"panel\"><h2>Finding Lifecycle Sign-off</h2>\
+         <p>Verified: <strong>{verified}</strong> &middot; \
+            Regressed: <strong>{regressed}</strong> &middot; \
+            Open: <strong>{open}</strong> &middot; \
+            Unverified: <strong>{unverified}</strong></p>\
+         <table><thead><tr><th>Finding ID</th><th>State</th><th>Version</th><th>Transitions</th><th>Prior Verified</th></tr></thead><tbody>"
+    );
+    for rec in lifecycles.iter().take(100) {
+        let state_label = match rec.state {
+            FindingLifecycleState::Open => "open",
+            FindingLifecycleState::Claimed => "claimed",
+            FindingLifecycleState::FixedPendingVerification => "fixed_pending_verification",
+            FindingLifecycleState::Verified => "verified",
+            FindingLifecycleState::Unverified => "unverified",
+            FindingLifecycleState::Regressed => "regressed",
+            FindingLifecycleState::Waived => "waived",
+        };
+        let _ = writeln!(
+            out,
+            "<tr><td><code>{}</code></td><td>{state_label}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape_html(&rec.finding_id.0),
+            rec.evidence_version,
+            rec.history.len(),
+            if rec.was_ever_verified() { "yes" } else { "no" },
+        );
+    }
+    let _ = writeln!(out, "</tbody></table></section>");
 }
 
 fn render_diff_bucket(out: &mut String, heading: &str, findings: &[Finding]) {

@@ -49,7 +49,9 @@ pub(crate) async fn run_verify(
         filter_regression_by_rule(&mut diff, rule_id);
     }
 
-    if !matches!(current.http, CollectorOutcome::Failed { .. }) {
+    let lifecycles = if matches!(current.http, CollectorOutcome::Failed { .. }) {
+        Vec::new()
+    } else {
         let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
         let application = target.host();
         let now_unix_secs = i64::try_from(
@@ -58,57 +60,17 @@ pub(crate) async fn run_verify(
                 .map_or(0, |d| d.as_secs()),
         )
         .unwrap_or(i64::MAX);
-        if let Err(err) =
-            persist_verification_lifecycles(&store_path, application, &diff, now_unix_secs).await
+        match persist_verification_lifecycles(&store_path, application, &diff, now_unix_secs).await
         {
-            eprintln!("warning: finding lifecycle updates were not persisted: {err}");
-        }
-    }
-
-    match format {
-        OutputFormat::Json => match serde_json::to_string_pretty(&diff) {
-            Ok(json) => println!("{json}"),
+            Ok(records) => records,
             Err(err) => {
-                eprintln!("failed to serialise verification report: {err}");
-                return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
-            }
-        },
-        OutputFormat::Text => {
-            println!("NETZZWERGENWACHT — Remediation Verification ({MOTTO})");
-            println!(
-                "Target: {} | Resolved: {} | Persisting: {} | Unverified: {} | New: {}",
-                diff.current_target,
-                diff.summary.resolved_count,
-                diff.summary.persisting_count,
-                diff.summary.unverified_count,
-                diff.summary.new_count
-            );
-        }
-        OutputFormat::Markdown | OutputFormat::Llm => {
-            println!("# NetzZwergenWacht Verification Report\n");
-            println!("- **Target**: {}", diff.current_target);
-            println!("- **Resolved**: {}", diff.summary.resolved_count);
-            println!("- **Persisting**: {}", diff.summary.persisting_count);
-            println!("- **Unverified**: {}", diff.summary.unverified_count);
-            println!("- **New**: {}", diff.summary.new_count);
-        }
-        OutputFormat::Html => {
-            let html = netzzwergenwacht::report_html::render_diff_html(&diff);
-            if let Err(code) = write_output_or_stdout(output, &html) {
-                return code;
+                eprintln!("warning: finding lifecycle updates were not persisted: {err}");
+                Vec::new()
             }
         }
-        OutputFormat::Sarif
-        | OutputFormat::Junit
-        | OutputFormat::Github
-        | OutputFormat::Sitemap
-        | OutputFormat::Llms
-        | OutputFormat::Handoff => {
-            let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(&diff);
-            if let Err(code) = write_output_or_stdout(output, &sarif) {
-                return code;
-            }
-        }
+    };
+    if let Err(code) = emit_verify_output(&diff, &lifecycles, format, output) {
+        return code;
     }
 
     if matches!(current.http, CollectorOutcome::Failed { .. }) {
@@ -121,6 +83,73 @@ pub(crate) async fn run_verify(
     } else {
         ExitCode::from(EXIT_OK)
     }
+}
+
+fn emit_verify_output(
+    diff: &persistence::RegressionReport,
+    lifecycles: &[netzzwergenwacht::remediation::LifecycleRecord],
+    format: OutputFormat,
+    output: Option<&Path>,
+) -> Result<(), ExitCode> {
+    let lc = lifecycle_counts(lifecycles);
+    match format {
+        OutputFormat::Json => match serde_json::to_string_pretty(diff) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("failed to serialise verification report: {err}");
+                return Err(ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR));
+            }
+        },
+        OutputFormat::Text => {
+            println!("NETZZWERGENWACHT — Remediation Verification ({MOTTO})");
+            println!(
+                "Target: {} | Resolved: {} | Persisting: {} | Unverified: {} | New: {}",
+                diff.current_target,
+                diff.summary.resolved_count,
+                diff.summary.persisting_count,
+                diff.summary.unverified_count,
+                diff.summary.new_count
+            );
+            if !lifecycles.is_empty() {
+                println!(
+                    "Lifecycle: Verified: {} | Regressed: {} | Open: {} | Unverified: {}",
+                    lc.verified, lc.regressed, lc.open, lc.unverified
+                );
+            }
+        }
+        OutputFormat::Markdown | OutputFormat::Llm => {
+            println!("# NetzZwergenWacht Verification Report\n");
+            println!("- **Target**: {}", diff.current_target);
+            println!("- **Resolved**: {}", diff.summary.resolved_count);
+            println!("- **Persisting**: {}", diff.summary.persisting_count);
+            println!("- **Unverified**: {}", diff.summary.unverified_count);
+            println!("- **New**: {}", diff.summary.new_count);
+            if !lifecycles.is_empty() {
+                println!("\n## Finding Lifecycle Sign-off\n");
+                println!("| Verified | Regressed | Open | Unverified |");
+                println!("| --- | --- | --- | --- |");
+                println!(
+                    "| {} | {} | {} | {} |",
+                    lc.verified, lc.regressed, lc.open, lc.unverified
+                );
+            }
+        }
+        OutputFormat::Html => {
+            let html =
+                netzzwergenwacht::report_html::render_diff_html_with_lifecycle(diff, lifecycles);
+            write_output_or_stdout(output, &html)?;
+        }
+        OutputFormat::Sarif
+        | OutputFormat::Junit
+        | OutputFormat::Github
+        | OutputFormat::Sitemap
+        | OutputFormat::Llms
+        | OutputFormat::Handoff => {
+            let sarif = netzzwergenwacht::report_sarif::render_diff_sarif(diff);
+            write_output_or_stdout(output, &sarif)?;
+        }
+    }
+    Ok(())
 }
 
 fn resolve_embedder_config(
@@ -403,12 +432,41 @@ fn filter_regression_by_rule(diff: &mut persistence::RegressionReport, rule_id: 
     diff.summary.reintroduced_count = diff.reintroduced_findings.len();
 }
 
+struct LifecycleCounts {
+    verified: usize,
+    regressed: usize,
+    open: usize,
+    unverified: usize,
+}
+
+fn lifecycle_counts(records: &[netzzwergenwacht::remediation::LifecycleRecord]) -> LifecycleCounts {
+    use netzzwergenwacht::remediation::FindingLifecycleState;
+    let mut counts = LifecycleCounts {
+        verified: 0,
+        regressed: 0,
+        open: 0,
+        unverified: 0,
+    };
+    for rec in records {
+        match rec.state {
+            FindingLifecycleState::Verified => counts.verified += 1,
+            FindingLifecycleState::Regressed => counts.regressed += 1,
+            FindingLifecycleState::Unverified => counts.unverified += 1,
+            FindingLifecycleState::Open
+            | FindingLifecycleState::Claimed
+            | FindingLifecycleState::FixedPendingVerification => counts.open += 1,
+            FindingLifecycleState::Waived => {}
+        }
+    }
+    counts
+}
+
 async fn persist_verification_lifecycles(
     store_path: &Path,
     application: &str,
     diff: &persistence::RegressionReport,
     recorded_at_unix_secs: i64,
-) -> Result<(), String> {
+) -> Result<Vec<netzzwergenwacht::remediation::LifecycleRecord>, String> {
     use netzzwergenwacht::investigation::clean_room::{
         VerificationOutcome, VerificationSource, VerificationVerdict,
     };
@@ -453,6 +511,7 @@ async fn persist_verification_lifecycles(
     }
 
     let mut seen = std::collections::HashSet::new();
+    let mut persisted = Vec::new();
     for (finding, verdict, reason) in updates {
         let fid = finding.fingerprint.0.trim();
         if fid.is_empty() || !seen.insert(fid) {
@@ -477,8 +536,9 @@ async fn persist_verification_lifecycles(
             .save_finding_lifecycle(application, &record, recorded_at_unix_secs)
             .await
             .map_err(|err| format!("failed to persist lifecycle for {fid}: {err}"))?;
+        persisted.push(record);
     }
-    Ok(())
+    Ok(persisted)
 }
 
 pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
@@ -600,9 +660,21 @@ mod tests {
             },
             ..diff
         };
-        persist_verification_lifecycles(&store_path, "example.org", &regressed_diff, 1_700_000_002)
-            .await
-            .unwrap();
+        let records = persist_verification_lifecycles(
+            &store_path,
+            "example.org",
+            &regressed_diff,
+            1_700_000_002,
+        )
+        .await
+        .unwrap();
+        assert_eq!(records.len(), 1);
+        let html = netzzwergenwacht::report_html::render_diff_html_with_lifecycle(
+            &regressed_diff,
+            &records,
+        );
+        assert!(html.contains("Finding Lifecycle Sign-off"));
+        assert!(html.contains("regressed"));
         let regressed = store
             .load_finding_lifecycle("example.org", "fp-fix")
             .await
