@@ -315,8 +315,9 @@ with an explicit `agentic investigation not completed` message instead of substi
 provider or fabricating an investigation (ADR 0026). Follow-up acquisition can also
 run as typed L0–L3 intents with separate follow-up and deep budgets and code-level loop guards
 (ADR 0055, ADR 0056): Level 3 work stays `blocked` with a SHA-256-hashed `ApprovalRequest` until an
-attributed `OperatorDecision` for the exact spec is supplied through the scheduler API (there is
-no interactive TUI approval prompt yet), and `MutatingJourney` specs require their dedicated engine.
+attributed `OperatorDecision` for the exact spec is supplied through the scheduler API (the
+TUI approval modal in `src/tui/views/approvals.rs` records decisions and steering intent locally;
+the live mid-run executor hook is still pending), and `MutatingJourney` specs require their dedicated engine.
 
 ## Autonomous patrols
 

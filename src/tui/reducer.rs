@@ -189,8 +189,11 @@ fn reduce_user_action(state: &mut AppState, action: UserAction) -> Vec<AppEffect
             state.launcher.open = true;
             state.launcher.error_message = None;
         }
-        UserAction::SaveCurrentReport => return request_save(state, false),
-        UserAction::ExportHtmlReport => return request_save(state, true),
+        UserAction::SaveCurrentReport => return request_save(state, SaveTarget::Json),
+        UserAction::ExportHtmlReport => return request_save(state, SaveTarget::Html),
+        UserAction::ExportHandoffMarkdown => {
+            return request_save(state, SaveTarget::HandoffMarkdown);
+        }
         UserAction::CycleTheme => cycle_theme(state),
         UserAction::ToggleAscii => toggle_glyphs(state),
         UserAction::ToggleHelp => {
@@ -496,7 +499,14 @@ fn clear_filters_or_leave_evidence(state: &mut AppState) {
 }
 
 /// Requests saving the current report as JSON, or as HTML when `html` is set.
-fn request_save(state: &mut AppState, html: bool) -> Vec<AppEffect> {
+#[derive(Clone, Copy)]
+enum SaveTarget {
+    Json,
+    Html,
+    HandoffMarkdown,
+}
+
+fn request_save(state: &mut AppState, target: SaveTarget) -> Vec<AppEffect> {
     if matches!(
         state.lifecycle,
         RunLifecycleState::Running
@@ -510,23 +520,32 @@ fn request_save(state: &mut AppState, html: bool) -> Vec<AppEffect> {
         return Vec::new();
     }
     if state.audit_report.is_some() {
-        let path = if html {
-            state.output_path.as_ref().map_or_else(
+        let path = match target {
+            SaveTarget::Html => state.output_path.as_ref().map_or_else(
                 || PathBuf::from("nzw-report.html"),
                 |p| p.with_extension("html"),
-            )
-        } else {
-            state
+            ),
+            SaveTarget::HandoffMarkdown => state.output_path.as_ref().map_or_else(
+                || PathBuf::from("nzw-handoff.md"),
+                |p| p.with_extension("md"),
+            ),
+            SaveTarget::Json => state
                 .output_path
                 .clone()
-                .unwrap_or_else(|| PathBuf::from("nzw-report.json"))
+                .unwrap_or_else(|| PathBuf::from("nzw-report.json")),
         };
         return vec![AppEffect::SaveReport(path)];
     }
-    state.status_message = if html {
-        String::from("No AuditReport available to export yet. Run an inspection first.")
-    } else {
-        String::from("No AuditReport available to save yet. Run an inspection first.")
+    state.status_message = match target {
+        SaveTarget::Html => {
+            String::from("No AuditReport available to export yet. Run an inspection first.")
+        }
+        SaveTarget::HandoffMarkdown => String::from(
+            "No AuditReport available for handoff export yet. Run an inspection first.",
+        ),
+        SaveTarget::Json => {
+            String::from("No AuditReport available to save yet. Run an inspection first.")
+        }
     };
     Vec::new()
 }

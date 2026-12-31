@@ -13,6 +13,9 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 ## [Unreleased] - `develop`
 
 ### Added
+- Shared `FindingLifecycleStatus` and `ScreenshotDiffView` / `VisualPixelDiffView` contracts (`crates/nzw-contracts`, `src/application/views.rs`, `src/application.rs`), populated directly from `finding_lifecycle` and `compare_run_screenshots` in `LocalWorkbench`.
+- Desktop Workbench (`nzw-ui`): persisted lifecycle badges/detail rows in `FindingsExplorer` and `Visual screenshot diffs` table inside `History` run comparisons (pixel diff %, dimensions, bounding box, byte delta).
+- Terminal Workbench (`nzw tui`): `Lifecycle` display in `0:Runs` finding details and `H` shortcut exporting single-URL remediation handoff Markdown (`nzw-handoff.md`) via `remediation::render_audit_handoffs_markdown`.
 - Ranked `AssetGraph::coverage_gaps()` by risk and topology centrality (`priority_score`: `AuthBoundary`, `protected_by`, sensitive prefixes, fan-in and `unseen_in_latest`), added cycle-safe transitive `AssetGraph::blast_radius`, and wired dynamic `401`/`403` `AuthBoundary` + `ProtectedBy` discovery into `PlannerWorkerCoordinator::run_round` (`src/investigation/asset_graph.rs`, `src/investigation/planner_worker.rs`). Clean-room MIT architecture inspired conceptually by dual-graph frontier exploration.
 - Added 3 high-signal graph/exposure heuristics (`CACHE_RULES_VERSION` bumped `10 → 11`, `323 → 326` registered rules; `src/analysis/graph.rs`, `src/analysis/graph/links.rs`, `src/analysis/graph/resources.rs`): `graph.crawl.dead_end_pages`, `graph.resources.blast_radius` (shared subresources impacting `>= 30%` of pages), and `sec.exposure.sensitive_route_discovered` (passive HTTP `200` on `/admin`, `/debug`, `/graphql`, `/swagger`, `/openapi.json`, `/metrics`, `/actuator`, `/.env`, `/.git`).
 

@@ -55,6 +55,8 @@ pub enum UserAction {
     SaveCurrentReport,
     /// Export the current audit report as a self-contained HTML file.
     ExportHtmlReport,
+    /// Export the current audit report findings as grouped remediation handoff Markdown.
+    ExportHandoffMarkdown,
     /// Cycle theme mode (`StandardDark` -> `HighContrast` -> `Monochrome`).
     CycleTheme,
     /// Toggle ASCII glyph fallback mode.

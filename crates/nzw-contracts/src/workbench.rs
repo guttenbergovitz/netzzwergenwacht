@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::finding::{Confidence, Severity};
+use crate::finding::{Confidence, FindingLifecycleStatus, Severity};
 use crate::run_lifecycle::RunLifecycleState;
 use crate::verdict::{AcceptanceOutcome, DomainVerdict, QualityDomain};
 
@@ -302,6 +302,10 @@ pub struct FindingView {
     /// not mean it was not waived when the run did not record which findings were: see
     /// `waivers_recorded` where findings are read.
     pub waiver: Option<WaiverView>,
+    /// Persisted remediation lifecycle state when recorded in the evidence store.
+    /// `None` means no lifecycle record exists yet; it is never coerced to `Open`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle_state: Option<FindingLifecycleStatus>,
 }
 
 /// The family a subresource was discovered as.
@@ -530,6 +534,61 @@ pub struct CoverageDeltaView {
     pub current_complete: bool,
 }
 
+/// Pixel-level comparison metrics for two decoded PNG captures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisualPixelDiffView {
+    /// Baseline image width in pixels.
+    pub baseline_width: u32,
+    /// Baseline image height in pixels.
+    pub baseline_height: u32,
+    /// Current image width in pixels.
+    pub current_width: u32,
+    /// Current image height in pixels.
+    pub current_height: u32,
+    /// Whether the capture dimensions differ between runs.
+    pub dimensions_changed: bool,
+    /// Total pixel grid compared (`max(w1, w2) * max(h1, h2)`).
+    pub compared_pixels: u64,
+    /// Pixels differing beyond the per-channel threshold or outside the shared area.
+    pub changed_pixels: u64,
+    /// Fraction of changed pixels in basis points (`0..=10_000`).
+    pub changed_ratio_bps: u16,
+    /// Bounding box `[x, y, width, height]` enclosing differing pixels, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_bbox: Option<[u32; 4]>,
+}
+
+/// Outcome of comparing one `(url, viewport_kind)` screenshot capture across two runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ScreenshotDiffKindView {
+    /// Both runs captured byte-identical PNGs.
+    Unchanged,
+    /// Both runs captured PNGs whose digests differ.
+    Changed {
+        /// Signed byte-length delta (`current - baseline`).
+        byte_delta: i64,
+        /// Pixel-level diff metrics, or `None` when decoding failed or exceeded bounds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pixel_diff: Option<VisualPixelDiffView>,
+    },
+    /// Capture exists only in the current run.
+    Added,
+    /// Capture existed in the baseline run but is absent from the current run.
+    MissingInCurrent,
+}
+
+/// Screenshot comparison row rendered in run comparisons and sign-off views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenshotDiffView {
+    /// Redacted page URL.
+    pub url: String,
+    /// Viewport label (`desktop`, `mobile`, `full_page`, etc.).
+    pub viewport_kind: String,
+    /// Outcome and optional pixel-level metrics.
+    pub status: ScreenshotDiffKindView,
+}
+
 /// How the findings of two comparable runs relate.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ComparedRuns {
@@ -546,6 +605,9 @@ pub struct ComparedRuns {
     /// Coverage differences between the two runs, when populated by the engine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coverage_delta: Option<CoverageDeltaView>,
+    /// Screenshot comparison entries between the two runs, when captures exist.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screenshot_diffs: Vec<ScreenshotDiffView>,
 }
 
 /// The comparison of two recorded runs.

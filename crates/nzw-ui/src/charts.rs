@@ -567,6 +567,7 @@ mod tests {
             remediation: None,
             evidence: Vec::new(),
             waiver: None,
+            lifecycle_state: None,
         }
     }
 

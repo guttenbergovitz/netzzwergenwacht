@@ -63,6 +63,7 @@ fn finding(rule: &str, page: &str, severity: Severity) -> FindingView {
             }),
         }],
         waiver: None,
+        lifecycle_state: None,
     }
 }
 
@@ -249,4 +250,37 @@ fn text_from_the_audited_application_cannot_break_the_screen() {
         !text.contains('\u{1b}') && !text.contains('\u{202e}') && !text.contains('\u{7}'),
         "{text:?}"
     );
+}
+
+#[test]
+fn finding_detail_shows_persisted_lifecycle_state_when_recorded() {
+    let mut state = state_with_sites();
+    state.runs.go_down();
+    let mut tracked = finding("sec.hsts", "https://z.test/", Severity::Medium);
+    tracked.lifecycle_state = Some(nzw_contracts::finding::FindingLifecycleStatus::Verified);
+    state.runs.level = RunsLevel::Findings;
+    let detail = RunDetailView {
+        summary: run("z1", "https://z.test", 1, None),
+        coverage: CoverageView {
+            discovered: 1,
+            fetched: 1,
+            analysed: 1,
+            failed: 0,
+            skipped_budget: 0,
+            cancelled: 0,
+            robots_blocked: 0,
+            complete: true,
+            budget_exhausted: false,
+            deadline_reached: None,
+            cancelled_by_request: None,
+        },
+        verdicts: None,
+    };
+    state.runs.run_read(Ok(Some(Box::new(RunBrowse::new(
+        detail,
+        vec![tracked],
+        false,
+    )))));
+    let text = screen(&state);
+    assert!(text.contains("Lifecycle:  Verified"), "{text}");
 }

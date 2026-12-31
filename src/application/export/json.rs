@@ -103,6 +103,7 @@ pub(super) mod fixtures {
             remediation: Some("Fix it.".to_owned()),
             evidence: Vec::new(),
             waiver: None,
+            lifecycle_state: None,
         }
     }
 }

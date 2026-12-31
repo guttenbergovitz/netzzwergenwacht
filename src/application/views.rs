@@ -3,10 +3,12 @@
 //! Each function copies facts; none of them computes a verdict. A value the store does not hold
 //! stays absent.
 
+use nzw_contracts::finding::FindingLifecycleStatus;
 use nzw_contracts::workbench::{
     AcceptanceView, CoverageView, DomainView, EvidenceView, ExcerptView, FindingView,
     HighlightView, ResourceKindView, ResourceStatusView, ResourceView, RunRef, RunSummaryView,
-    ToolStatus, ToolView, VerdictsView, WaiverView,
+    ScreenshotDiffKindView, ScreenshotDiffView, ToolStatus, ToolView, VerdictsView,
+    VisualPixelDiffView, WaiverView,
 };
 
 use std::collections::HashMap;
@@ -16,7 +18,11 @@ use crate::analysis::themes::theme_for_rule;
 use crate::config::PolicyEvaluation;
 use crate::discovery::{ResourceKind, ResourceObservation, ResourceStatus};
 use crate::doctor::{DoctorCheck, DoctorStatus};
-use crate::evidence_store::{StoredCoverage, StoredFinding, StoredRun, StoredVerdicts};
+use crate::evidence_store::{
+    ScreenshotDiffEntry, ScreenshotDiffStatus, StoredCoverage, StoredFinding, StoredRun,
+    StoredVerdicts,
+};
+use crate::remediation::FindingLifecycleState;
 use crate::tui::sanitize::{sanitize_line, sanitize_url_for_display};
 
 /// A summary of a stored run, with the verdicts it was recorded with when it has any.
@@ -214,10 +220,73 @@ pub(super) fn resource(
     }
 }
 
+/// Maps a persisted remediation lifecycle state into the shared contract vocabulary.
+pub(super) const fn lifecycle_status(state: FindingLifecycleState) -> FindingLifecycleStatus {
+    match state {
+        FindingLifecycleState::Open => FindingLifecycleStatus::Open,
+        FindingLifecycleState::Claimed => FindingLifecycleStatus::Claimed,
+        FindingLifecycleState::FixedPendingVerification => {
+            FindingLifecycleStatus::FixedPendingVerification
+        }
+        FindingLifecycleState::Verified => FindingLifecycleStatus::Verified,
+        FindingLifecycleState::Unverified => FindingLifecycleStatus::Unverified,
+        FindingLifecycleState::Regressed => FindingLifecycleStatus::Regressed,
+        FindingLifecycleState::Waived => FindingLifecycleStatus::Waived,
+    }
+}
+
+/// Converts stored screenshot diff entries into shared contract rows for UI comparisons.
+pub(super) fn screenshot_diffs(entries: &[ScreenshotDiffEntry]) -> Vec<ScreenshotDiffView> {
+    entries
+        .iter()
+        .map(|entry| {
+            let status = match &entry.status {
+                ScreenshotDiffStatus::Unchanged { .. } => ScreenshotDiffKindView::Unchanged,
+                ScreenshotDiffStatus::Changed {
+                    byte_delta,
+                    pixel_diff,
+                    ..
+                } => ScreenshotDiffKindView::Changed {
+                    byte_delta: *byte_delta,
+                    pixel_diff: pixel_diff.as_ref().map(|d| VisualPixelDiffView {
+                        baseline_width: d.baseline_width,
+                        baseline_height: d.baseline_height,
+                        current_width: d.current_width,
+                        current_height: d.current_height,
+                        dimensions_changed: d.dimensions_changed,
+                        compared_pixels: d.compared_pixels,
+                        changed_pixels: d.changed_pixels,
+                        changed_ratio_bps: d.changed_ratio_bps,
+                        changed_bbox: d.changed_bbox,
+                    }),
+                },
+                ScreenshotDiffStatus::Added { .. } => ScreenshotDiffKindView::Added,
+                ScreenshotDiffStatus::MissingInCurrent { .. } => {
+                    ScreenshotDiffKindView::MissingInCurrent
+                }
+            };
+            ScreenshotDiffView {
+                url: entry.url.clone(),
+                viewport_kind: format!("{:?}", entry.viewport_kind).to_lowercase(),
+                status,
+            }
+        })
+        .collect()
+}
+
 /// A stored finding with the evidence references recorded with it.
-pub(super) fn finding(stored: StoredFinding, waivers: &Waivers) -> FindingView {
+pub(super) fn finding(
+    stored: StoredFinding,
+    waivers: &Waivers,
+    lifecycles: &HashMap<String, FindingLifecycleStatus>,
+) -> FindingView {
+    let lifecycle_state = stored
+        .fingerprint
+        .as_deref()
+        .and_then(|fp| lifecycles.get(fp).copied());
     FindingView {
         waiver: waivers.covering(&stored),
+        lifecycle_state,
         domain: domain_for_rule(stored.dwarf_id, &stored.rule_id),
         theme: theme_for_rule(&stored.rule_id),
         finding_index: stored.finding_index,

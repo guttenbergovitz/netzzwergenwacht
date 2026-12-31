@@ -205,13 +205,16 @@ fn list_item(finding: &FindingView, pages: usize) -> String {
     } else {
         String::new()
     };
+    let lifecycle = finding
+        .lifecycle_state
+        .map_or_else(String::new, |state| format!("  [{}]", state.badge()));
     let waived = if finding.waiver.is_some() {
         "  [waived]"
     } else {
         ""
     };
     format!(
-        "{}  {}{systemic}{waived}",
+        "{}  {}{systemic}{lifecycle}{waived}",
         finding.rule_id, finding.page_url
     )
 }
@@ -558,6 +561,10 @@ fn Detail(
                 dd { code { "{finding.page_url}" } }
                 dt { "Identity" }
                 dd { code { "{finding_id(&finding)}" } }
+                if let Some(status) = finding.lifecycle_state {
+                    dt { "Lifecycle" }
+                    dd { "{status.label()}" }
+                }
             }
             if let Some(waiver) = finding.waiver.as_ref() {
                 p { class: "nzw-notice nzw-with-icon",
@@ -665,6 +672,7 @@ mod tests {
             remediation: Some("Send the header.".to_owned()),
             evidence: Vec::new(),
             waiver: None,
+            lifecycle_state: None,
         }
     }
 
@@ -1102,5 +1110,24 @@ mod tests {
         }
         let html = render_with(loaded(Vec::new()));
         assert!(html.contains("The run recorded no findings."), "{html}");
+    }
+
+    #[test]
+    fn persisted_lifecycle_state_renders_when_present_and_stays_absent_when_missing() {
+        let mut all = sample();
+        for f in &mut all {
+            if f.rule_id == "sec.csp" && f.page_url == "https://x.test/a" {
+                f.lifecycle_state =
+                    Some(nzw_contracts::finding::FindingLifecycleStatus::Verified);
+            }
+        }
+        let html = render_with(loaded(all));
+        assert!(html.contains("[verified]"), "{html}");
+        assert!(html.contains("<dt>Lifecycle</dt>"), "{html}");
+        assert!(html.contains("<dd>Verified</dd>"), "{html}");
+
+        let clean = render_with(loaded(sample()));
+        assert!(!clean.contains("[verified]"), "{clean}");
+        assert!(!clean.contains("<dt>Lifecycle</dt>"), "{clean}");
     }
 }

@@ -349,6 +349,7 @@ mod tests {
                 reason: "accepted".to_owned(),
                 expires_at_unix_secs: 0,
             }),
+            lifecycle_state: None,
         }
     }
 

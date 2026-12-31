@@ -654,6 +654,7 @@ mod tests {
             remediation: Some("Fix it.".to_owned()),
             evidence: Vec::new(),
             waiver: None,
+            lifecycle_state: None,
         }
     }
 
@@ -926,6 +927,7 @@ mod tests {
                 limit: CheckLimit::ChecksUnavailable,
             }],
             coverage_delta: None,
+            screenshot_diffs: Vec::new(),
         };
         let out = comparison(
             &RunRef("old".to_owned()),
