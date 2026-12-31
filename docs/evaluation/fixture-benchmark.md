@@ -229,3 +229,46 @@ Re-running the affected scenarios (`--tools nzw --scenarios seo_metadata,warm_re
 | `near_threshold` | ok | 1 | 0 | 0 | 0.04 s | 27.9 MiB | 13 | — |
 
 *(The earlier `75d8a0c` cross-tool table above is kept unmodified as recorded history.)*
+
+### Cross-tool refresh: `nzw 0.5.0-alpha.1` (`c2b94df`) vs `SquirrelScan 0.0.199` (2026-12-31, `netzzwergenwacht-cmm.5`)
+
+Upgraded `squirrel` to `0.0.199` (signature-verified; report `schemaVersion` bumped from `1.30` to
+`1.32` in `scripts/benchmark/tools.json`) and installed `SiteOne Crawler 2.5.1.20260627` (native
+Rust binary via Homebrew; JSON parser integration pending).
+
+Run: `python3 scripts/benchmark/run.py --tools nzw,squirrel --reps 3` (`c2b94df`, macOS 27.0.1
+arm64, 8 CPUs, every score identical across all 3 repetitions):
+
+| Tool | TP | FP | FN | Precision | Recall | F1 | Scenarios scored |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` (`c2b94df`) | 23 | 0 | 0 | 1.00 | 1.00 | 1.00 | 15 of 15 |
+| `SquirrelScan 0.0.199` | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 14 of 15 (`spa_rendered_link` unverified: cloud rendering only) |
+
+> **Denominator note:** Over the **comparable subset** (14 shared scenarios, 11 shared classes):
+>
+> - `nzw 0.5.0-alpha.1`: TP `20` / FP `0` / FN `0` (precision `1.00`, recall `1.00`, F1 `1.00`)
+> - `SquirrelScan 0.0.199`: TP `18` / FP `1` / FN `2` (precision `0.95`, recall `0.90`, F1 `0.92`)
+
+| Scenario | `nzw` (TP/FP/FN, wall, RSS, req) | `SquirrelScan 0.0.199` (TP/FP/FN, wall, RSS, req) |
+| --- | --- | --- |
+| `clean` | 0/0/0, 0.07 s, 27.6 MiB, 12 | 0/0/0, 0.72 s, 216.5 MiB, 40 |
+| `seo_metadata` | 3/0/0, 0.04 s, 28.1 MiB, 13 | 3/0/0, 0.85 s, 216.4 MiB, 36 |
+| `accessibility` | 2/0/0, 0.04 s, 27.9 MiB, 12 | 2/0/0, 0.75 s, 213.3 MiB, 39 |
+| `broken_links` | 1/0/0, 0.04 s, 27.6 MiB, 12 | 1/0/0, 0.51 s, 215.1 MiB, 37 |
+| `exposed_secret` | 1/0/0, 0.04 s, 27.5 MiB, 11 | 1/0/0, 0.50 s, 211.6 MiB, 37 |
+| `redirect_chain` | 1/0/0, 0.04 s, 27.5 MiB, 13 | 1/0/0, 0.50 s, 216.7 MiB, 41 |
+| `duplicate_titles` | 1/0/0, 0.04 s, 27.7 MiB, 12 | 1/0/0, 0.51 s, 219.0 MiB, 39 |
+| `spa_rendered_link` | 1/0/0, 2.74 s, 207.2 MiB, 16 | unverified (cloud rendering only) |
+| `warm_revalidation` | 3/0/0, 0.04 s, 28.2 MiB, 13 (`304=3`) | 3/0/0, 0.55 s, 218.8 MiB, 40 (`304=5`) |
+| `near_threshold` | 1/0/0, 0.17 s, 28.1 MiB, 13 | 1/1/0, 0.51 s, 218.3 MiB, 39 |
+| `canonical_conflict` | 2/0/0, 0.07 s, 28.1 MiB, 13 | 0/0/0 (unmapped), 0.50 s, 216.0 MiB, 38 |
+| `compressed_assets` | 0/0/0, 0.04 s, 27.6 MiB, 12 | 0/0/0, 0.51 s, 216.3 MiB, 39 |
+| `large_50_pages` | 3/0/0, 0.08 s, 36.7 MiB, 61 | 3/0/0, 1.46 s, 330.2 MiB, 88 |
+| `minimal_error_page` | 3/0/0, 0.04 s, 27.5 MiB, 11 | 1/0/2, 0.56 s, 208.1 MiB, 33 |
+| `soft_404` | 1/0/0, 0.04 s, 27.8 MiB, 13 | 1/0/0, 0.72 s, 209.6 MiB, 38 |
+
+`SquirrelScan 0.0.199` shows the same threshold and error-body behaviour as `0.0.191` (FP on
+29-char `/twenty9`, 2 FNs on `/gone` 404 body). Workloads still differ across tools, so these
+fixture results do not prove general superiority over real applications.
+`SiteOne Crawler 2.5.1.20260627` is now installed locally and ready for JSON parser integration
+under `netzzwergenwacht-cmm.5`.
