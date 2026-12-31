@@ -270,5 +270,44 @@ arm64, 8 CPUs, every score identical across all 3 repetitions):
 `SquirrelScan 0.0.199` shows the same threshold and error-body behaviour as `0.0.191` (FP on
 29-char `/twenty9`, 2 FNs on `/gone` 404 body). Workloads still differ across tools, so these
 fixture results do not prove general superiority over real applications.
-`SiteOne Crawler 2.5.1.20260627` is now installed locally and ready for JSON parser integration
-under `netzzwergenwacht-cmm.5`.
+`SiteOne Crawler 2.5.1.20260627` is now installed locally and integrated below.
+
+### Three-tool run: `nzw 0.5.0-alpha.1` (`daaf7d2`) vs `SquirrelScan 0.0.199` vs `SiteOne Crawler 2.5.1` (2026-12-31, `netzzwergenwacht-cmm.5`, `netzzwergenwacht-b9p`)
+
+Added a `SiteOne` adapter to `scripts/benchmark/run.py` (passing `--no-cache` on cold runs so
+SiteOne's default disk HTTP cache does not pollute scenarios) and mapped the 6 defect classes with
+exact per-page or site-level JSON evidence in `scripts/benchmark/classes.json`:
+
+- `missing_title` → `tables.seo.rows[].title == ""`
+- `missing_meta_description` → `tables.seo.rows[].description == ""`
+- `missing_h1` → `tables.seo.rows[].h1 == ""`
+- `broken_internal_link` → `tables['404'].rows` non-empty
+- `internal_redirect_chain` → `tables.redirects.rows` non-empty
+- `duplicate_title` → `tables['non-unique-titles'].rows` non-empty
+
+`image_missing_alt` and `missing_lang` are **not** mapped for SiteOne because its JSON output
+exposes site-level counts only (`tables.accessibility.rows`) without per-page URLs. `exposed_secret`,
+`suboptimal_title_length`, `canonical_loop`, `noindex_canonical_conflict` and `soft_404` are not
+emitted in SiteOne's JSON report.
+
+Run: `python3 scripts/benchmark/run.py --tools nzw,squirrel,siteone --reps 3` (`daaf7d2`,
+macOS 27.0.1 arm64, 8 CPUs, run ID `20261231T100435Z`, every score identical across all 3
+repetitions):
+
+| Tool | Scored classes | Scenarios scored | TP | FP | FN | Precision | Recall | F1 | `large_50_pages` wall / CPU / RSS | `warm_revalidation` 304s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nzw 0.5.0-alpha.1` (`daaf7d2`) | 13 | 15 of 15 | 23 | 0 | 0 | 1.00 | 1.00 | 1.00 | 0.08 s / 0.07 s / 36.4 MiB | 3 |
+| `SquirrelScan 0.0.199` | 11 | 14 of 15 *(SPA: cloud only)* | 18 | 1 | 2 | 0.95 | 0.90 | 0.92 | 1.14 s / 1.87 s / 333.6 MiB | 5 |
+| `SiteOne Crawler 2.5.1.20260627` | 6 | 14 of 15 *(SPA: HTTP-only)* | 12 | 0 | 1 | 1.00 | 0.92 | 0.96 | 7.02 s / 0.19 s / 23.4 MiB | 0 *(no 304)* |
+
+> **Denominator note:** Each tool is scored over the classes it emits with verifiable attribution
+> (`nzw`: 13, `SquirrelScan`: 11, `SiteOne`: 6). Do not read the headline F1 values as identical
+> denominators. SiteOne's single FN (`minimal_error_page` `/gone`) occurs because it skips 404 HTML
+> bodies, matching SquirrelScan. SiteOne's cold wall time (~2.1 s on 3-page fixtures, 7.02 s on
+> 52 pages) reflects its low default RPS/pacing and is not CPU-bound (0.03–0.19 s CPU, 21–23 MiB RSS).
+> In the `20261231T100435Z` log, SiteOne's version line carried ANSI escapes around `Version:`,
+> causing a spurious version-mismatch flag; stripped in the follow-up one-line regex fix in
+> `scripts/benchmark/run.py`.
+
+Synthetic fixtures still do not prove real-world superiority; empirical validation continues under
+`netzzwergenwacht-cmm.6`.

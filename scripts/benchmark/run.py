@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import re
 import http.server
 import json
 import os
@@ -425,16 +426,80 @@ class Squirrel(Tool):
 
 
 class SiteOne(Tool):
-    """Named in earlier research; reported, never silently dropped."""
+    """SiteOne Crawler adapter pinned via `scripts/benchmark/tools.json`."""
 
     name = "siteone"
 
-    def __init__(self) -> None:
-        self.binary = shutil.which("siteone-crawler") or shutil.which("crawler")
-        self.unverified_reason = (
-            "no pinned version and no output adapter yet" if self.binary
-            else "binary not found on PATH")
-        self.binary = None
+    def __init__(self, pinned: dict) -> None:
+        self.binary = shutil.which(pinned["command"]) or shutil.which("crawler")
+        if not self.binary:
+            self.unverified_reason = "binary not found on PATH"
+            return
+        out = subprocess.run([self.binary, "--version"], capture_output=True, text=True,
+                             check=False).stdout.strip()
+        first = out.splitlines()[0] if out else "unknown"
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", first)
+        self.version = clean.removeprefix("Version:").strip()
+        if self.version != pinned["version"]:
+            self.unverified_reason = (
+                f"version {self.version} differs from pinned {pinned['version']}"
+            )
+
+    def command(self, url: str, work: Path, scenario: dict, phase: str) -> list[str]:
+        max_pages = str(scenario.get("max_pages", 20))
+        out_file = work / f"{phase}.json"
+        # Pass --no-cache on cold runs; warm runs keep the scenario-scoped cache dir.
+        cache_args = (
+            ["--no-cache"]
+            if phase == "cold"
+            else [f"--http-cache-dir={work / 'siteone-cache'}"]
+        )
+        return [
+            self.binary,
+            f"--url={url}",
+            *cache_args,
+            f"--max-visited-urls={max_pages}",
+            "--max-depth=3",
+            "--timeout=5",
+            f"--output-json-file={out_file}",
+            "--output-html-report=",
+            "--output-text-file=",
+        ]
+
+    def output_file(self, work: Path, phase: str) -> Path:
+        return work / f"{phase}.json"
+
+    def cannot_run(self, scenario: dict) -> str | None:
+        if scenario.get("requires_rendering"):
+            return "HTTP-only crawler; cannot render client-side SPA links"
+        return None
+
+    def rules_by_page(self, output: bytes, base: str) -> set[tuple[str, str | None]]:
+        report = json.loads(output)
+        tables = report.get("tables")
+        require(isinstance(tables, dict), "siteone report has no tables")
+        stats = report.get("stats")
+        require(
+            isinstance(stats, dict) and isinstance(stats.get("totalUrls"), int)
+            and stats["totalUrls"] >= 1,
+            "siteone crawled no URL",
+        )
+        found: set[tuple[str, str | None]] = set()
+        for row in tables.get("seo", {}).get("rows", []):
+            where = path_of(row.get("urlPathAndQuery", ""), base)
+            if not (row.get("title") or "").strip():
+                found.add(("siteone/seo#missing-title", where))
+            if not (row.get("description") or "").strip():
+                found.add(("siteone/seo#missing-description", where))
+            if not (row.get("h1") or "").strip():
+                found.add(("siteone/seo#missing-h1", where))
+        if tables.get("404", {}).get("rows"):
+            found.add(("siteone/404", None))
+        if tables.get("redirects", {}).get("rows"):
+            found.add(("siteone/redirects", None))
+        if tables.get("non-unique-titles", {}).get("rows"):
+            found.add(("siteone/non-unique-titles", None))
+        return found
 
 
 # ---------------------------------------------------------------- scoring
@@ -553,7 +618,7 @@ def main() -> int:
         elif name == "squirrel":
             tools.append(Squirrel(pinned["squirrel"]))
         else:
-            tools.append(SiteOne())
+            tools.append(SiteOne(pinned["siteone"]))
 
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     out_dir = REPO / "target" / "benchmark" / stamp

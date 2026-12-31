@@ -40,13 +40,16 @@ pub fn render(report: &ScanReport) -> String {
 
 fn render_overview(out: &mut String, report: &ScanReport) {
     let coverage = &report.coverage;
+    let (unique_issues, raw_findings) = report.finding_cluster_summary();
     let _ = writeln!(
         out,
-        "# Reconnaissance report\n\n**Target:** {}  \n**Run:** {}\n\n## Summary\n\nQuality assessment: **{}**. Acceptance: **{:?}**. Analysed {} of {} discovered URLs; crawl complete: **{}**.\n\nThis report describes automated observations, not proof of accessibility or legal compliance.",
+        "# Reconnaissance report\n\n**Target:** {}  \n**Run:** {}\n\n## Summary\n\nQuality assessment: **{}**. Acceptance: **{:?}**. Unique issues: **{}** (from {} raw finding(s)). Analysed {} of {} discovered URLs; crawl complete: **{}**.\n\nThis report describes automated observations, not proof of accessibility or legal compliance.",
         text(&report.application),
         text(&report.run_id),
         report.quality_assessment.overall_verdict.badge(),
         report.acceptance.outcome,
+        unique_issues,
+        raw_findings,
         coverage.analysed_urls,
         coverage.discovered_urls,
         if coverage.complete { "yes" } else { "no" },
