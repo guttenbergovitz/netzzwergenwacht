@@ -722,6 +722,43 @@ impl AssetGraph {
             coverage_gaps: self.coverage_gaps(max_gaps),
         }
     }
+
+    /// Returns a deterministic state digest key for wake-fingerprint deduplication (ADR 0065).
+    #[must_use]
+    pub fn wake_state_key(&self, max_gaps: usize) -> String {
+        let nodes: Vec<String> = self
+            .nodes
+            .values()
+            .map(|n| format!("{}:{}", n.node_id, observation_state_label(n.state)))
+            .collect();
+        let gaps: Vec<String> = self
+            .coverage_gaps(max_gaps)
+            .into_iter()
+            .map(|g| format!("{}:{}", g.node_id, g.reason))
+            .collect();
+        format!(
+            "nodes={};edges={};links={};states=[{}];gaps=[{}]",
+            self.nodes.len(),
+            self.edges.len(),
+            self.target_links.len(),
+            nodes.join(","),
+            gaps.join(",")
+        )
+    }
+
+    /// Wraps a bounded `asset_overview` and `coverage_gaps` projection in an ADR 0052
+    /// [`crate::intelligence::NonceEnvelope`] for untrusted planner consumption.
+    #[must_use]
+    pub fn frame_overview_for_planner(
+        &self,
+        envelope: &crate::intelligence::NonceEnvelope,
+        max_gaps: usize,
+        max_bytes: usize,
+    ) -> String {
+        let payload = serde_json::to_string(&self.overview(max_gaps))
+            .unwrap_or_else(|_| "{\"error\":\"asset_overview_serialisation_failed\"}".to_owned());
+        envelope.frame_json_payload(&payload, max_bytes)
+    }
 }
 
 #[cfg(test)]

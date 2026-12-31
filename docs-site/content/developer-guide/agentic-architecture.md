@@ -26,7 +26,7 @@ NetzZwergenWacht uses `rig-core` (`0.47.2`) strictly inside the boundary set by 
 
 ## Proposed next tier (`ADRs 0065–0067`)
 
-- **Dual-graph asset & exploration architecture (`ADR 0065`, `Proposed`):** `src/investigation/asset_graph.rs` + `src/evidence_store/asset_graph.rs` (`MIGRATION_V16`: `asset_nodes`, `asset_edges`, `targets_asset`) with live write-through on `nzw scan`; live `investigate` write-through and bounded concurrent planner–worker orchestration remain open.
+- **Dual-graph asset & exploration architecture (`ADR 0065`, `Proposed`):** `src/investigation/asset_graph.rs` + `src/evidence_store/asset_graph.rs` (`MIGRATION_V16`: `asset_nodes`, `asset_edges`, `targets_asset`) with live write-through on `nzw scan`, `LineageGraph` persistence + live write-through on `nzw investigate` (`MIGRATION_V12`), `AcquisitionScheduler::run_authorised_batch` + `PlannerWorkerCoordinator` (bounded concurrent execution, single-writer executor commits, wake-fingerprint deduplication) and nonce-framed `asset_overview`/`coverage_gaps` projections. Multi-round planner integration into `run_investigation` remains open.
 - **Deterministic remediation handoff & finding lifecycle (`ADR 0066`, `Proposed`):** `src/remediation.rs` + `src/evidence_store/lifecycle.rs` (`MIGRATION_V15`) + `--format handoff` + read-only `nzw_list_lifecycles`; MCP claim/recheck mutations and live `evidence_version` forwarding remain open.
 - **Optional source-repository correlation (`ADR 0067`, `Proposed`):** `src/source_correlation.rs` — opt-in, read-only, bounded, symlink-safe and secret-skipping adapter keeping runtime evidence authoritative.
 
