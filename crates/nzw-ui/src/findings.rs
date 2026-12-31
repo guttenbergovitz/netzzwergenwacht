@@ -1117,8 +1117,7 @@ mod tests {
         let mut all = sample();
         for f in &mut all {
             if f.rule_id == "sec.csp" && f.page_url == "https://x.test/a" {
-                f.lifecycle_state =
-                    Some(nzw_contracts::finding::FindingLifecycleStatus::Verified);
+                f.lifecycle_state = Some(nzw_contracts::finding::FindingLifecycleStatus::Verified);
             }
         }
         let html = render_with(loaded(all));

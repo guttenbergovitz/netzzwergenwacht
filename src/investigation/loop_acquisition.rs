@@ -11,7 +11,7 @@ use super::acquisition::{
 };
 use super::asset_graph::AssetGraph;
 use super::catalogue;
-use super::escalation::{LoopGuardOutcome, LoopGuardStop, ToolOutcomeInput};
+use super::escalation::{LoopGuardOutcome, LoopGuardStop, OperatorCommand, ToolOutcomeInput};
 use super::events::InvestigationEvent;
 use super::hypothesis::{FollowUpEvidence, evaluate_hypothesis};
 use super::loop_catalogue::LoopCatalogueState;
@@ -162,6 +162,83 @@ impl LoopAcquisition {
     /// Cancels all still-pending Level 3 approval requests when the mission is cancelled.
     pub fn cancel_pending_approvals(&mut self) {
         let _ = self.scheduler.cancel_pending_approvals();
+    }
+
+    /// Drains up to 64 queued live operator approval/steering commands without blocking.
+    ///
+    /// Invalid principals, mismatched spec hashes, version conflicts and forbidden L3 steering
+    /// unblocks are refused by [`AcquisitionScheduler`] and recorded as `ToolRejected` events.
+    pub fn drain_operator_commands(
+        &mut self,
+        rx: Option<&mut tokio::sync::mpsc::Receiver<OperatorCommand>>,
+        sink: &DiagnosticEventSink,
+        target: &AuditTarget,
+        ctx: &mut InvestigationContext,
+    ) {
+        let Some(rx) = rx else {
+            return;
+        };
+        let mut applied = false;
+        for _ in 0..64 {
+            let Ok(cmd) = rx.try_recv() else {
+                break;
+            };
+            applied = true;
+            match cmd {
+                OperatorCommand::ApprovalDecision {
+                    approval_id,
+                    principal,
+                    outcome,
+                    note,
+                    decided_at_unix_secs,
+                } => {
+                    match self.scheduler.submit_operator_decision(
+                        &approval_id,
+                        &principal,
+                        outcome,
+                        note,
+                        decided_at_unix_secs,
+                        self.policy,
+                    ) {
+                        Ok(_) => {
+                            let ev = InvestigationEvent::ToolAuthorised {
+                                tool_id: format!("approval:{approval_id}"),
+                            };
+                            sink.emit_investigation_event(target.as_str(), &ev);
+                            ctx.events.push(ev);
+                        }
+                        Err(err) => {
+                            let ev = InvestigationEvent::ToolRejected {
+                                tool_id: format!("approval:{approval_id}"),
+                                reason: err.to_string(),
+                            };
+                            sink.emit_investigation_event(target.as_str(), &ev);
+                            ctx.events.push(ev);
+                        }
+                    }
+                }
+                OperatorCommand::Steer(action) => match self.scheduler.apply_steering(&action) {
+                    Ok(()) => {
+                        let ev = InvestigationEvent::ToolAuthorised {
+                            tool_id: "steer".to_owned(),
+                        };
+                        sink.emit_investigation_event(target.as_str(), &ev);
+                        ctx.events.push(ev);
+                    }
+                    Err(err) => {
+                        let ev = InvestigationEvent::ToolRejected {
+                            tool_id: "steer".to_owned(),
+                            reason: err.to_string(),
+                        };
+                        sink.emit_investigation_event(target.as_str(), &ev);
+                        ctx.events.push(ev);
+                    }
+                },
+            }
+        }
+        if applied {
+            self.sync_ctx(ctx);
+        }
     }
 
     /// Records deterministic baseline spend in the baseline pool only.
@@ -480,5 +557,58 @@ impl LoopAcquisition {
         env.ctx.state = InvestigationState::Investigating;
         self.sync_ctx(env.ctx);
         AcquireFlow::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::TargetPolicy;
+    use crate::investigation::{InvestigationContext, InvestigationId};
+
+    #[tokio::test]
+    async fn drain_operator_commands_records_refusal_for_unknown_approval() {
+        let target = AuditTarget::parse("https://example.org", TargetPolicy::PublicOnly).unwrap();
+        let budget = InvestigationBudget::default();
+        let mut loop_acq =
+            LoopAcquisition::new(&target, TargetPolicy::PublicOnly, &budget, Instant::now());
+        let mut ctx = InvestigationContext {
+            id: InvestigationId("inv-test".to_owned()),
+            target: target.clone(),
+            objective: "test".to_owned(),
+            state: InvestigationState::Investigating,
+            snapshot: None,
+            initial_report: None,
+            follow_up_results: Vec::new(),
+            discovered_pages: Vec::new(),
+            systemic_issues: Vec::new(),
+            ledger: super::super::BudgetLedger::new(budget),
+            hypotheses: Vec::new(),
+            tool_trace: Vec::new(),
+            specialists: Vec::new(),
+            events: Vec::new(),
+            boundary_spoof_attempts: 0,
+            catalogue_diagnostics: super::super::model::CatalogueDiagnostics::default(),
+            acquisition_intents: Vec::new(),
+            followup_budget: None,
+            approval_requests: Vec::new(),
+            operator_decisions: Vec::new(),
+        };
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        tx.send(OperatorCommand::ApprovalDecision {
+            approval_id: "apr-missing".to_owned(),
+            principal: "op-1".to_owned(),
+            outcome: super::super::DecisionOutcome::Approved,
+            note: None,
+            decided_at_unix_secs: 100,
+        })
+        .await
+        .unwrap();
+        let sink = DiagnosticEventSink::noop();
+        loop_acq.drain_operator_commands(Some(&mut rx), &sink, &target, &mut ctx);
+        assert!(ctx.events.iter().any(|ev| matches!(
+            ev,
+            InvestigationEvent::ToolRejected { tool_id, .. } if tool_id == "approval:apr-missing"
+        )));
     }
 }

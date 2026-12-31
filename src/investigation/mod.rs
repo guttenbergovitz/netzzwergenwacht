@@ -51,7 +51,7 @@ pub use self::browser_timeline::{
     query_browser_timeline_filtered, query_failed_dependencies, query_request_chains,
 };
 pub use self::catalogue::{CostClass, SafetyTier, ToolId};
-pub use self::escalation::{ApprovalRequest, DecisionOutcome, OperatorDecision};
+pub use self::escalation::{ApprovalRequest, DecisionOutcome, OperatorCommand, OperatorDecision};
 pub use self::events::InvestigationEvent;
 pub use self::evidence_query::{
     AccessibilityNodeFilter, AccessibilityNodesQueryPage, ApplicationStateQueryPage,
@@ -249,6 +249,40 @@ pub async fn run_investigation_cancellable(
         sink,
         cancel,
         None,
+        None,
+    ))
+    .await
+}
+
+/// Runs an agentic investigation receiving live operator approval and steering commands (ADR 0056).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Live operator-control variant shares the full investigation lifecycle with explicit signal propagation"
+)]
+pub async fn run_investigation_with_operator_rx(
+    target: AuditTarget,
+    objective: String,
+    policy: TargetPolicy,
+    budget: InvestigationBudget,
+    backend: Arc<dyn DiagnosticBackend>,
+    router: &dyn crate::intelligence::ProviderRouter,
+    prior_specialists: Vec<SpecialistContribution>,
+    sink: &crate::events::DiagnosticEventSink,
+    cancel: &crate::cancellation::CancellationSignal,
+    operator_rx: tokio::sync::mpsc::Receiver<OperatorCommand>,
+) -> InvestigationReport {
+    Box::pin(run_investigation_inner(
+        target,
+        objective,
+        policy,
+        budget,
+        backend,
+        router,
+        prior_specialists,
+        sink,
+        cancel,
+        None,
+        Some(operator_rx),
     ))
     .await
 }
@@ -279,6 +313,7 @@ pub async fn run_investigation_with_embedder(
         &sink,
         &crate::cancellation::CancellationSignal::never(),
         embedder,
+        None,
     ))
     .await
 }
@@ -299,6 +334,7 @@ async fn run_investigation_inner(
     sink: &crate::events::DiagnosticEventSink,
     cancel: &crate::cancellation::CancellationSignal,
     embedder: Option<&crate::config::EmbedderConfig>,
+    mut operator_rx: Option<tokio::sync::mpsc::Receiver<OperatorCommand>>,
 ) -> InvestigationReport {
     let started = Instant::now();
     let id = InvestigationId::generate(target.host());
@@ -456,6 +492,7 @@ async fn run_investigation_inner(
     while ctx.ledger.llm_turns_used < budget.max_llm_turns
         && !ctx.ledger.remaining_duration(started).is_zero()
     {
+        loop_acq.drain_operator_commands(operator_rx.as_mut(), sink, &target, &mut ctx);
         if cancel.is_cancelled() {
             loop_acq.cancel_pending_approvals();
             loop_acq.sync_ctx(&mut ctx);
@@ -542,6 +579,7 @@ async fn run_investigation_inner(
             }
         }
         if decision.requested_tool == "acquire" {
+            loop_acq.drain_operator_commands(operator_rx.as_mut(), sink, &target, &mut ctx);
             let flow = {
                 let mut acq_env = loop_acquisition::AcquireTurnEnv {
                     started,

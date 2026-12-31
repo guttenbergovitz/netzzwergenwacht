@@ -755,3 +755,97 @@ fn cancelling_in_flight_connection_test_marks_cancelled_and_discards_stale_resul
         "stale result after cancellation must be discarded"
     );
 }
+
+#[test]
+fn approval_modal_emits_live_operator_command_effects() {
+    use crate::investigation::OperatorCommand;
+    use crate::investigation::acquisition::{IntentState, SteeringAction};
+    use crate::investigation::catalogue::SafetyTier;
+    use crate::investigation::escalation::{
+        ApprovalActionType, ApprovalRequest, ApprovalSpec, DecisionOutcome, ScopeDiff,
+    };
+    use crate::tui::state::IntentControlRow;
+
+    let spec = ApprovalSpec {
+        action_type: ApprovalActionType::ActiveProbe,
+        origin: "https://example.org".to_owned(),
+        method: "GET".to_owned(),
+        path_prefixes: vec!["/admin".to_owned()],
+        estimated_requests: 1,
+        max_duration_secs: 10,
+        probe_file_diff: None,
+    };
+    let mut req = ApprovalRequest {
+        approval_id: "apr-live-1".to_owned(),
+        intent_id: "acq-0009".to_owned(),
+        hypothesis_id: None,
+        spec,
+        spec_sha256: String::new(),
+        scope_diff: ScopeDiff {
+            current_origin: "https://example.org".to_owned(),
+            requested_origin: "https://example.org".to_owned(),
+            origin_changed: false,
+            requested_path_prefixes: vec!["/admin".to_owned()],
+        },
+        context_note: None,
+        created_at_unix_secs: 1_700_000_000,
+    };
+    req.spec_sha256 = req.recomputed_spec_sha256();
+
+    let mut state = AppState::default();
+    state.approvals.modal_open = true;
+    state.approvals.operator_principal = "operator-a".to_owned();
+    state.approvals.pending.push(req);
+    state.approvals.intents.push(IntentControlRow {
+        intent_id: "acq-0009".to_owned(),
+        state: IntentState::Authorised,
+        rung: SafetyTier::L1,
+        priority: 50,
+        content_version: 3,
+        reason: "follow up".to_owned(),
+        paused: false,
+        cancelled: false,
+    });
+
+    let approve_effects = reduce(
+        &mut state,
+        AppAction::User(UserAction::ApproveSelectedRequest),
+    );
+    assert!(matches!(
+        approve_effects.as_slice(),
+        [AppEffect::SendOperatorCommand(
+            OperatorCommand::ApprovalDecision {
+                approval_id,
+                principal,
+                outcome: DecisionOutcome::Approved,
+                ..
+            }
+        )] if approval_id == "apr-live-1" && principal == "operator-a"
+    ));
+
+    let prio_effects = reduce(
+        &mut state,
+        AppAction::User(UserAction::SteerIntentPrioritise),
+    );
+    assert_eq!(
+        prio_effects,
+        vec![AppEffect::SendOperatorCommand(OperatorCommand::Steer(
+            SteeringAction::Reprioritise {
+                intent_id: "acq-0009".to_owned(),
+                expected_version: 3,
+                priority: 60,
+            }
+        ))]
+    );
+
+    let cancel_effects = reduce(&mut state, AppAction::User(UserAction::SteerIntentCancel));
+    assert_eq!(
+        cancel_effects,
+        vec![AppEffect::SendOperatorCommand(OperatorCommand::Steer(
+            SteeringAction::Cancel {
+                intent_id: "acq-0009".to_owned(),
+                expected_version: 4,
+            }
+        ))]
+    );
+}

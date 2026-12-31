@@ -314,3 +314,23 @@ pub enum BudgetClass {
     /// Level 2 (and approved Level 3) deep budget pool.
     Deep,
 }
+
+/// Live operator control command delivered into a running investigation loop (ADR 0056).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperatorCommand {
+    /// Attributed human decision answering a pending Level 3 `ApprovalRequest`.
+    ApprovalDecision {
+        /// Identifier of the pending approval request.
+        approval_id: String,
+        /// Attributed operator principal name.
+        principal: String,
+        /// Approved or rejected outcome.
+        outcome: DecisionOutcome,
+        /// Optional operator note (context only, never executable parameters).
+        note: Option<String>,
+        /// Decision timestamp in Unix seconds.
+        decided_at_unix_secs: i64,
+    },
+    /// Non-destructive steering command targeting a queued or blocked acquisition intent.
+    Steer(crate::investigation::acquisition::SteeringAction),
+}

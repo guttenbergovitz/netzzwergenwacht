@@ -19,5 +19,5 @@ pub(crate) use hash::{approval_spec_sha256, sha256_canonical_json};
 pub use ladder::{DeepBudget, DeepBudgetLimits, budget_class_for_rung, rung_for_request};
 pub use types::{
     ApprovalActionType, ApprovalError, ApprovalRequest, ApprovalSpec, BudgetClass, DecisionOutcome,
-    LoopGuardKind, OperatorDecision, ScopeDiff,
+    LoopGuardKind, OperatorCommand, OperatorDecision, ScopeDiff,
 };

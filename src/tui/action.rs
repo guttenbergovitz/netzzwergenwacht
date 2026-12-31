@@ -161,6 +161,8 @@ pub enum AppEffect {
     StartRun(RunLaunchSpec),
     /// Signal the active cancellation token to stop the running diagnostic task.
     CancelActiveRun,
+    /// Send a live operator approval decision or intent steering command to an active investigation.
+    SendOperatorCommand(crate::investigation::OperatorCommand),
     /// Run a non-billable reachability/authentication check against the configured provider.
     TestConnection {
         /// Provider and model to check.

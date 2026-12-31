@@ -38,6 +38,8 @@ pub struct IntentControlRow {
     pub rung: SafetyTier,
     /// Operator-steered priority value.
     pub priority: u32,
+    /// Optimistic concurrency version expected by `AcquisitionScheduler::apply_steering`.
+    pub content_version: u64,
     /// Sanitised rationale string.
     pub reason: String,
     /// Whether the operator paused this intent.
@@ -53,6 +55,7 @@ impl IntentControlRow {
             state: intent.state(),
             rung: intent.rung,
             priority: intent.priority,
+            content_version: intent.content_version(),
             reason: sanitize_line(&intent.reason, 120),
             paused: false,
             cancelled: intent.state() == IntentState::Cancelled,
@@ -263,12 +266,15 @@ impl ApprovalQueueState {
                 row.paused = false;
                 row.cancelled = true;
                 row.state = IntentState::Cancelled;
+                row.content_version = row.content_version.saturating_add(1);
             }
             IntentSteeringOp::RaisePriority => {
                 row.priority = row.priority.saturating_add(10).min(1_000);
+                row.content_version = row.content_version.saturating_add(1);
             }
             IntentSteeringOp::LowerPriority => {
                 row.priority = row.priority.saturating_sub(10);
+                row.content_version = row.content_version.saturating_add(1);
             }
         }
         self.last_error = None;
@@ -379,6 +385,7 @@ mod tests {
                     state: IntentState::Authorised,
                     rung: SafetyTier::L1,
                     priority: 50,
+                    content_version: 1,
                     reason: "follow up".to_owned(),
                     paused: false,
                     cancelled: false,
@@ -388,6 +395,7 @@ mod tests {
                     state: IntentState::Blocked,
                     rung: SafetyTier::L3,
                     priority: 80,
+                    content_version: 1,
                     reason: "active probe".to_owned(),
                     paused: false,
                     cancelled: false,
@@ -397,6 +405,7 @@ mod tests {
                     state: IntentState::Satisfied,
                     rung: SafetyTier::L1,
                     priority: 40,
+                    content_version: 1,
                     reason: "baseline".to_owned(),
                     paused: false,
                     cancelled: false,
