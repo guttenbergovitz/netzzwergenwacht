@@ -84,6 +84,10 @@ pub fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<UserAction
     }
 
     // 4. Normal workbench navigation mode.
+    translate_workbench_key(key)
+}
+
+fn translate_workbench_key(key: KeyEvent) -> Option<UserAction> {
     match key.code {
         KeyCode::Tab => Some(UserAction::NextView),
         KeyCode::BackTab => Some(UserAction::PrevView),
@@ -117,6 +121,7 @@ pub fn translate_key_event(key: KeyEvent, state: &AppState) -> Option<UserAction
         KeyCode::Char('n') => Some(UserAction::OpenLauncher),
         KeyCode::Char('w') => Some(UserAction::SaveCurrentReport),
         KeyCode::Char('e') => Some(UserAction::ExportHtmlReport),
+        KeyCode::Char('H') => Some(UserAction::ExportHandoffMarkdown),
         KeyCode::Char('t') => Some(UserAction::CycleTheme),
         KeyCode::Char('a') => Some(UserAction::ToggleAscii),
         KeyCode::Char('A') => Some(UserAction::ToggleApprovalModal),

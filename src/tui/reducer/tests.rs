@@ -286,6 +286,14 @@ fn export_html_report_requests_html_save_path() {
         effs,
         vec![AppEffect::SaveReport(PathBuf::from("nzw-report.html"))]
     );
+    let md_effs = reduce(
+        &mut state,
+        AppAction::User(UserAction::ExportHandoffMarkdown),
+    );
+    assert_eq!(
+        md_effs,
+        vec![AppEffect::SaveReport(PathBuf::from("nzw-handoff.md"))]
+    );
 }
 
 #[test]

@@ -95,6 +95,7 @@ Values that were not observed are shown as `unobserved`, `unavailable`, `partial
 | `[` / `]` | Scroll Finding Details pane up / down |
 | `w` | Save the current report |
 | `e` | Export the current report as self-contained HTML |
+| `H` | Export remediation handoff Markdown (`nzw-handoff.md`) with `nzw verify` commands |
 | `t` | Cycle theme (standard, high contrast, monochrome) |
 | `a` | Toggle ASCII-only rendering |
 | `c` | Cancel the active run |

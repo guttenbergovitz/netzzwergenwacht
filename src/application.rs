@@ -555,7 +555,14 @@ impl LocalWorkbench {
         let Some(after) = store.comparison_basis(current.as_str()).await? else {
             return Ok(None);
         };
-        Ok(Some(comparison::compare(&before, &after)))
+        let mut view = comparison::compare(&before, &after);
+        if let RunComparisonView::Compared(ref mut compared) = view {
+            let shots = store
+                .compare_run_screenshots(baseline.as_str(), current.as_str(), 128)
+                .await?;
+            compared.screenshot_diffs = views::screenshot_diffs(&shots);
+        }
+        Ok(Some(view))
     }
 
     /// Which instruments the engine drives can be used on this machine, in presentation order.
@@ -595,9 +602,10 @@ impl LocalWorkbench {
             )
             .await?;
         let waivers = Self::waivers(&store, run).await?;
+        let lifecycles = Self::lifecycles(&store, run).await?;
         Ok(found
             .into_iter()
-            .map(|stored| views::finding(stored, &waivers))
+            .map(|stored| views::finding(stored, &waivers, &lifecycles))
             .collect())
     }
 
@@ -606,6 +614,25 @@ impl LocalWorkbench {
         Ok(views::Waivers::of(
             verdicts.as_ref().and_then(|v| v.acceptance.as_ref()),
         ))
+    }
+
+    async fn lifecycles(
+        store: &EvidenceStore,
+        run: &RunRef,
+    ) -> Result<
+        std::collections::HashMap<String, nzw_contracts::finding::FindingLifecycleStatus>,
+        ServiceError,
+    > {
+        let Some(stored_run) = store.run(run.as_str()).await? else {
+            return Ok(std::collections::HashMap::new());
+        };
+        let records = store
+            .list_finding_lifecycles(&stored_run.application, 2_000)
+            .await?;
+        Ok(records
+            .into_iter()
+            .map(|record| (record.finding_id.0, views::lifecycle_status(record.state)))
+            .collect())
     }
 
     /// Reads up to `limit` findings of a run, in the order page, then position, and says whether
@@ -628,10 +655,11 @@ impl LocalWorkbench {
         };
         let (found, truncated) = store.findings_up_to(run.as_str(), limit).await?;
         let waivers = Self::waivers(&store, run).await?;
+        let lifecycles = Self::lifecycles(&store, run).await?;
         Ok(FindingsRead {
             findings: found
                 .into_iter()
-                .map(|stored| views::finding(stored, &waivers))
+                .map(|stored| views::finding(stored, &waivers, &lifecycles))
                 .collect(),
             truncated,
             waivers_recorded: waivers.recorded,

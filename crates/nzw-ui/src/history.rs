@@ -507,6 +507,9 @@ fn compared_view(compared: &ComparedRuns) -> Element {
         if let Some(delta) = &compared.coverage_delta {
             {coverage_delta_panel(delta)}
         }
+        if !compared.screenshot_diffs.is_empty() {
+            {screenshot_diff_panel(&compared.screenshot_diffs)}
+        }
         {changes("New findings", &compared.new)}
         {changes("Persistent findings", &compared.persistent)}
         {changes("Resolved findings", &compared.resolved)}
@@ -548,6 +551,85 @@ fn coverage_delta_panel(delta: &nzw_contracts::workbench::CoverageDeltaView) -> 
             }
             p { class: "nzw-notice",
                 "Pages added in current: {delta.pages_added}. Pages missing from current: {delta.pages_missing_in_current}."
+            }
+        }
+    }
+}
+
+fn screenshot_diff_panel(diffs: &[nzw_contracts::workbench::ScreenshotDiffView]) -> Element {
+    use nzw_contracts::workbench::ScreenshotDiffKindView;
+    rsx! {
+        Panel { title: "Visual screenshot diffs".to_owned(),
+            table { class: "nzw-table",
+                thead {
+                    tr {
+                        th { scope: "col", "Page" }
+                        th { scope: "col", "Viewport" }
+                        th { scope: "col", "Status" }
+                        th { scope: "col", "Pixels / size" }
+                        th { scope: "col", "Region" }
+                    }
+                }
+                tbody {
+                    for (index, entry) in diffs.iter().enumerate() {
+                        tr { key: "{index}",
+                            td { code { "{entry.url}" } }
+                            td { "{entry.viewport_kind}" }
+                            match &entry.status {
+                                ScreenshotDiffKindView::Unchanged => rsx! {
+                                    td { "Unchanged" }
+                                    td { "0.00% (identical)" }
+                                    td { "—" }
+                                },
+                                ScreenshotDiffKindView::Added => rsx! {
+                                    td { "Added" }
+                                    td { "new capture" }
+                                    td { "—" }
+                                },
+                                ScreenshotDiffKindView::MissingInCurrent => rsx! {
+                                    td { "Missing in current" }
+                                    td { "absent" }
+                                    td { "—" }
+                                },
+                                ScreenshotDiffKindView::Changed { byte_delta, pixel_diff } => {
+                                    let metrics = pixel_diff.map_or_else(
+                                        || format!("pixel diff unavailable ({byte_delta:+} B)"),
+                                        |d| {
+                                            let whole = d.changed_ratio_bps / 100;
+                                            let frac = d.changed_ratio_bps % 100;
+                                            let dims = if d.dimensions_changed {
+                                                format!(
+                                                    "{}x{} -> {}x{}",
+                                                    d.baseline_width,
+                                                    d.baseline_height,
+                                                    d.current_width,
+                                                    d.current_height
+                                                )
+                                            } else {
+                                                format!("{}x{}", d.current_width, d.current_height)
+                                            };
+                                            format!(
+                                                "{whole}.{frac:02}% ({}/{} px, {dims}, {byte_delta:+} B)",
+                                                d.changed_pixels, d.compared_pixels
+                                            )
+                                        },
+                                    );
+                                    let bbox = pixel_diff
+                                        .and_then(|d| d.changed_bbox)
+                                        .map_or_else(
+                                            || "—".to_owned(),
+                                            |[x, y, w, h]| format!("{x},{y} {w}x{h}"),
+                                        );
+                                    rsx! {
+                                        td { "Changed" }
+                                        td { "{metrics}" }
+                                        td { "{bbox}" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -912,6 +994,24 @@ mod tests {
                 baseline_complete: false,
                 current_complete: true,
             }),
+            screenshot_diffs: vec![nzw_contracts::workbench::ScreenshotDiffView {
+                url: "https://example.org/".to_owned(),
+                viewport_kind: "desktop".to_owned(),
+                status: nzw_contracts::workbench::ScreenshotDiffKindView::Changed {
+                    byte_delta: 42,
+                    pixel_diff: Some(nzw_contracts::workbench::VisualPixelDiffView {
+                        baseline_width: 1280,
+                        baseline_height: 720,
+                        current_width: 1280,
+                        current_height: 720,
+                        dimensions_changed: false,
+                        compared_pixels: 921_600,
+                        changed_pixels: 1_234,
+                        changed_ratio_bps: 13,
+                        changed_bbox: Some([10, 20, 100, 50]),
+                    }),
+                },
+            }],
         };
         let html = render(model(ComparisonState::Done(Box::new(
             RunComparisonView::Compared(compared),
@@ -924,6 +1024,9 @@ mod tests {
             "Not checked before: 1",
             "Coverage differences",
             "Pages added in current: 3. Pages missing from current: 1.",
+            "Visual screenshot diffs",
+            "0.13% (1234/921600 px, 1280x720, +42 B)",
+            "10,20 100x50",
         ] {
             assert!(html.contains(count), "{count}: {html}");
         }

@@ -607,6 +607,7 @@ mod tests {
             remediation: None,
             evidence,
             waiver: None,
+            lifecycle_state: None,
         }
     }
 

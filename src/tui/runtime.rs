@@ -326,11 +326,11 @@ pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, Tui
         .audit_report
         .as_ref()
         .ok_or(TuiError::NoReportToSave)?;
-    let is_html = path
+    let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
-    if is_html {
+        .map(str::to_ascii_lowercase);
+    if matches!(ext.as_deref(), Some("html" | "htm" | "md" | "markdown")) {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
@@ -339,9 +339,14 @@ pub fn save_current_report(state: &AppState, path: &Path) -> Result<PathBuf, Tui
                 source,
             })?;
         }
-        let assessment = crate::analysis::assessment::assess_audit_report(report);
-        let html = crate::report_html::render_audit_html(report, &assessment);
-        std::fs::write(path, html).map_err(|source| TuiError::WriteHtml {
+        let body = if matches!(ext.as_deref(), Some("md" | "markdown")) {
+            let partial = state.lifecycle == RunLifecycleState::Partial;
+            crate::remediation::render_audit_handoffs_markdown(report, 1, partial)
+        } else {
+            let assessment = crate::analysis::assessment::assess_audit_report(report);
+            crate::report_html::render_audit_html(report, &assessment)
+        };
+        std::fs::write(path, body).map_err(|source| TuiError::WriteHtml {
             path: path.to_path_buf(),
             source,
         })?;

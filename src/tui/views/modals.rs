@@ -447,6 +447,7 @@ pub(super) fn render_help_modal(frame: &mut Frame<'_>, area: Rect, state: &AppSt
         Line::from("  r              Open Mission Review modal"),
         Line::from("  w              Save current AuditReport to JSON"),
         Line::from("  e              Export self-contained HTML report"),
+        Line::from("  H              Export remediation handoff Markdown"),
         Line::from("  t / a          Cycle theme (Dark/Contrast/Mono) / Toggle ASCII"),
         Line::from("  c              Cancel active diagnostic run"),
         Line::from("  ? / Esc        Close this Help overlay"),

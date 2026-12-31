@@ -154,6 +154,7 @@ mod tests {
             remediation: Some("Send Content-Security-Policy.".to_owned()),
             evidence: Vec::new(),
             waiver: None,
+            lifecycle_state: None,
         };
         let mut f2 = f1.clone();
         f2.page_url = "https://example.org/b".to_owned();

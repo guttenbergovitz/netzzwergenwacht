@@ -222,6 +222,9 @@ fn finding_detail(state: &AppState, finding: &FindingView) -> Vec<Line<'static>>
         Line::from(Span::styled(" Observation:", state.theme.title_style())),
         Line::from(format!(" {}", sanitize_line(&finding.summary, 300))),
     ];
+    if let Some(lifecycle) = finding.lifecycle_state {
+        lines.push(Line::from(format!(" Lifecycle:  {}", lifecycle.label())));
+    }
     if let Some(waiver) = &finding.waiver {
         lines.push(Line::from(format!(
             " Waived: {}",

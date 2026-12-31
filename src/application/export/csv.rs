@@ -137,6 +137,7 @@ mod tests {
                 },
             ],
             waiver: None,
+            lifecycle_state: None,
         }
     }
 
