@@ -12,6 +12,10 @@ Pre-release tags (`-alpha.N`, `-beta.N`) mark builds that have not passed empiri
 
 ## [Unreleased] - `develop`
 
+### Fixed
+- `nzw verify --rule <RULE_ID>` now refuses to return `EXIT_OK` when the rule ID is unknown/misspelled, skipped, or unavailable under HTTP-only verification collectors (`check_rule_evaluated`, `src/cli/investigate.rs`), exiting `2` instead of silently reporting a pass.
+- `application::persist_verification_lifecycles` now compares a pre-collection `snapshot_lifecycle_versions` baseline against the re-read `record.evidence_version` instead of passing `(expected_version, expected_version)`, restoring genuine optimistic mutation protection (`src/application.rs`, `src/cli/investigate.rs`).
+
 ### Added
 - One-click **Verify latest fix** action in Dioxus Workbench `History` (`VerifyLatestResultView`, `VerifyState`, `LocalWorkbench::verify_latest`, shared `application::persist_verification_lifecycles` reused by `nzw verify` CLI), refreshing persisted `finding_lifecycle` badges automatically on completion.
 - Real `paused` flag on `AcquisitionIntent` (`#[serde(default)]`) with `SteeringAction::Pause` / `SteeringAction::Resume` in `AcquisitionScheduler` (skipping paused intents from `next_authorised_priority_order` and `prepare_intent_for_run` without bypassing `L3` approval) and live TUI modal wiring (`p: Pause/Resume` emits `AppEffect::SendOperatorCommand`).

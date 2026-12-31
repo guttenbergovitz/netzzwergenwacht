@@ -86,6 +86,14 @@ pub(crate) async fn run_verify(
         Err(code) => return code,
     };
 
+    let application = target.host();
+    let expected_versions = match snapshot_lifecycle_versions(&store_path, application).await {
+        Ok(map) => map,
+        Err(err) => {
+            eprintln!("warning: could not snapshot finding lifecycle versions: {err}");
+            std::collections::BTreeMap::new()
+        }
+    };
     let budget = netzzwergenwacht::domain::ExecutionBudget::default();
     let snap = collection::collect_http(&target, &budget, policy).await;
     let current = analysis::run_all(&snap);
@@ -95,21 +103,34 @@ pub(crate) async fn run_verify(
             persistence::diff_against_stored_baseline(stored, &current)
         }
     };
-    if let Some(rule_id) = rule_filter.map(str::trim).filter(|s| !s.is_empty()) {
+    let trimmed_rule = rule_filter.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(rule_id) = trimmed_rule {
+        if let RuleVerificationCheck::NotEvaluated { reason } =
+            check_rule_evaluated(&current, rule_id)
+        {
+            eprintln!("cannot verify rule `{rule_id}`: {reason}");
+            return ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR);
+        }
         filter_regression_by_rule(&mut diff, rule_id);
     }
 
     let lifecycles = if matches!(current.http, CollectorOutcome::Failed { .. }) {
         Vec::new()
     } else {
-        let application = target.host();
         let now_unix_secs = i64::try_from(
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs()),
         )
         .unwrap_or(i64::MAX);
-        match persist_verification_lifecycles(&store_path, application, &diff, now_unix_secs).await
+        match persist_verification_lifecycles(
+            &store_path,
+            application,
+            &diff,
+            &expected_versions,
+            now_unix_secs,
+        )
+        .await
         {
             Ok(records) => records,
             Err(err) => {
@@ -512,6 +533,44 @@ pub(crate) async fn investigate_command(args: InvestigateArgs) -> ExitCode {
     .await
 }
 
+enum RuleVerificationCheck {
+    Evaluated,
+    NotEvaluated { reason: &'static str },
+}
+
+fn check_rule_evaluated(
+    current: &netzzwergenwacht::analysis::AuditReport,
+    rule_id: &str,
+) -> RuleVerificationCheck {
+    use netzzwergenwacht::domain::CheckStatus;
+    let mut seen_skipped = false;
+    let mut seen_unavailable = false;
+    for check in current.analysers.iter().flat_map(|a| &a.checks) {
+        match check {
+            CheckStatus::Passed { rule_id: id, .. } | CheckStatus::Failed { rule_id: id, .. }
+                if id.as_str() == rule_id =>
+            {
+                return RuleVerificationCheck::Evaluated;
+            }
+            CheckStatus::Skipped { rule_id: id, .. } if id.as_str() == rule_id => {
+                seen_skipped = true;
+            }
+            CheckStatus::Unavailable { rule_id: id, .. } if id.as_str() == rule_id => {
+                seen_unavailable = true;
+            }
+            _ => {}
+        }
+    }
+    let reason = if seen_unavailable {
+        "rule was unavailable under the current HTTP-only verification collectors"
+    } else if seen_skipped {
+        "rule was skipped during verification"
+    } else {
+        "rule ID was not emitted by any analyser (unknown or misspelled rule ID)"
+    };
+    RuleVerificationCheck::NotEvaluated { reason }
+}
+
 fn filter_regression_by_rule(diff: &mut persistence::RegressionReport, rule_id: &str) {
     let keep = |f: &netzzwergenwacht::domain::Finding| f.rule_id.as_str() == rule_id;
     diff.new_findings.retain(keep);
@@ -561,7 +620,7 @@ fn lifecycle_counts(records: &[netzzwergenwacht::remediation::LifecycleRecord]) 
     counts
 }
 
-use netzzwergenwacht::application::persist_verification_lifecycles;
+use netzzwergenwacht::application::{persist_verification_lifecycles, snapshot_lifecycle_versions};
 
 pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
     let VerifyArgs {
@@ -628,40 +687,26 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let store_path = dir.join("evidence.db");
 
-        let mut diff = persistence::RegressionReport {
-            baseline_target: "https://example.org/".to_owned(),
-            current_target: "https://example.org/".to_owned(),
-            baseline_captured_at_unix_secs: 1,
-            current_captured_at_unix_secs: 2,
-            not_comparable_reason: None,
-            new_findings: Vec::new(),
-            persisting_findings: vec![sample_finding("fp-keep", "sec.headers.xfo")],
-            resolved_findings: vec![sample_finding("fp-fix", "sec.headers.csp")],
-            unverified_findings: vec![sample_finding("fp-unv", "a11y.doc.lang")],
-            changed_findings: Vec::new(),
-            worsened_findings: Vec::new(),
-            improved_findings: Vec::new(),
-            reintroduced_findings: Vec::new(),
-            summary: persistence::RegressionSummary {
-                new_count: 0,
-                persisting_count: 1,
-                resolved_count: 1,
-                unverified_count: 1,
-                changed_count: 0,
-                worsened_count: 0,
-                improved_count: 0,
-                reintroduced_count: 0,
-            },
-            rendered_text: None,
-        };
+        let mut diff = sample_diff(
+            vec![sample_finding("fp-keep", "sec.headers.xfo")],
+            vec![sample_finding("fp-fix", "sec.headers.csp")],
+            vec![sample_finding("fp-unv", "a11y.doc.lang")],
+        );
         filter_regression_by_rule(&mut diff, "sec.headers.csp");
         assert_eq!(diff.summary.resolved_count, 1);
         assert_eq!(diff.summary.persisting_count, 0);
         assert_eq!(diff.summary.unverified_count, 0);
 
-        persist_verification_lifecycles(&store_path, "example.org", &diff, 1_700_000_001)
-            .await
-            .unwrap();
+        let expected = std::collections::BTreeMap::new();
+        persist_verification_lifecycles(
+            &store_path,
+            "example.org",
+            &diff,
+            &expected,
+            1_700_000_001,
+        )
+        .await
+        .unwrap();
         let store = netzzwergenwacht::evidence_store::EvidenceStore::open(&store_path)
             .await
             .unwrap();
@@ -690,10 +735,14 @@ mod tests {
             },
             ..diff
         };
+        let current_versions = snapshot_lifecycle_versions(&store_path, "example.org")
+            .await
+            .unwrap();
         let records = persist_verification_lifecycles(
             &store_path,
             "example.org",
             &regressed_diff,
+            &current_versions,
             1_700_000_002,
         )
         .await
@@ -720,6 +769,127 @@ mod tests {
         assert_eq!(regressed.history.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sample_diff(
+        persisting: Vec<Finding>,
+        resolved: Vec<Finding>,
+        unverified: Vec<Finding>,
+    ) -> persistence::RegressionReport {
+        let summary = persistence::RegressionSummary {
+            new_count: 0,
+            persisting_count: persisting.len(),
+            resolved_count: resolved.len(),
+            unverified_count: unverified.len(),
+            changed_count: 0,
+            worsened_count: 0,
+            improved_count: 0,
+            reintroduced_count: 0,
+        };
+        persistence::RegressionReport {
+            baseline_target: "https://example.org/".to_owned(),
+            current_target: "https://example.org/".to_owned(),
+            baseline_captured_at_unix_secs: 1,
+            current_captured_at_unix_secs: 2,
+            not_comparable_reason: None,
+            new_findings: Vec::new(),
+            persisting_findings: persisting,
+            resolved_findings: resolved,
+            unverified_findings: unverified,
+            changed_findings: Vec::new(),
+            worsened_findings: Vec::new(),
+            improved_findings: Vec::new(),
+            reintroduced_findings: Vec::new(),
+            summary,
+            rendered_text: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_expected_version_is_refused() {
+        let dir = std::env::temp_dir().join(format!(
+            "nzw-verify-stale-{}",
+            netzzwergenwacht::orchestration::unique_run_id("test")
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = dir.join("evidence.db");
+        let diff = sample_diff(
+            Vec::new(),
+            vec![sample_finding("fp-fix", "sec.headers.csp")],
+            Vec::new(),
+        );
+        let empty = std::collections::BTreeMap::new();
+        persist_verification_lifecycles(&store_path, "example.org", &diff, &empty, 1_700_000_001)
+            .await
+            .unwrap();
+        let stale = std::collections::BTreeMap::from([("fp-fix".to_owned(), 999)]);
+        let err = persist_verification_lifecycles(
+            &store_path,
+            "example.org",
+            &diff,
+            &stale,
+            1_700_000_002,
+        )
+        .await
+        .expect_err("stale expected evidence_version must be refused");
+        assert!(
+            err.contains("evidence version") || err.contains("mutated"),
+            "{err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_rule_evaluated_rejects_unknown_skipped_and_unavailable_rules() {
+        use netzzwergenwacht::domain::{AnalyserResult, CheckStatus, EvidenceLevel, RuleId};
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let report = netzzwergenwacht::analysis::AuditReport {
+            schema_version: netzzwergenwacht::analysis::REPORT_SCHEMA_VERSION.to_owned(),
+            target,
+            captured_at_unix_secs: 1,
+            http: CollectorOutcome::Skipped {
+                reason: "fixture".to_owned(),
+            },
+            level2_collectors: Vec::new(),
+            rendered_history: None,
+            ai_synthesis: None,
+            store_error: None,
+            cancelled: false,
+            analysers: vec![AnalyserResult {
+                dwarf_id: netzzwergenwacht::brigade::DwarfId::Sicherheits,
+                findings: Vec::new(),
+                checks: vec![
+                    CheckStatus::passed("sec.headers.csp", EvidenceLevel::Source),
+                    CheckStatus::Skipped {
+                        rule_id: RuleId::new("sec.tls.hsts"),
+                        evidence_level: EvidenceLevel::Source,
+                        reason: "skipped".to_owned(),
+                    },
+                    CheckStatus::unavailable(
+                        "browser.console.errors",
+                        EvidenceLevel::Rendered,
+                        "no browser",
+                    ),
+                ],
+            }],
+            summary: netzzwergenwacht::analysis::AuditSummary::default(),
+        };
+        assert!(matches!(
+            check_rule_evaluated(&report, "sec.headers.csp"),
+            RuleVerificationCheck::Evaluated
+        ));
+        assert!(matches!(
+            check_rule_evaluated(&report, "sec.headrs.csp"),
+            RuleVerificationCheck::NotEvaluated { reason } if reason.contains("unknown")
+        ));
+        assert!(matches!(
+            check_rule_evaluated(&report, "sec.tls.hsts"),
+            RuleVerificationCheck::NotEvaluated { reason } if reason.contains("skipped")
+        ));
+        assert!(matches!(
+            check_rule_evaluated(&report, "browser.console.errors"),
+            RuleVerificationCheck::NotEvaluated { reason } if reason.contains("unavailable")
+        ));
     }
 
     fn sample_shot_diff() -> Vec<netzzwergenwacht::evidence_store::ScreenshotDiffEntry> {
