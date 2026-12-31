@@ -24,6 +24,7 @@ pub(crate) async fn run_verify(
     format: OutputFormat,
     output: Option<&Path>,
     rule_filter: Option<&str>,
+    screenshot_run_ids: Option<(&str, &str)>,
 ) -> ExitCode {
     let policy = target_policy(allow_private);
     let target = match AuditTarget::parse(url, policy) {
@@ -49,10 +50,10 @@ pub(crate) async fn run_verify(
         filter_regression_by_rule(&mut diff, rule_id);
     }
 
+    let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
     let lifecycles = if matches!(current.http, CollectorOutcome::Failed { .. }) {
         Vec::new()
     } else {
-        let store_path = netzzwergenwacht::orchestration::default_evidence_db_path(None);
         let application = target.host();
         let now_unix_secs = i64::try_from(
             std::time::SystemTime::now()
@@ -69,7 +70,12 @@ pub(crate) async fn run_verify(
             }
         }
     };
-    if let Err(code) = emit_verify_output(&diff, &lifecycles, format, output) {
+    let screenshot_diffs = if let Some((base_id, cur_id)) = screenshot_run_ids {
+        load_screenshot_diffs(&store_path, base_id, cur_id).await
+    } else {
+        Vec::new()
+    };
+    if let Err(code) = emit_verify_output(&diff, &lifecycles, &screenshot_diffs, format, output) {
         return code;
     }
 
@@ -85,9 +91,34 @@ pub(crate) async fn run_verify(
     }
 }
 
+async fn load_screenshot_diffs(
+    store_path: &Path,
+    baseline_run_id: &str,
+    current_run_id: &str,
+) -> Vec<netzzwergenwacht::evidence_store::ScreenshotDiffEntry> {
+    let store = match netzzwergenwacht::evidence_store::EvidenceStore::open(store_path).await {
+        Ok(s) => s,
+        Err(err) => {
+            eprintln!("warning: failed to open evidence store for screenshot diffs: {err}");
+            return Vec::new();
+        }
+    };
+    match store
+        .compare_run_screenshots(baseline_run_id, current_run_id, 64)
+        .await
+    {
+        Ok(entries) => entries,
+        Err(err) => {
+            eprintln!("warning: failed to compare run screenshots: {err}");
+            Vec::new()
+        }
+    }
+}
+
 fn emit_verify_output(
     diff: &persistence::RegressionReport,
     lifecycles: &[netzzwergenwacht::remediation::LifecycleRecord],
+    screenshot_diffs: &[netzzwergenwacht::evidence_store::ScreenshotDiffEntry],
     format: OutputFormat,
     output: Option<&Path>,
 ) -> Result<(), ExitCode> {
@@ -135,8 +166,11 @@ fn emit_verify_output(
             }
         }
         OutputFormat::Html => {
-            let html =
-                netzzwergenwacht::report_html::render_diff_html_with_lifecycle(diff, lifecycles);
+            let html = netzzwergenwacht::report_html::render_diff_html_with_context(
+                diff,
+                lifecycles,
+                screenshot_diffs,
+            );
             write_output_or_stdout(output, &html)?;
         }
         OutputFormat::Sarif
@@ -549,7 +583,13 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         format,
         output,
         rule,
+        baseline_run_id,
+        current_run_id,
     } = args;
+    let screenshot_run_ids = match (baseline_run_id.as_deref(), current_run_id.as_deref()) {
+        (Some(base), Some(cur)) => Some((base, cur)),
+        _ => None,
+    };
     run_verify(
         &baseline,
         &url,
@@ -557,6 +597,7 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         format,
         output.as_deref(),
         rule.as_deref(),
+        screenshot_run_ids,
     )
     .await
 }
@@ -669,12 +710,17 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(records.len(), 1);
-        let html = netzzwergenwacht::report_html::render_diff_html_with_lifecycle(
+        let shot_diff = sample_shot_diff();
+        let html = netzzwergenwacht::report_html::render_diff_html_with_context(
             &regressed_diff,
             &records,
+            &shot_diff,
         );
         assert!(html.contains("Finding Lifecycle Sign-off"));
         assert!(html.contains("regressed"));
+        assert!(html.contains("Visual Screenshot Diff"));
+        assert!(html.contains("1.00%"));
+        assert!(html.contains("10,20,100,50"));
         let regressed = store
             .load_finding_lifecycle("example.org", "fp-fix")
             .await
@@ -685,5 +731,28 @@ mod tests {
         assert_eq!(regressed.history.len(), 2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn sample_shot_diff() -> Vec<netzzwergenwacht::evidence_store::ScreenshotDiffEntry> {
+        vec![netzzwergenwacht::evidence_store::ScreenshotDiffEntry {
+            url: "https://example.org/".to_owned(),
+            viewport_kind: netzzwergenwacht::evidence_store::ScreenshotViewportKind::Viewport,
+            status: netzzwergenwacht::evidence_store::ScreenshotDiffStatus::Changed {
+                baseline_sha256: "aaa".to_owned(),
+                current_sha256: "bbb".to_owned(),
+                byte_delta: 42,
+                pixel_diff: Some(netzzwergenwacht::evidence_store::VisualPixelDiff {
+                    baseline_width: 1280,
+                    baseline_height: 720,
+                    current_width: 1280,
+                    current_height: 720,
+                    dimensions_changed: false,
+                    compared_pixels: 921_600,
+                    changed_pixels: 9_216,
+                    changed_ratio_bps: 100,
+                    changed_bbox: Some([10, 20, 100, 50]),
+                }),
+            },
+        }]
     }
 }

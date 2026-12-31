@@ -577,6 +577,12 @@ pub(crate) struct VerifyArgs {
     /// Optional rule identifier filter to scope verification to a single rule.
     #[arg(long)]
     pub(crate) rule: Option<String>,
+    /// Optional baseline run ID for attaching visual screenshot pixel diffs from the evidence store.
+    #[arg(long)]
+    pub(crate) baseline_run_id: Option<String>,
+    /// Optional current run ID for attaching visual screenshot pixel diffs from the evidence store.
+    #[arg(long)]
+    pub(crate) current_run_id: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
