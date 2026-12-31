@@ -4016,7 +4016,7 @@ dependencies = [
 
 [[package]]
 name = "netzzwergenwacht"
-version = "0.5.0-alpha.1"
+version = "0.5.0-alpha.2"
 dependencies = [
  "brotli",
  "clap",
@@ -4221,7 +4221,7 @@ dependencies = [
 
 [[package]]
 name = "nzw-contracts"
-version = "0.5.0-alpha.1"
+version = "0.5.0-alpha.2"
 dependencies = [
  "schemars 0.8.22",
  "serde",
@@ -4230,7 +4230,7 @@ dependencies = [
 
 [[package]]
 name = "nzw-desktop"
-version = "0.5.0-alpha.1"
+version = "0.5.0-alpha.2"
 dependencies = [
  "dioxus",
  "netzzwergenwacht",
@@ -4242,7 +4242,7 @@ dependencies = [
 
 [[package]]
 name = "nzw-ui"
-version = "0.5.0-alpha.1"
+version = "0.5.0-alpha.2"
 dependencies = [
  "dioxus",
  "dioxus-ssr",

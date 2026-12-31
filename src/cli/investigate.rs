@@ -70,10 +70,9 @@ pub(crate) async fn run_verify(
             }
         }
     };
-    let screenshot_diffs = if let Some((base_id, cur_id)) = screenshot_run_ids {
-        load_screenshot_diffs(&store_path, base_id, cur_id).await
-    } else {
-        Vec::new()
+    let screenshot_diffs = match screenshot_run_ids {
+        Some((base_id, cur_id)) => load_screenshot_diffs(&store_path, base_id, cur_id).await,
+        None => load_latest_screenshot_diffs(&store_path, target.as_str()).await,
     };
     if let Err(code) = emit_verify_output(&diff, &lifecycles, &screenshot_diffs, format, output) {
         return code;
@@ -89,6 +88,25 @@ pub(crate) async fn run_verify(
     } else {
         ExitCode::from(EXIT_OK)
     }
+}
+
+async fn load_latest_screenshot_diffs(
+    store_path: &Path,
+    url: &str,
+) -> Vec<netzzwergenwacht::evidence_store::ScreenshotDiffEntry> {
+    if !store_path.exists() {
+        return Vec::new();
+    }
+    let Ok(store) = netzzwergenwacht::evidence_store::EvidenceStore::open(store_path).await else {
+        return Vec::new();
+    };
+    let Ok(Some((base_id, cur_id))) = store.latest_screenshot_run_ids(url).await else {
+        return Vec::new();
+    };
+    store
+        .compare_run_screenshots(&base_id, &cur_id, 64)
+        .await
+        .unwrap_or_default()
 }
 
 async fn load_screenshot_diffs(

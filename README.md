@@ -12,7 +12,7 @@ coordinator — investigate the results without ever inventing a measurement.
 The brigade consists of eleven dwarfs (`Die Zwergenbrigade`). Each one owns one competency, and
 every finding they publish points back to the evidence it was derived from.
 
-**Status: pre-release** (see `Cargo.toml` for the current version). The command line, the MCP server and the terminal
+**Status: `0.5.0-alpha.2` (pre-release)** (see `Cargo.toml` for the exact version). The command line, the MCP server and the terminal
 workbench (Zwergenleitstand) are the established interfaces. The desktop Workbench is an alpha and a
 demonstration: it starts audits and investigations (`Investigate` tab with session-only masked API
 key entry), browses the audited sites, their runs, findings and evidence, compares runs, exports

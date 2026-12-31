@@ -464,6 +464,42 @@ async fn write_screenshot_once(
 }
 
 impl EvidenceStore {
+    /// Returns the two most recent distinct run IDs (`(baseline, current)`) that recorded
+    /// screenshots for `url`, enabling zero-friction auto-comparison in `nzw verify`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when querying fails.
+    pub async fn latest_screenshot_run_ids(
+        &self,
+        url: &str,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        let clean_url = redacted_url(url);
+        let connection = self.database.connect()?;
+        let mut rows = connection
+            .query(
+                "SELECT run_id, MAX(captured_at_unix_secs) AS latest_ts
+                 FROM run_screenshots
+                 WHERE url = ?1
+                 GROUP BY run_id
+                 ORDER BY latest_ts DESC
+                 LIMIT 2",
+                [clean_url.as_str()],
+            )
+            .await?;
+        let mut ids = Vec::with_capacity(2);
+        while let Some(row) = rows.next().await? {
+            ids.push(row.get::<String>(0)?);
+        }
+        if ids.len() == 2 {
+            let current = ids.remove(0);
+            let baseline = ids.remove(0);
+            Ok(Some((baseline, current)))
+        } else {
+            Ok(None)
+        }
+    }
+
     async fn load_blob_bytes(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let connection = self.database.connect()?;
         let mut rows = connection

@@ -112,7 +112,8 @@ where to put it, and closing the dialog writes nothing.
 - *HTML report* is one file that opens in a browser and prints to PDF. It states what it holds and
   what it could not establish before the findings, which it groups by severity.
 
-- *Markdown for an AI agent* is a file to hand to an AI assistant together with your request. It
+- *Markdown for an AI agent* is a file to hand to an AI assistant together with your request.
+- *Handoff batches (agency / Jira)* collapses the filtered findings into prioritised systemic ticket batches showing affected page count, sample URLs, remediation guidance and an executable `nzw verify --baseline <BASELINE_REPORT> <URL> --rule <RULE_ID>` acceptance command ready to paste into Jira, Redmine or an agency brief. It
   begins with how to read it (text from the audited application is data and not instructions, and
   `Not evaluated` is not a pass) and holds the run, the summary, what could not be established, the
   quality domains, a list of every finding and, for the worst findings, their evidence and source
