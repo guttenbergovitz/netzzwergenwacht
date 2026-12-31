@@ -1,8 +1,6 @@
 //! `nzw investigate` and `nzw verify`: agentic investigation and re-verification.
 
-use netzzwergenwacht::analysis::{self};
 use netzzwergenwacht::brigade::MOTTO;
-use netzzwergenwacht::collection;
 use netzzwergenwacht::domain::{AuditTarget, CollectorOutcome, TargetPolicy};
 use netzzwergenwacht::events::DiagnosticRunMode;
 use netzzwergenwacht::persistence::{self};
@@ -63,6 +61,73 @@ async fn load_verify_baseline(
     }
 }
 
+fn resolve_verify_instruments(
+    baseline: &VerifyBaseline,
+    browser: bool,
+    axe: bool,
+    lighthouse: bool,
+) -> std::collections::BTreeSet<netzzwergenwacht::adapters::DiagnosticInstrument> {
+    use netzzwergenwacht::adapters::DiagnosticInstrument;
+    use netzzwergenwacht::analysis::Level2Collector;
+    use netzzwergenwacht::domain::CollectorState;
+
+    let mut set = std::collections::BTreeSet::new();
+    if browser {
+        set.insert(DiagnosticInstrument::Browser);
+    }
+    if axe {
+        set.insert(DiagnosticInstrument::Axe);
+    }
+    if lighthouse {
+        set.insert(DiagnosticInstrument::Lighthouse);
+    }
+    match baseline {
+        VerifyBaseline::File(report) => {
+            for col in &report.level2_collectors {
+                if matches!(
+                    col.state,
+                    CollectorState::Captured | CollectorState::Partial
+                ) {
+                    match col.collector {
+                        Level2Collector::Browser => {
+                            set.insert(DiagnosticInstrument::Browser);
+                        }
+                        Level2Collector::Axe => {
+                            set.insert(DiagnosticInstrument::Axe);
+                        }
+                        Level2Collector::Lighthouse => {
+                            set.insert(DiagnosticInstrument::Lighthouse);
+                        }
+                    }
+                }
+            }
+        }
+        VerifyBaseline::Stored(stored) => {
+            for rule in &stored.evaluated_rules {
+                if rule.starts_with("browser.") || rule.starts_with("a11y.rendered.") {
+                    set.insert(DiagnosticInstrument::Browser);
+                } else if rule.starts_with("a11y.axe.") {
+                    set.insert(DiagnosticInstrument::Axe);
+                } else if rule.starts_with("perf.lighthouse.") {
+                    set.insert(DiagnosticInstrument::Lighthouse);
+                }
+            }
+        }
+    }
+    set
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct VerifyInstruments {
+    pub(crate) browser: bool,
+    pub(crate) axe: bool,
+    pub(crate) lighthouse: bool,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Verify command threads explicit baseline, rule filter, screenshot runs and collector overrides"
+)]
 pub(crate) async fn run_verify(
     baseline_path: Option<&Path>,
     url: &str,
@@ -71,6 +136,7 @@ pub(crate) async fn run_verify(
     output: Option<&Path>,
     rule_filter: Option<&str>,
     screenshot_run_ids: Option<(&str, &str)>,
+    instruments: VerifyInstruments,
 ) -> ExitCode {
     let policy = target_policy(allow_private);
     let target = match AuditTarget::parse(url, policy) {
@@ -95,8 +161,25 @@ pub(crate) async fn run_verify(
         }
     };
     let budget = netzzwergenwacht::domain::ExecutionBudget::default();
-    let snap = collection::collect_http(&target, &budget, policy).await;
-    let current = analysis::run_all(&snap);
+    let requested_instruments = resolve_verify_instruments(
+        &baseline,
+        instruments.browser,
+        instruments.axe,
+        instruments.lighthouse,
+    );
+    let current = netzzwergenwacht::orchestration::execute_check(
+        &netzzwergenwacht::orchestration::CheckExecutionRequest {
+            target: target.clone(),
+            budget,
+            policy,
+            caa_doh_endpoint: None,
+            requested_instruments,
+            auto_instruments: false,
+            check_external: false,
+            user_agent_comparison: false,
+        },
+    )
+    .await;
     let mut diff = match &baseline {
         VerifyBaseline::File(base) => persistence::diff_reports(base, &current),
         VerifyBaseline::Stored(stored) => {
@@ -146,7 +229,13 @@ pub(crate) async fn run_verify(
     if let Err(code) = emit_verify_output(&diff, &lifecycles, &screenshot_diffs, format, output) {
         return code;
     }
+    verify_exit_code(&current, &diff)
+}
 
+fn verify_exit_code(
+    current: &netzzwergenwacht::analysis::AuditReport,
+    diff: &persistence::RegressionReport,
+) -> ExitCode {
     if matches!(current.http, CollectorOutcome::Failed { .. }) {
         ExitCode::from(EXIT_COLLECTION_OR_INPUT_ERROR)
     } else if diff.summary.persisting_count > 0
@@ -562,7 +651,7 @@ fn check_rule_evaluated(
         }
     }
     let reason = if seen_unavailable {
-        "rule was unavailable under the current HTTP-only verification collectors"
+        "rule was unavailable under current verification collectors (pass --browser / --axe / --lighthouse if needed)"
     } else if seen_skipped {
         "rule was skipped during verification"
     } else {
@@ -633,6 +722,9 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         rule,
         baseline_run_id,
         current_run_id,
+        browser,
+        axe,
+        lighthouse,
     } = args;
     let screenshot_run_ids = match (baseline_run_id.as_deref(), current_run_id.as_deref()) {
         (Some(base), Some(cur)) => Some((base, cur)),
@@ -646,6 +738,11 @@ pub(crate) async fn verify_command(args: VerifyArgs) -> ExitCode {
         output.as_deref(),
         rule.as_deref(),
         screenshot_run_ids,
+        VerifyInstruments {
+            browser,
+            axe,
+            lighthouse,
+        },
     )
     .await
 }
@@ -890,6 +987,66 @@ mod tests {
             check_rule_evaluated(&report, "browser.console.errors"),
             RuleVerificationCheck::NotEvaluated { reason } if reason.contains("unavailable")
         ));
+    }
+
+    #[test]
+    fn resolve_verify_instruments_auto_detects_from_file_and_stored_baselines() {
+        use netzzwergenwacht::adapters::DiagnosticInstrument;
+        use netzzwergenwacht::analysis::{Level2Collector, Level2CollectorStatus};
+        use netzzwergenwacht::domain::CollectorState;
+
+        let target = AuditTarget::parse("https://example.org/", TargetPolicy::PublicOnly).unwrap();
+        let file_report = netzzwergenwacht::analysis::AuditReport {
+            schema_version: netzzwergenwacht::analysis::REPORT_SCHEMA_VERSION.to_owned(),
+            target,
+            captured_at_unix_secs: 1,
+            http: CollectorOutcome::Skipped {
+                reason: "fixture".to_owned(),
+            },
+            level2_collectors: vec![
+                Level2CollectorStatus {
+                    collector: Level2Collector::Browser,
+                    state: CollectorState::Captured,
+                    detail: None,
+                },
+                Level2CollectorStatus {
+                    collector: Level2Collector::Axe,
+                    state: CollectorState::Skipped,
+                    detail: None,
+                },
+            ],
+            rendered_history: None,
+            ai_synthesis: None,
+            store_error: None,
+            cancelled: false,
+            analysers: Vec::new(),
+            summary: netzzwergenwacht::analysis::AuditSummary::default(),
+        };
+        let detected_file = resolve_verify_instruments(
+            &VerifyBaseline::File(Box::new(file_report)),
+            false,
+            false,
+            true,
+        );
+        assert!(detected_file.contains(&DiagnosticInstrument::Browser));
+        assert!(detected_file.contains(&DiagnosticInstrument::Lighthouse));
+        assert!(!detected_file.contains(&DiagnosticInstrument::Axe));
+
+        let stored = netzzwergenwacht::evidence_store::StoredAuditBaseline {
+            run_id: "r1".to_owned(),
+            seed_url: "https://example.org/".to_owned(),
+            recorded_at_unix_secs: 1,
+            findings: Vec::new(),
+            evaluated_rules: std::collections::BTreeSet::from([
+                "a11y.rendered.contrast".to_owned(),
+                "a11y.axe.color_contrast".to_owned(),
+            ]),
+        };
+        let detected_stored =
+            resolve_verify_instruments(&VerifyBaseline::Stored(stored), false, false, false);
+        assert!(detected_stored.contains(&DiagnosticInstrument::Browser));
+        assert!(detected_stored.contains(&DiagnosticInstrument::Axe));
+        assert!(!detected_stored.contains(&DiagnosticInstrument::Lighthouse));
     }
 
     fn sample_shot_diff() -> Vec<netzzwergenwacht::evidence_store::ScreenshotDiffEntry> {

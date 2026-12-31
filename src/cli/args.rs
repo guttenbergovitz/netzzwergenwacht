@@ -559,6 +559,10 @@ impl From<EmbedderApiArg> for netzzwergenwacht::config::EmbedderApiKind {
 }
 
 #[derive(Debug, clap::Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent CLI flags (--latest, --allow-private, --browser, --axe, --lighthouse) map directly to clap arguments"
+)]
 pub(crate) struct VerifyArgs {
     /// Path to baseline JSONL/JSON report file.
     #[arg(long, conflicts_with = "latest", required_unless_present = "latest")]
@@ -590,6 +594,15 @@ pub(crate) struct VerifyArgs {
     /// Optional current run ID for attaching visual screenshot pixel diffs from the evidence store.
     #[arg(long)]
     pub(crate) current_run_id: Option<String>,
+    /// Enable headless Chromium collection during verification (auto-enabled when baseline used it).
+    #[arg(long)]
+    pub(crate) browser: bool,
+    /// Enable `axe-core` rendered accessibility collection during verification.
+    #[arg(long)]
+    pub(crate) axe: bool,
+    /// Enable Lighthouse performance collection during verification.
+    #[arg(long)]
+    pub(crate) lighthouse: bool,
 }
 
 #[derive(Debug, clap::Args)]

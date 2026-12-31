@@ -621,8 +621,28 @@ impl LocalWorkbench {
         let expected_versions = snapshot_lifecycle_versions(&store_path, target.host())
             .await
             .map_err(ServiceError::Recheck)?;
-        let snap = crate::collection::collect_http(&target, &self.config.budget, policy).await;
-        let current = crate::analysis::run_all(&snap);
+        let mut requested_instruments = std::collections::BTreeSet::new();
+        for rule in &baseline.evaluated_rules {
+            if rule.starts_with("browser.") || rule.starts_with("a11y.rendered.") {
+                requested_instruments.insert(crate::adapters::DiagnosticInstrument::Browser);
+            } else if rule.starts_with("a11y.axe.") {
+                requested_instruments.insert(crate::adapters::DiagnosticInstrument::Axe);
+            } else if rule.starts_with("perf.lighthouse.") {
+                requested_instruments.insert(crate::adapters::DiagnosticInstrument::Lighthouse);
+            }
+        }
+        let current =
+            crate::orchestration::execute_check(&crate::orchestration::CheckExecutionRequest {
+                target: target.clone(),
+                budget: self.config.budget,
+                policy,
+                caa_doh_endpoint: None,
+                requested_instruments,
+                auto_instruments: false,
+                check_external: false,
+                user_agent_comparison: false,
+            })
+            .await;
         if matches!(current.http, crate::domain::CollectorOutcome::Failed { .. }) {
             return Err(ServiceError::Recheck(
                 "HTTP collection failed during verification; existing lifecycle states were left unchanged."
