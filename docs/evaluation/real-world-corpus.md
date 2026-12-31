@@ -33,12 +33,25 @@ On HTTP-only reconnaissance, `nzw` ran **1.4× to 2.9× faster** than `SiteOne C
 3. **Raw finding inflation mitigated (`cmm.8`):** informational inventory entries (`str.tech.inventory` fired `48` times on `site-B` and `38` times on `site-D`) inflate raw counts sharply. `ScanReport::finding_cluster_summary` now promotes `Unique issues: X (from Y raw finding(s))` in CLI/Markdown summaries.
 4. **Honest unobservable runtime state:** on `site-D` (`dc0c112`), `--strategy adaptive` rendered `1` representative page (catching `browser.network.failed_requests`) while leaving `19` pages HTTP-only. `nzw` marked the **`15` browser-dependent checks on each of those `19` unrendered pages as `Unavailable` (`19 × 15 = 285`)** rather than fabricating passing checks. By contrast, `SiteOne` awarded `10.0/10 Performance` and `9.0/10 Overall`, and `SquirrelScan` reported `skipped = 0` despite running with `render: "off"`.
 
-## Cross-tool defect agreement
+## Cross-tool defect agreement (exact rule-ID check)
 
-All three tools agreed on the primary external defect classes: missing security headers (`CSP`, `HSTS`, `X-Content-Type-Options`) and core HTML accessibility gaps (missing accessible names, form labels, skipped headings, duplicate IDs). Where `nzw` diverged positively was local runtime detection (occluded primary controls, obscured focus, long animation frames, console/JS exceptions, third-party network failures) without requiring cloud credits.
+Verified directly against full rule IDs in each tool's JSON output (not substring guesses):
+
+| Defect class | `site-A` (`nzw` / `SQ` / `SO`) | `site-B` (`nzw` / `SQ` / `SO`) | `site-C` (`nzw` / `SQ` / `SO`) | `site-D` (`nzw` / `SQ` / `SO`) | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Missing `CSP` (`sec.headers.csp`) | `Y / Y / Y` | `Y / Y / Y` | `Y / Y / Y` | `Y / Y / Y` | 100% agreement across all 3 tools and 4 sites |
+| Missing `HSTS` (`sec.headers.hsts`) | `Y / Y / —` | `— / — / —` | `— / — / —` | `— / — / —` | On `site-B`–`D`, SquirrelScan flagged `hsts-preload` only (HSTS present) |
+| Accessible name (`a11y.interactive.accessible_name`) | `Y / Y / Y` | `— / — / —` | `Y / Y / Y` | `Y / Y / Y` | Exact agreement across all 3 tools |
+| Form labels (`a11y.forms.labels`) | `Y / Y / Y` | `Y / Y / Y` | `— / — / —` | `— / — / —` | Exact agreement across all 3 tools |
+| Missing `<html lang>` (`a11y.doc.lang`) | `— / — / —` | `Y / Y / Y` | `— / — / —` | `— / — / —` | Exact agreement across all 3 tools |
+| Iframe title (`a11y.iframes.title`) | `— / — / —` | `Y / Y / —` | `— / — / —` | `— / — / —` | Matches SquirrelScan `a11y/frame-title` |
+| Version disclosure (`sec.headers.version_disclosure`) | `— / — / —` | `— / — / —` | `Y / Y / —` | `— / — / —` | Matches SquirrelScan `security/version-disclosure` |
+| Local Chromium runtime/behavioural defects | `Y / — / —` | `Y / — / —` | `Y / — / —` | `Y / — / —` | `nzw` only (`render: "off"` / HTTP-only baselines) |
+| Skipped heading levels (`heading-order`) | `— / — / —` | `— / Y / Y` | `— / Y / Y` | `— / Y / —` | Honest gap in `nzw` rule set (tracked for follow-up) |
 
 ## Limitations and next validation step
 
+- Live `d66b68e` re-scan of `site-D` confirmed `ScanReport.browser_sampling` (`9e9b607`) is now populated in JSON/text/Markdown: `representative_sampled = 2`, `anomaly_sampled = 1`, `not_deeply_inspected = 17`, `budget_exhausted = false`.
 - All four sites (`site-A` at `6de2c88`, `site-B`–`site-D` at `dc0c112`) completed with `0` failed URLs and `0` `stuck_loading_state` false positives. Shifts between initial and `dc0c112` runs on `site-B` (`474 → 469` raw) and `site-C` (`841 → 831` raw) were live runtime/timing variance (`perf.*`, `sec.privacy.*`, `browser.network.*`), not changes in `a11y.forms.labels`.
 - Raw JSON artefacts remain local and gitignored under `target/benchmark/real-world/`.
 - Formal human-labelled ground-truth precision/recall scoring across all four sites (plus expanding to `5–10` sites including a client-rendered SPA) remains follow-up work.
