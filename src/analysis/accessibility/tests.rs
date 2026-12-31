@@ -249,3 +249,123 @@ fn flags_native_low_contrast_elements() {
     let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(ids.contains(&RULE_NATIVE_CONTRAST));
 }
+
+#[test]
+fn flags_aria_hidden_focus_autocomplete_input_types_and_list_nesting() {
+    let dirty = r#"<!doctype html><html lang="en"><head><title>Form</title></head><body>
+        <div aria-hidden="true"><button>Trap</button><a href="/x" tabindex="-1">OK</a></div>
+        <form>
+            <label for="u_email">Email</label><input id="u_email" name="email" type="text">
+            <label for="u_phone">Phone</label><input id="u_phone" name="phone" type="tel" autocomplete="tel">
+        </form>
+        <ul><div>Bad child</div><li>Good item</li></ul>
+        <div><li>Orphan</li></div>
+    </body></html>"#;
+    let obs = DocumentObservations::from_html(dirty);
+    assert_eq!(obs.aria_hidden_focusables, 1);
+    assert_eq!(obs.list_nesting_issues, 2);
+    let res = analyse(&obs);
+    let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(ids.contains(&RULE_ARIA_HIDDEN_FOCUS));
+    assert!(ids.contains(&RULE_FORM_AUTOCOMPLETE));
+    assert!(ids.contains(&RULE_FORM_INPUT_TYPES));
+    assert!(ids.contains(&RULE_LIST_NESTING));
+
+    let clean = r#"<!doctype html><html lang="en"><head><title>Clean</title></head><body>
+        <div aria-hidden="true"><button disabled>Disabled</button></div>
+        <form><label for="e">Email</label><input id="e" name="email" type="email" autocomplete="email"></form>
+        <ul><li>One</li></ul>
+    </body></html>"#;
+    let clean_obs = DocumentObservations::from_html(clean);
+    let clean_res = analyse(&clean_obs);
+    let clean_ids: Vec<&str> = clean_res
+        .findings
+        .iter()
+        .map(|f| f.rule_id.as_str())
+        .collect();
+    assert!(!clean_ids.contains(&RULE_ARIA_HIDDEN_FOCUS));
+    assert!(!clean_ids.contains(&RULE_FORM_AUTOCOMPLETE));
+    assert!(!clean_ids.contains(&RULE_FORM_INPUT_TYPES));
+    assert!(!clean_ids.contains(&RULE_LIST_NESTING));
+}
+
+#[test]
+fn flags_redundant_alt_identical_links_reduced_motion_and_aria_controls() {
+    let dirty = r#"<!doctype html><html lang="en"><head><title>Wave2</title>
+        <style>html { scroll-behavior: smooth; }</style>
+    </head><body>
+        <a href="/team"><img src="a.jpg" alt="Our team">Our team</a>
+        <figure><img src="b.jpg" alt="Office photo"><figcaption>Office photo</figcaption></figure>
+        <a href="/pricing">Pricing plans</a>
+        <a href="/enterprise">Pricing plans</a>
+        <button aria-controls="missing-drawer" aria-expanded="true">Open</button>
+        <button aria-controls="lazy-menu" aria-expanded="false">Menu</button>
+    </body></html>"#;
+    let obs = DocumentObservations::from_html(dirty);
+    assert_eq!(obs.redundant_image_alt_count, 2);
+    assert_eq!(
+        obs.inline_motion_css,
+        crate::analysis::document::InlineMotionCss::Unguarded
+    );
+    let res = analyse(&obs);
+    let ids: Vec<&str> = res.findings.iter().map(|f| f.rule_id.as_str()).collect();
+    assert!(ids.contains(&RULE_REDUNDANT_ALT));
+    assert!(ids.contains(&RULE_IDENTICAL_LINKS_DIFF_DEST));
+    assert!(ids.contains(&RULE_REDUCED_MOTION));
+    let aria_finding = res
+        .findings
+        .iter()
+        .find(|f| f.rule_id.as_str() == RULE_ARIA_REFS)
+        .expect("aria-controls missing ID must trigger");
+    assert!(aria_finding.summary.contains("missing-drawer"));
+    assert!(!aria_finding.summary.contains("lazy-menu"));
+
+    let clean = r#"<!doctype html><html lang="en"><head><title>Clean</title>
+        <style>html { scroll-behavior: smooth; } @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }</style>
+    </head><body>
+        <a href="/team"><img src="a.jpg" alt="">Our team</a>
+        <a href="/pricing">Standard pricing</a>
+        <a href="/enterprise">Enterprise pricing</a>
+        <button aria-controls="drawer" aria-expanded="true">Open</button>
+        <div id="drawer">Panel</div>
+    </body></html>"#;
+    let clean_obs = DocumentObservations::from_html(clean);
+    let clean_res = analyse(&clean_obs);
+    let clean_ids: Vec<&str> = clean_res
+        .findings
+        .iter()
+        .map(|f| f.rule_id.as_str())
+        .collect();
+    assert!(!clean_ids.contains(&RULE_REDUNDANT_ALT));
+    assert!(!clean_ids.contains(&RULE_IDENTICAL_LINKS_DIFF_DEST));
+    assert!(!clean_ids.contains(&RULE_REDUCED_MOTION));
+    assert!(!clean_ids.contains(&RULE_ARIA_REFS));
+}
+
+#[test]
+fn validates_bcp47_html_lang_syntax() {
+    for bad in ["english", "en_GB", "123", "en-", "e"] {
+        let html = format!(
+            r#"<!doctype html><html lang="{bad}"><head><title>T</title></head><body></body></html>"#
+        );
+        let res = analyse(&DocumentObservations::from_html(&html));
+        let lang_finding = res
+            .findings
+            .iter()
+            .find(|f| f.rule_id.as_str() == RULE_DOC_LANG)
+            .expect("invalid BCP-47 lang must fail");
+        assert!(lang_finding.title.contains("Invalid"));
+    }
+    for good in ["en", "en-GB", "de-DE", "pl", "zh-Hant-TW"] {
+        let html = format!(
+            r#"<!doctype html><html lang="{good}"><head><title>T</title></head><body></body></html>"#
+        );
+        let res = analyse(&DocumentObservations::from_html(&html));
+        assert!(
+            !res.findings
+                .iter()
+                .any(|f| f.rule_id.as_str() == RULE_DOC_LANG),
+            "expected valid BCP-47 tag `{good}` to pass"
+        );
+    }
+}

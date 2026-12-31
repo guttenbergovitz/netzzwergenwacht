@@ -68,6 +68,8 @@ const RULE_TRUNCATED_TEXT: &str = "inh.content.truncated_text";
 const RULE_UNLINKED_PHONE_NUMBERS: &str = "inh.content.unlinked_phone_numbers";
 
 const RULE_AX_TOKEN_WEIGHT: &str = "inh.ax.token_weight";
+const RULE_KEYWORD_STUFFING: &str = "inh.content.keyword_stuffing";
+const RULE_TYPOGRAPHY: &str = "inh.content.typography";
 
 /// All rule identifiers owned by `InhaltsZwerg`.
 pub const ALL_RULES: &[&str] = &[
@@ -98,6 +100,8 @@ pub const ALL_RULES: &[&str] = &[
     RULE_TRUNCATED_TEXT,
     RULE_UNLINKED_PHONE_NUMBERS,
     RULE_AX_TOKEN_WEIGHT,
+    RULE_KEYWORD_STUFFING,
+    RULE_TYPOGRAPHY,
 ];
 
 /// Evaluates visible word count, freshness headers, and content quality signals over `http` and `obs`.
@@ -127,6 +131,8 @@ pub fn analyse(http: &HttpEvidence, obs: &DocumentObservations) -> AnalyserResul
     check_content_intelligence(obs, &mut findings, &mut checks);
     check_unlinked_phone_numbers(obs, &mut findings, &mut checks);
     check_ax_token_weight(http, obs, &mut findings, &mut checks);
+    check_keyword_stuffing(obs, &mut findings, &mut checks);
+    check_typography(obs, &mut findings, &mut checks);
 
     AnalyserResult {
         dwarf_id: DwarfId::Inhalts,
@@ -1281,6 +1287,183 @@ fn check_link_density_and_repeated_headings(
             EvidenceLevel::Source,
         ));
     }
+}
+
+fn is_content_stopword(word: &str) -> bool {
+    matches!(
+        word,
+        // English
+        "that" | "this" | "with" | "from" | "your" | "have" | "more" | "will" | "about"
+            | "they" | "them" | "their" | "there" | "what" | "when" | "where" | "which"
+            | "while" | "would" | "could" | "should" | "been" | "were" | "into" | "than"
+            | "also" | "only" | "over" | "some" | "such" | "very" | "just" | "then"
+            | "each" | "other" | "most" | "after" | "before" | "here" | "both"
+            // German
+            | "aber" | "auch" | "dass" | "deine" | "diese" | "durch" | "eine" | "einem"
+            | "einen" | "einer" | "eines" | "haben" | "hier" | "ihre" | "kann" | "mehr"
+            | "nach" | "nicht" | "noch" | "oder" | "sein" | "sich" | "sind" | "über"
+            | "unter" | "wenn" | "wird" | "werden" | "wurde"
+            // Polish
+            | "oraz" | "jest" | "jako" | "przez" | "który" | "która" | "które" | "można"
+            | "więc" | "tylko" | "bardzo" | "wszystkie" | "będzie" | "sobie" | "tutaj"
+            // Spanish / French
+            | "para" | "como" | "pero" | "sobre" | "entre" | "todo" | "todos" | "esta"
+            | "este" | "mais" | "pour" | "dans" | "avec" | "nous" | "vous" | "sont"
+            | "plus" | "tout" | "cette"
+    )
+}
+
+fn check_keyword_stuffing(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let text = if obs.main_content_text.trim().is_empty() {
+        obs.visible_text_sample.as_str()
+    } else {
+        obs.main_content_text.as_str()
+    };
+    let mut total_words = 0usize;
+    let mut freq: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for raw in text.split(|c: char| !c.is_alphanumeric()) {
+        if raw.is_empty() {
+            continue;
+        }
+        total_words += 1;
+        if raw.chars().count() < 4 || raw.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let lower = raw.to_lowercase();
+        if !is_content_stopword(&lower) {
+            *freq.entry(lower).or_insert(0) += 1;
+        }
+    }
+    if total_words < 100 {
+        checks.push(CheckStatus::skipped(
+            RULE_KEYWORD_STUFFING,
+            EvidenceLevel::Source,
+            "fewer than 100 primary-content words".to_owned(),
+        ));
+        return;
+    }
+    let stuffed = freq.into_iter().find(|(_, count)| {
+        *count >= 8 && count.saturating_mul(100) > total_words.saturating_mul(5)
+    });
+    let Some((term, count)) = stuffed else {
+        checks.push(CheckStatus::passed(
+            RULE_KEYWORD_STUFFING,
+            EvidenceLevel::Source,
+        ));
+        return;
+    };
+    let pct_tenths = count.saturating_mul(1000) / total_words;
+    let pct_whole = pct_tenths / 10;
+    let pct_frac = pct_tenths % 10;
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_KEYWORD_STUFFING),
+        category: FindingCategory::Content,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!("Potential keyword stuffing (`{term}` at {pct_whole}.{pct_frac}%)"),
+        summary: format!(
+            "Term `{term}` appears {count} times across {total_words} body words ({pct_whole}.{pct_frac}% > 5.0% threshold), which may read unnaturally."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("term={term};count={count};total_words={total_words};pct={pct_whole}.{pct_frac}"),
+        )],
+        remediation: Some(
+            "Use natural phrasing and synonyms instead of repeating a single term excessively in body copy.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_KEYWORD_STUFFING,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_typography(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let text = if obs.main_content_text.trim().is_empty() {
+        obs.visible_text_sample.as_str()
+    } else {
+        obs.main_content_text.as_str()
+    };
+    if text.split_whitespace().count() < 20 {
+        checks.push(CheckStatus::skipped(
+            RULE_TYPOGRAPHY,
+            EvidenceLevel::Source,
+            "fewer than 20 words available for typographic hygiene check".to_owned(),
+        ));
+        return;
+    }
+
+    let is_french = obs
+        .html_lang
+        .as_deref()
+        .is_some_and(|l| l.trim().to_ascii_lowercase().starts_with("fr"));
+
+    let mut issues: Vec<&'static str> = Vec::new();
+    let has_double_space = text.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed.contains("  ")
+    });
+    if has_double_space {
+        issues.push("double_spaces");
+    }
+    if text.contains(" -- ") {
+        issues.push("double_hyphen_dash");
+    }
+    let has_straight_quotes = text.contains('"');
+    let has_curly_quotes = text.contains('\u{201c}') || text.contains('\u{201d}');
+    if has_straight_quotes && has_curly_quotes {
+        issues.push("mixed_quote_styles");
+    }
+    let has_space_before_punct = if is_french {
+        text.contains(" ,") || text.contains(" .")
+    } else {
+        text.contains(" ,")
+            || text.contains(" .")
+            || text.contains(" ;")
+            || text.contains(" :")
+            || text.contains(" ?")
+            || text.contains(" !")
+    };
+    if has_space_before_punct {
+        issues.push("space_before_punctuation");
+    }
+
+    if issues.is_empty() {
+        checks.push(CheckStatus::passed(RULE_TYPOGRAPHY, EvidenceLevel::Source));
+        return;
+    }
+    let detail = issues.join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_TYPOGRAPHY),
+        category: FindingCategory::Content,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::Medium,
+        title: format!("Typographic hygiene issues in body copy ({})", issues.len()),
+        summary: format!("Detected typographic inconsistencies in visible copy: {detail}."),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("typography_issues={detail}"),
+        )],
+        remediation: Some(
+            "Normalise spacing, dashes, quotation marks, and punctuation spacing across body copy."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(RULE_TYPOGRAPHY, EvidenceLevel::Source));
 }
 
 #[cfg(test)]

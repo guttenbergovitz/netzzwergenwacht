@@ -4,7 +4,7 @@ description = "Every rule identifier, grouped by theme."
 weight = 3
 +++
 
-299 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
+311 rules. A finding in a report carries its title, evidence and recommendation. Use an identifier with `--rule-include`, `--rule-exclude`, `.nzwignore` or a waiver.
 
 ## Security headers
 
@@ -22,6 +22,7 @@ weight = 3
 - `sec.headers.debug_headers`
 - `sec.headers.hsts`
 - `sec.headers.hsts_duration`
+- `sec.headers.hsts_preload`
 - `sec.headers.permissions_policy`
 - `sec.headers.referrer_policy`
 - `sec.headers.sensitive_cache`
@@ -118,6 +119,7 @@ weight = 3
 ## Page weight and assets
 
 - `perf.assets.font_display_swap`
+- `perf.images.lcp_fetchpriority`
 - `perf.assets.lazy_loading`
 - `perf.assets.preconnect`
 - `perf.css.unused_code_ratio`
@@ -195,11 +197,14 @@ weight = 3
 
 ## Forms and labels
 
+- `a11y.forms.autocomplete`
+- `a11y.forms.input_types`
 - `a11y.forms.labels`
 
 ## Structure and semantics
 
 - `a11y.aria.broken_references`
+- `a11y.aria.hidden_focus`
 - `a11y.aria.spec_compliance`
 - `a11y.ax.hidden_focusable_element`
 - `a11y.ax.high_ignored_ratio`
@@ -208,9 +213,13 @@ weight = 3
 - `a11y.doc.lang`
 - `a11y.doc.title_presence`
 - `a11y.iframes.title`
+- `a11y.images.redundant_alt`
 - `a11y.links.ambiguous_accessible_name`
+- `a11y.links.identical_text_different_dest`
+- `a11y.motion.reduced_motion`
 - `a11y.rendered.contrast_and_axe`
 - `a11y.rendered.native_contrast`
+- `a11y.structure.list_nesting`
 - `a11y.tables.headers`
 
 ## HTML structure
@@ -242,6 +251,7 @@ weight = 3
 - `graph.seo.http_https_mixed_pages`
 - `graph.seo.sitemap_non_indexable`
 - `graph.seo.trailing_slash_inconsistency`
+- `graph.url.slug_convention`
 - `site.seo.missing_meta_description_pattern`
 - `site.seo.template_metadata_consistency`
 - `such.ax.content_without_js`
@@ -301,6 +311,7 @@ weight = 3
 - `inh.content.empty_sections`
 - `inh.content.excessive_link_density`
 - `inh.content.freshness_headers`
+- `inh.content.keyword_stuffing`
 - `inh.content.mojibake`
 - `inh.content.placeholder_text`
 - `inh.content.readability`
@@ -310,6 +321,7 @@ weight = 3
 - `inh.content.thin_content`
 - `inh.content.title_h1_duplication`
 - `inh.content.truncated_text`
+- `inh.content.typography`
 - `inh.content.unlinked_phone_numbers`
 - `inh.content.unrendered_markup`
 - `inh.integrity.double_escaped_entities`

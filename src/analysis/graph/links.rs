@@ -11,7 +11,7 @@ use super::{
     RULE_CANONICAL_GRAPH, RULE_CRAWL_TRAP_CANDIDATE, RULE_DEEP_CRAWL_DEPTH,
     RULE_EXCESSIVE_INTERNAL_REDIRECTS, RULE_HREFLANG_RECIPROCITY, RULE_HREFLANG_TARGETS,
     RULE_HTTP_HTTPS_MIXED_PAGES, RULE_LINKS_TO_NON_INDEXABLE, RULE_LINKS_TO_REDIRECTS,
-    RULE_ORPHAN_CANDIDATES, RULE_TRAILING_SLASH_INCONSISTENCY,
+    RULE_ORPHAN_CANDIDATES, RULE_SLUG_CONVENTION, RULE_TRAILING_SLASH_INCONSISTENCY,
 };
 
 pub(super) fn check_broken_internal_links(
@@ -847,6 +847,88 @@ pub(super) fn report_mixed_scheme_hosts(
     });
     checks.push(CheckStatus::failed(
         RULE_HTTP_HTTPS_MIXED_PAGES,
+        EvidenceLevel::Source,
+    ));
+}
+
+pub(super) fn check_slug_convention_consistency(
+    graph: &ApplicationGraph,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut kebab = 0usize;
+    let mut snake = 0usize;
+    let mut camel = 0usize;
+    let mut inspected = 0usize;
+
+    for page in graph.pages.values().filter(|p| p.indexable) {
+        let Ok(parsed) = url::Url::parse(&page.url) else {
+            continue;
+        };
+        let Some(segments) = parsed.path_segments() else {
+            continue;
+        };
+        for seg in segments {
+            if seg.is_empty() || seg.contains('.') {
+                continue;
+            }
+            inspected += 1;
+            let has_hyphen = seg.contains('-');
+            let has_underscore = seg.contains('_');
+            let has_camel = seg
+                .as_bytes()
+                .windows(2)
+                .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+            if has_hyphen && !has_underscore {
+                kebab += 1;
+            } else if has_underscore && !has_hyphen {
+                snake += 1;
+            } else if has_camel {
+                camel += 1;
+            }
+        }
+    }
+
+    if inspected < 4 {
+        checks.push(CheckStatus::skipped(
+            RULE_SLUG_CONVENTION,
+            EvidenceLevel::Source,
+            "fewer than 4 indexable path segments observed".to_owned(),
+        ));
+        return;
+    }
+
+    let styles = usize::from(kebab > 0) + usize::from(snake > 0) + usize::from(camel > 0);
+    if styles <= 1 {
+        checks.push(CheckStatus::passed(
+            RULE_SLUG_CONVENTION,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_SLUG_CONVENTION),
+        category: FindingCategory::Seo,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Info,
+        confidence: Confidence::Medium,
+        title: format!("Inconsistent URL slug conventions across {styles} styles"),
+        summary: format!(
+            "Indexable path segments mix naming conventions (kebab-case={kebab}, snake_case={snake}, camelCase={camel})."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpStatus,
+            format!("kebab={kebab};snake={snake};camel={camel}"),
+        )],
+        remediation: Some(
+            "Standardise on lowercase hyphenated URL slugs (kebab-case) and redirect legacy variants with HTTP 301.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_SLUG_CONVENTION,
         EvidenceLevel::Source,
     ));
 }

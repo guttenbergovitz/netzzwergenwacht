@@ -8,8 +8,9 @@ use crate::domain::{
 
 use super::{
     RULE_DOM_NESTING_DEPTH, RULE_DOM_SIZE, RULE_DUPLICATE_SCRIPTS, RULE_EXCESSIVE_STYLESHEETS,
-    RULE_FONT_DISPLAY_SWAP, RULE_INLINE_SCRIPT_WEIGHT, RULE_LAZY_LOADING, RULE_PRECONNECT,
-    RULE_RENDER_BLOCKING_CSS, RULE_RENDER_BLOCKING_SCRIPTS, RULE_THIRD_PARTY_SCRIPTS,
+    RULE_FONT_DISPLAY_SWAP, RULE_INLINE_SCRIPT_WEIGHT, RULE_LAZY_LOADING, RULE_LCP_FETCHPRIORITY,
+    RULE_PRECONNECT, RULE_RENDER_BLOCKING_CSS, RULE_RENDER_BLOCKING_SCRIPTS,
+    RULE_THIRD_PARTY_SCRIPTS,
 };
 
 pub(super) fn check_render_blocking_scripts(
@@ -564,5 +565,53 @@ pub(super) fn check_font_display_swap(
             RULE_FONT_DISPLAY_SWAP,
             EvidenceLevel::Source,
         ));
+    }
+}
+
+pub(super) fn check_lcp_fetchpriority(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    use crate::analysis::document::HeroImageHint;
+    match obs.hero_image_hint {
+        HeroImageHint::Absent => {
+            checks.push(CheckStatus::skipped(
+                RULE_LCP_FETCHPRIORITY,
+                EvidenceLevel::Source,
+                "no non-icon eager <img> hero candidate found in source HTML".to_owned(),
+            ));
+        }
+        HeroImageHint::Prioritised => {
+            checks.push(CheckStatus::passed(
+                RULE_LCP_FETCHPRIORITY,
+                EvidenceLevel::Source,
+            ));
+        }
+        HeroImageHint::Unprioritised => {
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId::new(RULE_LCP_FETCHPRIORITY),
+                category: FindingCategory::Performance,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Heuristic,
+                severity: Severity::Info,
+                confidence: Confidence::Medium,
+                title: "First eager image candidate lacks fetchpriority=\"high\" or preload"
+                    .to_owned(),
+                summary: "The first eager non-icon `<img>` in source HTML declares neither `fetchpriority=\"high\"` nor a `<link rel=\"preload\" as=\"image\">` hint.".to_owned(),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    "hero_image_hint=unprioritised".to_owned(),
+                )],
+                remediation: Some(
+                    "Add `fetchpriority=\"high\"` to the actual LCP/hero `<img>` (or preload it in `<head>`) after confirming it is above the fold.".to_owned(),
+                ),
+            });
+            checks.push(CheckStatus::failed(
+                RULE_LCP_FETCHPRIORITY,
+                EvidenceLevel::Source,
+            ));
+        }
     }
 }

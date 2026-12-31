@@ -39,10 +39,14 @@ pub fn InvestigationWorkbench(
     #[props(default)] initial_target_url: String,
     #[props(default)] initial_objective: String,
     #[props(default)] seeded_finding: Option<(String, String)>,
+    #[props(default)] credential_source: Option<String>,
+    #[props(default)] on_save_session_key: Option<EventHandler<String>>,
+    #[props(default)] on_clear_session_key: Option<EventHandler<()>>,
     on_launch: EventHandler<InvestigationLaunchRequest>,
 ) -> Element {
     let mut target_url = use_signal(|| initial_target_url);
     let mut objective = use_signal(|| initial_objective);
+    let mut session_key = use_signal(String::new);
     let mut validation_error = use_signal(|| None::<&'static str>);
     let seed_for_submit = seeded_finding.clone();
     let is_running = matches!(state, InvestigationState::Running { .. });
@@ -82,6 +86,49 @@ pub fn InvestigationWorkbench(
                 }
                 if let Some(msg) = validation_error() {
                     p { class: "nzw-notice", "{msg}" }
+                }
+                if on_save_session_key.is_some() || credential_source.is_some() {
+                    div { class: "nzw-session-key",
+                        p { class: "nzw-notice",
+                            "Credential source: "
+                            code { "{credential_source.as_deref().unwrap_or(\"none\")}" }
+                            " — session-only key stays in host memory (never saved to disk, reports, history or logs)."
+                        }
+                        if let Some(on_save) = on_save_session_key {
+                            label { r#for: "nzw-inv-session-key", "Session API key (optional)" }
+                            input {
+                                id: "nzw-inv-session-key",
+                                r#type: "password",
+                                autocomplete: "off",
+                                value: "{session_key}",
+                                disabled: is_running,
+                                oninput: move |ev| session_key.set(ev.value()),
+                            }
+                            button {
+                                r#type: "button",
+                                disabled: is_running,
+                                onclick: move |_| {
+                                    let val = session_key();
+                                    session_key.set(String::new());
+                                    if !val.trim().is_empty() {
+                                        on_save.call(val);
+                                    }
+                                },
+                                "Use for session"
+                            }
+                        }
+                        if let Some(on_clear) = on_clear_session_key {
+                            button {
+                                r#type: "button",
+                                disabled: is_running,
+                                onclick: move |_| {
+                                    session_key.set(String::new());
+                                    on_clear.call(());
+                                },
+                                "Clear session key"
+                            }
+                        }
+                    }
                 }
                 button {
                     r#type: "button",
@@ -393,5 +440,28 @@ mod tests {
         assert!(failed_html.contains("Starting from a free operator question."));
         assert!(failed_html.contains("model timeout"));
         assert!(failed_html.contains("No agent conclusion was produced."));
+    }
+
+    #[test]
+    fn workbench_renders_masked_session_credential_controls_without_secret_values() {
+        fn with_creds() -> Element {
+            rsx! {
+                InvestigationWorkbench {
+                    state: InvestigationState::Idle,
+                    credential_source: Some("session (openai)".to_owned()),
+                    on_save_session_key: Some(EventHandler::new(|_| {})),
+                    on_clear_session_key: Some(EventHandler::new(|()| {})),
+                    on_launch: move |_| {},
+                }
+            }
+        }
+        let mut dom = VirtualDom::new(with_creds);
+        dom.rebuild_in_place();
+        let html = dioxus_ssr::render(&dom);
+        assert!(html.contains("type=\"password\""));
+        assert!(html.contains("autocomplete=\"off\""));
+        assert!(html.contains("session (openai)"));
+        assert!(html.contains("never saved to disk"));
+        assert!(html.contains("Clear session key"));
     }
 }

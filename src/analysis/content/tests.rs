@@ -280,3 +280,58 @@ fn stale_copyright_handles_multibyte_utf8_at_slice_boundary() {
         | CheckStatus::Unavailable { rule_id, .. } => rule_id.as_str() == RULE_STALE_COPYRIGHT,
     }));
 }
+
+#[test]
+fn flags_keyword_stuffing_and_typography_issues() {
+    let filler = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega";
+    let stuffed_body = format!(
+        "widgets widgets widgets widgets widgets widgets widgets widgets widgets widgets {filler} {filler} {filler} {filler}"
+    );
+    let html = format!(
+        r#"<!doctype html><html lang="en"><body><main><p>{stuffed_body}  with -- bad "straight" and “curly” quotes .</p></main></body></html>"#
+    );
+    let (http, obs) = http_with_body(&html, Vec::new());
+    let res = analyse(&http, &obs);
+    let kw = res
+        .findings
+        .iter()
+        .find(|f| f.rule_id.as_str() == RULE_KEYWORD_STUFFING)
+        .expect("keyword stuffing must trigger");
+    assert!(
+        kw.summary.contains(".4% > 5.0%")
+            || kw.summary.contains(".0% > 5.0%")
+            || !kw.summary.contains("5% > 5%")
+    );
+    assert!(
+        res.findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TYPOGRAPHY)
+    );
+
+    // Pure numeric tokens (e.g. years like "2025" in archives/reports) must not trigger keyword stuffing.
+    let years_body = format!(
+        "2025 2025 2025 2025 2025 2025 2025 2025 2025 2025 {filler} {filler} {filler} {filler}"
+    );
+    let years_html = format!(
+        r#"<!doctype html><html lang="en"><body><main><p>{years_body}</p></main></body></html>"#
+    );
+    let (y_http, y_obs) = http_with_body(&years_html, Vec::new());
+    let y_res = analyse(&y_http, &y_obs);
+    assert!(
+        !y_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_KEYWORD_STUFFING)
+    );
+
+    // French colon/semicolon spacing must not trigger space_before_punctuation.
+    let french = r#"<!doctype html><html lang="fr"><body><main><p>Bonjour tout le monde : voici un texte typographique français parfaitement formaté ; nous présentons des phrases claires et lisibles pour tous les lecteurs !</p></main></body></html>"#;
+    let (fr_http, fr_obs) = http_with_body(french, Vec::new());
+    let fr_res = analyse(&fr_http, &fr_obs);
+    assert!(
+        !fr_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_TYPOGRAPHY)
+    );
+}

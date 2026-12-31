@@ -387,6 +387,72 @@ fn flags_excessive_stylesheets_font_display_and_runtime_third_party() {
 }
 
 #[test]
+fn flags_unprioritised_hero_image_and_passes_when_hinted_or_preloaded() {
+    let dirty_html = r#"<html><body><img src="/logo.png" width="80" height="30"><img src="/hero.jpg" width="1200" height="600"></body></html>"#;
+    let dirty_obs = DocumentObservations::from_html(dirty_html);
+    assert_eq!(
+        dirty_obs.hero_image_hint,
+        crate::analysis::document::HeroImageHint::Unprioritised
+    );
+    let snap = EvidenceSnapshot {
+        target: AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap(),
+        captured_at_unix_secs: 0,
+        http: CollectorOutcome::Captured {
+            data: HttpEvidence {
+                final_url: "https://example.com/".to_owned(),
+                status_code: 200,
+                redirect_chain: Vec::new(),
+                headers: Vec::new(),
+                elapsed_ms: Measurement::Measured {
+                    value: 50,
+                    unit: MeasurementUnit::Milliseconds,
+                },
+                body_bytes: 256,
+                body_truncated: false,
+                body_text: dirty_html.to_owned(),
+            },
+        },
+        tls: CollectorOutcome::Skipped {
+            reason: "test".to_owned(),
+        },
+        browser: CollectorOutcome::default(),
+        lighthouse: CollectorOutcome::default(),
+        axe: CollectorOutcome::default(),
+        external_links: CollectorOutcome::default(),
+        user_agent_comparisons: CollectorOutcome::default(),
+    };
+    let res = analyse_with_document(&snap, Some(&dirty_obs));
+    assert!(
+        res.findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_LCP_FETCHPRIORITY)
+    );
+
+    let hinted_obs = DocumentObservations::from_html(
+        r#"<html><body><img src="/hero.jpg" width="1200" height="600" fetchpriority="high"></body></html>"#,
+    );
+    assert_eq!(
+        hinted_obs.hero_image_hint,
+        crate::analysis::document::HeroImageHint::Prioritised
+    );
+    let hinted_res = analyse_with_document(&snap, Some(&hinted_obs));
+    assert!(
+        !hinted_res
+            .findings
+            .iter()
+            .any(|f| f.rule_id.as_str() == RULE_LCP_FETCHPRIORITY)
+    );
+
+    let preloaded_obs = DocumentObservations::from_html(
+        r#"<html><head><link rel="preload" as="image" href="/hero.jpg"></head><body><img src="/hero.jpg" width="1200" height="600"></body></html>"#,
+    );
+    assert_eq!(
+        preloaded_obs.hero_image_hint,
+        crate::analysis::document::HeroImageHint::Prioritised
+    );
+}
+
+#[test]
 fn flags_slow_ttfb_long_tasks_waterfall_redirects_and_zero_max_age() {
     let snap = EvidenceSnapshot {
         target: AuditTarget::parse("https://example.com/", TargetPolicy::PublicOnly).unwrap(),

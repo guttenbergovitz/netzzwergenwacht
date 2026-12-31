@@ -22,8 +22,9 @@ pub use self::coverage::disjoint_used_bytes;
 use self::coverage::{check_runtime_code_coverage, check_runtime_cpu_profile};
 use self::document::{
     check_dom_nesting_depth, check_dom_size, check_duplicate_scripts, check_excessive_stylesheets,
-    check_font_display_swap, check_inline_script_weight, check_lazy_loading, check_preconnect,
-    check_render_blocking_css, check_render_blocking_scripts, check_third_party_scripts,
+    check_font_display_swap, check_inline_script_weight, check_lazy_loading,
+    check_lcp_fetchpriority, check_preconnect, check_render_blocking_css,
+    check_render_blocking_scripts, check_third_party_scripts,
 };
 use self::runtime::{
     check_runtime_asset_budgets, check_runtime_cls_lcp_and_fonts, check_runtime_perf_metrics,
@@ -72,6 +73,8 @@ const RULE_RENDERED_DOM_SIZE: &str = "perf.runtime.rendered_dom_size";
 const RULE_EXCESSIVE_STYLESHEETS: &str = "perf.dom.excessive_stylesheets";
 
 const RULE_FONT_DISPLAY_SWAP: &str = "perf.assets.font_display_swap";
+
+const RULE_LCP_FETCHPRIORITY: &str = "perf.images.lcp_fetchpriority";
 
 const RULE_RUNTIME_THIRD_PARTY_REQUESTS: &str = "perf.runtime.third_party_requests";
 
@@ -125,6 +128,7 @@ const ALL_SOURCE_RULES: &[&str] = &[
     RULE_LAZY_LOADING,
     RULE_EXCESSIVE_STYLESHEETS,
     RULE_FONT_DISPLAY_SWAP,
+    RULE_LCP_FETCHPRIORITY,
 ];
 
 /// All Level 2 browser-runtime rules owned by `LeistungsZwerg`.
@@ -245,6 +249,7 @@ fn analyse_with_thresholds_and_document(
         check_lazy_loading(doc, &mut findings, &mut checks);
         check_excessive_stylesheets(doc, &mut findings, &mut checks);
         check_font_display_swap(doc, &mut findings, &mut checks);
+        check_lcp_fetchpriority(doc, &mut findings, &mut checks);
     }
     check_core_web_vitals(&snapshot.lighthouse, &mut findings, &mut checks);
     check_runtime_resources(&snapshot.browser, &mut findings, &mut checks);

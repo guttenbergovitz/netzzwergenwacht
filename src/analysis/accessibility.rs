@@ -34,6 +34,27 @@ const RULE_DOC_TITLE_PRESENCE: &str = "a11y.doc.title_presence";
 const RULE_GENERIC_PAGE_TITLE: &str = "a11y.doc.generic_page_title";
 const RULE_ARIA_SPEC_COMPLIANCE: &str = "a11y.aria.spec_compliance";
 const RULE_LABEL_IN_NAME: &str = "a11y.interactive.label_in_name";
+const RULE_ARIA_HIDDEN_FOCUS: &str = "a11y.aria.hidden_focus";
+const RULE_FORM_AUTOCOMPLETE: &str = "a11y.forms.autocomplete";
+const RULE_FORM_INPUT_TYPES: &str = "a11y.forms.input_types";
+const RULE_LIST_NESTING: &str = "a11y.structure.list_nesting";
+const RULE_REDUNDANT_ALT: &str = "a11y.images.redundant_alt";
+const RULE_IDENTICAL_LINKS_DIFF_DEST: &str = "a11y.links.identical_text_different_dest";
+const RULE_REDUCED_MOTION: &str = "a11y.motion.reduced_motion";
+
+const AMBIGUOUS_LINK_TEXTS: &[&str] = &[
+    "click here",
+    "here",
+    "read more",
+    "learn more",
+    "more",
+    "link",
+    "details",
+    "więcej",
+    "kliknij tutaj",
+    "mehr",
+    "weiterlesen",
+];
 const RULE_AX_HIGH_IGNORED_RATIO: &str = "a11y.ax.high_ignored_ratio";
 const RULE_BEHAVIOURAL_FOCUS_TRAP: &str = "a11y.behavioural.focus_trap";
 const RULE_BEHAVIOURAL_FOCUS_INDICATOR: &str = "a11y.behavioural.missing_focus_indicator";
@@ -63,6 +84,13 @@ pub const SOURCE_RULES: &[&str] = &[
     RULE_GENERIC_PAGE_TITLE,
     RULE_ARIA_SPEC_COMPLIANCE,
     RULE_LABEL_IN_NAME,
+    RULE_ARIA_HIDDEN_FOCUS,
+    RULE_FORM_AUTOCOMPLETE,
+    RULE_FORM_INPUT_TYPES,
+    RULE_LIST_NESTING,
+    RULE_REDUNDANT_ALT,
+    RULE_IDENTICAL_LINKS_DIFF_DEST,
+    RULE_REDUCED_MOTION,
 ];
 
 /// Evaluates source-level accessibility checks and records higher-level gaps.
@@ -109,6 +137,13 @@ pub fn analyse_with_browser(
     check_doc_title_accessibility(obs, &mut findings, &mut checks);
     check_aria_spec_compliance(obs, &mut findings, &mut checks);
     check_label_in_name(obs, &mut findings, &mut checks);
+    check_aria_hidden_focus(obs, &mut findings, &mut checks);
+    check_form_autocomplete(obs, &mut findings, &mut checks);
+    check_form_input_types(obs, &mut findings, &mut checks);
+    check_list_nesting(obs, &mut findings, &mut checks);
+    check_redundant_image_alt(obs, &mut findings, &mut checks);
+    check_identical_links_different_dest(obs, &mut findings, &mut checks);
+    check_reduced_motion(obs, &mut findings, &mut checks);
 
     check_axe_violations(axe, &mut findings, &mut checks);
     check_ax_tree(browser, &mut findings, &mut checks);
@@ -713,31 +748,75 @@ pub fn skipped_source_result(reason: &str) -> AnalyserResult {
     }
 }
 
+fn is_valid_bcp47_tag(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('_') {
+        return false;
+    }
+    let mut parts = trimmed.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    if !matches!(primary.len(), 2 | 3) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return false;
+    }
+    parts.all(|sub| {
+        !sub.is_empty() && sub.len() <= 8 && sub.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
 fn check_doc_lang(
     obs: &DocumentObservations,
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    if obs.html_lang.is_some() {
-        checks.push(CheckStatus::passed(RULE_DOC_LANG, EvidenceLevel::Source));
-    } else {
-        findings.push(Finding {
-            fingerprint: FindingFingerprint::default(),
-            rule_id: RuleId::new(RULE_DOC_LANG),
-            category: FindingCategory::Accessibility,
-            evidence_level: EvidenceLevel::Source,
-            kind: FindingKind::Deterministic,
-            severity: Severity::Medium,
-            confidence: Confidence::High,
-            title: "Missing <html lang> attribute".to_owned(),
-            summary: "Document root `<html>` lacks a non-empty `lang` attribute for assistive technologies.".to_owned(),
-            evidence_refs: vec![EvidenceRef::new(
-                EvidenceSource::HttpBody,
-                "html.lang=absent_or_empty",
-            )],
-            remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
-        });
-        checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+    match obs.html_lang.as_deref() {
+        Some(lang) if is_valid_bcp47_tag(lang) => {
+            checks.push(CheckStatus::passed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
+        Some(lang) => {
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId::new(RULE_DOC_LANG),
+                category: FindingCategory::Accessibility,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Deterministic,
+                severity: Severity::Medium,
+                confidence: Confidence::High,
+                title: format!("Invalid <html lang> tag (`{}`)", lang.trim()),
+                summary: format!(
+                    "Document root `<html lang=\"{}\">` is not a syntactically valid BCP 47 language tag (WCAG 3.1.1).",
+                    lang.trim()
+                ),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    format!("html.lang={}", lang.trim()),
+                )],
+                remediation: Some(
+                    "Use a valid BCP 47 tag with hyphens (not underscores), e.g. `<html lang=\"en-GB\">` or `<html lang=\"pl\">`.".to_owned(),
+                ),
+            });
+            checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
+        None => {
+            findings.push(Finding {
+                fingerprint: FindingFingerprint::default(),
+                rule_id: RuleId::new(RULE_DOC_LANG),
+                category: FindingCategory::Accessibility,
+                evidence_level: EvidenceLevel::Source,
+                kind: FindingKind::Deterministic,
+                severity: Severity::Medium,
+                confidence: Confidence::High,
+                title: "Missing <html lang> attribute".to_owned(),
+                summary: "Document root `<html>` lacks a non-empty `lang` attribute for assistive technologies.".to_owned(),
+                evidence_refs: vec![EvidenceRef::new(
+                    EvidenceSource::HttpBody,
+                    "html.lang=absent_or_empty",
+                )],
+                remediation: Some("Set a valid BCP 47 language tag on `<html>`, e.g. `<html lang=\"en-GB\">`.".to_owned()),
+            });
+            checks.push(CheckStatus::failed(RULE_DOC_LANG, EvidenceLevel::Source));
+        }
     }
 }
 
@@ -865,7 +944,7 @@ fn check_aria_references(
                 format!("broken_aria_refs={sample}"),
             )],
             remediation: Some(
-                "Ensure all IDs referenced by `aria-labelledby`/`aria-describedby` exist."
+                "Ensure all IDs referenced by `aria-labelledby`, `aria-describedby`, `aria-controls`, and `aria-owns` exist."
                     .to_owned(),
             ),
         });
@@ -1277,25 +1356,12 @@ fn check_ambiguous_links(
     findings: &mut Vec<Finding>,
     checks: &mut Vec<CheckStatus>,
 ) {
-    const AMBIGUOUS: &[&str] = &[
-        "click here",
-        "here",
-        "read more",
-        "learn more",
-        "more",
-        "link",
-        "details",
-        "więcej",
-        "kliknij tutaj",
-        "mehr",
-        "weiterlesen",
-    ];
     let ambiguous = obs
         .links
         .iter()
         .filter(|l| {
             let lower = l.text.trim().to_ascii_lowercase();
-            AMBIGUOUS.contains(&lower.as_str())
+            AMBIGUOUS_LINK_TEXTS.contains(&lower.as_str())
         })
         .count();
     check_count_rule(
@@ -1451,6 +1517,381 @@ fn check_ax_ignored_ratio(
             EvidenceLevel::Rendered,
         ));
     }
+}
+
+fn check_aria_hidden_focus(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if obs.aria_hidden_focusables == 0 {
+        checks.push(CheckStatus::passed(
+            RULE_ARIA_HIDDEN_FOCUS,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_ARIA_HIDDEN_FOCUS),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::High,
+        confidence: Confidence::High,
+        title: format!(
+            "Focusable control(s) inside aria-hidden=\"true\" ({})",
+            obs.aria_hidden_focusables
+        ),
+        summary: "Interactive elements inside an `aria-hidden=\"true\"` container remain keyboard-focusable but are hidden from assistive technologies (WCAG 4.1.2 / 2.4.3).".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("aria_hidden_focusables={}", obs.aria_hidden_focusables),
+        )],
+        remediation: Some(
+            "Remove `aria-hidden=\"true\"` from containers holding interactive controls, or add `tabindex=\"-1\"` / `disabled` / `inert`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_ARIA_HIDDEN_FOCUS,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn is_identity_autocomplete_target(ctrl: &crate::analysis::document::FormControlObs) -> bool {
+    if matches!(
+        ctrl.control_type.as_deref(),
+        Some("email" | "tel" | "password")
+    ) {
+        return true;
+    }
+    let key = ctrl
+        .name
+        .as_deref()
+        .or(ctrl.id.as_deref())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    [
+        "email",
+        "phone",
+        "tel",
+        "first_name",
+        "firstname",
+        "last_name",
+        "lastname",
+        "postal",
+        "zip",
+        "username",
+        "password",
+    ]
+    .iter()
+    .any(|token| key.contains(token))
+}
+
+fn check_form_autocomplete(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let missing: Vec<&str> = obs
+        .form_controls
+        .iter()
+        .filter(|c| {
+            c.tag == "input" && c.autocomplete.is_none() && is_identity_autocomplete_target(c)
+        })
+        .map(|c| c.name.as_deref().or(c.id.as_deref()).unwrap_or("input"))
+        .collect();
+    if missing.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_FORM_AUTOCOMPLETE,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = missing
+        .iter()
+        .take(5)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_FORM_AUTOCOMPLETE),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!("Identity input(s) missing autocomplete ({})", missing.len()),
+        summary: format!(
+            "Personal-data form field(s) lack an `autocomplete` token (WCAG 1.3.5): {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("missing_autocomplete={sample}"),
+        )],
+        remediation: Some(
+            "Add appropriate HTML `autocomplete` tokens (such as `email`, `tel`, `given-name`, `family-name`, `postal-code`, or `current-password`).".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_FORM_AUTOCOMPLETE,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_form_input_types(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut mismatches = Vec::new();
+    for ctrl in &obs.form_controls {
+        if ctrl.tag != "input" {
+            continue;
+        }
+        let is_plain_text = ctrl.control_type.as_deref().is_none_or(|t| t == "text");
+        if !is_plain_text {
+            continue;
+        }
+        let key = ctrl
+            .name
+            .as_deref()
+            .or(ctrl.id.as_deref())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let expected = if key.contains("email") || key == "e-mail" {
+            Some("email")
+        } else if key.contains("phone") || key.contains("tel") || key.contains("mobile") {
+            Some("tel")
+        } else if key.contains("website") || key == "url" {
+            Some("url")
+        } else {
+            None
+        };
+        if let Some(kind) = expected {
+            mismatches.push(format!("{key}->type=\"{kind}\""));
+        }
+    }
+    if mismatches.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_FORM_INPUT_TYPES,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = mismatches
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_FORM_INPUT_TYPES),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Plain text input(s) could use semantic type ({})",
+            mismatches.len()
+        ),
+        summary: format!(
+            "Text input(s) appear to collect structured data without the matching HTML5 input type: {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("input_type_mismatches={sample}"),
+        )],
+        remediation: Some(
+            "Use semantic HTML5 input types (`email`, `tel`, `url`) to improve assistive-technology hints and mobile keyboards.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_FORM_INPUT_TYPES,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_list_nesting(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    if obs.list_nesting_issues == 0 {
+        checks.push(CheckStatus::passed(
+            RULE_LIST_NESTING,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_LIST_NESTING),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Deterministic,
+        severity: Severity::Medium,
+        confidence: Confidence::High,
+        title: format!("Invalid HTML list nesting ({})", obs.list_nesting_issues),
+        summary: "Lists (`<ul>`/`<ol>`) contain disallowed direct element children, or `<li>` elements appear outside a list container (WCAG 1.3.1).".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("list_nesting_issues={}", obs.list_nesting_issues),
+        )],
+        remediation: Some(
+            "Ensure `<ul>`/`<ol>` directly contain only `<li>` (or `<script>`/`<template>`) elements, and wrap orphan `<li>` items in `<ul>`, `<ol>` or `<menu>`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_LIST_NESTING,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_redundant_image_alt(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    check_count_rule(
+        CountRuleSpec {
+            rule_id: RULE_REDUNDANT_ALT,
+            count: obs.redundant_image_alt_count,
+            severity: Severity::Low,
+            title: format!(
+                "Redundant image alt text duplicates surrounding text ({})",
+                obs.redundant_image_alt_count
+            ),
+            summary: format!(
+                "{} `<img>` element(s) repeat the exact text of their enclosing link, button, heading, or `<figcaption>`, causing screen-reader repetition.",
+                obs.redundant_image_alt_count
+            ),
+            evidence_detail: format!(
+                "redundant_image_alt_count={}",
+                obs.redundant_image_alt_count
+            ),
+            remediation: "Set `alt=\"\"` when surrounding text already describes the image, or provide distinct descriptive alt text.",
+        },
+        findings,
+        checks,
+    );
+}
+
+fn check_identical_links_different_dest(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    let mut by_text: std::collections::BTreeMap<String, std::collections::BTreeSet<&str>> =
+        std::collections::BTreeMap::new();
+    for link in &obs.links {
+        let href = link.href.trim().trim_end_matches('/');
+        if href.is_empty() || href.starts_with('#') || href.starts_with("javascript:") {
+            continue;
+        }
+        let norm = link.text.trim().to_ascii_lowercase();
+        if norm.len() < 4 || AMBIGUOUS_LINK_TEXTS.contains(&norm.as_str()) {
+            continue;
+        }
+        by_text.entry(norm).or_default().insert(href);
+    }
+    let conflicts: Vec<String> = by_text
+        .into_iter()
+        .filter(|(_, dests)| dests.len() >= 2)
+        .map(|(text, dests)| format!("{text} ({} destinations)", dests.len()))
+        .collect();
+    if conflicts.is_empty() {
+        checks.push(CheckStatus::passed(
+            RULE_IDENTICAL_LINKS_DIFF_DEST,
+            EvidenceLevel::Source,
+        ));
+        return;
+    }
+    let sample = conflicts
+        .iter()
+        .take(5)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_IDENTICAL_LINKS_DIFF_DEST),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: format!(
+            "Identical link text points to different destinations ({})",
+            conflicts.len()
+        ),
+        summary: format!(
+            "Links with identical visible text target multiple distinct URLs (WCAG 2.4.9): {sample}."
+        ),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            format!("identical_link_conflicts={sample}"),
+        )],
+        remediation: Some(
+            "Make link text specific to each destination (or add distinguishing `aria-label` context)."
+                .to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_IDENTICAL_LINKS_DIFF_DEST,
+        EvidenceLevel::Source,
+    ));
+}
+
+fn check_reduced_motion(
+    obs: &DocumentObservations,
+    findings: &mut Vec<Finding>,
+    checks: &mut Vec<CheckStatus>,
+) {
+    use crate::analysis::document::InlineMotionCss;
+    match obs.inline_motion_css {
+        InlineMotionCss::Absent => {
+            checks.push(CheckStatus::skipped(
+                RULE_REDUCED_MOTION,
+                EvidenceLevel::Source,
+                "no motion CSS (`scroll-behavior: smooth`, `@keyframes`, or `animation`) detected in inline <style> blocks".to_owned(),
+            ));
+            return;
+        }
+        InlineMotionCss::Guarded => {
+            checks.push(CheckStatus::passed(
+                RULE_REDUCED_MOTION,
+                EvidenceLevel::Source,
+            ));
+            return;
+        }
+        InlineMotionCss::Unguarded => {}
+    }
+    findings.push(Finding {
+        fingerprint: FindingFingerprint::default(),
+        rule_id: RuleId::new(RULE_REDUCED_MOTION),
+        category: FindingCategory::Accessibility,
+        evidence_level: EvidenceLevel::Source,
+        kind: FindingKind::Heuristic,
+        severity: Severity::Low,
+        confidence: Confidence::Medium,
+        title: "Inline motion CSS lacks prefers-reduced-motion guard".to_owned(),
+        summary: "Captured inline `<style>` block(s) declare `scroll-behavior: smooth`, `@keyframes`, or `animation` without a matching `@media (prefers-reduced-motion: reduce)` rule (WCAG 2.3.3). External stylesheets are not inspected at source level.".to_owned(),
+        evidence_refs: vec![EvidenceRef::new(
+            EvidenceSource::HttpBody,
+            "inline_motion_css=true;prefers_reduced_motion=false".to_owned(),
+        )],
+        remediation: Some(
+            "Wrap non-essential animations and smooth scrolling in `@media (prefers-reduced-motion: no-preference)` or disable them under `prefers-reduced-motion: reduce`.".to_owned(),
+        ),
+    });
+    checks.push(CheckStatus::failed(
+        RULE_REDUCED_MOTION,
+        EvidenceLevel::Source,
+    ));
 }
 
 #[cfg(test)]

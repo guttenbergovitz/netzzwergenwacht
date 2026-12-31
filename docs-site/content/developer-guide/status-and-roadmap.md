@@ -10,7 +10,7 @@ NetzZwergenWacht is in **pre-release (`0.5.0-alpha.1`)**. Its deterministic engi
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Deterministic HTTP/TLS/browser collection & **299 rules** | Implemented | `CollectorOutcome` taxonomy, dial-time DNS pinning, `Set-Cookie` redaction, body stripping, `such.meta.title_length` split (`CACHE_RULES_VERSION = 3`), unconfirmed soft-404 yields `Unavailable` |
+| Deterministic HTTP/TLS/browser collection & **311 rules** | Implemented | `CollectorOutcome` taxonomy, dial-time DNS pinning, `Set-Cookie` redaction, body stripping, `such.meta.title_length` split + 12 SquirrelScan parity rules (`CACHE_RULES_VERSION = 6`), BCP-47 `a11y.doc.lang` validation, unconfirmed soft-404 yields `Unavailable` |
 | Same-origin crawl & `EvidenceStore` (`SCHEMA_VERSION = 17`) | Implemented | Concurrent scheduler, shared subresource fetch, disposable JSONL staging (`64`-page batches, 24h TTL, unique run ID, corrupt interior line rejection), batched `page_validators` (`256`), live `AssetGraph` write-through (`MIGRATION_V16`), `finding_lifecycle` (`MIGRATION_V15`), `LineageGraph` persistence (`MIGRATION_V12`), content-addressed screenshots (`MIGRATION_V17`), `1,490 MiB` Peak RSS at 10k synthetic pages |
 | Symmetric comparison (`diff` / `verify`) | Implemented | Both sides check `evaluated_rules`; missing/skipped rules and removed pages yield `unverified_findings`; `nzw diff` exits `2` on cancelled/uncollected runs and `3` when `unverified_count > 0` |
 | CLI (16 subcommands) | Implemented | 11 output formats (`text`, `json`, `markdown`, `html`, `sarif`, `junit`, `github`, `llm`, `sitemap`, `llms`, `handoff`), documented exit codes, `nzw evidence verify`, `nzw auth`, `Unique issues` clustered scan summaries |
